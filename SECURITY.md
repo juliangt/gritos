@@ -31,7 +31,7 @@ Use **GitHub's private vulnerability reporting** — open this repository's **Se
 **In scope**
 
 - **P2P protocol** — application `Envelope` handling in `src/lib/p2p/`: resistance to malformed, replayed or flooded messages from malicious peers.
-- **Cryptography** — identity keys and the IndexedDB vault, E2EE direct messages (ECDH + HKDF + AES-256-GCM), room-key derivation (PBKDF2-SHA-256), `roomId` hashing, TOFU fingerprints.
+- **Cryptography** — identity keys and the IndexedDB vault, E2EE direct messages (ECDH + HKDF + AES-256-GCM), room-key derivation (PBKDF2-SHA-256), password-room `roomId` derivation (PBKDF2-backed since issue #151), TOFU fingerprints.
 - **CSP / XSS in the shipped bundle** — the strict CSP meta, the safe Markdown renderer, the frame-bust bootstrap script.
 - **Dependency-level issues in the runtime bundle** — dependencies are exact-pinned and `npm audit --audit-level=high` gates CI; report anything that gate would miss.
 
@@ -41,7 +41,7 @@ The following are documented trade-offs, not vulnerabilities (threat model: [doc
 
 - Same-origin compromise (malicious extension with host permissions, malware on the device): a fully compromised origin can reach `localStorage` and IndexedDB and abuse the identity key despite the at-rest wrapping.
 - WebRTC metadata exposure: connected peers and relay operators see your IP address; discovery leaks join timing and opaque room ids.
-- Weak room passwords: PBKDF2 raises the cost, but a trivial password remains brute-forceable offline by anyone who knows the room name.
+- Weak room passwords: every password guess against a password room costs a full PBKDF2-SHA-256 pass (600,000 iterations) on BOTH paths — the room key, and since issue #151 the relay-visible discovery id too, so a relay observer can no longer test candidates with two fast SHA-256s (roughly 4,600× the old discovery cost per guess). Brute force remains possible in principle — at 600,000 iterations per candidate — so a trivial password is still eventually recoverable: long, random passphrases stay the user's responsibility.
 - _Harvest now, decrypt later_ on DMs against a **quantum** adversary: the session-ephemeral derivation (issue #93, completed by the identity-bound v3 of issue #138) fixed the classical half — a post-session compromise of the long-lived identity private keys no longer decrypts recorded history, and a copied public identity key cannot impersonate — but all the *public* keys of the agreement are announced unencrypted inside the data channel, so an adversary with a cryptographically relevant quantum computer recomputes every ECDH term from recorded traffic alone and decrypts **every** recorded DM session (spec §9.6). The mitigation — a hybrid post-quantum key agreement — is tracked in issue #137.
 - Relay availability or malice: relays are third-party infrastructure and are documented as untrusted (see the ["Public relay notice"](docs/security.md#public-relay-notice)).
 - Physical or device compromise where the app already documents the residual risk.

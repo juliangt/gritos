@@ -9,6 +9,10 @@ import {
   encryptRoomMessage,
 } from '../src/lib/crypto/roomKey'
 import {
+  PBKDF2_ITERATIONS as ID_MATERIAL_ITERATIONS,
+  deriveRoomIdMaterial,
+} from '../src/lib/crypto/hashes'
+import {
   base64ToBytes,
   bytesToBase64,
   decryptDm,
@@ -21,6 +25,11 @@ import { regenerateIdentity } from '../src/lib/crypto/identity'
  * Password-room crypto — spec §9.3 (plan.md §6.1 roomKey row). Vectors
  * pinned against an independent reference (shasum -a 256):
  *   salt = SHA-256('gritos/room-salt/v1/' + name)
+ *
+ * `deriveRoomIdMaterial` (§9.4, issue #151) lives in `hashes.ts` — the §9.4
+ * leaf, above `roomKey.ts` in the import graph — but it is pinned HERE too:
+ * it is the second deliberate PBKDF2 gate of a password room and must stay
+ * domain-separated from this module's §9.3 pass.
  */
 
 async function hexToBytes(hex: string): Promise<Uint8Array> {
@@ -100,6 +109,10 @@ describe('deriveRoomKey (spec §9.3 step 2)', () => {
   it('pins the spec parameters (600 000 iterations, 12-byte IV)', () => {
     expect(PBKDF2_ITERATIONS).toBe(600_000)
     expect(ROOM_IV_BYTES).toBe(12)
+    // Issue #151 — the §9.4 id pass shares ONE work-factor constant with
+    // this module's §9.3 pass (defined in hashes.ts, re-exported here), so
+    // both gates of a password room always cost the same deliberate work.
+    expect(ID_MATERIAL_ITERATIONS).toBe(PBKDF2_ITERATIONS)
   })
 
   it('completes a full derivation well under a second on this machine', async () => {
@@ -166,6 +179,48 @@ describe('encrypt/decrypt roundtrip (spec §9.3 step 3)', () => {
     await expect(
       decryptRoomMessage(key, { iv: bytesToBase64(new Uint8Array(12).fill(1)), payload: sealed.payload }),
     ).rejects.toThrowError()
+  })
+})
+
+describe('deriveRoomIdMaterial (spec §9.4, issue #151)', () => {
+  it('is domain-separated from the §9.3 room-key pass', async () => {
+    // Raw PBKDF2 over the ROOM salt (what `deriveRoomKey` consumes, step 2
+    // of §9.3) must NOT reproduce the id material: the two passes share the
+    // work factor and never the salt, so compromising one output says
+    // nothing about the other.
+    const roomSalt = await deriveRoomSalt('sala')
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode('pw') as BufferSource,
+      'PBKDF2',
+      false,
+      ['deriveBits'],
+    )
+    const roomKeyMaterial = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          hash: 'SHA-256',
+          salt: roomSalt as BufferSource,
+          iterations: PBKDF2_ITERATIONS,
+        },
+        baseKey,
+        256,
+      ),
+    )
+    expect(await deriveRoomIdMaterial('pw', 'sala')).not.toEqual(
+      roomKeyMaterial,
+    )
+    // Same password+name through the §9.4 salt for contrast.
+    expect(await deriveRoomIdMaterial('pw', 'sala')).toHaveLength(32)
+  })
+
+  it('is independent of the identity (RF-05, like the room key)', async () => {
+    const before = await deriveRoomIdMaterial('pw-de-sala', 'sala-estable')
+    await regenerateIdentity('nuevo-apodo')
+    expect(await deriveRoomIdMaterial('pw-de-sala', 'sala-estable')).toEqual(
+      before,
+    )
   })
 })
 

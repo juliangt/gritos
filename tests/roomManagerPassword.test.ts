@@ -99,6 +99,9 @@ describe('joinRoom with password (RF-05, §9.4)', () => {
   it('derives the roomId from name+password and marks the room hasPassword', async () => {
     const { roomId } = await joinB()
     expect(roomId).toBe(await deriveRoomId(ROOM, PASSWORD))
+    // Issue #151 — the PBKDF2-backed password id never lands in the public
+    // namespace of the same name: the two joins cannot meet.
+    expect(roomId).not.toBe(await deriveRoomId(ROOM))
     expect(manager.getRoomConnection(roomId)?.hasPassword).toBe(true)
     expect(storedRoom(roomId).hasPassword).toBe(true)
     expect(storedRoom(roomId).name).toBe(ROOM)

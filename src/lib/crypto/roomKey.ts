@@ -4,6 +4,7 @@ import {
   encryptDm,
   type SealedPayload,
 } from './dm'
+import { PBKDF2_ITERATIONS } from './hashes'
 
 /**
  * Password-protected rooms — spec.md §9.3:
@@ -24,6 +25,12 @@ import {
  *    (`roomManager`); they are never persisted — after a reload the user
  *    re-enters the password (RF-05).
  *
+ * The room's DISCOVERY id is derived separately in `hashes.ts` (§9.4) and,
+ * since issue #151, it runs its OWN PBKDF2 pass there — domain-separated
+ * salt, the same work factor — so the relay-visible topic cannot be tested
+ * without paying it either. §9.3's room key is untouched by that fix: this
+ * module's derivations and the sealed-message format are exactly as above.
+ *
  * Everything runs on Web Crypto (`crypto.subtle`); no hand-rolled
  * primitives.
  */
@@ -33,9 +40,13 @@ export const ROOM_SALT_PREFIX = 'gritos/room-salt/v1/'
 
 /**
  * §9.3 step 2 — PBKDF2 work factor. Fixed by the spec (≥ 600 000); both
- * ends must agree to derive the same key.
+ * ends must agree to derive the same key. Defined in `hashes.ts` — the §9.4
+ * leaf this module must not shadow with a cycle — and re-exported here so
+ * the room-key pass and the password-room id pass (§9.4, issue #151) share
+ * ONE source of truth: both gates of a password room always cost the same
+ * deliberate work factor.
  */
-export const PBKDF2_ITERATIONS = 600_000
+export { PBKDF2_ITERATIONS }
 
 /** AES-GCM nonce length in bytes — identical to the DM wire format. */
 export const ROOM_IV_BYTES = DM_IV_BYTES
