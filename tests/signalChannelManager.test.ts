@@ -18,7 +18,11 @@ import {
   signalDmTransport,
   type SignalKnock,
 } from '../src/lib/p2p/signalChannel'
-import { MAX_SIGNAL_PRESENCE, deriveSignalRoomId } from '../src/lib/p2p/signalChannelConstants'
+import {
+  MAX_SIGNAL_PRESENCE,
+  WHOAMI_RATE_CAP,
+  deriveSignalRoomId,
+} from '../src/lib/p2p/signalChannelConstants'
 import type { DmTransport } from '../src/lib/p2p/dmTransport'
 import { deriveDmSessionKey } from '../src/lib/p2p/dmTransport'
 import { createEnvelope, DM_PROTOCOL_VERSION, type Envelope } from '../src/lib/p2p/protocol'
@@ -29,7 +33,12 @@ import {
   deriveDmKeyV3,
   encryptDm,
 } from '../src/lib/crypto/dm'
-import { IDENTITY_STORAGE_KEY, computeFingerprint } from '../src/lib/crypto/identity'
+import {
+  IDENTITY_STORAGE_KEY,
+  computeFingerprint,
+  exportRawPublicKey,
+  generateSessionKeypair,
+} from '../src/lib/crypto/identity'
 import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
 import {
   DEFAULT_SETTINGS,
@@ -274,35 +283,68 @@ describe('toggle lifecycle (spec §12.5)', () => {
 // Presence LRU
 // ---------------------------------------------------------------------------
 
-describe('presence LRU (MAX_SIGNAL_PRESENCE)', () => {
-  it('whoami updates the list; re-announces refresh the nick', async () => {
+describe('presence LRU (MAX_SIGNAL_PRESENCE, keyed by the keys-derived fp — issue #150)', () => {
+  it('whoami updates the list once the keys-derived fp exists; re-announces refresh the nick', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
-    room.receive('whoami', { nick: 'zorro-b', fp: peer.fingerprint }, peer.id)
+    await signalPeerJoins(room, peer)
     expect(getSignalPresence()).toEqual([{ fp: canon(peer.fingerprint), nick: 'zorro-b' }])
     // A nickname change re-announces and updates the same entry.
     room.receive('whoami', { nick: 'zorro-nuevo', fp: peer.fingerprint }, peer.id)
     expect(getSignalPresence()).toEqual([{ fp: canon(peer.fingerprint), nick: 'zorro-nuevo' }])
   })
 
+  it('a whoami arriving BEFORE the keys announce is buffered and flushed by it (presence keyed by the derived fp)', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    // The honest join burst order: whoami first, keys after — but the hash
+    // has not settled yet, so the nick must wait in the bounded buffer.
+    room.receive('whoami', { nick: 'zorro-b', fp: peer.fingerprint }, peer.id)
+    expect(getSignalPresence()).toEqual([])
+    room.receive('keys', peer.rawPublicKey, peer.id)
+    await flushCrypto()
+    expect(getSignalPresence()).toEqual([{ fp: canon(peer.fingerprint), nick: 'zorro-b' }])
+    // The DECLARED fp never lands: a spoofed whoami naming another fp
+    // creates nothing under it.
+    room.receive('whoami', { nick: 'imitador', fp: 'A31F09BC77D24E5A51C0FFEE12345678' }, peer.id)
+    expect(getSignalPresence()).toEqual([{ fp: canon(peer.fingerprint), nick: 'imitador' }])
+  })
+
   it('the 101st entry evicts the least-recently-seen one', async () => {
     const room = await enableSwarm()
-    const fpAt = (index: number): string =>
-      `A31F09BC77D24E5A51C0FFEE${index.toString(16).padStart(8, '0').toUpperCase()}`
+    // Issue #150 — presence rows are keyed by the KEYS-DERIVED fp, so
+    // filling the LRU honestly needs 101 peers each announcing a real key
+    // (a declared fp alone creates nothing).
+    const peers: Array<{ id: string; nick: string; rawPublicKey: Uint8Array; fingerprint: string }> =
+      []
     for (let i = 0; i < MAX_SIGNAL_PRESENCE + 1; i += 1) {
-      room.receive('whoami', { nick: `peer-${i}`, fp: fpAt(i) }, `peer-${i}`)
+      const keypair = await generateSessionKeypair()
+      const rawPublicKey = await exportRawPublicKey(keypair.publicKey)
+      peers.push({
+        id: `peer-${i}`,
+        nick: `peer-${i}`,
+        rawPublicKey,
+        fingerprint: await computeFingerprint(rawPublicKey),
+      })
     }
+    for (const peer of peers) {
+      room.receive('whoami', { nick: peer.nick, fp: peer.fingerprint }, peer.id)
+      room.receive('keys', peer.rawPublicKey, peer.id)
+    }
+    await flushCrypto()
     const presence = getSignalPresence()
     expect(presence).toHaveLength(MAX_SIGNAL_PRESENCE)
     // The oldest (index 0) is gone; the newest survived.
-    expect(presence.find((entry) => entry.fp === fpAt(0))).toBeUndefined()
-    expect(presence.find((entry) => entry.fp === fpAt(MAX_SIGNAL_PRESENCE))).toBeDefined()
-  })
+    expect(presence.find((entry) => entry.fp === canon(peers[0].fingerprint))).toBeUndefined()
+    expect(
+      presence.find((entry) => entry.fp === canon(peers[MAX_SIGNAL_PRESENCE].fingerprint)),
+    ).toBeDefined()
+  }, 30_000)
 
   it('a peer leave evicts its presence entry', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
-    room.receive('whoami', { nick: 'zorro-b', fp: peer.fingerprint }, peer.id)
+    await signalPeerJoins(room, peer)
     expect(getSignalPresence()).toHaveLength(1)
     room.peerLeave(peer.id)
     expect(getSignalPresence()).toEqual([])
@@ -408,6 +450,7 @@ describe('inbound knocks (mute gate, rate cap, consent)', () => {
   it('rate-caps at KNOCK_RATE_CAP per peer per minute, silently', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
     const knocks: SignalKnock[] = []
     onKnock((knock) => knocks.push(knock))
 
@@ -420,12 +463,12 @@ describe('inbound knocks (mute gate, rate cap, consent)', () => {
     }
 
     // Five surface on the seam; the 6th is discarded without effect (the
-    // pending entry keeps the LATEST accepted knock). No keys announce ran
-    // here, so the mute key is still unknown (null, issue #149).
+    // pending entry keeps the LATEST accepted knock). Issue #150 — the card
+    // is keyed by the sender's keys-derived fp, known here (the burst ran).
     expect(knocks).toHaveLength(5)
     expect(knocks[4]?.note).toBe('n4')
     expect(getPendingKnocks()).toEqual([
-      { fp: canon(peer.fingerprint), identityFp: null, nick: 'zorro-b', note: 'n4' },
+      { fp: canon(peer.fingerprint), identityFp: canon(peer.fingerprint), nick: 'zorro-b', note: 'n4' },
     ])
   })
 
@@ -447,21 +490,34 @@ describe('inbound knocks (mute gate, rate cap, consent)', () => {
     expect(getPendingKnocks()).toEqual([])
   })
 
-  it('a muted DECLARED fingerprint drops too (defense in depth)', async () => {
+  it('a knock declaring a MUTED third-party fp still surfaces (declared fps gate nothing, issue #150)', async () => {
     const room = await enableSwarm()
-    const foreign = 'A31F09BC77D24E5A51C0FFEE12345678'
-    expect(useSettingsStore.getState().muteFingerprint(foreign, 'molesto')).toBe(true)
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    // The third party is muted locally, but the knock's DECLARED fp is not
+    // the sender's identity: only the sender's keys-derived fp gates, and it
+    // is not muted. (The old declared-fp gate only ever silenced the
+    // spoofer's own knock — removed with the declared identity itself.)
+    const thirdParty = 'B31F09BC77D24E5A51C0FFEE12345678'
+    expect(useSettingsStore.getState().muteFingerprint(thirdParty, 'molesto')).toBe(true)
     const knocks: SignalKnock[] = []
     onKnock((knock) => knocks.push(knock))
 
-    // Keys never landed for this transport peer: the declared-fp gate bites.
-    room.receive('knock', { type: 'knock', from: { fp: foreign, nick: 'luna' } }, 'peer-x')
-    expect(knocks).toEqual([])
+    room.receive(
+      'knock',
+      { type: 'knock', from: { fp: thirdParty, nick: 'luna' } },
+      peer.id,
+    )
+
+    expect(knocks).toHaveLength(1)
+    expect(knocks[0]?.fp).toBe(canon(peer.fingerprint))
+    expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([thirdParty])
   })
 
   it('accept: directed knock-ack(true) + signal-backed channel opened', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
     room.receive(
       'knock',
       { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } },
@@ -483,6 +539,7 @@ describe('inbound knocks (mute gate, rate cap, consent)', () => {
   it('reject: directed knock-ack(false), no channel, not remembered', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
     room.receive(
       'knock',
       { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } },
@@ -505,21 +562,30 @@ describe('inbound knocks (mute gate, rate cap, consent)', () => {
     expect(useAppStore.getState().dms).toEqual({})
   })
 
-  it('a knock from the own fingerprint is ignored', async () => {
+  it('a knock whose keys-derived fp is OUR OWN is ignored (self-knock gate on the derived fp)', async () => {
     const room = await enableSwarm()
+    const identity = manager.getSessionIdentity()
+    if (identity === null) throw new Error('no session identity')
     const knocks: SignalKnock[] = []
     onKnock((knock) => knocks.push(knock))
+    // The sender announces OUR identity public key — its keys-derived fp IS
+    // ours. (The declared from.fp is irrelevant; a spoofed own fp without
+    // the matching key already drops at the route-nothing gate.)
+    room.receive('keys', identity.rawPublicKey, 'peer-x')
+    await flushCrypto()
     room.receive(
       'knock',
       { type: 'knock', from: { fp: ownFingerprint(), nick: 'imitador' } },
       'peer-x',
     )
     expect(knocks).toEqual([])
+    expect(getPendingKnocks()).toEqual([])
   })
 
   it('a peer leave drops its pending inbound knock and the channel disconnects', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
     room.receive(
       'knock',
       { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } },
@@ -537,12 +603,16 @@ describe('inbound knocks (mute gate, rate cap, consent)', () => {
 // ---------------------------------------------------------------------------
 // Issue #149 — the consent card's mute key is the knocker's keys-derived
 // fingerprint (`SignalKnock.identityFp`): a knock declaring a third party's
-// fingerprint can never cause that third party to be muted, and the mute
-// action stays unavailable while the sender's keys-derived fp is unknown.
+// fingerprint can never cause that third party to be muted. Issue #150
+// reconciled the seam by construction: the card is keyed BY that
+// keys-derived fp and only exists once the keys landed, so `identityFp` is
+// always non-null and equals `fp` — the #149 guarantee (a declared
+// third-party fp never mutes the third party) now holds with no declared
+// value surviving reception at all.
 // ---------------------------------------------------------------------------
 
-describe('knock-card mute key (issue #149)', () => {
-  it('a knock declaring a third-party fp exposes the sender’s keys-derived fp as the mute key', async () => {
+describe('knock-card mute key (issue #149, seam reconciled by #150)', () => {
+  it('a knock declaring a third-party fp surfaces under the sender’s keys-derived fp — the mute key', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
     // M announces honest keys first (its real fp lands in peerKeyFps)…
@@ -555,13 +625,15 @@ describe('knock-card mute key (issue #149)', () => {
     room.receive('knock', { type: 'knock', from: { fp: thirdParty, nick: 'alguien mas' } }, peer.id)
 
     expect(knocks).toHaveLength(1)
-    // The card is keyed by the declared fp — knock routing stays declared-fp
-    // for now (issue #150's scope)…
-    expect(knocks[0]?.fp).toBe(thirdParty)
-    // …while the MUTE key is the sender's keys-derived fingerprint.
+    // Issue #150 — the card is keyed by the SENDER's keys-derived fp (the
+    // declared third-party value never survives reception)…
+    expect(knocks[0]?.fp).toBe(canon(peer.fingerprint))
+    // …and the MUTE key is that same fingerprint, always known when a card
+    // exists (issue #149's seam, reconciled by construction).
     expect(knocks[0]?.identityFp).toBe(canon(peer.fingerprint))
+    expect(knocks[0]?.identityFp).toBe(knocks[0]?.fp)
     expect(getPendingKnocks()).toEqual([
-      { fp: thirdParty, identityFp: canon(peer.fingerprint), nick: 'alguien mas' },
+      { fp: canon(peer.fingerprint), identityFp: canon(peer.fingerprint), nick: 'alguien mas' },
     ])
 
     // What the card's [Mute] does: mutes the keys-derived fp and NEVER the
@@ -573,22 +645,274 @@ describe('knock-card mute key (issue #149)', () => {
     ])
   })
 
-  it('the mute key is null while the sender’s keys-derived fp is unknown (mute unavailable)', async () => {
+  it('a knock from an unidentified sender never becomes a card (mute has nothing to key on)', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
-    // The transport peer sends ONLY the knock — no whoami, no keys. The
-    // keys-derived fingerprint is unknown (null until the announce + async
-    // hash land), so the consent card's [Mute] has nothing to act on.
+    // The transport peer sends ONLY the knock — no whoami, no keys. Issue
+    // #150's route-nothing rule: without the keys-derived fp there is no
+    // trustworthy sender to key a card on, so the knock drops silently and
+    // NO mute can be triggered from it (the declared fp mutes nothing).
     const knocks: SignalKnock[] = []
     onKnock((knock) => knocks.push(knock))
     room.receive('knock', { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } }, peer.id)
 
-    expect(knocks).toHaveLength(1)
-    expect(knocks[0]?.identityFp).toBeNull()
-    expect(getPendingKnocks()).toEqual([
-      { fp: canon(peer.fingerprint), identityFp: null, nick: 'zorro-b' },
-    ])
+    expect(knocks).toEqual([])
+    expect(getPendingKnocks()).toEqual([])
     expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([])
+
+    // The honest join burst makes the window tiny: once the keys announce
+    // lands, a re-knock surfaces a card whose mute key is the derived fp.
+    room.receive('keys', peer.rawPublicKey, peer.id)
+    room.receive('ephkeys', peer.ephRawKey, peer.id)
+    await flushCrypto()
+    room.receive('knock', { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } }, peer.id)
+    expect(knocks).toHaveLength(1)
+    expect(knocks[0]?.identityFp).toBe(canon(peer.fingerprint))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #150 — the keys-derived fingerprint is the ONLY identity on the
+// swarm. Regression scenarios from the issue: channel takeover via a
+// spoofed whoami, knock stealing via a spoofed declaration, the
+// declare-before-contact variant, the TOFU key===fp invariant, the whoami
+// flood, and the route-nothing-before-keys rule.
+// ---------------------------------------------------------------------------
+
+describe('issue #150 — the swarm identity is the keys-derived fingerprint', () => {
+  /** Seals a dm envelope from `sender`'s side with the shared v3 key. */
+  async function sealFrom(
+    key: CryptoKey,
+    sender: FakeRemotePeer,
+    text: string,
+  ): Promise<Envelope> {
+    const sealed = await encryptDm(key, text)
+    return createEnvelope({
+      from: sender.id,
+      nick: 'mallory',
+      kind: 'dm',
+      to: FAKE_SELF_PEER_ID,
+      enc: true,
+      iv: sealed.iv,
+      body: sealed.payload,
+      v: DM_PROTOCOL_VERSION,
+    })
+  }
+
+  it('channel takeover: a spoofed whoami + sealed DM from an honest-keyed attacker lands in its OWN channel, never the contact’s', async () => {
+    const room = await enableSwarm()
+    const contact = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, contact)
+    knockPeer(contact.fingerprint)
+    room.receive('knock-ack', { accept: true, fp: ownFingerprint() }, contact.id)
+    await flushCrypto()
+    const fpContact = canon(contact.fingerprint)
+    expect(useAppStore.getState().dms[fpContact]?.available).toBe(true)
+
+    // The contact leaves; the attacker M joins with HONEST keys (→ fpM)…
+    room.peerLeave(contact.id)
+    const mallory = await makeFakeRemotePeer('peer-m')
+    const fpMallory = canon(mallory.fingerprint)
+    room.peerJoin(mallory.id)
+    // …and DECLARES the contact's fingerprint and nick in its whoami.
+    room.receive('whoami', { nick: 'zorro-b', fp: contact.fingerprint }, mallory.id)
+    room.receive('keys', mallory.rawPublicKey, mallory.id)
+    room.receive('ephkeys', mallory.ephRawKey, mallory.id)
+    await flushCrypto()
+
+    // M seals a DM with the key ITS OWN keys derive (issue #138: it can).
+    const malloryKey = await keyFromBSide(mallory, room)
+    room.receive('dm', await sealFrom(malloryKey, mallory, 'hola soy C'), mallory.id)
+    await flushCrypto()
+
+    // The message landed in dms[fpM] — M's OWN contact — and NEVER in the
+    // victim's dms[fpC], which stays unavailable and unappended.
+    const takeover = useAppStore
+      .getState()
+      .dms[fpMallory]?.messages.find((message) => message.text === 'hola soy C')
+    expect(takeover?.authorId).toBe(fpMallory)
+    expect(useAppStore.getState().dms[fpContact]?.messages).toEqual([])
+    expect(useAppStore.getState().dms[fpContact]?.available).toBe(false)
+    // No pin under fpC carrying fpM: every pin under fp key K carries K.
+    const pins = loadTofuPins()
+    expect(pins[fpContact]).toBe(fpContact)
+    expect(pins[fpMallory]).toBe(fpMallory)
+
+    // M knocks DECLARING the contact's fp: no card keyed fpC — the card
+    // (if any) is keyed by M's own keys-derived fp.
+    room.receive(
+      'knock',
+      { type: 'knock', from: { fp: fpContact, nick: 'zorro-b' } },
+      mallory.id,
+    )
+    expect(getPendingKnocks()).toEqual([
+      { fp: fpMallory, identityFp: fpMallory, nick: 'zorro-b' },
+    ])
+    // Accepting the SPOOFED fp is a no-op: the contact's channel state and
+    // history are untouched (still RF-04 disconnected).
+    acceptKnock(fpContact)
+    expect(getPendingKnocks()).toHaveLength(1)
+    expect(useAppStore.getState().dms[fpContact]?.available).toBe(false)
+  })
+
+  it('victim initiates: a spoofed whoami cannot steal knockPeer targeting; alone, the target is simply absent', async () => {
+    const room = await enableSwarm()
+    const contact = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, contact)
+    const mallory = await makeFakeRemotePeer('peer-m')
+    await signalPeerJoins(room, mallory, 'mallory')
+
+    // M declares the contact's fingerprint AFTER the contact is present.
+    room.receive('whoami', { nick: 'zorro-b', fp: contact.fingerprint }, mallory.id)
+
+    // knockPeer(fpC) still targets the contact's transport peerId — the
+    // presence row under fpC is keyed by the DERIVED fp, which only the
+    // contact's announced key produces. M gets nothing.
+    knockPeer(contact.fingerprint)
+    const knocks = room.action('knock').sends
+    expect(knocks).toHaveLength(1)
+    expect(knocks[0]?.options).toEqual({ target: contact.id })
+
+    // With the contact gone, the fingerprint is simply not present: the
+    // typed error, and no knock toward the still-connected M.
+    room.peerLeave(contact.id)
+    expect(() => knockPeer(contact.fingerprint)).toThrowError(KnockError)
+    try {
+      knockPeer(contact.fingerprint)
+    } catch (error) {
+      expect((error as KnockError).reason).toBe('peer-not-present')
+    }
+    expect(room.action('knock').sends).toHaveLength(1)
+  })
+
+  it('attacker declares first: no channel, no pin under the declared fp; the honest contact opens it cleanly later', async () => {
+    const room = await enableSwarm()
+    const contact = await makeFakeRemotePeer('peer-b')
+    const fpContact = canon(contact.fingerprint)
+    const mallory = await makeFakeRemotePeer('peer-m')
+
+    // M joins FIRST and declares the contact's (future) fingerprint.
+    room.peerJoin(mallory.id)
+    room.receive('whoami', { nick: 'mallory', fp: contact.fingerprint }, mallory.id)
+    room.receive('keys', mallory.rawPublicKey, mallory.id)
+    room.receive('ephkeys', mallory.ephRawKey, mallory.id)
+    await flushCrypto()
+
+    // M sends a DM: the channel is created under ITS OWN derived fp, never
+    // under the declared fpC, and the pin is never fpC → fpM.
+    const malloryKey = await keyFromBSide(mallory, room)
+    room.receive('dm', await sealFrom(malloryKey, mallory, 'soy C de verdad'), mallory.id)
+    await flushCrypto()
+    expect(useAppStore.getState().dms[fpContact]).toBeUndefined()
+    expect(loadTofuPins()[fpContact]).toBeUndefined()
+
+    // The honest contact arrives; its knock surfaces keyed by its own fp
+    // and the accept opens the channel with the CONTACT's fingerprint, no
+    // keyChanged flag (the pin matches the live key by construction).
+    await signalPeerJoins(room, contact)
+    room.receive(
+      'knock',
+      { type: 'knock', from: { fp: fpContact, nick: 'zorro-b' } },
+      contact.id,
+    )
+    acceptKnock(fpContact)
+    const channel = useAppStore.getState().dms[fpContact]
+    expect(channel?.global).toBe(true)
+    expect(channel?.available).toBe(true)
+    expect(channel?.peerFingerprint).toBe(fpContact)
+    expect(channel?.keyChanged).toBe(false)
+    expect(loadTofuPins()[fpContact]).toBe(fpContact)
+  })
+
+  it('TOFU invariant: every pin under a fingerprint key carries exactly that fingerprint', async () => {
+    const room = await enableSwarm()
+    // The two pin paths: the knock-ACCEPT opening a channel, and a cold
+    // DM RECEIVE creating one.
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    knockPeer(peer.fingerprint)
+    room.receive('knock-ack', { accept: true, fp: ownFingerprint() }, peer.id)
+
+    const cold = await makeFakeRemotePeer('peer-cold')
+    room.peerJoin(cold.id)
+    room.receive('whoami', { nick: 'frio', fp: cold.fingerprint }, cold.id)
+    room.receive('keys', cold.rawPublicKey, cold.id)
+    room.receive('ephkeys', cold.ephRawKey, cold.id)
+    await flushCrypto()
+    const coldKey = await keyFromBSide(cold, room)
+    room.receive('dm', await sealFrom(coldKey, cold, 'primer contacto'), cold.id)
+    await flushCrypto()
+
+    const pins = loadTofuPins()
+    expect(Object.keys(pins)).toEqual([
+      canon(peer.fingerprint),
+      canon(cold.fingerprint),
+    ])
+    // THE acceptance invariant (issue #150): an entry under fingerprint key
+    // K is only ever written with fingerprint K — never an attacker's key.
+    for (const [key, value] of Object.entries(pins)) {
+      expect(value).toBe(key)
+    }
+  })
+
+  it('whoami flood: one peer cannot evict unrelated presence entries (rate cap)', async () => {
+    const room = await enableSwarm()
+    const peerA = await makeFakeRemotePeer('peer-b')
+    const peerC = await makeFakeRemotePeer('peer-c')
+    await signalPeerJoins(room, peerA)
+    await signalPeerJoins(room, peerC, 'luna-c')
+    const flooder = await makeFakeRemotePeer('peer-m')
+    await signalPeerJoins(room, flooder, 'mallory')
+
+    // 50 whoamis with distinct valid fingerprints from ONE transport peer —
+    // the LRU-flush attack. WHOAMI_RATE_CAP (30/min) drops the excess; and
+    // since presence is keyed by the peer's DERIVED fp, even the accepted
+    // ones only ever refresh the flooder's own row.
+    const fakeFp = (index: number): string =>
+      `B31F09BC77D24E5A51C0FFEE${index.toString(16).padStart(8, '0').toUpperCase()}`
+    for (let i = 0; i < WHOAMI_RATE_CAP + 20; i += 1) {
+      room.receive('whoami', { nick: `ghost-${i}`, fp: fakeFp(i) }, flooder.id)
+    }
+
+    const presence = getSignalPresence()
+    expect(presence.find((entry) => entry.fp === canon(peerA.fingerprint))?.nick).toBe('zorro-b')
+    expect(presence.find((entry) => entry.fp === canon(peerC.fingerprint))?.nick).toBe('luna-c')
+    for (let i = 0; i < WHOAMI_RATE_CAP + 20; i += 1) {
+      expect(presence.find((entry) => entry.fp === fakeFp(i))).toBeUndefined()
+    }
+    // The flooder's own row survived (refreshed by its accepted announces —
+    // one row keyed by its derived fp, whatever nick the last accepted
+    // announce carried).
+    expect(
+      presence.find((entry) => entry.fp === canon(flooder.fingerprint))?.nick,
+    ).toMatch(/^ghost-/)
+    // A subsequent honest knock still resolves to the right transport peer.
+    knockPeer(peerA.fingerprint)
+    expect(room.action('knock').sends[0]?.options).toEqual({ target: peerA.id })
+  })
+
+  it('a knock from a peer whose keys have not landed is dropped silently (route-nothing rule)', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    const knocks: SignalKnock[] = []
+    onKnock((knock) => knocks.push(knock))
+
+    // Only the knock — no keys announce: no identity to key the card on.
+    room.receive('knock', { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } }, peer.id)
+    expect(knocks).toEqual([])
+    expect(getPendingKnocks()).toEqual([])
+
+    // The keys land (same honest join burst) and the re-knock surfaces.
+    room.receive('keys', peer.rawPublicKey, peer.id)
+    room.receive('ephkeys', peer.ephRawKey, peer.id)
+    await flushCrypto()
+    room.receive('knock', { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } }, peer.id)
+    expect(knocks).toHaveLength(1)
+    expect(knocks[0]).toEqual({
+      fp: canon(peer.fingerprint),
+      identityFp: canon(peer.fingerprint),
+      nick: 'zorro-b',
+    })
   })
 })
 

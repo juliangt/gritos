@@ -5,6 +5,7 @@ import {
   MAX_SIGNAL_PRESENCE,
   NOTE_MAX_LENGTH,
   SIGNAL_ROOM_NAME,
+  WHOAMI_RATE_CAP,
   deriveSignalRoomId,
   parseKnock,
   parseKnockAck,
@@ -40,6 +41,9 @@ describe('signal channel constants (spec §12.5)', () => {
     expect(NOTE_MAX_LENGTH).toBe(140)
     expect(MAX_SIGNAL_PRESENCE).toBe(100)
     expect(KNOCK_RATE_CAP).toBe(5)
+    // Issue #150 — the whoami flood cap (generous for honest traffic,
+    // fatal for a presence-LRU flush flood).
+    expect(WHOAMI_RATE_CAP).toBe(30)
   })
 })
 

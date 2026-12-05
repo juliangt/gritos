@@ -23,11 +23,14 @@ import { knockCardLabel, knockConsentText } from '../settings/messages'
  * contact store); [Mute] rejects AND persists a fingerprint into the
  * issue #95 mute list, whose gate drops every future knock from that sender
  * before any parse — the card simply never appears again. Issue #149 — the
- * mute keys ONLY on the sender's keys-derived fingerprint
- * (`identityFp`, resolved by the manager off the announced `keys`) and the
- * button stays disabled while that value is unknown: the declared `from.fp`
- * the card is keyed by is advisory routing (issue #150's scope), so a knock
- * declaring a third party's fingerprint can never silence that third party.
+ * mute keys ONLY on the sender's keys-derived fingerprint (`identityFp`,
+ * resolved by the manager off the announced `keys`). Issue #150 reconciled
+ * the seam by construction: the manager keys the WHOLE card by that
+ * keys-derived fingerprint and drops knocks whose keys have not landed, so
+ * `identityFp` is always non-null and equal to the card's `fp` — the field
+ * stays on the seam as the explicit mute key. A knock declaring a third
+ * party's fingerprint surfaces under the SENDER's own (derived) identity and
+ * can never silence that third party: no declared value survives reception.
  *
  * Cards render ONLY while `Settings.globalDm` is on: flipping it off tears
  * the swarm down (the manager drops every inbound knock) and this clears the
@@ -36,8 +39,10 @@ import { knockCardLabel, knockConsentText } from '../settings/messages'
 
 /** One displayed knock (the manager's validated, mute-gated payload). */
 interface CardKnock {
+  /** Issue #150 — the keys-derived fp; `identityFp` below is the same value. */
   readonly fp: string
-  readonly identityFp: string | null
+  /** Issue #149 — the [Mute] key: the sender's keys-derived fingerprint. */
+  readonly identityFp: string
   readonly nick: string
   readonly note?: string
 }
@@ -113,21 +118,20 @@ export function KnockConsentCards() {
             </button>
             <button
               type="button"
-              // Issue #149 — reject AND mute the sender's keys-derived
+              // Issue #149 + #150 — reject AND mute the sender's keys-derived
               // fingerprint: the persistent issue #95 list silences every
-              // future knock (and DM) from THAT fingerprint. Disabled while
-              // `identityFp` is unknown — the declared `fp` above keys the
-              // card's routing only and never a mute entry, so a knock
-              // declaring a third party's fingerprint cannot mute that
-              // third party.
-              disabled={knock.identityFp === null}
+              // future knock (and DM) from THAT fingerprint. The manager
+              // guarantees `identityFp` (=== `fp`) on every card — a knock
+              // whose keys have not landed never becomes a card, and a knock
+              // declaring a third party's fingerprint surfaces under the
+              // sender's own derived identity, so the third party can never
+              // be muted through it.
               onClick={() => {
-                if (knock.identityFp === null) return
                 rejectKnock(knock.fp)
                 useSettingsStore.getState().muteFingerprint(knock.identityFp, knock.nick)
                 resolve(knock.fp)
               }}
-              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:border-accent disabled:text-muted"
+              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:border-accent"
             >
               {t('common.mute')}
             </button>

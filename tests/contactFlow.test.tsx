@@ -702,18 +702,22 @@ describe('inbound knock consent card', () => {
     })
   })
 
-  it('silenciar stays disabled while the sender’s keys-derived fingerprint is unknown (issue #149)', async () => {
+  it('a knock whose keys have not landed never becomes a card (issue #150)', async () => {
     const room = await enableSwarm()
     renderLayout()
 
-    // Only the knock arrives — no `keys` announce, so the manager cannot
-    // resolve the sender's keys-derived fingerprint (identityFp: null) and
-    // the card offers no enabled mute: the declared fp mutes nothing.
+    // Only the knock arrives — no `keys` announce, so the manager has no
+    // keys-derived fingerprint to key the card on and drops it silently
+    // (issue #150's route-nothing rule). No card, and the declared fp mutes
+    // nothing.
     const declared = 'B31F09BC77D24E5A51C0FFEE12345678'
     room.receive('knock', { type: 'knock', from: { fp: declared, nick: 'fantasma' } }, 'peer-x')
+    await flushCrypto()
 
-    const card = await screen.findByRole('status', { name: knockCardLabel('fantasma') })
-    expect(within(card).getByRole('button', { name: KNOCK_MUTE_BUTTON })).toBeDisabled()
+    expect(
+      screen.queryByRole('status', { name: knockCardLabel('fantasma') }),
+    ).not.toBeInTheDocument()
+    expect(getPendingKnocks()).toEqual([])
     expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([])
   })
 })
@@ -753,6 +757,7 @@ describe('toggle off mid-flow', () => {
   it('open consent cards clear when the channel turns off', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
     renderLayout()
 
     room.receive(

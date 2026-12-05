@@ -33,6 +33,7 @@ import {
   KNOCK_RATE_CAP,
   MAX_SIGNAL_PRESENCE,
   NOTE_MAX_LENGTH,
+  WHOAMI_RATE_CAP,
   deriveSignalRoomId,
   parseKnock,
   parseKnockAck,
@@ -74,19 +75,35 @@ import { getTofuFingerprint, pinMatchesFingerprint, pinTofuFingerprint } from '.
  * are keyed by Trystero peerId, a disjoint namespace (46-char ids vs 32-hex
  * fingerprints), so the two DM kinds coexist in `DmList` without colliding.
  *
- * Address resolution (§12.5: the declared fp is advisory, the keys-derived
- * fp is the crypto-trusted anchor): presence and knocks are ADDRESSED by the
- * self-declared fingerprint (whoami/knock), while DM crypto and TOFU always
- * resolve through the keys-derived fingerprint — a spoofed declaration can
- * only misroute its OWN traffic, never forge a channel's identity. The store
- * channel key is the declared fp the knock/accept flow used; the keys-
- * derived fp pins TOFU under it and flags `keyChanged` on divergence, the
- * exact room semantics under a fingerprint-shaped key. Issue #149 extends
- * the rule to moderation: the consent card's [Mute] keys ONLY on the
- * knocker's keys-derived fp (`SignalKnock.identityFp`, disabled while
- * unknown) — a knock declaring a third party's fingerprint can never add
- * that third party to the mute list (the declared fp keeps serving knock
- * routing, which is issue #150's scope).
+ * Identity (issue #150 — ENFORCED rule, not an advisory): the swarm's ONLY
+ * identity is the KEYS-DERIVED fingerprint (SHA-256 of the announced
+ * identity key — the value spec §9.1 calls trusted). The store channel keys,
+ * DM routing, knock targeting, TOFU pins, consent cards and presence are ALL
+ * keyed by it, and NOTHING routes, pins, appends or opens before a peer's
+ * `keys` announce has landed (honest builds send it in the same join burst
+ * as whoami, so the window is only the async hash, milliseconds). The
+ * self-declared `whoami.fp` / `knock.from.fp` are IGNORED on receive — they
+ * are still SENT unchanged (older builds trust them; parseKnock/parseWhoami
+ * require the field — mixed-build compat: what an honest build declares is
+ * its own real fp, so old peers keep routing us correctly). A spoofed
+ * declaration therefore cannot take over a contact's channel (the attacker's
+ * sealed DM lands in `dms[fpM]`, its OWN contact — never in the victim's
+ * `dms[fpC]`), cannot steal a knock addressed to a present contact, cannot
+ * get a key pinned under another peer's fingerprint (every pin under fp key
+ * K carries exactly K), and cannot flush the presence LRU (whoami is
+ * rate-capped per transport peer and presence rows are keyed by the derived
+ * fp — one transport peer holds at most one row). The one residual
+ * impersonation path — announcing a COPY of another peer's identity PUBLIC
+ * key — is spec §9.5's accepted threat, and it fails CLOSED here exactly as
+ * §9.5 promises: the v3 derivation (issue #138) needs the copied key's
+ * PRIVATE half, so the impostor cannot seal or open anything — the channel
+ * fails GCM authentication in both directions instead of leaking. Issue
+ * #149's consent-card seam (`identityFp`, the [Mute] key) is reconciled by
+ * construction: a card only exists after the sender's keys landed (a knock
+ * from an unidentified transport peer is dropped, §7.3), so `identityFp` is
+ * always non-null and equals the card's `fp` — a knock DECLARING a third
+ * party's fingerprint surfaces as the SENDER's own derived identity and can
+ * never mute that third party.
  *
  * All Trystero access goes through roomManager's seams (`joinAuxiliarySwarm`,
  * `AuxiliarySwarmRoom`, identity/ephemeral material): this module never
@@ -96,6 +113,9 @@ import { getTofuFingerprint, pinMatchesFingerprint, pinTofuFingerprint } from '.
 
 /** Rolling window over which KNOCK_RATE_CAP applies (spec §12.5: per minute). */
 export const KNOCK_RATE_WINDOW_MS = 60_000
+
+/** Rolling window over which WHOAMI_RATE_CAP applies (issue #150: per minute). */
+export const WHOAMI_RATE_WINDOW_MS = 60_000
 
 /** Typed refusal of `knockPeer` (the issue's typed-error discipline). */
 export class KnockError extends Error {
@@ -117,17 +137,26 @@ export class KnockError extends Error {
 
 /** An inbound knock awaiting the phase-3 consent card (per-session state). */
 export interface SignalKnock {
-  /** The DECLARED sender fingerprint (canonical) — advisory routing only. */
+  /**
+   * Issue #150 — the sender's KEYS-DERIVED fingerprint (canonical): the only
+   * identity this swarm recognizes. It keys the card, the accept flow and
+   * the channel the accept opens. (Pre-#150 builds keyed the card by the
+   * knock's DECLARED `from.fp`; that declared value is now ignored on
+   * receive, so a knock naming a third party surfaces under the SENDER's
+   * own identity instead of the third party's.)
+   */
   readonly fp: string
   /**
-   * Issue #149 — the sender's keys-derived fingerprint (canonical,
-   * crypto-trusted): the ONLY value the consent card's [Mute] may key on.
-   * null while the sender's `keys` announce (or its still-async hash) has
-   * not landed — the mute action stays disabled meanwhile, so a knock
-   * declaring a third party's fingerprint can never cause that third party
-   * to be muted. Routing on the declared `fp` is issue #150's scope.
+   * Issue #149 — the sender's keys-derived fingerprint: the ONLY value the
+   * consent card's [Mute] may key on. Since issue #150 a card only exists
+   * after the sender's `keys` announce landed (unidentified senders are
+   * dropped, §7.3), so this is always non-null and equal to `fp`. It is
+   * kept as an explicit field so the mute seam stays self-describing — and
+   * because no declared value survives reception at all, a knock declaring
+   * a third party's fingerprint can never cause that third party to be
+   * muted.
    */
-  readonly identityFp: string | null
+  readonly identityFp: string
   readonly nick: string
   readonly note?: string
 }
@@ -190,8 +219,8 @@ interface PresenceEntry {
 
 interface InboundKnock {
   readonly nick: string
-  /** Issue #149 — the sender's keys-derived fp at knock time (null until known). */
-  readonly identityFp: string | null
+  /** Issue #149/#150 — the sender's keys-derived fp (knocks without it drop). */
+  readonly identityFp: string
   readonly note?: string
   readonly peerId: string
 }
@@ -215,12 +244,25 @@ interface SignalSwarm {
   /** Transport peerId → announced session-ephemeral key / its derived fp. Never pinned (§12.1). */
   readonly peerEphKeys: Map<string, Uint8Array>
   readonly peerEphFps: Map<string, string>
-  /** Transport peerId → self-declared canonical fp (whoami/knock, advisory). */
-  readonly declaredFps: Map<string, string>
-  /** Canonical fp → presence entry; LRU capped at MAX_SIGNAL_PRESENCE. */
+  /**
+   * Keys-derived canonical fp → presence entry; LRU capped at
+   * MAX_SIGNAL_PRESENCE. Issue #150 — keyed by the fp derived from the
+   * announced identity key, never by a self-declared value: an entry under
+   * fp X is by construction a transport peer whose announced key derives X.
+   */
   readonly presence: Map<string, PresenceEntry>
+  /**
+   * Issue #150 — whoami nick per transport peerId, buffered while the
+   * peer's `keys` announce has not landed (its derived fp is the presence
+   * key, so the nick has nowhere to live yet); flushed by `handleKeys`.
+   * Bounded at MAX_SIGNAL_PRESENCE — the presence LRU it feeds can never
+   * exceed that, so a larger buffer would only help a flooder.
+   */
+  readonly pendingWhoamiNicks: Map<string, string>
   /** Received-knock timestamps per transport peerId (KNOCK_RATE_CAP budget). */
   readonly knockTimes: Map<string, number[]>
+  /** Received-whoami timestamps per transport peerId (WHOAMI_RATE_CAP budget, issue #150). */
+  readonly whoamiTimes: Map<string, number[]>
   /** Knocker canonical fp → inbound knock awaiting consent. */
   readonly inboundKnocks: Map<string, InboundKnock>
   /** Target canonical fp → transport peerId (knocks awaiting an ack). */
@@ -303,20 +345,54 @@ function ownFingerprint(): string | null {
 }
 
 /**
- * The store channel key of a transport peer: the self-declared fp when known
- * (the address knocks and acks used), falling back to the keys-derived fp.
- * null when neither has landed — nothing can be routed to an unknown peer.
+ * The store channel key of a transport peer: its KEYS-DERIVED fingerprint,
+ * once the `keys` announce landed and its async hash settled. null before
+ * that — issue #150's enforced rule: NOTHING routes, pins, appends or opens
+ * for an unidentified peer. Honest builds announce `keys` in the same join
+ * burst as whoami, so the window is milliseconds of hashing; a peer that
+ * withholds keys stays unreachable by construction (§7.3 silent).
  */
 function channelKeyOf(swarm: SignalSwarm, peerId: string): string | null {
-  return swarm.declaredFps.get(peerId) ?? swarm.peerKeyFps.get(peerId) ?? null
+  return swarm.peerKeyFps.get(peerId) ?? null
 }
 
-/** The transport peerId currently declaring/presenting `fp`, if connected. */
+/**
+ * The transport peer whose KEYS-DERIVED fingerprint is `fp`, if connected
+ * (issue #150): the scan runs over `peerKeyFps` — the fingerprints computed
+ * from each peer's announced identity key — so a transport peer whose
+ * derived fp is X is the ONLY one reachable as X. A peer that merely
+ * DECLARES X (in a whoami or a knock) without announcing an identity key
+ * that derives X is invisible to this resolution — the DM-routing and
+ * knock-stealing impersonation of issue #150 is structurally impossible.
+ */
 function peerIdForChannelKey(swarm: SignalSwarm, fp: string): string | null {
-  for (const [peerId, declared] of swarm.declaredFps) {
-    if (declared === fp) return peerId
+  for (const [peerId, derived] of swarm.peerKeyFps) {
+    if (derived === fp) return peerId
   }
   return null
+}
+
+/**
+ * Writes/refreshes the presence entry of the transport peer whose
+ * keys-derived fingerprint is `canonicalFp` (issue #150 — presence is keyed
+ * by the DERIVED fp; the declared whoami fp never lands anywhere). The
+ * delete+set re-insertion is the LRU refresh (Map insertion order); any of
+ * the peer's previous rows under a DIFFERENT fingerprint (an identity
+ * regeneration re-keyed it) is swept so one transport peer holds at most one
+ * row, and the LRU bound evaporates the least-recently-SEEN entry past
+ * MAX_SIGNAL_PRESENCE — engine state, never a browsable directory (§12.5).
+ */
+function writePresence(swarm: SignalSwarm, peerId: string, canonicalFp: string, nick: string): void {
+  for (const [fp, entry] of swarm.presence) {
+    if (entry.peerId === peerId && fp !== canonicalFp) swarm.presence.delete(fp)
+  }
+  swarm.presence.delete(canonicalFp)
+  swarm.presence.set(canonicalFp, { nick, peerId, lastSeen: Date.now() })
+  while (swarm.presence.size > MAX_SIGNAL_PRESENCE) {
+    const oldest = swarm.presence.keys().next().value
+    if (oldest === undefined) break
+    swarm.presence.delete(oldest)
+  }
 }
 
 /** Local moderation gate (issue #95): a muted fp drops, canonical form. */
@@ -324,11 +400,6 @@ function isMutedFingerprint(fingerprint: string): boolean {
   return useSettingsStore
     .getState()
     .settings.mutedFingerprints.includes(canonicalFingerprint(fingerprint))
-}
-
-/** The keys-derived fp of a transport peer, when both key and fp landed. */
-function keysDerivedFp(swarm: SignalSwarm, peerId: string): string | null {
-  return swarm.peerKeyFps.get(peerId) ?? null
 }
 
 // ---------------------------------------------------------------------------
@@ -369,20 +440,36 @@ function reconcileExistingSignalChannel(channelKey: string, liveFp: string): voi
 function handleWhoami(swarm: SignalSwarm, data: unknown, peerId: string): void {
   const payload = parseWhoami(data)
   if (payload === null) return
-  swarm.declaredFps.set(peerId, payload.fp)
-  // LRU refresh: re-inserting moves the entry to the newest end.
-  swarm.presence.delete(payload.fp)
-  swarm.presence.set(payload.fp, {
-    nick: payload.nick,
-    peerId,
-    lastSeen: Date.now(),
-  })
-  // The 101st entry evaporates the least-recently-SEEN one (Map insertion
-  // order): engine state, never a browsable directory (spec §12.5).
-  while (swarm.presence.size > MAX_SIGNAL_PRESENCE) {
-    const oldest = swarm.presence.keys().next().value
+  // Issue #150 — per-transport-peer rate cap (WHOAMI_RATE_CAP 30/min,
+  // rolling, the consumeRollingBudget discipline): honest peers announce on
+  // each DIRECTED peer-join (one per new swarm member) plus a nickname
+  // change — a handful per minute at the very worst, an order of magnitude
+  // under the cap — while the hundreds-per-minute a presence-LRU flush
+  // flood needs (issue #150's second scenario) is dropped whole, §7.3
+  // silently, exactly like the knock cap.
+  if (!consumeRollingBudget(swarm.whoamiTimes, peerId, WHOAMI_RATE_CAP, WHOAMI_RATE_WINDOW_MS)) {
+    return
+  }
+  // The DECLARED payload.fp is IGNORED on receive (issue #150): the nick is
+  // the only content a whoami still carries — display-only, sanitized by
+  // parseWhoami, the same trust level as a room presence nick. Presence is
+  // keyed by the fp derived from the peer's announced identity key.
+  const derivedFp = swarm.peerKeyFps.get(peerId)
+  if (derivedFp !== undefined) {
+    writePresence(swarm, peerId, derivedFp, payload.nick)
+    return
+  }
+  // The keys announce has not landed (or its async hash is still settling):
+  // buffer the nick per transport peer — bounded at MAX_SIGNAL_PRESENCE, the
+  // exact size of the presence LRU this buffer feeds — and let `handleKeys`
+  // flush it into presence once the derived fp exists. A peer that never
+  // announces keys never reaches presence at all (route-nothing rule).
+  swarm.pendingWhoamiNicks.delete(peerId)
+  swarm.pendingWhoamiNicks.set(peerId, payload.nick)
+  while (swarm.pendingWhoamiNicks.size > MAX_SIGNAL_PRESENCE) {
+    const oldest = swarm.pendingWhoamiNicks.keys().next().value
     if (oldest === undefined) break
-    swarm.presence.delete(oldest)
+    swarm.pendingWhoamiNicks.delete(oldest)
   }
 }
 
@@ -397,27 +484,42 @@ function handleKeys(swarm: SignalSwarm, data: unknown, peerId: string): void {
   void computeFingerprint(bytes).then((fingerprint) => {
     // The peer may have left (or the swarm torn down) while hashing.
     if (swarmRef !== swarm || !swarm.peerKeys.has(peerId)) return
-    // CANONICAL form: the signal channel's key space (whoami/knock fps) is
-    // canonical, so the keys-derived fp must live in the same one (the room
+    // CANONICAL form: the signal channel's key space is canonical (the room
     // path keeps the spaced display form; the v3 derivation canonicalizes
     // either way — this only normalizes the signal swarm's own maps).
     const canonicalFp = canonicalFingerprint(fingerprint)
+    // Issue #150 — from THIS moment the peer has an identity on this swarm:
+    // the derived fp keys its channel, its pins, its presence row and its
+    // knock cards.
     swarm.peerKeyFps.set(peerId, canonicalFp)
-    const channelKey = swarm.declaredFps.get(peerId)
-    if (channelKey === undefined) return
-    // TOFU pin under the CHANNEL key — the identity fp only, and ONLY when a
-    // channel for this peer already exists (it was opened by the accept flow
-    // or a received dm): unlike the room path, keys/presence alone never
-    // write `gritos:tofu`, so sweeping the signal swarm cannot leave a
-    // persisted stranger directory behind (spec §12.5's no-directory
+    // Flush a whoami nick that arrived before the fp existed (the honest
+    // join burst sends whoami first): presence becomes keyed by the
+    // KEYS-DERIVED fp, replacing any stale row of this peer under an older
+    // fp (identity regeneration).
+    const bufferedNick = swarm.pendingWhoamiNicks.get(peerId)
+    if (bufferedNick !== undefined) {
+      swarm.pendingWhoamiNicks.delete(peerId)
+      writePresence(swarm, peerId, canonicalFp, bufferedNick)
+    }
+    // TOFU pin under the KEYS-DERIVED fp, carrying exactly that fp — issue
+    // #150's acceptance invariant: an entry under fingerprint key K is only
+    // ever written with fingerprint K (the attacker-declared-fp pin of the
+    // old code is structurally impossible: nothing else computes this key).
+    // And ONLY when a channel for this peer already exists (it was opened by
+    // the accept flow or a received dm): unlike the room path, keys/presence
+    // alone never write `gritos:tofu`, so sweeping the signal swarm cannot
+    // leave a persisted stranger directory behind (spec §12.5's no-directory
     // constraint — the room swarm pins every peer, the signal swarm pins
     // every CONTACT). Issue #122: pinned and reconciled in the SAME
-    // canonical form `openSignalChannel` uses, so a channel opened by an
-    // inbound dm before this handler ran no longer lands a differently
-    // spelled pin (display normalizes at the DmHeader boundary anyway).
-    if (useAppStore.getState().dms[channelKey] === undefined) return
-    pinTofuFingerprint(channelKey, canonicalFp)
-    reconcileExistingSignalChannel(channelKey, canonicalFp)
+    // canonical form `openSignalChannel` uses.
+    if (useAppStore.getState().dms[canonicalFp] === undefined) return
+    pinTofuFingerprint(canonicalFp, canonicalFp)
+    reconcileExistingSignalChannel(canonicalFp, canonicalFp)
+    // The peer is connected with its identity known: an existing channel
+    // for it is (back) reachable — the join-burst reachability of
+    // `handleSignalPeerJoin`, evaluated at the moment the fp that keys the
+    // channel is actually known (issue #150: before that, nothing routes).
+    useAppStore.getState().setDmAvailable(canonicalFp, true)
   })
 }
 
@@ -435,7 +537,9 @@ function handleEphKeys(swarm: SignalSwarm, data: unknown, peerId: string): void 
     // Canonical, matching peerKeyFps — crypto-trust only, never pinned.
     swarm.peerEphFps.set(peerId, canonicalFingerprint(fingerprint))
     // From this moment the peer is dm-capable: clear a legacy flag on its
-    // channel (if any), exactly in the room path's async-tail style.
+    // channel (if any), exactly in the room path's async-tail style. The
+    // channel key is the keys-derived fp (issue #150) — null until the
+    // identity `keys` landed, in which case there is no channel to touch.
     const channelKey = channelKeyOf(swarm, peerId)
     if (channelKey !== null) useAppStore.getState().setDmLegacyPeer(channelKey, false)
   })
@@ -444,35 +548,38 @@ function handleEphKeys(swarm: SignalSwarm, data: unknown, peerId: string): void 
 function handleKnock(swarm: SignalSwarm, data: unknown, peerId: string): void {
   // MUTE GATE FIRST (spec §12.5 via §12.4's door): a muted sender's knock
   // drops before any parse or budget — resolved through the keys-derived fp
-  // (crypto-trusted), failing open while the announce has not landed, the
-  // exact room-path posture.
+  // (crypto-trusted), the exact room-path posture.
   const transportFp = swarm.peerKeyFps.get(peerId)
   if (transportFp !== undefined && isMutedFingerprint(transportFp)) return
   const payload = parseKnock(data)
   if (payload === null) return
-  // Second gate on the DECLARED fp: suppressing a knock by declaring a muted
-  // fp can only silence the spoofer's own knock (the transport peerId is
-  // DTLS-secured, so third-party knocks cannot be forged away).
-  if (isMutedFingerprint(payload.from.fp)) return
+  // ISSUE #150 — route nothing before the peer's keys announce has landed:
+  // the knocker's identity IS its keys-derived fp, and until it is known
+  // there is no trustworthy sender to key the card, the accept path or the
+  // mute gate on. The knock drops silently (§7.3); the honest join burst
+  // carries `keys` in the same breath as the knock, so the window is only
+  // the async hash — an honest knocker whose card seems to vanish can simply
+  // re-knock. (Keeping a disabled card instead was rejected: it would
+  // display an unverified sender as if routable, and the accept flow could
+  // not open a channel for it anyway.)
+  const identityFp = swarm.peerKeyFps.get(peerId)
+  if (identityFp === undefined) return
+  // The self-knock gate compares the sender's KEYS-DERIVED fp with ours —
+  // the declared `from.fp` is attacker input and gates nothing (the old
+  // declared comparison let a spoofer only waste its own knock).
   const own = ownFingerprint()
-  if (own !== null && payload.from.fp === own) return
+  if (own !== null && identityFp === own) return
   // Rate cap (KNOCK_RATE_CAP 5/min/peer, rolling): the excess is discarded
   // silently — the same mitigation class as the room-path cosmetic caps.
   if (!consumeRollingBudget(swarm.knockTimes, peerId, KNOCK_RATE_CAP, KNOCK_RATE_WINDOW_MS)) return
-  // The knock DECLARES the sender's fp like a whoami does (advisory): knock
-  // routing and the accept flow can address the knocker even before their
-  // whoami announce lands.
-  swarm.declaredFps.set(peerId, payload.from.fp)
-  // Issue #149 — the card's mute key is the sender's keys-derived fp
-  // (crypto-trusted; already canonical in this map), captured at knock
-  // time. It is null until the `keys` announce + async hash landed — the
-  // announce travels the same join burst as the knock, but the hash
-  // settles asynchronously, so a fast knock can beat it; the card's [Mute]
-  // stays disabled meanwhile. The declared `from.fp` keys the card and the
-  // accept routing only (issue #150's scope) and never a mute entry: a
-  // knock naming a third party cannot silence that third party.
-  const identityFp = swarm.peerKeyFps.get(peerId) ?? null
-  swarm.inboundKnocks.set(payload.from.fp, {
+  // The DECLARED `from.fp` was validated by parseKnock for WIRE compatibility
+  // and is otherwise ignored (issue #150): the card is keyed by the
+  // keys-derived fp. Issue #149's seam reconciled by construction — the
+  // card's mute key (`identityFp`) exists whenever a card does, and equals
+  // `fp`: a knock naming a third party surfaces under the SENDER's derived
+  // identity and can never silence that third party. The nick stays
+  // display-only (parseKnock-sanitized; same trust as a room nick).
+  swarm.inboundKnocks.set(identityFp, {
     nick: payload.from.nick,
     identityFp,
     ...(payload.note !== undefined ? { note: payload.note } : {}),
@@ -480,7 +587,7 @@ function handleKnock(swarm: SignalSwarm, data: unknown, peerId: string): void {
   })
   for (const listener of knockListeners) {
     listener({
-      fp: payload.from.fp,
+      fp: identityFp,
       identityFp,
       nick: payload.from.nick,
       ...(payload.note !== undefined ? { note: payload.note } : {}),
@@ -512,6 +619,10 @@ function handleKnockAck(swarm: SignalSwarm, data: unknown, peerId: string): void
     resolveKnock(targetFp, false)
     return
   }
+  // Issue #150 — `targetFp` is the fingerprint `knockPeer` targeted, whose
+  // transport peerId (matched above) is by construction a peer whose
+  // keys-derived fp IS targetFp; `openSignalChannel` resolves it through the
+  // derived map (`peerIdForChannelKey` over `peerKeyFps`).
   const entry = swarm.presence.get(targetFp)
   openSignalChannel(swarm, targetFp, entry?.nick ?? 'par')
   // Fired AFTER the channel exists: the dialog can land in the DM view
@@ -542,7 +653,11 @@ function handleSignalReceipt(swarm: SignalSwarm, payload: ReceiptPayload, peerId
  * (mute pre-parse → parseEnvelope v3-only → directed-to-self → dedup →
  * announced material present → v3 decrypt), resolved through THIS swarm's
  * key maps and appended to the fp-keyed channel. §7.3 silence everywhere on
- * refusal.
+ * refusal. Issue #150 — the channel key is the sender's KEYS-DERIVED
+ * fingerprint, made part of the same guard as the key material: an
+ * impersonation channel is structurally impossible, because an attacker
+ * sealing a DM lands it in `dms[fpM]` — its OWN contact, keyed by the fp its
+ * announced key derives — never in the victim's `dms[fpC]`.
  */
 function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: string): void {
   const senderIdFp = swarm.peerKeyFps.get(transportPeerId)
@@ -559,14 +674,17 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
   const senderRawKey = swarm.peerKeys.get(transportPeerId)
   const senderEphRaw = swarm.peerEphKeys.get(transportPeerId)
   const senderEphFp = swarm.peerEphFps.get(transportPeerId)
-  // The sender's identity key AND session-ephemeral announce must have
-  // landed; otherwise the payload is undecryptable (§7.3 silent discard).
-  if (identity === null || senderRawKey === undefined) return
+  // The sender's identity fp (keys-derived), identity key AND
+  // session-ephemeral announce must have landed; otherwise nothing can be
+  // routed, pinned or decrypted (§7.3 silent discard). Issue #150: the
+  // derived fp is REQUIRED here — a DM from a peer whose keys have not
+  // landed has no channel to land in.
+  if (identity === null || senderIdFp === undefined || senderRawKey === undefined) return
   if (senderEphRaw === undefined || senderEphFp === undefined) return
 
   void (async () => {
     try {
-      const theirIdFp = senderIdFp ?? (await computeFingerprint(senderRawKey))
+      const theirIdFp = senderIdFp
       const ownSession = await ensureEphemeralSession()
       // The v3 derivation (spec §9.2, issue #138): ECDH over the session-
       // ephemeral pairs PLUS the two identity×ephemeral terms (the sender's
@@ -585,8 +703,10 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
       )
       const text = await decryptDm(key, { iv: envelope.iv ?? '', payload: envelope.body })
       if (text.length > MAX_PLAINTEXT_LENGTH) return
-      const channelKey = channelKeyOf(swarm, transportPeerId)
-      if (channelKey === null) return
+      // Issue #150 — channelKey === theirIdFp by construction now: the
+      // append, the pin (key K carries exactly fp K) and the reconcile all
+      // happen under the fp the sender's announced key derives.
+      const channelKey = theirIdFp
       const channel = useAppStore.getState().dms[channelKey]
       // The receive path MAY open the channel (RF-04: created on open/send/
       // receive), marked «(global)», pinning the keys-derived identity fp on
@@ -679,7 +799,10 @@ function pruneSignalTyping(now: number): boolean {
 function handleSignalPeerJoin(swarm: SignalSwarm, peerId: string): void {
   // Announce whoami + identity keys + session-ephemeral key, directed at the
   // joiner — the room join burst over the signal swarm (§12.5: keys/ephkeys
-  // announce as in a room).
+  // announce as in a room). Issue #150: the whoami's `fp` is our OWN honest
+  // identity fingerprint and stays on the wire ONLY for older builds that
+  // trust the declared value (mixed-build compat) — pre-#150 peers route us
+  // by it; post-#150 peers ignore it and resolve our keys-derived fp.
   const identity = getSessionIdentity()
   if (identity !== null) {
     safeSend(
@@ -692,20 +815,27 @@ function handleSignalPeerJoin(swarm: SignalSwarm, peerId: string): void {
       safeSend(swarm.actions.ephkeys, session.rawPublicKey, { target: peerId })
     })
   }
-  // A peer that was already in a channel with us is (back) reachable.
+  // A peer that was already in a channel with us is (back) reachable. With
+  // the issue #150 keying this only fires when its derived fp is already
+  // known (a fresh joiner resolves nothing here); the common re-reachability
+  // moment is the `handleKeys` tail below, once the fp that keys the channel
+  // has landed.
   const channelKey = channelKeyOf(swarm, peerId)
   if (channelKey !== null) useAppStore.getState().setDmAvailable(channelKey, true)
 }
 
 function handleSignalPeerLeave(swarm: SignalSwarm, peerId: string): void {
   const channelKey = channelKeyOf(swarm, peerId)
-  const declared = swarm.declaredFps.get(peerId)
-  swarm.declaredFps.delete(peerId)
+  // Issue #150 — presence is keyed by the keys-derived fp: sweep every row
+  // this transport peer holds (its derived fp may have re-keyed mid-session).
+  for (const [fp, entry] of swarm.presence) {
+    if (entry.peerId === peerId) swarm.presence.delete(fp)
+  }
+  swarm.pendingWhoamiNicks.delete(peerId)
   swarm.peerKeys.delete(peerId)
   swarm.peerKeyFps.delete(peerId)
   swarm.peerEphKeys.delete(peerId)
   swarm.peerEphFps.delete(peerId)
-  if (declared !== undefined) swarm.presence.delete(declared)
   // Knock state dies with the peer: their ack could never land, and an
   // inbound consent card for a departed peer is stale.
   for (const [fp, knock] of [...swarm.inboundKnocks]) {
@@ -765,9 +895,10 @@ async function joinSignalSwarm(): Promise<void> {
       peerKeyFps: new Map(),
       peerEphKeys: new Map(),
       peerEphFps: new Map(),
-      declaredFps: new Map(),
       presence: new Map(),
+      pendingWhoamiNicks: new Map(),
       knockTimes: new Map(),
+      whoamiTimes: new Map(),
       inboundKnocks: new Map(),
       pendingKnocks: new Map(),
       pendingReceipts: new Map(),
@@ -853,7 +984,10 @@ useSettingsStore.subscribe((state, prev) => {
 // Boot: join immediately when the persisted setting is already on.
 if (globalDmEnabled()) void joinSignalSwarm()
 
-// Nickname changes re-announce presence (spec §12.5: x// and on nickname change"), watched through the store the room path writes.
+// Nickname changes re-announce presence (spec §12.5: on connect and on
+// nickname change), watched through the store the room path writes. Issue
+// #150: the `fp` field stays on the wire for older builds only (our own
+// honest value — mixed-build compat); post-#150 receivers derive it.
 useAppStore.subscribe((state, prev) => {
   const swarm = swarmRef
   if (swarm === null) return
@@ -867,7 +1001,10 @@ useAppStore.subscribe((state, prev) => {
 
 // Identity regeneration: re-announce the FINAL new material (identity keys +
 // fresh session-ephemeral key) to every present peer, room-path parity —
-// signal-backed channels keep working across an RF-07 regeneration.
+// signal-backed channels keep working across an RF-07 regeneration. Peers on
+// issue-#150 builds re-derive our fp from the new `keys` announce and re-key
+// everything (presence row swept, channels re-resolved) — no declared value
+// involved.
 onIdentityMaterialRebroadcast((session, ephemeral) => {
   const swarm = swarmRef
   if (swarm === null) return
@@ -928,9 +1065,15 @@ export function getPendingKnocks(): SignalKnock[] {
 }
 
 /**
- * Knocking OUT (§12.5 "Contact by fingerprint"): sends a directed knock to the
- * peer whose PRESENCE entry declares `fp`. Throws the typed KnockError when
- * the swarm is off (`signal-off`), the fingerprint is not present
+ * Knocking OUT (§12.5 "Contact by fingerprint"): sends a directed knock to
+ * the peer whose presence entry is keyed `fp`. Issue #150 — presence is
+ * keyed by the KEYS-DERIVED fingerprint, so the targeting invariant ("a
+ * knock only ever targets a transport peer whose keys-derived fingerprint is
+ * the target fp") holds BY CONSTRUCTION; the explicit `peerKeyFps` check
+ * below is belt and braces against a stale row (an identity regeneration
+ * re-keying the peer between its whoami and this lookup) and fails with the
+ * same typed error, §7.3-silently. Throws the typed KnockError when the
+ * swarm is off (`signal-off`), the fingerprint is not present
  * (`peer-not-present`) or the knock cannot be built (`invalid-knock`). The
  * knock is remembered until its ack (or the peer's leave) so the accept path
  * can open the channel.
@@ -941,8 +1084,12 @@ export function knockPeer(fp: string, note?: string): void {
   const canonical = canonicalFingerprint(fp)
   const entry = swarm.presence.get(canonical)
   if (entry === undefined) throw new KnockError('peer-not-present')
+  if (swarm.peerKeyFps.get(entry.peerId) !== canonical) throw new KnockError('peer-not-present')
   const identity = getSessionIdentity()
   if (identity === null) throw new KnockError('signal-off')
+  // Issue #150 — the outgoing `from.fp` is our OWN honest identity
+  // fingerprint, kept for older builds (mixed-build compat, see the module
+  // doc): post-#150 receivers ignore it and resolve our keys-derived fp.
   const payload = parseKnock({
     type: 'knock',
     from: { fp: identity.identity.fingerprint, nick: identity.identity.nickname },
@@ -991,8 +1138,11 @@ export function rejectKnock(fp: string): void {
 
 /** Opens (or retakes) the signal-backed channel for `channelKey`. */
 function openSignalChannel(swarm: SignalSwarm, channelKey: string, peerNick: string): void {
+  // Issue #150 — the peerId resolves through the KEYS-DERIVED map, so when
+  // the peer is connected `liveFp` is by construction === channelKey and the
+  // pin under fp key K carries exactly K (the acceptance invariant).
   const peerId = peerIdForChannelKey(swarm, channelKey)
-  const liveFp = peerId !== null ? keysDerivedFp(swarm, peerId) : null
+  const liveFp = peerId !== null ? channelKeyOf(swarm, peerId) : null
   // First pin (if any key material is known yet) + channel + availability.
   if (liveFp !== null) pinTofuFingerprint(channelKey, liveFp)
   reconcileSignalChannel(channelKey, peerNick, liveFp)
@@ -1009,6 +1159,9 @@ export function signalDmTransport(fp: string): DmTransport | null {
   const swarm = swarmRef
   if (swarm === null) return null
   const channelKey = canonicalFingerprint(fp)
+  // Issue #150 — the peerId resolves through the keys-derived map: only a
+  // peer whose announced identity key derives `channelKey` is reachable as
+  // it (a declared fp resolves nothing).
   const peerId = peerIdForChannelKey(swarm, channelKey)
   if (peerId === null) return null
   return {
@@ -1017,12 +1170,12 @@ export function signalDmTransport(fp: string): DmTransport | null {
     peerId,
     available: () =>
       swarmRef === swarm &&
-      swarm.declaredFps.has(peerId) &&
+      swarm.peerKeyFps.has(peerId) &&
       useAppStore.getState().dms[channelKey] !== undefined,
-    peerIdentityFingerprint: () => keysDerivedFp(swarm, peerId),
+    peerIdentityFingerprint: () => channelKeyOf(swarm, peerId),
     peerIdentityKey: () => {
       const rawKey = swarm.peerKeys.get(peerId)
-      const fingerprint = keysDerivedFp(swarm, peerId)
+      const fingerprint = channelKeyOf(swarm, peerId)
       return rawKey !== undefined && fingerprint !== null ? { rawKey, fingerprint } : null
     },
     peerEphemeralKey: () => {
