@@ -6,7 +6,7 @@
 
 **No server. No accounts. No trace.**
 Messages travel browser-to-browser over WebRTC data channels — peers find each
-other through public Nostr relays — and disappear when the tab closes.
+other through public Nostr relays — and disappear when the tabs do.
 
 [![Stable release](https://img.shields.io/github/v/tag/juliangt/gritos?label=stable&sort=semver)](https://github.com/juliangt/gritos/releases)
 [![License: MIT](https://img.shields.io/github/license/juliangt/gritos)](LICENSE)
