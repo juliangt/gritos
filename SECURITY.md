@@ -42,7 +42,7 @@ The following are documented trade-offs, not vulnerabilities (threat model: [doc
 - Same-origin compromise (malicious extension with host permissions, malware on the device): a fully compromised origin can reach `localStorage` and IndexedDB and abuse the identity key despite the at-rest wrapping.
 - WebRTC metadata exposure: connected peers and relay operators see your IP address; discovery leaks join timing and opaque room ids.
 - Weak room passwords: PBKDF2 raises the cost, but a trivial password remains brute-forceable offline by anyone who knows the room name.
-- _Harvest now, decrypt later_ on DMs: static-static ECDH means a future compromise of one private key decrypts the whole recorded history; the fix is planned via the forward-secrecy roadmap (issue #25).
+- _Harvest now, decrypt later_ on DMs against a **quantum** adversary: the v2 session-ephemeral derivation (issue #93) fixed the classical half — a post-session compromise of one private key no longer decrypts recorded history — but the ephemeral *public* keys are announced unencrypted inside the data channel, so an adversary with a cryptographically relevant quantum computer recomputes the shared secrets from recorded traffic alone and decrypts **every** recorded DM session (spec §9.6). The mitigation — a hybrid post-quantum key agreement — is tracked in issue #137.
 - Relay availability or malice: relays are third-party infrastructure and are documented as untrusted (see the ["Public relay notice"](docs/security.md#public-relay-notice)).
 - Physical or device compromise where the app already documents the residual risk.
 
