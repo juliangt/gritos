@@ -57,6 +57,19 @@ export const MAX_SIGNAL_PRESENCE = 100
 export const KNOCK_RATE_CAP = 5
 
 /**
+ * Issue #150 (spec §12.5) — `whoami` announces RECEIVED per transport peer
+ * per minute; the excess is silently discarded (the `consumeRollingBudget`
+ * discipline, the same class as KNOCK_RATE_CAP). The value is generous for
+ * honest traffic: a peer announces on each DIRECTED peer-join it observes
+ * (one per new swarm member) and on its own nickname change — a handful per
+ * minute at the very worst, and the per-peer keying never couples distinct
+ * senders. 30/min is an order of magnitude above any of that, while the
+ * hundreds-per-minute a presence-LRU flush flood needs (issue #150's second
+ * scenario) is dropped whole, §7.3-silently.
+ */
+export const WHOAMI_RATE_CAP = 30
+
+/**
  * Spec §12.5 — a knock (the door): directed at the destination peer. There
  * is NO content field: the optional note (≤ NOTE_MAX_LENGTH) is everything
  * a knock can say. `type` is a fixed literal so the payload is
