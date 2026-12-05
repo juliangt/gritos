@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as manager from '../src/lib/p2p/roomManager'
 import { useAppStore } from '../src/stores/useAppStore'
-import { base64ToBytes, bytesToBase64, clearDmKeyCache, deriveDmKeyV2 } from '../src/lib/crypto/dm'
+import { base64ToBytes, bytesToBase64, clearDmKeyCache, deriveDmKeyV3 } from '../src/lib/crypto/dm'
 import { computeFingerprint } from '../src/lib/crypto/identity'
 import { openChunk, sealChunk } from '../src/lib/crypto/chunkCipher'
 import { createEnvelope, type Envelope } from '../src/lib/p2p/protocol'
@@ -140,19 +140,22 @@ describe('resolveTransferKey — room context (§12.4: room key or DTLS-only)', 
 })
 
 describe('resolveTransferKey — dm context (§12.4: DMs are always sealed)', () => {
-  it('resolves the v2 DM key: an independent A-side derivation opens its chunks', async () => {
+  it('resolves the v3 DM key: an independent A-side derivation opens its chunks', async () => {
     const { room } = await joinPublicRoomWithA()
     expect(useAppStore.getState().dms[A.id]?.available).toBe(true)
     const key = await manager.resolveTransferKey({ kind: 'dm', peerId: A.id })
     if (key === null) throw new Error('resolver returned null for a v2-capable DM peer')
 
-    // Independent, UNCACHED A-side derivation (deriveDmKeyV2, not the cache
-    // the resolver uses): A's ephemeral private key over B's ANNOUNCED
-    // ephemeral raw key, with both fingerprint pairs in the §9.2 v2 salt.
+    // Independent, UNCACHED A-side derivation (deriveDmKeyV3, not the cache
+    // the resolver uses): A's identity + ephemeral private keys over B's
+    // ANNOUNCED raw keys, with both fingerprint pairs in the §9.2 v3 salt
+    // (issue #138's identity-bound derivation).
     const myRaw = room.action('keys').sends[0]?.data as Uint8Array
     const myEphRaw = room.action('ephkeys').sends[0]?.data as Uint8Array
-    const aSideKey = await deriveDmKeyV2(
+    const aSideKey = await deriveDmKeyV3(
+      A.keypair.privateKey,
       A.ephKeypair.privateKey,
+      myRaw,
       myEphRaw,
       A.fingerprint,
       await computeFingerprint(myRaw),

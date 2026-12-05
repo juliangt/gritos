@@ -19,14 +19,30 @@ import { MAX_PLAINTEXT_LENGTH } from '../p2p/protocol'
  * the exposure window per session shrinks from the identity's full lifetime
  * to the session itself (recorded DM history dies with the tab).
  *
+ * v3 (spec.md §9.2, issue #138): the identity key enters the key AGREEMENT
+ * itself. v2's identity entered the derivation only through the HKDF salt —
+ * computed from ANNOUNCED public keys — so nothing proved possession of the
+ * identity PRIVATE key: a peer announcing a copied identity public key (a
+ * public value) next to its own ephemeral key derived the victim's DM key
+ * and could impersonate any fingerprint in DMs. v3 feeds THREE ECDH secrets
+ * into the HKDF input — the ephemeral-ephemeral term of v2 plus the two
+ * identity×ephemeral terms — so deriving requires the identity private key
+ * of one end, while the ephemeral-ephemeral term keeps v2's forward secrecy.
+ * The `info` separator moves to 'gritos/dm/v3' and the `dm` Envelope to
+ * `v: 3`; v2 joins v1 as a fixed legacy format (no longer sent nor
+ * accepted).
+ *
  * Everything runs on Web Crypto (`crypto.subtle`); no hand-rolled primitives.
  */
 
-/** §9.2 step 3 — HKDF `info` domain separator. */
+/** §9.2 step 3 — HKDF `info` domain separator (legacy v1 format). */
 export const DM_KEY_INFO = 'gritos/dm/v1'
 
-/** §12.1 (issue #93) — HKDF `info` domain separator of the v2 derivation. */
+/** §12.1 (issue #93) — HKDF `info` separator of the v2 derivation (legacy since issue #138). */
 export const DM_KEY_INFO_V2 = 'gritos/dm/v2'
+
+/** §9.2 (issue #138) — HKDF `info` domain separator of the v3 derivation. */
+export const DM_KEY_INFO_V3 = 'gritos/dm/v3'
 
 /** AES-GCM nonce length in bytes (§9.2 step 4). */
 export const DM_IV_BYTES = 12
@@ -108,18 +124,22 @@ export async function deriveDmSalt(fpA: string, fpB: string): Promise<Uint8Array
 }
 
 /**
- * HKDF salt for the v2 derivation (spec §12.1, issue #93): SHA-256 over the
- * UTF-8 concatenation of all four fingerprints — the long-lived identity
- * pair AND the session-ephemeral pair — canonicalized and sorted ascending.
+ * HKDF salt of the v2 AND v3 derivations (spec §12.1, issue #93; reused by
+ * issue #138's v3): SHA-256 over the UTF-8 concatenation of all four
+ * fingerprints — the long-lived identity pair AND the session-ephemeral
+ * pair — canonicalized and sorted ascending.
  *
- * Binding design: because the salt covers BOTH pairs, an ephemeral key
- * substituted by an attacker (a swapped `ephkeys` announcement) can no
- * longer steer the derivation silently — with the substituted fingerprint
- * mixed in, both ends compute a DIFFERENT salt, hence a different AES-GCM
- * key, and the attacker-substituted traffic simply fails GCM authentication
- * visibly on decrypt instead of ever decrypting under a key the attacker
- * knows. The identity pair keeps the TOFU anchor (`gritos:tofu`, §12.1)
- * inside the derivation.
+ * Binding scope, stated accurately (issue #138): the salt is computed from
+ * ANNOUNCED public keys, so it steers the derivation only against an
+ * EPHEMERAL-key substitution — a swapped `ephkeys` announce lands in the
+ * salt, both ends derive a DIFFERENT key than the attacker-side derivation
+ * assumes, and the substituted traffic fails GCM authentication instead of
+ * decrypting under a key the attacker knows. It does NOT prove possession
+ * of an identity PRIVATE key: a copied identity public key announced next
+ * to the attacker's own ephemeral key yields the same salt on both ends
+ * (that impersonation is what v3's identity×ephemeral ECDH terms close).
+ * The identity pair keeps the TOFU anchor (`gritos:tofu`, §12.1) inside
+ * the derivation.
  *
  * Role independence: all four canonical fingerprints are fixed-width —
  * 39 chars in display form (8 groups of 4 hex chars + 7 separators), 32 hex
@@ -196,6 +216,14 @@ export async function deriveDmKey(
  * pairs, info = 'gritos/dm/v2', 32 B) → non-extractable AES-GCM-256 key.
  * Same import/derive shape as v1's `deriveDmKey`; mirrored inputs on both
  * ends yield the same key.
+ *
+ * Legacy reference since issue #138 (v3 below): the identity key entered
+ * this derivation only through the fingerprint salt — computed from
+ * announced public values — so a peer announcing a COPIED identity public
+ * key next to its own ephemeral key derived the same DM key and could
+ * impersonate any fingerprint. v2 envelopes (`v: 2`) are no longer sent nor
+ * accepted; the function stays only as the legacy format's reference (the
+ * same contract as v1's `deriveDmKey`).
  */
 export async function deriveDmKeyV2(
   ownEphemeralPrivateKey: CryptoKey,
@@ -235,9 +263,99 @@ export async function deriveDmKeyV2(
   )
 }
 
-// ---------------------------------------------------------------------------
-// Per-session key cache (§9.2 step 5 — memory only, never persisted)
-// ---------------------------------------------------------------------------
+/**
+ * Derives the v3 shared DM key (spec §9.2, issue #138): the HKDF input is
+ * the concatenation of THREE ECDH P-256 secrets (96 B), followed by the
+ * usual HKDF-SHA256 (salt = `deriveDmSaltV2` over both fingerprint pairs,
+ * info = 'gritos/dm/v3', 32 B) → non-extractable AES-GCM-256 key.
+ *
+ * The three terms, computed from this side's private keys and the peer's
+ * two announced raw public keys:
+ *
+ * 1. `ECDH(ownEphemeralPriv, peerEphemeralPub)` — v2's session-ephemeral
+ *    secret, so the forward-secrecy property is preserved: once the
+ *    session-ephemeral private keys are erased, recorded traffic stays
+ *    undecryptable even with BOTH long-lived identity private keys.
+ * 2. `ECDH(ownIdentityPriv, peerEphemeralPub)` — the identity-bound term
+ *    each side computes directly. Mirrored on the peer as
+ *    `ECDH(peerEphemeralPriv, ownIdentityPub)` — the same secret.
+ * 3. `ECDH(ownEphemeralPriv, peerIdentityPub)` — the mirror-image term.
+ *    Together, terms 2+3 are the two halves of the classic
+ *    identity×ephemeral double-DH: deriving the DM key REQUIRES the
+ *    identity private key of at least one end.
+ *
+ * That closes issue #138's impersonation: a peer announcing a COPIED
+ * identity public key (any public value) next to its own ephemeral key
+ * computes only the terms guarded by ITS OWN keys — term 2 would need the
+ * copied key's private half and term 3 needs the victim's ephemeral
+ * private key — so its derivation cannot match the honest end, and every
+ * sealed message fails GCM authentication on its side.
+ *
+ * Canonical ordering: terms 2 and 3 swap roles between the ends (each side
+ * names its own key "own"), so the concatenation orders them by the SORTED
+ * canonical identity fingerprints — the side whose identity fingerprint
+ * sorts first contributes its identity×peer-ephemeral term first. Both ends
+ * sort to the identical sequence (same convention as the fingerprint salt)
+ * and hash the identical HKDF input regardless of who is "own".
+ */
+export async function deriveDmKeyV3(
+  ownIdentityPrivateKey: CryptoKey,
+  ownEphemeralPrivateKey: CryptoKey,
+  peerIdRawPublicKey: Uint8Array,
+  peerEphemeralRawPublicKey: Uint8Array,
+  ownIdFp: string,
+  peerIdFp: string,
+  ownEphFp: string,
+  peerEphFp: string,
+): Promise<CryptoKey> {
+  const [peerIdKey, peerEphKey] = await Promise.all([
+    crypto.subtle.importKey(
+      'raw',
+      peerIdRawPublicKey as BufferSource,
+      { name: 'ECDH', namedCurve: 'P-256' },
+      true,
+      [],
+    ),
+    crypto.subtle.importKey(
+      'raw',
+      peerEphemeralRawPublicKey as BufferSource,
+      { name: 'ECDH', namedCurve: 'P-256' },
+      true,
+      [],
+    ),
+  ])
+  const [ephSecret, ownIdToPeerEph, ownEphToPeerId] = await Promise.all([
+    crypto.subtle.deriveBits({ name: 'ECDH', public: peerEphKey }, ownEphemeralPrivateKey, 256),
+    crypto.subtle.deriveBits({ name: 'ECDH', public: peerEphKey }, ownIdentityPrivateKey, 256),
+    crypto.subtle.deriveBits({ name: 'ECDH', public: peerIdKey }, ownEphemeralPrivateKey, 256),
+  ])
+  // The side whose canonical identity fingerprint sorts first contributes
+  // its identity×peer-ephemeral term first (see the doc's canonical
+  // ordering); the ephemeral-ephemeral term always leads.
+  const ephBytes = new Uint8Array(ephSecret)
+  const ownIdBytes = new Uint8Array(ownIdToPeerEph)
+  const ownEphBytes = new Uint8Array(ownEphToPeerId)
+  const ikm =
+    canonicalFingerprint(ownIdFp) <= canonicalFingerprint(peerIdFp)
+      ? new Uint8Array([...ephBytes, ...ownIdBytes, ...ownEphBytes])
+      : new Uint8Array([...ephBytes, ...ownEphBytes, ...ownIdBytes])
+  const salt = await deriveDmSaltV2(ownIdFp, peerIdFp, ownEphFp, peerEphFp)
+  const baseKey = await crypto.subtle.importKey('raw', ikm as BufferSource, 'HKDF', false, [
+    'deriveKey',
+  ])
+  return crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: salt as BufferSource,
+      info: textEncoder.encode(DM_KEY_INFO_V3),
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  )
+}
 
 /** peer-pair (ordered fingerprints) → derived key, for the whole session. */
 const keyCache = new Map<string, Promise<CryptoKey>>()
@@ -305,10 +423,56 @@ export function getCachedDmKeyV2(
   return derived
 }
 
-/** Drops every cached DM key (v1 and v2) — identity regeneration, tests. */
+/** v3 (§9.2, issue #138): identity pair ‖ ephemeral pair (each ordered) → derived key. */
+const keyCacheV3 = new Map<string, Promise<CryptoKey>>()
+
+/**
+ * Cached variant of `deriveDmKeyV3` (spec §9.2, issue #138), keyed by the
+ * ordered identity fingerprint pair AND the ordered ephemeral pair — one
+ * derived key per peer per session: a fresh session regenerates the
+ * ephemeral pair, so the cache entry dies with it. The v3 map is separate
+ * from v2's: the same fingerprint quadruple derives DIFFERENT keys under
+ * each format, and the two must never collide. Failures evict themselves
+ * so a transient error is retried on the next call.
+ */
+export function getCachedDmKeyV3(
+  ownIdentityPrivateKey: CryptoKey,
+  ownEphemeralPrivateKey: CryptoKey,
+  peerIdRawPublicKey: Uint8Array,
+  peerEphemeralRawPublicKey: Uint8Array,
+  ownIdFp: string,
+  peerIdFp: string,
+  ownEphFp: string,
+  peerEphFp: string,
+): Promise<CryptoKey> {
+  const [idFirst, idSecond] = orderedFingerprints(ownIdFp, peerIdFp)
+  const [ephFirst, ephSecond] = orderedFingerprints(ownEphFp, peerEphFp)
+  const cacheKey = `${idFirst}|${idSecond}|${ephFirst}|${ephSecond}`
+  let derived = keyCacheV3.get(cacheKey)
+  if (derived === undefined) {
+    derived = deriveDmKeyV3(
+      ownIdentityPrivateKey,
+      ownEphemeralPrivateKey,
+      peerIdRawPublicKey,
+      peerEphemeralRawPublicKey,
+      ownIdFp,
+      peerIdFp,
+      ownEphFp,
+      peerEphFp,
+    )
+    derived.catch(() => {
+      keyCacheV3.delete(cacheKey)
+    })
+    keyCacheV3.set(cacheKey, derived)
+  }
+  return derived
+}
+
+/** Drops every cached DM key (v1, v2 and v3) — identity regeneration, tests. */
 export function clearDmKeyCache(): void {
   keyCache.clear()
   keyCacheV2.clear()
+  keyCacheV3.clear()
 }
 
 // ---------------------------------------------------------------------------

@@ -14,12 +14,15 @@ import { sanitizeRemoteNick } from '../nickname'
 export const PROTOCOL_VERSION = 1
 
 /**
- * Issue #93 (spec §12.1) — envelope version of DMs sealed with
- * session-ephemeral ECDH keys. v1 envelopes cover chat, every control-plane
- * action and the legacy static-identity `dm`; v2 envelopes only ever carry
- * `kind: 'dm'`.
+ * Issue #138 (spec §9.2) — envelope version of DMs sealed with the v3
+ * identity-bound derivation (the ephemeral-ephemeral ECDH plus the two
+ * identity×ephemeral terms, info 'gritos/dm/v3'). v1 envelopes cover chat,
+ * every control-plane action and the legacy static-identity `dm`; v2
+ * (issue #93, superseded by #138) and v1 DM formats are no longer sent nor
+ * accepted; v3 envelopes only ever carry `kind: 'dm'`. #137 (hybrid PQ)
+ * planned to take the next free version: it renumbers to 4 when it lands.
  */
-export const DM_PROTOCOL_VERSION = 2
+export const DM_PROTOCOL_VERSION = 3
 
 /** Max plaintext body length in characters (RF-03). */
 export const MAX_PLAINTEXT_LENGTH = 4000
@@ -293,17 +296,19 @@ export class BoundedSeenIds {
  * copy containing only the known fields; null when the payload must be
  * silently discarded.
  *
- * Rules: `v` ∈ {1, 2} (anything else is silently discarded) with a
+ * Rules: `v` ∈ {1, 3} (anything else is silently discarded) with a
  * per-action gate — `kind: 'chat'` requires v1 (control-plane actions are
  * Envelope-less payloads, so chat is the only broadcast kind), while
- * `kind: 'dm'` requires v2 = DM_PROTOCOL_VERSION (issue #93 phase 4, spec
- * §12.1): DMs are sealed with session-ephemeral keys that only v2 peers
- * announce (`ephkeys`), so a v1 dm has no honest sender anymore and is
- * dropped. This is the accepted mixed-version degradation of §12.1, in
- * both directions: our v2 dms are silently dropped by v1 peers (old
- * builds), and we silently drop their v1 dms — the v2 sender additionally
- * surfaces an explicit legacy-peer state in the UI instead of relying on
- * the silence.
+ * `kind: 'dm'` requires v3 = DM_PROTOCOL_VERSION (issue #138, spec §9.2).
+ * The superseded DM formats die at this gate: a v1 dm (pre-#93) has no
+ * honest sender anymore, and a v2 dm (issue #93, superseded by #138's
+ * identity-bound derivation) seals under a key this build cannot derive —
+ * both are dropped exactly like any other version mismatch. This is the
+ * accepted mixed-version degradation of §12.1, in both directions: our v3
+ * dms are silently dropped by v1/v2 peers (old builds), and we silently
+ * drop their v1/v2 dms — no key migration exists (DM keys are session
+ * memory), so mixed builds simply cannot open each other's DMs until the
+ * builds converge.
  *
  * Further rules: `id`, `from`, `nick`, `body` are non-empty
  * strings; `ts` a finite number; `kind` ∈ {chat, dm};
@@ -334,10 +339,11 @@ export function parseEnvelope(raw: unknown): Envelope | null {
   if (raw.kind !== 'chat' && raw.kind !== 'dm') return null
 
   const kind: EnvelopeKind = raw.kind
-  // Per-action version gate: v2 is dm-only, and `dm` is v2-only (issue #93
-  // phase 4, spec §12.1) — a v1 dm comes from an old build that cannot know
-  // the session-ephemeral key the v2 derivation needs, so it is dropped
-  // silently (§7.3), the mirror image of v1 peers dropping our v2 dms.
+  // Per-action version gate: v3 is dm-only, and `dm` is v3-only (issue
+  // #138, spec §9.2) — a v1 or v2 dm comes from an old build whose
+  // derivation this build cannot reproduce (v2 seals under different HKDF
+  // inputs), so it is dropped silently (§7.3), the mirror image of old
+  // peers dropping our v3 dms.
   if (kind === 'chat' && version !== PROTOCOL_VERSION) return null
   if (kind === 'dm' && version !== DM_PROTOCOL_VERSION) return null
   const isDm = kind === 'dm'
@@ -378,9 +384,9 @@ export function parseEnvelope(raw: unknown): Envelope | null {
   }
 
   const envelope: Envelope = {
-    // The normalized envelope carries the ACTUAL accepted version (1 or 2),
-    // not a hardcoded 1: the DM receive path keys off it (v2 ⇒
-    // session-ephemeral derivation, issue #93 / spec §12.1).
+    // The normalized envelope carries the ACTUAL accepted version (1 or 3),
+    // not a hardcoded 1: the DM receive path keys off it (v3 ⇒ the
+    // identity-bound derivation, issue #138 / spec §9.2).
     v: version,
     id: raw.id,
     ts: raw.ts,
@@ -399,8 +405,8 @@ export function parseEnvelope(raw: unknown): Envelope | null {
 /**
  * Builds a valid outgoing envelope with fresh id/timestamp (§7.2). The
  * version defaults to PROTOCOL_VERSION; DM senders pass
- * DM_PROTOCOL_VERSION (issue #93 phase 4, spec §12.1 — session-ephemeral
- * E2EE). Issue #96 — senders may attach `ttl` (seconds); when absent the
+ * DM_PROTOCOL_VERSION (issue #138, spec §9.2 — identity-bound E2EE).
+ * Issue #96 — senders may attach `ttl` (seconds); when absent the
  * field is left off the envelope entirely (the session-lived wire form is
  * byte-identical to pre-TTL builds). Deliberately NO kind-vs-version or
  * ttl-vs-bounds validation here — the parser is the single gate (§7.3); a

@@ -77,7 +77,9 @@ describe('manual DM phase-4 documentation (issue #97)', () => {
 
   it('cross-references the manual path from §9.2 (the ephemeral rides the blob)', () => {
     expect(spec).toContain('have no `ephkeys` announce')
-    expect(spec).toContain('their ephemeral key travels inside the invite blob')
+    // Issue #138: the blob carries BOTH keys of each end (the identity raw
+    // key feeds the v3 derivation's identity×ephemeral terms too).
+    expect(spec).toContain('both keys of each end travel inside the invite blob')
   })
 
   it('cross-references the reserved manual: keys from §8.2 (same key, same wipe)', () => {

@@ -79,10 +79,11 @@ describe('DM key derivation (spec §9.2)', () => {
     )
     // Migration gate (issue #25, spec §12.1): DM_KEY_INFO is the versioned
     // domain separator of the DM derivation. Changing this string — or the
-    // {iv, payload} envelope shape — is the deliberate v2 migration: bump the
-    // version marker (e.g. 'gritos/dm/v2' / envelope v: 2) so old and new
-    // peers never silently derive different keys from the same envelopes;
-    // mixed-version rooms degrade to silent discard (§7.3) until they converge.
+    // {iv, payload} envelope shape — is a deliberate migration: bump the
+    // version marker (as v2 in issue #93 and v3 in issue #138 did) so old
+    // and new peers never silently derive different keys from the same
+    // envelopes; mixed-version rooms degrade to silent discard (§7.3)
+    // until they converge.
     expect(DM_KEY_INFO).toBe('gritos/dm/v1')
   })
 

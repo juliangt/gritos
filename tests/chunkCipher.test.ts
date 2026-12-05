@@ -14,9 +14,10 @@ import {
   clearDmKeyCache,
   decryptDm,
   encryptDm,
-  getCachedDmKeyV2,
+  getCachedDmKeyV3,
   type SealedPayload,
 } from '../src/lib/crypto/dm'
+import { createSessionIdentity, type SessionIdentity } from '../src/lib/crypto/identity'
 import { generateEphemeralSession, type EphemeralSession } from '../src/lib/crypto/sessionEphemeral'
 
 /**
@@ -32,10 +33,6 @@ import { generateEphemeralSession, type EphemeralSession } from '../src/lib/cryp
  * room-path and interop assertions. Everything else uses fast AES/HKDF
  * keys.
  */
-
-// Invented long-lived identity fingerprints (same shape as dmV2.test.ts).
-const ID_FP_A = 'E1F0 2A3B 4C5D 6E7F 8901 2345 6789 ABCD'
-const ID_FP_B = '09ab 11cd 22ef 3301 4455 6677 8899 aabb'
 
 /** Deterministic binary filler (covers every byte value incl. 0x00/0xFF). */
 function bytesOf(length: number): Uint8Array {
@@ -199,10 +196,12 @@ describe('room-key path (§9.3 key through the §12.4 binary seal)', () => {
   })
 })
 
-describe('DM-key path (§9.2 v2 key through the §12.4 binary seal)', () => {
+describe('DM-key path (§9.2 v3 key through the §12.4 binary seal)', () => {
   let sessionA: EphemeralSession
   let sessionB: EphemeralSession
   let sessionE: EphemeralSession
+  let identityA: SessionIdentity
+  let identityB: SessionIdentity
   let dmKeyAB: CryptoKey
   let dmKeyAE: CryptoKey
 
@@ -211,27 +210,33 @@ describe('DM-key path (§9.2 v2 key through the §12.4 binary seal)', () => {
     sessionA = await generateEphemeralSession()
     sessionB = await generateEphemeralSession()
     sessionE = await generateEphemeralSession()
+    identityA = await createSessionIdentity('a-chunk')
+    identityB = await createSessionIdentity('b-chunk')
     // A↔B is the honest pair; A↔E shares endpoint A but a DIFFERENT peer
     // ephemeral — the cross-pair key that must fail authentication.
-    dmKeyAB = await getCachedDmKeyV2(
+    dmKeyAB = await getCachedDmKeyV3(
+      identityA.keypair.privateKey,
       sessionA.keypair.privateKey,
+      identityB.rawPublicKey,
       sessionB.rawPublicKey,
-      ID_FP_A,
-      ID_FP_B,
+      identityA.identity.fingerprint,
+      identityB.identity.fingerprint,
       sessionA.fingerprint,
       sessionB.fingerprint,
     )
-    dmKeyAE = await getCachedDmKeyV2(
+    dmKeyAE = await getCachedDmKeyV3(
+      identityA.keypair.privateKey,
       sessionA.keypair.privateKey,
+      identityB.rawPublicKey,
       sessionE.rawPublicKey,
-      ID_FP_A,
-      ID_FP_B,
+      identityA.identity.fingerprint,
+      identityB.identity.fingerprint,
       sessionA.fingerprint,
       sessionE.fingerprint,
     )
   })
 
-  it('round-trips binary plaintext with the cached v2 DM key', async () => {
+  it('round-trips binary plaintext with the cached v3 DM key', async () => {
     const plaintext = Uint8Array.from([0xde, 0xad, 0x00, 0xbe, 0xef, 0x01])
     const sealed = await sealChunk(dmKeyAB, plaintext)
     expect(sealed.length).toBe(plaintext.length + CHUNK_SEAL_OVERHEAD_BYTES)

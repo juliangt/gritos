@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as manager from '../src/lib/p2p/roomManager'
 import { useAppStore } from '../src/stores/useAppStore'
 import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
-import { canonicalFingerprint, deriveDmKeyV2, encryptDm } from '../src/lib/crypto/dm'
+import { canonicalFingerprint, deriveDmKeyV3, encryptDm } from '../src/lib/crypto/dm'
 import { computeFingerprint } from '../src/lib/crypto/identity'
 import { deriveRoomKey, encryptRoomMessage } from '../src/lib/crypto/roomKey'
 import { createEnvelope, DM_PROTOCOL_VERSION, type Envelope } from '../src/lib/p2p/protocol'
@@ -100,13 +100,15 @@ async function myAnnouncedMaterial(room: FakeTrysteroRoom) {
   }
 }
 
-/** Seals a v2 dm from A against the manager's announced material. */
+/** Seals a v3 dm from A against the manager's announced material. */
 async function sealDmFromA(
   text: string,
   mine: Awaited<ReturnType<typeof myAnnouncedMaterial>>,
 ): Promise<Envelope> {
-  const key = await deriveDmKeyV2(
+  const key = await deriveDmKeyV3(
+    A.keypair.privateKey,
     A.ephKeypair.privateKey,
+    mine.rawPublicKey,
     mine.ephRawKey,
     A.fingerprint,
     mine.fingerprint,

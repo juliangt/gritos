@@ -70,7 +70,7 @@ import {
   clearDmKeyCache,
   decryptDm,
   encryptDm,
-  getCachedDmKeyV2,
+  getCachedDmKeyV3,
 } from '../crypto/dm'
 import { mentionsNickname } from '../markdown/parse'
 import { decryptRoomMessage, deriveRoomKey, encryptRoomMessage } from '../crypto/roomKey'
@@ -137,11 +137,14 @@ import {
  * v2 DM derivation; their fingerprints are never TOFU-pinned and never
  * displayed — the long-lived identity key stays the TOFU anchor. The DM
  * send/receive flow runs v2: envelopes carry `v: DM_PROTOCOL_VERSION` and
- * keys derive over the ephemeral pairs with BOTH fingerprint pairs in the
- * HKDF salt. A connected peer that never announces `ephkeys` (a v1 build)
- * gets an explicit legacy state — `sendDm` refuses and the channel flags
- * `legacyPeer` — instead of the silent message loss of §12.1's mixed-room
- * degradation.
+ * Since issue #138 (spec §9.2) the derivation runs v3: keys derive over
+ * the ephemeral pairs PLUS the two identity×ephemeral ECDH terms (the
+ * announced identity raw key in), with both fingerprint pairs in the HKDF
+ * salt — deriving requires the identity private key of one end, so a
+ * copied identity public key cannot impersonate. A connected peer that
+ * never announces `ephkeys` (a pre-#93 build) gets an explicit legacy
+ * state — `sendDm` refuses and the channel flags `legacyPeer` — instead of
+ * the silent message loss of §12.1's mixed-room degradation.
  *
  * Issue #95 — local moderation: the mute list (`gritos:settings`
  * .mutedFingerprints, keyed by identity fingerprint) gates the receive
@@ -426,8 +429,8 @@ interface RoomInternals extends RoomConnection {
   readonly peerKeyFps: Map<string, string>
   /**
    * Issue #93 (spec §12.1) — session-ephemeral ECDH public keys per peer
-   * (the `ephkeys` announce), in memory only. The DM v2 derivation ECDHs
-   * over these instead of the long-lived identity keys.
+   * (the `ephkeys` announce), in memory only. The DM v3 derivation ECDHs
+   * over these alongside the identity keys (issue #138).
    */
   readonly peerEphKeys: Map<string, Uint8Array>
   /**
@@ -1599,8 +1602,8 @@ function emitDmReceived(peerId: string, nick: string, text: string): void {
  * available while it shares at least one active room. Runs after every
  * peer join/leave and room removal; true→false keeps the history in memory.
  * Issue #93 (spec §12.1) — it also recomputes `legacyPeer`: a CONNECTED
- * peer without an announced session-ephemeral key runs a v1 build that can
- * neither open our v2 dms nor send one — the channel flags it so the UI
+ * peer without an announced session-ephemeral key runs a pre-#93 build that
+ * can neither open our dms nor send one — the channel flags it so the UI
  * shows an explicit hint instead of losing messages silently.
  */
 function refreshDmAvailability(): void {
@@ -1706,10 +1709,17 @@ export function roomDmTransport(peerId: string): DmTransport | null {
     peerIdentityFingerprint: () => {
       // CANONICAL form: the DmTransport contract (issue #105) normalizes the
       // keys-derived identity fp — the signal backing's key space is
-      // canonical, and every consumer (v2 derivation, TOFU pin comparison)
+      // canonical, and every consumer (v3 derivation, TOFU pin comparison)
       // canonicalizes internally anyway.
       const fingerprint = shared.peerKeyFps.get(peerId)
       return fingerprint === undefined ? null : canonicalFingerprint(fingerprint)
+    },
+    peerIdentityKey: () => {
+      const rawKey = shared.peerKeys.get(peerId)
+      const fingerprint = shared.peerKeyFps.get(peerId)
+      return rawKey !== undefined && fingerprint !== undefined
+        ? { rawKey, fingerprint: canonicalFingerprint(fingerprint) }
+        : null
     },
     peerEphemeralKey: () => {
       const rawKey = shared.peerEphKeys.get(peerId)
@@ -1729,22 +1739,24 @@ export function roomDmTransport(peerId: string): DmTransport | null {
 }
 
 /**
- * RF-04/§9.2 with issue #93 (spec §12.1) — encrypts `text` for `peerId` and
+ * RF-04/§9.2 with issue #138 (spec §9.2) — encrypts `text` for `peerId` and
  * sends the `dm` Envelope directed at the peer only (issue #18): the
  * ciphertext never reaches other room members, so they cannot profile who
  * DMs whom. `filterDmForSelf` stays on the receive path as defense in depth
- * (older peers may still broadcast, §7.1/§7.3). Session-ephemeral E2EE: the
- * key derives from THIS session's ephemeral keypair and the peer's announced
- * `ephkeys` key (`getCachedDmKeyV2`), with both fingerprint pairs — identity
- * and ephemeral — bound into the HKDF salt; the identity key no longer
- * derives anything, it stays the TOFU/salt anchor. Envelopes carry
+ * (older peers may still broadcast, §7.1/§7.3). Identity-bound E2EE: the
+ * key derives from THIS session's ephemeral keypair AND its long-lived
+ * identity key over the peer's announced `keys`/`ephkeys` keys
+ * (`getCachedDmKeyV3`), with both fingerprint pairs — identity and
+ * ephemeral — bound into the HKDF salt; deriving requires the identity
+ * private key of one end, so an announced-but-copied identity public key
+ * cannot impersonate (issue #138). Envelopes carry
  * `v: DM_PROTOCOL_VERSION`. Issue #96 — an optional `ttl` (whole seconds)
  * rides the envelope unchanged; undefined keeps the wire form byte-identical
  * to pre-TTL builds. Issue #105 — the guards, key resolution and delivery
  * run through the peer's `DmTransport` (room-backed here), so room and
  * signal DMs keep identical behavior by construction. Returns the envelope,
  * or null when there is no identity, the peer is unavailable (no shared
- * room), its key is unknown, it never announced an ephemeral key (a v1
+ * room), its key is unknown, it never announced an ephemeral key (a legacy
  * build: DM unavailable — the channel's `legacyPeer` state makes this
  * visible instead of losing messages silently), or the text exceeds the
  * 4000-char protocol limit (§7.3).
@@ -1765,7 +1777,11 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
   if (shared === null || transport === null || !transport.available()) return null
 
   try {
-    const key = await deriveDmSessionKey(identity.identity.fingerprint, transport)
+    const key = await deriveDmSessionKey(
+      identity.identity.fingerprint,
+      identity.keypair.privateKey,
+      transport,
+    )
     if (key === null) return null
     const sealed = await encryptDm(key, text)
     const envelope = createEnvelope({
@@ -1811,7 +1827,7 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
  * Which conversation a file transfer rides — the two contexts the engine
  * (Phase 3, `lib/p2p/fileTransfer.ts`) can offer a transfer in. `room`
  * covers public rooms (no key) and password rooms (§9.3 key); `dm` is
- * always sealed (§9.2 v2 key).
+ * always sealed (§9.2 v3 key).
  */
 export type TransferKeyContext =
   | { readonly kind: 'room'; readonly roomId: string }
@@ -1830,10 +1846,10 @@ export type TransferKeyContext =
  *   the §12.4 pre-send warning). A password room whose derivation REJECTS
  *   propagates the rejection — never `null` — so a broken key state can
  *   never downgrade a transfer to cleartext (fail closed).
- * - `dm`: the cached v2 key (`getCachedDmKeyV2`) behind sendDm's exact
+ * - `dm`: the cached v3 key (`getCachedDmKeyV3`) behind sendDm's exact
  *   guard sequence — session identity, available channel, a shared room
  *   holding the peer's identity key and fingerprint, and an announced
- *   session-ephemeral key (its absence is a legacy v1 build: `null`).
+ *   session-ephemeral key (its absence is a legacy build: `null`).
  *   Crypto failures on the way (ECDH/HKDF) resolve `null` like sendDm's
  *   catch. DMs are ALWAYS sealed (§12.4), so the engine must treat `null`
  *   here as a refused transfer — never as a cleartext fallback.
@@ -1851,7 +1867,7 @@ export async function resolveTransferKey(ctx: TransferKeyContext): Promise<Crypt
   }
   // DM branch — the sendDm guard sequence through the room transport (issue
   // #105: one shared DmTransport path for the guard order and key
-  // resolution). No session-ephemeral announce (a legacy v1 build) or
+  // resolution). No session-ephemeral announce (a legacy build) or
   // missing identity key resolves null — a DM channel's `legacyPeer` state
   // makes that visible.
   const identity = sessionIdentity
@@ -1860,7 +1876,7 @@ export async function resolveTransferKey(ctx: TransferKeyContext): Promise<Crypt
   if (channel === undefined || channel.global === true) return null
   const transport = roomDmTransport(ctx.peerId)
   if (transport === null || !transport.available()) return null
-  return deriveDmSessionKey(identity.identity.fingerprint, transport)
+  return deriveDmSessionKey(identity.identity.fingerprint, identity.keypair.privateKey, transport)
 }
 
 /**
@@ -2531,7 +2547,7 @@ function createConnection(init: {
       // The peer may have left while the hash was being computed.
       if (connection.peerEphKeys.has(peerId)) {
         connection.peerEphFps.set(peerId, fingerprint)
-        // Issue #93 (spec §12.1) — from this moment the peer is v2-capable:
+        // Issue #93 (spec §12.1) — from this moment the peer is dm-capable:
         // a legacy flag on its DM channel (if any) flips false, exactly in
         // the async-tail style of the `keys` handler above.
         refreshDmAvailability()
@@ -2992,8 +3008,8 @@ function handleDmEnvelope(connection: RoomInternals, data: unknown, transportPee
   // dedup slot, no channel reconciliation, no decrypt (§7.3 silence).
   if (isMuted(connection, transportPeerId)) return
   const envelope = parseEnvelope(data)
-  // Issue #93 (spec §12.1) — the parser only lets v2 dms through: a v1 dm
-  // (old build) dies here, the accepted mixed-version degradation.
+  // Issue #138 (spec §9.2) — the parser only lets v3 dms through: a v1/v2
+  // dm (old build) dies here, the accepted mixed-version degradation.
   if (envelope === null || envelope.kind !== 'dm') return
   if (filterDmForSelf(envelope, connection.selfPeerId) === null) return
   // Issue #19 — dedup against the session-wide set, not the connection's:
@@ -3011,11 +3027,11 @@ function handleDmEnvelope(connection: RoomInternals, data: unknown, transportPee
   // silently (§7.3).
   if (identity === null || peerRawKey === undefined) return
 
-  // Issue #93 (spec §12.1) — the v2 derivation ECDHs over the sender's
-  // session-ephemeral key, so BOTH the announced key and its fingerprint
-  // must have landed. A v2 envelope from a peer that never announced
-  // `ephkeys` (old build, forge or replay) is undecryptable: silent
-  // discard (§7.3).
+  // Issue #93/#138 (spec §9.2) — the v3 derivation ECDHs over the sender's
+  // session-ephemeral key AND its identity key, so BOTH announced keys and
+  // their fingerprints must have landed. A v3 envelope from a peer that
+  // never announced `ephkeys` (old build, forge or replay) is
+  // undecryptable: silent discard (§7.3).
   const senderEphRaw = connection.peerEphKeys.get(transportPeerId)
   const senderEphFp = connection.peerEphFps.get(transportPeerId)
   if (senderEphRaw === undefined || senderEphFp === undefined) return
@@ -3033,10 +3049,12 @@ function handleDmEnvelope(connection: RoomInternals, data: unknown, transportPee
 }
 
 /**
- * Async tail of the DM receive path (issue #93, spec §12.1): derive the v2
- * key over the ephemeral pairs → decrypt → store. The identity fingerprints
- * only anchor the salt (and the TOFU sync); the ECDH runs on the
- * session-ephemeral material of both sides.
+ * Async tail of the DM receive path (issue #138, spec §9.2): derive the v3
+ * key — the ephemeral-ephemeral ECDH plus the two identity×ephemeral ECDH
+ * terms over the sender's announced raw keys → decrypt → store. The
+ * identity fingerprints anchor the salt and the TOFU sync; the identity
+ * PRIVATE key of this session is a derivation input (issue #138's
+ * impersonation fix), so a copied identity public key derives nothing.
  */
 async function decryptDmEnvelope(
   connection: RoomInternals,
@@ -3052,8 +3070,10 @@ async function decryptDmEnvelope(
   const theirIdFp = senderIdFp ?? (await computeFingerprint(peerRawKey))
   const ownSession = await ensureEphemeralSession()
   try {
-    const key = await getCachedDmKeyV2(
+    const key = await getCachedDmKeyV3(
+      identity.keypair.privateKey,
       ownSession.keypair.privateKey,
+      peerRawKey,
       senderEphRaw,
       identity.identity.fingerprint,
       theirIdFp,

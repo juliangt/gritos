@@ -20,7 +20,7 @@ import {
   bytesToBase64,
   canonicalFingerprint,
   clearDmKeyCache,
-  deriveDmKeyV2,
+  deriveDmKeyV3,
   encryptDm,
 } from '../src/lib/crypto/dm'
 import {
@@ -46,8 +46,8 @@ import {
  * of fakeTrystero) and drive the whole §12.2 surface: blob validation, both
  * state machines, the 5 s/15 s guards, and the JSON-framed dm/typing/receipt
  * wire over the connected pair. Web Crypto is real: the key-derivation
- * parity test pins that the manual path derives the SAME v2 key as the room
- * path (spec §9.2/§12.1).
+ * parity test pins that the manual path derives the SAME v3 key as the room
+ * path (spec §9.2, issue #138).
  */
 
 let sessionA: SessionIdentity
@@ -276,10 +276,12 @@ async function tamperBlob(
   return bytesToBase64(new TextEncoder().encode(JSON.stringify(raw)))
 }
 
-/** Seals a dm envelope from A's side with the standalone §9.2 v2 key. */
+/** Seals a dm envelope from A's side with the standalone §9.2 v3 key. */
 async function sealStandaloneEnvelope(text: string, ts?: number): Promise<Envelope> {
-  const key = await deriveDmKeyV2(
+  const key = await deriveDmKeyV3(
+    sessionA.keypair.privateKey,
     ephA.keypair.privateKey,
+    sessionB.rawPublicKey,
     ephB.rawPublicKey,
     sessionA.identity.fingerprint,
     sessionB.identity.fingerprint,
@@ -716,7 +718,7 @@ describe('end-to-end over the fake pair (§12.2 wire)', () => {
     expect(handshake.a.remoteNick).toBe('zorro-b')
   })
 
-  it('A sends a dm: B decrypts it, with v2 envelopes addressed by fingerprint', async () => {
+  it('A sends a dm: B decrypts it, with v3 envelopes addressed by fingerprint', async () => {
     const received: Array<{ envelope: Envelope; text: string }> = []
     const handshake = await connectedPair({
       callbacks: { onDmMessage: (envelope, text) => received.push({ envelope, text }) },
@@ -863,16 +865,16 @@ describe('end-to-end over the fake pair (§12.2 wire)', () => {
     expect(handshake.pair.pcA.localChannel?.sent).toEqual([])
   })
 
-  it('key derivation parity: the manual channel derives the SAME v2 key as the room path', async () => {
+  it('key derivation parity: the manual channel derives the SAME v3 key as the room path', async () => {
     const received: string[] = []
     const handshake = await connectedPair({
       callbacks: { onDmMessage: (_envelope, text) => received.push(text) },
     })
 
     // The standalone §9.2 derivation (exactly what roomManager's sendDm
-    // feeds: own ephemeral private key, peer's raw ephemeral key, all four
-    // fingerprints) must produce a key B's engine holds too — proven by
-    // cross-decryption, since the AES keys are non-extractable.
+    // feeds: own identity + ephemeral private keys, the peer's raw keys,
+    // all four fingerprints) must produce a key B's engine holds too —
+    // proven by cross-decryption, since the AES keys are non-extractable.
     const envelope = await sealStandaloneEnvelope('paridad §9.2')
     handshake.pair.pcB.remoteChannel?.receive(JSON.stringify({ action: 'dm', payload: envelope }))
     await flushCrypto()
@@ -881,8 +883,10 @@ describe('end-to-end over the fake pair (§12.2 wire)', () => {
     // And in the other direction: the engine's send opens under the
     // standalone derivation.
     const sent = await handshake.a.sendDm('paridad inversa')
-    const keyB = await deriveDmKeyV2(
+    const keyB = await deriveDmKeyV3(
+      sessionB.keypair.privateKey,
       ephB.keypair.privateKey,
+      sessionA.rawPublicKey,
       ephA.rawPublicKey,
       sessionB.identity.fingerprint,
       sessionA.identity.fingerprint,
