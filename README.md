@@ -6,7 +6,7 @@
 
 **No server. No accounts. No trace.**
 Messages travel browser-to-browser over WebRTC data channels — peers find each
-other through public Nostr relays — and disappear when the tab closes.
+other through public Nostr relays — and disappear when the tabs do.
 
 [![Stable release](https://img.shields.io/github/v/tag/juliangt/gritos?label=stable&sort=semver)](https://github.com/juliangt/gritos/releases)
 [![License: MIT](https://img.shields.io/github/license/juliangt/gritos)](LICENSE)
@@ -19,7 +19,7 @@ other through public Nostr relays — and disappear when the tab closes.
 [![Node](https://img.shields.io/badge/node-%E2%89%A5_26-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-21c05d)](https://github.com/juliangt/gritos/issues)
 
-[Quickstart](#quickstart) · [Features](#features) · [How it works](#how-it-works) · [Deploy](#deployment) · [Docs](#documentation)
+[Quickstart](#quickstart) · [Features](#features) · [How it works](#how-it-works) · [Post-quantum status](#post-quantum-status) · [Deploy](#deployment) · [Docs](#documentation)
 
 </div>
 
@@ -74,10 +74,24 @@ Gritos speaks English and Spanish (issue #119). On first boot the UI follows you
 
 1. **Discover** — [Trystero](https://github.com/tinychat/trystero) (nostr strategy, exact-pinned) introduces peers through public Nostr relays (NIP-01) over `wss:`. Only the handshake touches a relay — the room name is hashed to an opaque id first.
 2. **Connect** — application traffic flows over direct WebRTC data channels, DTLS-encrypted by the browser. Each room is a full mesh, comfortable up to ~15 peers.
-3. **Encrypt** — password rooms derive keys with PBKDF2-SHA-256 (600k iterations); DMs use an identity-bound key agreement (session-ephemeral ECDH P-256 plus identity×ephemeral terms) + AES-256-GCM, so recorded DM history becomes undecryptable when the session ends (against classical adversaries — the [security model](docs/security.md) documents the post-quantum caveat).
+3. **Encrypt** — password rooms derive keys with PBKDF2-SHA-256 (600k iterations); DMs use an identity-bound key agreement (session-ephemeral ECDH P-256 plus identity×ephemeral terms) + AES-256-GCM, so recorded DM history becomes undecryptable when the session ends (against classical adversaries — the [post-quantum status](#post-quantum-status) section below documents the gap and its pending fix).
 4. **Persist (almost) nothing** — room passwords and all message content stay memory-only. The whole on-disk footprint is five `gritos:*` settings keys in `localStorage` plus an IndexedDB vault wrapping the private key, encrypted at rest. Since Trystero 0.27 the transport also keeps a device signing keypair in IndexedDB (no profile data; removed by the browser's site-data clearing — details in the [security model](docs/security.md#persistent-transport-identity-issue-142)).
 
 Deep dives: [architecture](docs/architecture.md) · [security model](docs/security.md) · [public relay notice](docs/security.md#public-relay-notice) · [limitations](docs/limitations.md)
+
+## Post-quantum status
+
+Most of the stack is already quantum-safe: AES-256-GCM, SHA-256, HKDF and the at-rest vault keep ≥ 128 bits of margin even against Grover, and password rooms use no public-key cryptography at all. The one open gap is the **DM key agreement** (spec §9.2): its identity-bound session-ephemeral ECDH P-256 (v3 — ephemeral×ephemeral plus identity×ephemeral terms, issue #138) gives forward secrecy against classical adversaries only — every term is ECDH and the ephemeral _public_ keys are announced unencrypted, so a future cryptographically relevant quantum computer recomputes every term from recorded traffic alone and decrypts **every** recorded DM session (the _harvest now, decrypt later_ class, issue #136; the posture inventory is spec §9.6). No such computer exists today, and the ephemeral-by-design model narrows the exposure; the [security model](docs/security.md) and [limitations](docs/limitations.md) carry the accepted-risk notes in the meantime.
+
+**Pending: the hybrid post-quantum DM key agreement (issue #137).** The plan is to derive DM keys from ML-KEM (FIPS 203) **plus** the existing identity-bound ECDH agreement — hybrid, so the result is never weaker than today's v3 and holds as long as either component does. The change is contained (no fingerprint change, no TOFU migration, nothing new persisted) but the issue is **blocked**:
+
+| Blocker                          | State                                                                                                                                          | Unblocked when                                                              |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Native WebCrypto KEM in browsers | `SubtleCrypto.encapsulateKey`/`decapsulateKey`: Chrome 155+ only; Firefox ships it in preview only, Safari not at all (no iOS browser either)  | Firefox and Safari ship it in stable — or a JS fallback is chosen           |
+| The WebCrypto KEM API is a draft | A WICG Draft Community Group Report, off the W3C Standards Track; the FIPS 203 wire bytes are final, only the calling code could need adapting | The API reaches the W3C Web Crypto track — or the draft is feature-detected |
+| ~~Test runtime without a KEM~~   | ✅ Resolved (issue #143): Node 26 ships the hybrid KEMs; ML-KEM-768 encapsulate/decapsulate round-trips in the test runtime                    | —                                                                           |
+
+Until it lands, nothing more is promised: this section and spec §9.6 are the statement of record.
 
 ## Quickstart
 
@@ -127,6 +141,7 @@ The model trades server conveniences for independence:
 - Full mesh: comfortable to ~15 peers per room, degrading beyond ~20.
 - Discovery needs public Nostr relays (your own can be configured); symmetric NAT may need your own TURN server.
 - No offline delivery, no push, no global message ordering; nicknames are not unique.
+- DMs are not post-quantum: recorded DM sessions stay decryptable to a future quantum adversary (_harvest now, decrypt later_); the hybrid fix is specified but blocked — see [Post-quantum status](#post-quantum-status).
 
 The full list, with the reasoning behind each trade-off: **[docs/limitations.md](docs/limitations.md)**.
 
