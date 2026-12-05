@@ -1,4 +1,4 @@
-import { canonicalFingerprint, decryptDm, encryptDm, getCachedDmKeyV2 } from '../crypto/dm'
+import { canonicalFingerprint, decryptDm, encryptDm, getCachedDmKeyV3 } from '../crypto/dm'
 import { computeFingerprint } from '../crypto/identity'
 import { ensureEphemeralSession } from '../crypto/sessionEphemeral'
 import type { DmTransport } from './dmTransport'
@@ -52,7 +52,7 @@ import { getTofuFingerprint, pinMatchesFingerprint, pinTofuFingerprint } from '.
  * knocked BY IDENTITY FINGERPRINT; an accepted knock opens an E2EE DM backed
  * by that same swarm. The channel is dumb by contract — it carries whoami
  * (nick + fingerprint presence), knocks, acks and the keys/ephkeys announces
- * (so the DM v2 derivation works over signal-backed channels exactly as §9.2
+ * (so the DM v3 derivation works over signal-backed channels exactly as §9.2
  * defines it) — never conversation content: DMs only flow AFTER consent,
  * inside the signal-backed DmChannel both sides open on accept.
  *
@@ -366,7 +366,7 @@ function handleKeys(swarm: SignalSwarm, data: unknown, peerId: string): void {
     if (swarmRef !== swarm || !swarm.peerKeys.has(peerId)) return
     // CANONICAL form: the signal channel's key space (whoami/knock fps) is
     // canonical, so the keys-derived fp must live in the same one (the room
-    // path keeps the spaced display form; the v2 derivation canonicalizes
+    // path keeps the spaced display form; the v3 derivation canonicalizes
     // either way — this only normalizes the signal swarm's own maps).
     const canonicalFp = canonicalFingerprint(fingerprint)
     swarm.peerKeyFps.set(peerId, canonicalFp)
@@ -401,7 +401,7 @@ function handleEphKeys(swarm: SignalSwarm, data: unknown, peerId: string): void 
     if (swarmRef !== swarm || !swarm.peerEphKeys.has(peerId)) return
     // Canonical, matching peerKeyFps — crypto-trust only, never pinned.
     swarm.peerEphFps.set(peerId, canonicalFingerprint(fingerprint))
-    // From this moment the peer is v2-capable: clear a legacy flag on its
+    // From this moment the peer is dm-capable: clear a legacy flag on its
     // channel (if any), exactly in the room path's async-tail style.
     const channelKey = channelKeyOf(swarm, peerId)
     if (channelKey !== null) useAppStore.getState().setDmLegacyPeer(channelKey, false)
@@ -495,8 +495,8 @@ function handleSignalReceipt(swarm: SignalSwarm, payload: ReceiptPayload, peerId
 
 /**
  * DM receive path over the signal swarm — the room path's guard sequence
- * (mute pre-parse → parseEnvelope v2-only → directed-to-self → dedup →
- * ephemeral material present → v2 decrypt), resolved through THIS swarm's
+ * (mute pre-parse → parseEnvelope v3-only → directed-to-self → dedup →
+ * announced material present → v3 decrypt), resolved through THIS swarm's
  * key maps and appended to the fp-keyed channel. §7.3 silence everywhere on
  * refusal.
  */
@@ -522,11 +522,15 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
     try {
       const theirIdFp = senderIdFp ?? (await computeFingerprint(senderRawKey))
       const ownSession = await ensureEphemeralSession()
-      // The v2 derivation (spec §9.2, issue #93): ECDH over the session-
-      // ephemeral pairs, BOTH fingerprint pairs (identity + ephemeral) in
-      // the HKDF salt — the exact shared key the sender derived.
-      const key = await getCachedDmKeyV2(
+      // The v3 derivation (spec §9.2, issue #138): ECDH over the session-
+      // ephemeral pairs PLUS the two identity×ephemeral terms (the sender's
+      // announced identity raw key in), BOTH fingerprint pairs (identity +
+      // ephemeral) in the HKDF salt — the exact shared key the sender
+      // derived, unreachable without this session's identity private key.
+      const key = await getCachedDmKeyV3(
+        identity.keypair.privateKey,
         ownSession.keypair.privateKey,
+        senderRawKey,
         senderEphRaw,
         identity.identity.fingerprint,
         theirIdFp,
@@ -949,6 +953,11 @@ export function signalDmTransport(fp: string): DmTransport | null {
       swarm.declaredFps.has(peerId) &&
       useAppStore.getState().dms[channelKey] !== undefined,
     peerIdentityFingerprint: () => keysDerivedFp(swarm, peerId),
+    peerIdentityKey: () => {
+      const rawKey = swarm.peerKeys.get(peerId)
+      const fingerprint = keysDerivedFp(swarm, peerId)
+      return rawKey !== undefined && fingerprint !== null ? { rawKey, fingerprint } : null
+    },
     peerEphemeralKey: () => {
       const rawKey = swarm.peerEphKeys.get(peerId)
       const fingerprint = swarm.peerEphFps.get(peerId)
@@ -966,7 +975,7 @@ export function signalDmTransport(fp: string): DmTransport | null {
 
 /**
  * Sends a dm over the signal-backed channel (the room sendDm mirror through
- * the shared DmTransport key resolution): seals with the cached v2 key,
+ * the shared DmTransport key resolution): seals with the cached v3 key,
  * delivers directed, echoes into `dms[channelKey]`. Returns false — nothing
  * sent, nothing echoed — when the swarm is off, the channel is unknown or
  * unavailable, the text exceeds the protocol cap, or the key cannot be
@@ -977,7 +986,11 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
   const transport = signalDmTransport(fp)
   if (identity === null || transport === null || !transport.available()) return false
   if (text.length > MAX_PLAINTEXT_LENGTH) return false
-  const key = await deriveDmSessionKey(identity.identity.fingerprint, transport)
+  const key = await deriveDmSessionKey(
+    identity.identity.fingerprint,
+    identity.keypair.privateKey,
+    transport,
+  )
   if (key === null) return false
   const sealed = await encryptDm(key, text)
   const envelope = createEnvelope({

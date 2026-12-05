@@ -41,7 +41,11 @@ describe('post-quantum posture documentation (issue #136)', () => {
 
   it('spec.md carries the §9.6 posture inventory with the mitigation pointer', () => {
     expect(spec).toContain('### 9.6 Post-quantum posture')
-    expect(spec).toContain('session-ephemeral ECDH P-256 → HKDF-SHA-256')
+    // Issue #138: the agreement is three ECDH terms now — every one of them
+    // broken by Shor from a recording alone.
+    expect(spec).toContain(
+      'session-ephemeral ECDH P-256 plus the two identity×ephemeral terms → HKDF-SHA-256',
+    )
     expect(spec).toContain('broken by Shor')
     expect(spec).toContain('issue #137')
   })
@@ -69,7 +73,7 @@ describe('post-quantum posture documentation (issue #136)', () => {
 
   it('docs/security.md qualifies the transport claim and points at spec §9.6', () => {
     expect(security).toContain(
-      'stops being decryptable once it ends — a claim about classical adversaries only',
+      'stops being decryptable once it ends, even against a later compromise of both long-lived identity keys — a claim about classical adversaries only',
     )
     expect(security).toContain('spec §9.6')
     expect(security).toContain('issue #137')

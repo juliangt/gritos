@@ -6,7 +6,7 @@ import {
   bytesToBase64,
   clearDmKeyCache,
   decryptDm,
-  deriveDmKeyV2,
+  deriveDmKeyV3,
   encryptDm,
 } from '../src/lib/crypto/dm'
 import {
@@ -26,15 +26,16 @@ import {
 } from './fakeTrystero'
 
 /**
- * M3 — E2EE DM flow over the fake Trystero mesh. Since issue #93 (spec
- * §12.1, phase 4) the flow runs v2: keys derive from SESSION-EPHEMERAL
- * ECDH pairs (`ephkeys` announces) with both fingerprint pairs in the
- * salt, envelopes carry `v: DM_PROTOCOL_VERSION`, and a connected peer
- * without an ephemeral announce is an explicit legacy state. The manager
- * under test plays peer B; the tests play peer A (building real sealed
- * envelopes with an A-side ephemeral keypair against B's announced one)
- * and peer C (a third peer that must never decrypt or store what is not
- * addressed to it).
+ * M3 — E2EE DM flow over the fake Trystero mesh. Since issue #138 (spec
+ * §9.2) the flow runs v3: keys derive from SESSION-EPHEMERAL ECDH pairs
+ * PLUS the two identity×ephemeral ECDH terms (the `keys` and `ephkeys`
+ * announces) with both fingerprint pairs in the salt, envelopes carry
+ * `v: DM_PROTOCOL_VERSION`, and a connected peer without an ephemeral
+ * announce is an explicit legacy state. The manager under test plays peer
+ * B; the tests play peer A (building real sealed envelopes with an A-side
+ * identity + ephemeral keypair against B's announced keys) and peer C (a
+ * third peer that must never decrypt or store what is not addressed to
+ * it).
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -84,7 +85,7 @@ beforeEach(async () => {
 })
 
 /** Joins the manager into a room and introduces remote peer A into it as a
- * v2-capable peer (join + presence + `keys` + `ephkeys`). */
+ * dm-capable peer (join + presence + `keys` + `ephkeys`). */
 async function joinWithPeerA(name = 'lobby'): Promise<{ roomId: string; room: FakeTrysteroRoom }> {
   const connection = await manager.joinRoom(name)
   const room = fake.rooms[fake.rooms.length - 1]
@@ -117,15 +118,17 @@ async function myRawKeyAndFingerprint(room: FakeTrysteroRoom): Promise<{
   }
 }
 
-/** Seals a DM from A's side against B's announced material — the v2
- * derivation over the session-ephemeral pairs (spec §12.1). */
+/** Seals a DM from A's side against B's announced material — the v3
+ * derivation over the identity×ephemeral terms (spec §9.2, issue #138). */
 async function sealFromA(
   text: string,
   toPeerId: string,
   mine: Awaited<ReturnType<typeof myRawKeyAndFingerprint>>,
 ): Promise<Envelope> {
-  const key = await deriveDmKeyV2(
+  const key = await deriveDmKeyV3(
+    A.keypair.privateKey,
     A.ephKeypair.privateKey,
+    mine.rawPublicKey,
     mine.ephRawKey,
     A.fingerprint,
     mine.fingerprint,
@@ -189,8 +192,10 @@ async function sealFromX(
   text: string,
   mine: Awaited<ReturnType<typeof myRawKeyAndFingerprint>>,
 ): Promise<Envelope> {
-  const key = await deriveDmKeyV2(
+  const key = await deriveDmKeyV3(
+    peer.keypair.privateKey,
     peer.ephKeypair.privateKey,
+    mine.rawPublicKey,
     mine.ephRawKey,
     peer.fingerprint,
     mine.fingerprint,
@@ -210,13 +215,13 @@ async function sealFromX(
   })
 }
 
-describe('incoming DM (RF-04, §9.2, §12.1 v2)', () => {
+describe('incoming DM (RF-04, §9.2 v3)', () => {
   it('A sends to B: B decrypts, stores it on the channel and answers a directed receipt', async () => {
     const { room } = await joinWithPeerA()
     const mine = await myRawKeyAndFingerprint(room)
 
     const envelope = await sealFromA('hola en secreto', manager.getSelfPeerId(), mine)
-    // Issue #93 — the wire field the whole v2 path hangs off.
+    // Issue #93/#138 — the wire field the whole dm path hangs off.
     expect(envelope.v).toBe(DM_PROTOCOL_VERSION)
     room.receive('dm', envelope, A.id)
     await flushMicrotasks()
@@ -234,7 +239,7 @@ describe('incoming DM (RF-04, §9.2, §12.1 v2)', () => {
     })
     // The sender is in a shared room: the channel is available.
     expect(channel.available).toBe(true)
-    // A announced `ephkeys`: a v2-capable peer, never flagged legacy.
+    // A announced `ephkeys`: a dm-capable peer, never flagged legacy.
     expect(channel.legacyPeer).toBe(false)
     expect(channel.peerNick).toBe('zorro-bravo')
     // The channel fingerprint is the keys-derived (identity) one.
@@ -303,8 +308,10 @@ describe('incoming DM (RF-04, §9.2, §12.1 v2)', () => {
 
     // Addressed to us, but sealed for the A↔C pair — C's transport relays
     // it (or C forges it): the payload cannot open under our A↔B key.
-    const keyAC = await deriveDmKeyV2(
+    const keyAC = await deriveDmKeyV3(
+      A.keypair.privateKey,
       A.ephKeypair.privateKey,
+      C.rawPublicKey,
       C.ephRawKey,
       A.fingerprint,
       C.fingerprint,
@@ -383,8 +390,10 @@ describe('incoming DM (RF-04, §9.2, §12.1 v2)', () => {
 
     // 4001 chars seals to ~5.4 KB of base64: inside the ciphertext cap, so
     // only the post-decrypt limit can reject it.
-    const keyAB = await deriveDmKeyV2(
+    const keyAB = await deriveDmKeyV3(
+      A.keypair.privateKey,
       A.ephKeypair.privateKey,
+      mine.rawPublicKey,
       mine.ephRawKey,
       A.fingerprint,
       mine.fingerprint,
@@ -402,7 +411,7 @@ describe('incoming DM (RF-04, §9.2, §12.1 v2)', () => {
   })
 })
 
-describe('outgoing DM (RF-04, §9.2, §12.1 v2)', () => {
+describe('outgoing DM (RF-04, §9.2 v3)', () => {
   it('sendDm sends the encrypted envelope directed at the recipient (issue #18) and echoes the own message', async () => {
     await manager.ensureSessionIdentity()
     const { room } = await joinWithPeerA()
@@ -417,17 +426,19 @@ describe('outgoing DM (RF-04, §9.2, §12.1 v2)', () => {
     // the shared room's mesh (metadata leak, issue #18).
     expect(sent.options).toEqual({ target: A.id })
     const wire = envelope as Envelope
-    // Issue #93 (spec §12.1) — the sender is flipped to v2 envelopes.
+    // Issue #93/#138 (spec §9.2) — the sender is flipped to v3 envelopes.
     expect(wire.v).toBe(DM_PROTOCOL_VERSION)
     expect(wire.kind).toBe('dm')
     expect(wire.to).toBe(A.id)
     expect(wire.enc).toBe(true)
 
-    // Only the holder of A's ephemeral private key can open it: the v2
-    // derivation mirrors the manager's (ephemeral pairs, identity fps in
-    // the salt).
-    const key = await deriveDmKeyV2(
+    // Only the holder of A's identity AND ephemeral private keys can open
+    // it: the v3 derivation mirrors the manager's (issue #138 — the
+    // identity×ephemeral terms need both private halves of one end).
+    const key = await deriveDmKeyV3(
+      A.keypair.privateKey,
       A.ephKeypair.privateKey,
+      mine.rawPublicKey,
       mine.ephRawKey,
       A.fingerprint,
       mine.fingerprint,
@@ -447,14 +458,14 @@ describe('outgoing DM (RF-04, §9.2, §12.1 v2)', () => {
     })
   })
 
-  it('sendDm attaches an optional ttl to the v2 envelope (issue #96)', async () => {
+  it('sendDm attaches an optional ttl to the v3 envelope (issue #96)', async () => {
     await manager.ensureSessionIdentity()
     const { room } = await joinWithPeerA()
     manager.openDmChannel(A.id)
 
     const envelope = await manager.sendDm(A.id, 'ephemeral secret', 60)
     expect(envelope).not.toBeNull()
-    // Test guard: ttl rides the CURRENT dm version (v2) — no v bump — and
+    // Test guard: ttl rides the CURRENT dm version (v3) — no v bump — and
     // the receiving parser accepts the wire form whole.
     const wire = envelope as Envelope
     expect(wire.ttl).toBe(60)
@@ -527,10 +538,11 @@ describe('outgoing DM (RF-04, §9.2, §12.1 v2)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Issue #93 (spec §12.1) — mixed-version rules: a connected peer without an
-// `ephkeys` announce is a legacy (v1) build and gets an explicit unavailable
-// state; v1 dm envelopes are dropped at the parser; a v2 dm from a peer with
-// no announced ephemeral key is undecryptable and dropped (§7.3 silence).
+// Issue #93/#138 (spec §9.2/§12.1) — mixed-version rules: a connected peer
+// without an `ephkeys` announce is a legacy (pre-#93) build and gets an
+// explicit unavailable state; v1 and v2 dm envelopes are dropped at the
+// parser; a v3 dm from a peer with no announced ephemeral key is
+// undecryptable and dropped (§7.3 silence).
 // ---------------------------------------------------------------------------
 
 describe('legacy peers and version gates (issue #93, spec §12.1)', () => {
@@ -551,7 +563,7 @@ describe('legacy peers and version gates (issue #93, spec §12.1)', () => {
     expect(room.action('dm').sends).toHaveLength(0)
 
     // A announces `ephkeys` late → the flag flips false and the DM goes
-    // through as a v2 envelope.
+    // through as a v3 envelope.
     room.receive('ephkeys', A.ephRawKey, A.id)
     await flushMicrotasks()
     expect(dmChannel(A.id).legacyPeer).toBe(false)
@@ -562,7 +574,7 @@ describe('legacy peers and version gates (issue #93, spec §12.1)', () => {
     expect(room.lastSend('dm').options).toEqual({ target: A.id })
   })
 
-  it('an incoming v1 dm envelope is silently dropped (dm is v2-only since phase 4)', async () => {
+  it('an incoming v1 dm envelope is silently dropped (dm is v3-only since issue #138)', async () => {
     const { room } = await joinWithPeerA()
     const mine = await myRawKeyAndFingerprint(room)
 
@@ -577,12 +589,12 @@ describe('legacy peers and version gates (issue #93, spec §12.1)', () => {
     expect(room.action('receipt').sends).toHaveLength(0)
   })
 
-  it('an incoming v2 dm from a peer with no announced ephemeral key is silently dropped', async () => {
+  it('an incoming v3 dm from a peer with no announced ephemeral key is silently dropped', async () => {
     await manager.joinRoom('lobby')
     const room = fake.rooms[fake.rooms.length - 1]
-    // A never announces `ephkeys`, yet seals a structurally valid v2
+    // A never announces `ephkeys`, yet seals a structurally valid v3
     // envelope against B's (announced) ephemeral key — a forged or
-    // forwarded v2 dm the manager cannot possibly open.
+    // forwarded v3 dm the manager cannot possibly open.
     await fakePeerJoins(room, A, { nick: 'zorro-bravo', announceEphemeral: false })
     const mine = await myRawKeyAndFingerprint(room)
 
@@ -631,9 +643,11 @@ describe('DM FIFO cap (RF-04: 500)', () => {
     const mine = await myRawKeyAndFingerprint(room)
     useAppStore.getState().setActiveView({ kind: 'dm', peerId: A.id })
 
-    // Derive the A↔B v2 key once; only the AES sealing runs per message.
-    const keyAB = await deriveDmKeyV2(
+    // Derive the A↔B v3 key once; only the AES sealing runs per message.
+    const keyAB = await deriveDmKeyV3(
+      A.keypair.privateKey,
       A.ephKeypair.privateKey,
+      mine.rawPublicKey,
       mine.ephRawKey,
       A.fingerprint,
       mine.fingerprint,

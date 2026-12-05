@@ -17,7 +17,7 @@ import {
   canonicalFingerprint,
   clearDmKeyCache,
   decryptDm,
-  deriveDmKeyV2,
+  deriveDmKeyV3,
   encryptDm,
 } from '../src/lib/crypto/dm'
 import { computeFingerprint } from '../src/lib/crypto/identity'
@@ -436,11 +436,14 @@ describe('Contact by fingerprint (knock out)', () => {
     const dmSection = within(screen.getByRole('region', { name: 'Direct messages' }))
     expect(dmSection.getByText('(global)')).toBeInTheDocument()
 
-    // One E2EE round trip through the real manager — B's sealed message:
-    const myEphSends = room.action('ephkeys').sends
-    const myEphRaw = myEphSends[0]?.data as Uint8Array
-    const sharedKey = await deriveDmKeyV2(
+    // One E2EE round trip through the real manager — B's sealed message
+    // under the v3 identity-bound derivation (issue #138):
+    const myIdRaw = room.action('keys').sends[0]?.data as Uint8Array
+    const myEphRaw = room.action('ephkeys').sends[0]?.data as Uint8Array
+    const sharedKey = await deriveDmKeyV3(
+      peer.keypair.privateKey,
       peer.ephKeypair.privateKey,
+      myIdRaw,
       myEphRaw,
       peer.fingerprint,
       ownFingerprint(),

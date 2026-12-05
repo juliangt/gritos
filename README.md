@@ -47,7 +47,7 @@ A keyboard-first, two-pane chat: multiple rooms with live presence, Markdown, ty
 
 **Direct messages**
 
-- **E2EE DMs** — session-ephemeral ECDH P-256 + AES-256-GCM per peer; both sides can compare fingerprints out-of-band (TOFU).
+- **E2EE DMs** — identity-bound key agreement (session-ephemeral ECDH plus identity×ephemeral terms) + AES-256-GCM per peer; both sides can compare fingerprints out-of-band (TOFU), and a copied public key cannot impersonate anyone.
 - **Trackerless DMs** — no tracker reachable? Exchange two copy/paste invite blobs and still get the same E2EE 1:1 channel, with zero infrastructure.
 - **Global DMs (opt-in, off by default)** — knock a peer by fingerprint over a dedicated signaling swarm; consent cards, muting, and no contact store.
 
@@ -74,7 +74,7 @@ Gritos speaks English and Spanish (issue #119). On first boot the UI follows you
 
 1. **Discover** — [Trystero](https://github.com/tinychat/trystero) (nostr strategy, exact-pinned) introduces peers through public Nostr relays (NIP-01) over `wss:`. Only the handshake touches a relay — the room name is hashed to an opaque id first.
 2. **Connect** — application traffic flows over direct WebRTC data channels, DTLS-encrypted by the browser. Each room is a full mesh, comfortable up to ~15 peers.
-3. **Encrypt** — password rooms derive keys with PBKDF2-SHA-256 (600k iterations); DMs use session-ephemeral ECDH P-256 + AES-256-GCM, so recorded DM history becomes undecryptable when the session ends (against classical adversaries — the [security model](docs/security.md) documents the post-quantum caveat).
+3. **Encrypt** — password rooms derive keys with PBKDF2-SHA-256 (600k iterations); DMs use an identity-bound key agreement (session-ephemeral ECDH P-256 plus identity×ephemeral terms) + AES-256-GCM, so recorded DM history becomes undecryptable when the session ends (against classical adversaries — the [security model](docs/security.md) documents the post-quantum caveat).
 4. **Persist (almost) nothing** — room passwords and all message content stay memory-only. The whole on-disk footprint is five `gritos:*` settings keys in `localStorage` plus an IndexedDB vault wrapping the private key, encrypted at rest.
 
 Deep dives: [architecture](docs/architecture.md) · [security model](docs/security.md) · [public relay notice](docs/security.md#public-relay-notice) · [limitations](docs/limitations.md)

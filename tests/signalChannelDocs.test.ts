@@ -103,7 +103,8 @@ describe('global signal channel design note (issue #105)', () => {
   it('pins the DmTransport abstraction (one interface, same DmChannel slice)', () => {
     expect(spec).toContain('DmTransport')
     expect(spec).toContain('feed the SAME `DmChannel` slice')
-    expect(spec).toContain('the v2 derivation UNCHANGED (9.2)')
+    // Issue #138 — the shared derivation is v3 now.
+    expect(spec).toContain('the v3 derivation UNCHANGED across backings (9.2, issue #138)')
   })
 
   it('pins the §9.5 addition: exposure, default-off mitigation, knock interest', () => {

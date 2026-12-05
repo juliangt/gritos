@@ -6,7 +6,7 @@ import { cleanup, renderHook } from '@testing-library/react'
 import { useNotifications } from '../src/hooks/useNotifications'
 import * as manager from '../src/lib/p2p/roomManager'
 import { computeFingerprint } from '../src/lib/crypto/identity'
-import { deriveDmKeyV2, encryptDm, clearDmKeyCache } from '../src/lib/crypto/dm'
+import { deriveDmKeyV3, encryptDm, clearDmKeyCache } from '../src/lib/crypto/dm'
 import { createEnvelope, DM_PROTOCOL_VERSION, type Envelope } from '../src/lib/p2p/protocol'
 import { useAppStore, INITIAL_APP_STATE } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
@@ -162,11 +162,15 @@ describe('useNotifications (RF-09 end to end)', () => {
     await fakePeerJoins(room, a, { nick: 'luna-cauta' })
     await flushCrypto()
 
-    // A seals the DM against the manager's announced EPHEMERAL key with the
-    // v2 derivation (both fingerprint pairs in the salt).
+    // A seals the DM against the manager's announced keys with the v3
+    // derivation (identity×ephemeral terms, issue #138; both fingerprint
+    // pairs in the salt).
+    const mineId = room.action('keys').sends[0]?.data as Uint8Array
     const mineEph = room.action('ephkeys').sends[0]?.data as Uint8Array
-    const dmKey = await deriveDmKeyV2(
+    const dmKey = await deriveDmKeyV3(
+      a.keypair.privateKey,
       a.ephKeypair.privateKey,
+      mineId,
       mineEph,
       a.fingerprint,
       manager.getSessionIdentity()?.identity.fingerprint as string,

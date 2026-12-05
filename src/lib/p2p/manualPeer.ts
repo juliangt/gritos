@@ -15,7 +15,7 @@ import {
   canonicalFingerprint,
   decryptDm,
   encryptDm,
-  getCachedDmKeyV2,
+  getCachedDmKeyV3,
 } from '../crypto/dm'
 import { computeFingerprint, type SessionIdentity } from '../crypto/identity'
 import type { EphemeralSession } from '../crypto/sessionEphemeral'
@@ -25,8 +25,9 @@ import type { EphemeralSession } from '../crypto/sessionEphemeral'
  * DataChannel established by manually exchanging two self-contained invite
  * blobs (copy/paste; no trackers, no signaling server, no relay). Everything
  * above the transport is reused intact from the room path: DM envelopes
- * `v: DM_PROTOCOL_VERSION` sealed with the §9.2 v2 derivation (dual salt
- * over BOTH fingerprint pairs), ✓/✓✓ receipts, typing flags and the
+ * `v: DM_PROTOCOL_VERSION` sealed with the §9.2 v3 derivation (the
+ * identity-bound key agreement of issue #138, dual salt over BOTH
+ * fingerprint pairs), ✓/✓✓ receipts, typing flags and the
  * freshness window + dedup of §7.3. The manual peers share no swarm, so the
  * blob exchange plays Trystero's signaling role and this module plays the
  * roomManager role.
@@ -151,7 +152,7 @@ export interface ParsedManualBlob {
   idKey: Uint8Array
   /** Raw 65-byte session-ephemeral public key (§9.2). */
   ephKey: Uint8Array
-  /** Fingerprint recomputed from `ephKey` — feeds the v2 derivation only. */
+  /** Fingerprint recomputed from `ephKey` — feeds the v3 derivation only. */
   ephFingerprint: string
   sdp: { type: 'offer' | 'answer'; sdp: string }
 }
@@ -536,7 +537,7 @@ export class ManualPeerEngine {
   // -- Connected-channel surface ---------------------------------------------
 
   /**
-   * Seals `text` with the v2 key (same derivation as the room path, cached
+   * Seals `text` with the v3 key (same derivation as the room path, cached
    * in the shared session cache) and sends the `dm` frame. THROWS before
    * `connected` or above the 4000-char limit — a single-use manual channel
    * has no §10.3 queue to hide behind (deliberate deviation from rooms).
@@ -779,15 +780,23 @@ export class ManualPeerEngine {
 
   /**
    * Derives and caches the shared key the moment both blobs are known —
-   * the SAME §9.2 v2 derivation as the room path, through the SAME session
-   * cache (`getCachedDmKeyV2`): ECDH over the ephemeral pairs, dual salt
-   * over all four canonical fingerprints. The identity pair never ECDHs;
-   * it anchors the salt (and the TOFU display).
+   * the SAME §9.2 v3 derivation as the room path, through the SAME session
+   * cache (`getCachedDmKeyV3`, issue #138): ECDH over the ephemeral pairs
+   * PLUS the two identity×ephemeral terms (this session's identity private
+   * key over the remote's announced ephemeral key, and vice versa), dual
+   * salt over all four canonical fingerprints. Deriving requires this
+   * side's identity private key, so a blob carrying a copied identity
+   * public key next to a substituted ephemeral one derives nothing — the
+   * impersonation closure of issue #138 — while the ephemeral-ephemeral
+   * term keeps the forward secrecy (the identity fingerprint stays the
+   * TOFU anchor and the display).
    */
   private deriveSharedKey(remote: ParsedManualBlob): void {
     if (this.keyPromise !== null) return
-    this.keyPromise = getCachedDmKeyV2(
+    this.keyPromise = getCachedDmKeyV3(
+      this.session.keypair.privateKey,
       this.ephemeral.keypair.privateKey,
+      remote.idKey,
       remote.ephKey,
       this.session.identity.fingerprint,
       remote.fingerprint,
@@ -835,8 +844,8 @@ export class ManualPeerEngine {
   /** Room-path parity: parse → self filter → freshness+dedup → decrypt. */
   private handleDmFrame(payload: unknown): void {
     const envelope = parseEnvelope(payload)
-    // The parser only lets v2 dms through (§12.1): the manual path has no
-    // legacy degradation at all — the blob announced the v2 capability.
+    // The parser only lets v3 dms through (§12.1): the manual path has no
+    // legacy degradation at all — the blob announced the dm capability.
     if (envelope === null || envelope.kind !== 'dm') return
     if (envelope.to !== this.selfId()) return
     // Issue #19 freshness window (MAX_ENVELOPE_AGE_MS, reused through

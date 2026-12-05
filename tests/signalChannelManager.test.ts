@@ -26,7 +26,7 @@ import {
   clearDmKeyCache,
   canonicalFingerprint,
   decryptDm,
-  deriveDmKeyV2,
+  deriveDmKeyV3,
   encryptDm,
 } from '../src/lib/crypto/dm'
 import { IDENTITY_STORAGE_KEY, computeFingerprint } from '../src/lib/crypto/identity'
@@ -160,18 +160,20 @@ async function ownEphemeral(room: FakeTrysteroRoom): Promise<{
   return { rawKey, fingerprint: await computeFingerprint(rawKey) }
 }
 
-/** Derives the shared v2 key from B's side against the manager's material. */
-async function keyFromBSide(
-  peer: FakeRemotePeer,
-  mine: { rawKey: Uint8Array; fingerprint: string },
-): Promise<CryptoKey> {
-  return deriveDmKeyV2(
+/** Derives the shared v3 key from B's side against the manager's announced
+ * material (identity `keys` + ephemeral `ephkeys`, both read off the room). */
+async function keyFromBSide(peer: FakeRemotePeer, room: FakeTrysteroRoom): Promise<CryptoKey> {
+  const myIdRaw = room.action('keys').sends[0]?.data as Uint8Array
+  const myEphRaw = room.action('ephkeys').sends[0]?.data as Uint8Array
+  return deriveDmKeyV3(
+    peer.keypair.privateKey,
     peer.ephKeypair.privateKey,
-    mine.rawKey,
+    myIdRaw,
+    myEphRaw,
     peer.fingerprint,
     ownFingerprint(),
     peer.ephFingerprint,
-    mine.fingerprint,
+    await computeFingerprint(myEphRaw),
   )
 }
 
@@ -548,11 +550,11 @@ describe('DM over the signal swarm (E2EE v2 round trip)', () => {
     room.receive('knock-ack', { accept: true, fp: ownFingerprint() }, peer.id)
     await flushCrypto()
     const myEph = await ownEphemeral(room)
-    const key = await keyFromBSide(peer, myEph)
+    const key = await keyFromBSide(peer, room)
     return { room, peer, key, myEph }
   }
 
-  it('sendSignalDm seals v2, delivers directed and echoes into the fp-keyed channel', async () => {
+  it('sendSignalDm seals v3, delivers directed and echoes into the fp-keyed channel', async () => {
     const { room, peer, key } = await connectPair()
 
     expect(await sendSignalDm(peer.fingerprint, 'hello signal')).toBe(true)
@@ -633,7 +635,7 @@ describe('DM over the signal swarm (E2EE v2 round trip)', () => {
   it('TOFU pins stay identity-fp-only (never an ephemeral fingerprint)', async () => {
     const { room, peer, myEph } = await connectPair()
     expect(await sendSignalDm(peer.fingerprint, 'pin check')).toBe(true)
-    room.receive('dm', await sealFromB(await keyFromBSide(peer, myEph), 'y'), peer.id)
+    room.receive('dm', await sealFromB(await keyFromBSide(peer, room), 'y'), peer.id)
     await flushCrypto()
 
     const pins = loadTofuPins()
@@ -798,8 +800,11 @@ describe('DmTransport parity (room vs signal)', () => {
       expect(room.lastSend('dm').data).toEqual(envelope)
       expect(room.lastSend('dm').options?.target).toBe(peerId)
 
-      // The shared v2 key resolution works through BOTH backings.
-      const key = await deriveDmSessionKey(ownFingerprint(), transport)
+      // The shared v3 key resolution works through BOTH backings (issue
+      // #138: it needs this session's identity private key in the mix).
+      const session = manager.getSessionIdentity()
+      if (session === null) throw new Error('no session identity')
+      const key = await deriveDmSessionKey(ownFingerprint(), session.keypair.privateKey, transport)
       expect(key).not.toBeNull()
 
       // After the backing dies (room left / swarm left): unavailable.

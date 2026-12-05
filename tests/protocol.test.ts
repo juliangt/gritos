@@ -60,12 +60,16 @@ describe('parseEnvelope (spec §7.2/§7.3)', () => {
     expect(Object.keys(parsed as object)).not.toContain('unexpected')
   })
 
-  it('ignores silently versions outside {1, 2} and malformed v values', () => {
+  it('ignores silently versions outside {1, 3} and malformed v values', () => {
     expect(parseEnvelope(validChat({ v: 0 }))).toBeNull()
     expect(parseEnvelope(validChat({ v: '1' as unknown as number }))).toBeNull()
     expect(parseEnvelope(validChat({ v: null as unknown as number }))).toBeNull()
+    expect(parseEnvelope(validChat({ v: 2 }))).toBeNull()
     expect(PROTOCOL_VERSION).toBe(1)
-    expect(DM_PROTOCOL_VERSION).toBe(2)
+    // Guard pin (issue #138): the dm envelope version moved to 3 with the
+    // identity-bound derivation; #137 (hybrid PQ) renumbers to 4 when it
+    // lands.
+    expect(DM_PROTOCOL_VERSION).toBe(3)
   })
 
   it('rejects bad ids', () => {
@@ -111,7 +115,7 @@ describe('parseEnvelope (spec §7.2/§7.3)', () => {
   it('rejects unknown kinds and enforces to iff kind dm', () => {
     expect(parseEnvelope(validChat({ kind: 'system' as unknown as 'chat' }))).toBeNull()
 
-    // Since phase 4 (issue #93) a dm must carry v2.
+    // Since issue #138 a dm must carry v3.
     const dm = {
       ...validChat(),
       v: DM_PROTOCOL_VERSION,
@@ -180,32 +184,30 @@ describe('parseEnvelope (spec §7.2/§7.3)', () => {
   })
 })
 
-describe('per-action envelope versions (issue #93, spec §12.1 — final rule)', () => {
-  it('accepts a v1 chat and rejects a v2 chat (v2 is dm-only)', () => {
+describe('per-action envelope versions (issue #138, spec §9.2 — final rule)', () => {
+  it('accepts a v1 chat and rejects a v3 chat (v3 is dm-only)', () => {
     expect(parseEnvelope(validChat())?.v).toBe(1)
     expect(parseEnvelope(validChat({ v: DM_PROTOCOL_VERSION }))).toBeNull()
   })
 
-  it('rejects a v1 dm (v2-only since phase 4) and accepts a v2 dm', () => {
+  it('rejects a v1 and a v2 dm (v3-only since issue #138) and accepts a v3 dm', () => {
     const dmV1 = { ...validChat(), kind: 'dm' as const, to: 'peer-b', body: 'legacy' }
-    const dmV2 = { ...dmV1, v: DM_PROTOCOL_VERSION, id: '22222222-2222-4222-8222-222222222222' }
-    // Final rule (issue #93 phase 4, spec §12.1): DMs are sealed with
-    // session-ephemeral keys only v2 peers announce (`ephkeys`), so a v1 dm
-    // is dropped silently — the accepted mixed-version degradation, the
-    // mirror image of v1 peers dropping our v2 dms.
+    const dmV2 = { ...dmV1, v: 2, id: '22222222-2222-4222-8222-222222222222' }
+    const dmV3 = { ...dmV1, v: DM_PROTOCOL_VERSION, id: '22222222-2222-4222-8222-222222222222' }
+    // Final rule (issue #138, spec §9.2): DMs are sealed with the
+    // identity-bound v3 derivation, so a v1 dm (no honest sender anymore)
+    // AND a v2 dm (issue #93's superseded derivation — this build cannot
+    // reproduce its key) are dropped silently — the accepted mixed-version
+    // degradation, the mirror image of old peers dropping our v3 dms.
     expect(parseEnvelope(dmV1)).toBeNull()
-    expect(parseEnvelope(dmV2)).toEqual(dmV2)
-    expect(parseEnvelope(dmV2)?.v).toBe(2)
-  })
-
-  it('rejects a v3 dm (silence per §7.3)', () => {
-    const dmV3 = { ...validChat(), kind: 'dm' as const, to: 'peer-b', v: 3 }
-    expect(parseEnvelope(dmV3)).toBeNull()
+    expect(parseEnvelope(dmV2)).toBeNull()
+    expect(parseEnvelope(dmV3)).toEqual(dmV3)
+    expect(parseEnvelope(dmV3)?.v).toBe(3)
   })
 
   it('the normalized envelope preserves the ACTUAL accepted version', () => {
-    const dmV2 = { ...validChat(), kind: 'dm' as const, to: 'peer-b', v: 2 }
-    expect(parseEnvelope(dmV2)?.v).toBe(2)
+    const dmV3 = { ...validChat(), kind: 'dm' as const, to: 'peer-b', v: 3 }
+    expect(parseEnvelope(dmV3)?.v).toBe(3)
     expect(parseEnvelope(validChat({ v: 1 }))?.v).toBe(1)
   })
 
@@ -213,7 +215,7 @@ describe('per-action envelope versions (issue #93, spec §12.1 — final rule)',
     const legacy = createEnvelope({ from: 'x', nick: 'n', kind: 'dm', to: 'p', body: 'b' })
     expect(legacy.v).toBe(PROTOCOL_VERSION)
 
-    const v2 = createEnvelope({
+    const v3 = createEnvelope({
       from: 'x',
       nick: 'n',
       kind: 'dm',
@@ -221,13 +223,13 @@ describe('per-action envelope versions (issue #93, spec §12.1 — final rule)',
       body: 'b',
       v: DM_PROTOCOL_VERSION,
     })
-    expect(v2.v).toBe(DM_PROTOCOL_VERSION)
-    expect(parseEnvelope(v2)).toEqual(v2)
+    expect(v3.v).toBe(DM_PROTOCOL_VERSION)
+    expect(parseEnvelope(v3)).toEqual(v3)
   })
 })
 
 describe('message TTL (issue #96: additive field, NO version bump)', () => {
-  function dmV2(overrides: Partial<Envelope> = {}): Envelope {
+  function dmV3(overrides: Partial<Envelope> = {}): Envelope {
     return {
       ...validChat(),
       v: DM_PROTOCOL_VERSION,
@@ -277,7 +279,7 @@ describe('message TTL (issue #96: additive field, NO version bump)', () => {
     // builds drop the unknown field silently and keep the message for the
     // session — the documented mixed-version degradation (§7.3).
     expect(parseEnvelope(validChat({ ttl: 30 }))?.v).toBe(PROTOCOL_VERSION)
-    const dm = parseEnvelope(dmV2({ ttl: 60 }))
+    const dm = parseEnvelope(dmV3({ ttl: 60 }))
     expect(dm?.v).toBe(DM_PROTOCOL_VERSION)
     expect(dm?.ttl).toBe(60)
   })
@@ -738,7 +740,7 @@ describe('parseHistBatch (issue #102, §7.1: shape checks kept, chat-only)', () 
 
   it('drops the WHOLE batch on a non-chat envelope — DMs are never gossiped', () => {
     const good = validChat({ id: 'id-good' })
-    const dmV2 = {
+    const dmV3 = {
       ...validChat(),
       id: 'id-dm',
       v: DM_PROTOCOL_VERSION,
@@ -746,8 +748,8 @@ describe('parseHistBatch (issue #102, §7.1: shape checks kept, chat-only)', () 
       to: 'peer-b',
     }
     // A structurally valid dm is still a protocol violation in a batch.
-    expect(parseHistBatch({ batch: [good, dmV2] })).toBeNull()
-    // A v2 chat is dropped by parseEnvelope's per-kind gate anyway.
+    expect(parseHistBatch({ batch: [good, dmV3] })).toBeNull()
+    // A v3 chat is dropped by parseEnvelope's per-kind gate anyway.
     expect(parseHistBatch({ batch: [good, { ...good, v: DM_PROTOCOL_VERSION }] })).toBeNull()
   })
 

@@ -3,7 +3,7 @@ import * as manager from '../src/lib/p2p/roomManager'
 import * as files from '../src/lib/p2p/fileTransfer'
 import type { FileMeta, SendFileOutcome } from '../src/lib/p2p/fileTransfer'
 import { useAppStore } from '../src/stores/useAppStore'
-import { clearDmKeyCache, deriveDmKeyV2 } from '../src/lib/crypto/dm'
+import { clearDmKeyCache, deriveDmKeyV3 } from '../src/lib/crypto/dm'
 import { computeFingerprint } from '../src/lib/crypto/identity'
 import { openChunk, sealChunk } from '../src/lib/crypto/chunkCipher'
 import {
@@ -347,12 +347,14 @@ async function driveManagerSender(
   return outcome
 }
 
-/** The suite's own A-side derivation of the v2 DM key (uncached). */
+/** The suite's own A-side derivation of the v3 DM key (uncached). */
 async function deriveASideDmKey(room: FakeTrysteroRoom): Promise<CryptoKey> {
   const myRaw = room.action('keys').sends[0]?.data as Uint8Array
   const myEphRaw = room.action('ephkeys').sends[0]?.data as Uint8Array
-  return deriveDmKeyV2(
+  return deriveDmKeyV3(
+    A.keypair.privateKey,
     A.ephKeypair.privateKey,
+    myRaw,
     myEphRaw,
     A.fingerprint,
     await computeFingerprint(myRaw),
