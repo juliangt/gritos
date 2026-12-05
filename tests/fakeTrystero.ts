@@ -1,4 +1,5 @@
 import { vi } from 'vitest'
+import type { SelfInfo } from '@trystero-p2p/nostr'
 import * as manager from '../src/lib/p2p/roomManager'
 import {
   computeFingerprint,
@@ -11,8 +12,42 @@ import {
  * exposes the room instance with its registered actions, and lets tests
  * drive peer join/leave and inbound action messages. Injected through the
  * roomManager's `setJoinRoomFactory` seam — the real @trystero-p2p/nostr
- * module is never contacted.
+ * module is never contacted (only its TYPES are imported, compile-time
+ * alone).
+ *
+ * Issue #142 — models the 0.27 listener API: `getSelf()` resolves a fixed
+ * endpoint identity (constant peerId so existing `manager.getSelfPeerId()`
+ * call sites stay valid), and every listener is SUBSCRIBE-style —
+ * `action.onMessage(handler)` / `room.onPeerJoin(handler)` return the
+ * unsubscribe function, exactly like the real `MessageAction`/`Room`
+ * handles (the 0.26 null-assignable properties are gone).
  */
+
+/** The endpoint peerId every fake room reports through `getSelf()`. */
+export const FAKE_SELF_PEER_ID = 'fake-self-peer-id'
+
+/** The stable `userId` behind the fake rooms' `identity: 'local'` pin. */
+export const FAKE_USER_ID = 'fake-user-id'
+
+/** MessageContext-shaped delivery context the fake hands to handlers. */
+export interface FakeMessageContext {
+  peerId: string
+  userId: string
+  roles: string[]
+}
+
+/** PeerJoinContext-shaped context the fake hands to peer-join handlers. */
+export interface FakePeerJoinContext {
+  peerId: string
+  userId: string
+  roles: string[]
+}
+
+/** PeerLeaveContext-shaped context the fake hands to peer-leave handlers. */
+export interface FakePeerLeaveContext {
+  peerId: string
+  userId: string
+}
 
 export interface SendRecord {
   data: unknown
@@ -23,19 +58,44 @@ export interface FakeAction {
   name: string
   sends: SendRecord[]
   send: (data: unknown, options?: SendRecord['options']) => Promise<void>
-  onMessage: ((data: unknown, context: { peerId: string }) => void) | null
+  /**
+   * 0.27 subscribe-style API: registers the receive handler and returns the
+   * unsubscribe function. The fake keeps one handler per action (the last
+   * registration wins), matching how the manager wires each action once.
+   */
+  onMessage: (handler: (data: unknown, context: FakeMessageContext) => unknown) => () => void
+  /** The currently registered handler (null after an unsubscribe). */
+  messageHandler: ((data: unknown, context: FakeMessageContext) => unknown) | null
 }
 
 export class FakeTrysteroRoom {
   readonly actions = new Map<string, FakeAction>()
-  onPeerJoin: ((peerId: string) => void) | null = null
-  onPeerLeave: ((peerId: string) => void) | null = null
+  readonly selfInfo: SelfInfo
   readonly leave = vi.fn(async () => {})
+  private readonly peerJoinHandlers = new Set<(context: FakePeerJoinContext) => unknown>()
+  private readonly peerLeaveHandlers = new Set<(context: FakePeerLeaveContext) => unknown>()
   /**
    * Test-only hook (issue #45): when true, every send still records its
    * attempt but rejects, simulating a data channel that closed mid-flight.
    */
   failSends = false
+
+  constructor(roomId: string) {
+    this.selfInfo = {
+      peerId: FAKE_SELF_PEER_ID,
+      userId: FAKE_USER_ID,
+      identityPersistence: 'none',
+      roomId,
+      baseRoomId: roomId,
+      isAdmin: false,
+      roles: [],
+    }
+  }
+
+  /** 0.27 endpoint identity — local crypto/IndexedDB only, so never rejects. */
+  getSelf(): Promise<SelfInfo> {
+    return Promise.resolve(this.selfInfo)
+  }
 
   makeAction(name: string): FakeAction {
     if (this.actions.has(name)) throw new Error(`action re-registered: ${name}`)
@@ -46,7 +106,13 @@ export class FakeTrysteroRoom {
         action.sends.push({ data, options })
         if (this.failSends) throw new Error(`fake channel closed: ${name}`)
       },
-      onMessage: null,
+      onMessage: (handler) => {
+        action.messageHandler = handler
+        return () => {
+          if (action.messageHandler === handler) action.messageHandler = null
+        }
+      },
+      messageHandler: null,
     }
     this.actions.set(name, action)
     return action
@@ -58,18 +124,38 @@ export class FakeTrysteroRoom {
     return action
   }
 
+  /** 0.27 subscribe-style peer-join listener; returns the unsubscribe fn. */
+  onPeerJoin(handler: (context: FakePeerJoinContext) => unknown): () => void {
+    this.peerJoinHandlers.add(handler)
+    return () => {
+      this.peerJoinHandlers.delete(handler)
+    }
+  }
+
+  /** 0.27 subscribe-style peer-leave listener; returns the unsubscribe fn. */
+  onPeerLeave(handler: (context: FakePeerLeaveContext) => unknown): () => void {
+    this.peerLeaveHandlers.add(handler)
+    return () => {
+      this.peerLeaveHandlers.delete(handler)
+    }
+  }
+
   peerJoin(peerId: string): void {
-    this.onPeerJoin?.(peerId)
+    for (const handler of [...this.peerJoinHandlers]) {
+      handler({ peerId, userId: FAKE_USER_ID, roles: [] })
+    }
   }
 
   peerLeave(peerId: string): void {
-    this.onPeerLeave?.(peerId)
+    for (const handler of [...this.peerLeaveHandlers]) {
+      handler({ peerId, userId: FAKE_USER_ID })
+    }
   }
 
   receive(name: string, data: unknown, peerId: string): void {
-    const handler = this.action(name).onMessage
+    const handler = this.action(name).messageHandler
     if (handler === null) throw new Error(`no onMessage registered for ${name}`)
-    handler(data, { peerId })
+    handler(data, { peerId, userId: FAKE_USER_ID, roles: [] })
   }
 
   lastSend(name: string): SendRecord {
@@ -83,7 +169,7 @@ export function createFakeTrystero() {
   const rooms: FakeTrysteroRoom[] = []
   const configs: { config: unknown; roomId: string }[] = []
   const joinRoomFn = vi.fn((config: unknown, roomId: string) => {
-    const room = new FakeTrysteroRoom()
+    const room = new FakeTrysteroRoom(roomId)
     configs.push({ config, roomId })
     rooms.push(room)
     return room
