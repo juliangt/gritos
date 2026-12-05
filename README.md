@@ -16,7 +16,7 @@ other through public Nostr relays — and disappear when the tab closes.
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Zustand](https://img.shields.io/badge/Zustand-5-fa8072)](https://github.com/pmndrs/zustand)
 [![WebRTC P2P](https://img.shields.io/badge/P2P-Trystero_·_WebRTC-F55D5D)](https://github.com/tinychat/trystero)
-[![Node](https://img.shields.io/badge/node-%E2%89%A5_22.13-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node](https://img.shields.io/badge/node-%E2%89%A5_26-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-21c05d)](https://github.com/juliangt/gritos/issues)
 
 [Quickstart](#quickstart) · [Features](#features) · [How it works](#how-it-works) · [Deploy](#deployment) · [Docs](#documentation)
@@ -95,7 +95,7 @@ npm run preview  # serve the production build locally
 npm test         # run the Vitest suite
 ```
 
-Requires Node.js ≥ 22.13 and npm ≥ 11. Browsers must support Web Crypto, WebRTC and (optionally) notifications — i.e. any evergreen browser over **HTTPS or localhost** (secure context).
+Requires Node.js ≥ 26 and npm ≥ 11 (an `.nvmrc` pins the version for `nvm use`). Browsers must support Web Crypto, WebRTC and (optionally) notifications — i.e. any evergreen browser over **HTTPS or localhost** (secure context).
 
 | Script            | What it does                                               |
 | ----------------- | ---------------------------------------------------------- |
