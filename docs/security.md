@@ -14,35 +14,36 @@ Dependency versions are exact-pinned and `npm audit --audit-level=high` gates CI
 
 Peer discovery and signaling ride **public Nostr relays** (NIP-01) operated by third parties. Your browser opens `wss://` WebSocket connections to these relays to find peers and exchange the initial connection handshake (SDP) for rooms you join; the **room name is hashed** before it is used for discovery (the room ids are opaque, SHA-256/PBKDF2-derived topic keys per spec §9.4), so relay operators observe only WebSocket transport metadata — your IP address and the timing of joins — and ephemeral events with opaque contents: never room names, passwords or message content. If all public relays are unreachable, existing connections keep working but no new peers can be discovered (the app surfaces this state and lets you configure alternative relays and your own STUN/TURN servers in Settings → Network; see the [tracker runbook](runbook-trackers.md)). If this threat model does not suit you, run your own relay and set it in the network settings.
 
-**The effective default list** (issue #51/#132): with the default settings (`trackers: []`) the app passes no relay list to Trystero, so the relays baked into the pinned library release are the ones actually in effect. For `@trystero-p2p/nostr@0.25.4` that is exactly these 28:
+**The effective default list** (issue #51/#132): with the default settings (`trackers: []`) the app passes no relay list to Trystero, so the relays baked into the pinned library release are the ones actually in effect. For `@trystero-p2p/nostr@0.26.0` that is exactly these 29:
 
-- `wss://basspistol.org`
-- `wss://bucket.coracle.social`
-- `wss://chorus.pjv.me`
-- `wss://koru.bitcointxoko.org`
+- `wss://0x-nostr-relay.fly.dev`
+- `wss://bendernostur.duckdns.org:8443`
+- `wss://cdn.satellite.earth`
 - `wss://nos.lol`
-- `wss://nostr-01.uid.ovh`
-- `wss://nostr-01.yakihonne.com`
-- `wss://nostr-relay.corb.net`
-- `wss://nostr.data.haus`
-- `wss://nostr.islandarea.net`
-- `wss://nostr.sathoarder.com`
-- `wss://nostr.tegila.com.br`
-- `wss://nostr.vulpem.com`
-- `wss://purplerelay.com`
-- `wss://relay-can.zombi.cloudrodion.com`
-- `wss://relay-rpi.edufeed.org`
-- `wss://relay.agorist.space`
-- `wss://relay.artio.inf.unibe.ch`
-- `wss://relay.mostr.pub`
-- `wss://relay.mostro.network`
-- `wss://relay.sigit.io`
-- `wss://relay02.lnfi.network`
-- `wss://schnorr.me`
-- `wss://social.amanah.eblessing.co`
-- `wss://staging.yabu.me`
-- `wss://strfry.shock.network`
-- `wss://top.testrelay.top`
-- `wss://yabu.me/v2`
+- `wss://nostr.chaima.info`
+- `wss://nostr.christiansass.de`
+- `wss://nostr.rblb.it`
+- `wss://nostr.red5d.dev`
+- `wss://nostr.robosats.org`
+- `wss://nostr.stakey.net`
+- `wss://nostrcity-club.fly.dev`
+- `wss://relay-dev.gulugulu.moe`
+- `wss://relay.aarpia.com`
+- `wss://relay.agentry.com`
+- `wss://relay.bitmacro.cloud`
+- `wss://relay.bullishbounty.com`
+- `wss://relay.degmods.com`
+- `wss://relay.flashapp.me`
+- `wss://relay.grigic.org`
+- `wss://relay.hackshed.dev`
+- `wss://relay.kaleidoswap.com`
+- `wss://relay.layer.systems`
+- `wss://relay.nostr.blockhenge.com`
+- `wss://relay.nostr.dev.br`
+- `wss://relay.nostrmap.net`
+- `wss://relay.novospes.com`
+- `wss://relay.piazza.today`
+- `wss://relay.routstr.com`
+- `wss://testr.nymble.world`
 
 We deliberately **do not ship a curated replacement list**: the dependency is exact-pinned, so this list is deterministic per release and cannot drift underneath you; anything we curated would be the same class of third-party community relays — duplicated upstream maintenance, just as free to silently rot; and upstream's defaults are the set the library is tested against. Every library bump surfaces as its own reviewable Dependabot PR, which is the natural checkpoint to re-verify the list above (re-derive it from `defaultRelayUrls` in `node_modules/@trystero-p2p/nostr/dist/index.mjs`). If these relays decay, the tracker-error banner and the [tracker runbook](runbook-trackers.md) cover the recovery path: add your own `wss://` relays in Settings → Network (an empty list restores these defaults).
