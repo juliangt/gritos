@@ -1,4 +1,5 @@
 import {
+  clearUserIdentity,
   getRelaySockets,
   joinRoom as trysteroJoinRoom,
   type JoinRoomConfig,
@@ -208,7 +209,10 @@ import {
  * and the panic path calls the engine's abortAll directly (lib/panic.ts).
  *
  * Testability: the Trystero `joinRoom` function sits behind an injectable
- * factory (`setJoinRoomFactory`) so tests drive the manager with a fake.
+ * factory (`setJoinRoomFactory`) so tests drive the manager with a fake;
+ * the relay-socket provider (`setRelaySocketsProvider`) and the identity
+ * eraser (`setClearUserIdentityFactory`, issue #142) follow the same
+ * test-only seam discipline.
  */
 
 /** RF-02 — normalized names: 1–32 chars of [a-z0-9_-]. */
@@ -570,6 +574,40 @@ let relaySocketsImpl: RelaySocketsProvider = getRelaySockets as RelaySocketsProv
 
 export function setRelaySocketsProvider(provider: RelaySocketsProvider | null): void {
   relaySocketsImpl = provider ?? (getRelaySockets as RelaySocketsProvider)
+}
+
+/**
+ * Issue #142 — Trystero's identity-removal function (`clearUserIdentity`):
+ * erases the persisted ECDSA P-256 signing keypair (IndexedDB, keyed by the
+ * normalized appId) and supersedes any pending identity load, so the NEXT
+ * join resolves a fresh transport identity. Already-joined connections keep
+ * their resolved endpoint ids — callers that need a clean slate tear down
+ * first. docs/security.md documents what is stored and every removal path.
+ */
+export type ClearUserIdentity = typeof clearUserIdentity
+
+let clearUserIdentityImpl: ClearUserIdentity = clearUserIdentity
+
+/**
+ * Dependency-injection seam (the `setJoinRoomFactory` discipline): replaces
+ * Trystero's clearUserIdentity so tests (and only tests) observe the erasure
+ * without touching IndexedDB. null restores the real implementation.
+ */
+export function setClearUserIdentityFactory(factory: ClearUserIdentity | null): void {
+  clearUserIdentityImpl = factory ?? clearUserIdentity
+}
+
+/**
+ * Issue #142 — on-demand transport-identity reset (RF-07/RF-08): resolves
+ * the appId exactly like `buildSwarmConfig` does (per call, so a
+ * misconfigured build surfaces the same MissingAppIdError as a join) and
+ * erases the persisted keypair through the injectable seam. Rejections
+ * propagate to the caller — the Privacy tab surfaces them inline, and the
+ * panic path wraps the call in its never-fail contract (lib/panic.ts).
+ */
+export async function resetTransportIdentity(): Promise<void> {
+  const appId = resolveTrysteroAppId()
+  await clearUserIdentityImpl(appId)
 }
 
 /**

@@ -45,6 +45,7 @@ afterEach(() => {
   manager.resetManagerForTests()
   manager.setJoinRoomFactory(null)
   manager.setRelaySocketsProvider(null)
+  manager.setClearUserIdentityFactory(null)
   vi.useRealTimers()
 })
 
@@ -354,6 +355,47 @@ describe('status transitions (spec §10.3)', () => {
     await vi.advanceTimersByTimeAsync(15_000)
     expect(storedRoom(roomId).status).toBe('searching')
     expect(storedRoom(roomId).peerlessHint).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #142 — the transport-identity reset seam: the Privacy tab's forget
+// control, the regenerate flow and the panic handler all erase the persisted
+// Trystero keypair through `resetTransportIdentity` (the single Trystero
+// surface stays in this manager; tests inject the eraser, never IndexedDB).
+// ---------------------------------------------------------------------------
+
+describe('resetTransportIdentity (issue #142)', () => {
+  it('passes the resolved appId to the injected eraser', async () => {
+    const clear = vi.fn(async () => {})
+    manager.setClearUserIdentityFactory(clear)
+
+    await manager.resetTransportIdentity()
+
+    // The appId is the vitest fixture of vite.config.ts (issue #90), the
+    // same value `buildSwarmConfig` forwards to the joinRoom config.
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(clear).toHaveBeenCalledWith('gritos-app-v1')
+  })
+
+  it('propagates the eraser rejection to the caller', async () => {
+    manager.setClearUserIdentityFactory(
+      vi.fn(async () => {
+        throw new Error('idb unavailable')
+      }),
+    )
+
+    await expect(manager.resetTransportIdentity()).rejects.toThrow('idb unavailable')
+  })
+
+  it('null restores the real eraser, which resolves where IndexedDB does not exist', async () => {
+    manager.setClearUserIdentityFactory(vi.fn(async () => {}))
+    manager.setClearUserIdentityFactory(null)
+
+    // The node test environment ships no indexedDB: the real
+    // clearUserIdentity no-ops (its own hasIndexedDB guard) and resolves —
+    // the awaited step can never hang or reject in vault-less runtimes.
+    await expect(manager.resetTransportIdentity()).resolves.toBeUndefined()
   })
 })
 

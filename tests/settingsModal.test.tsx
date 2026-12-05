@@ -27,7 +27,10 @@ import { installFakeTrystero } from './fakeTrystero'
  * Appearance tabs — exact English control wording, instant persistence to
  * the stores, inline validation errors, the permission flow, identity
  * regeneration, the panic double confirmation and the nickname change with
- * persistence + presence re-announce.
+ * persistence + presence re-announce. Issue #142 adds the transport-identity
+ * coverage: the "Forget device transport identity" confirm flow drives the
+ * manager's injected eraser seam, regeneration runs the same erasure, and
+ * erasure failures surface as inline alerts instead of being swallowed.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -59,6 +62,7 @@ afterEach(() => {
   cleanup()
   manager.resetManagerForTests()
   manager.setJoinRoomFactory(null)
+  manager.setClearUserIdentityFactory(null)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   localStorage.clear()
@@ -415,7 +419,13 @@ describe('Privacy tab (RF-07/RF-08)', () => {
 
   it('the panic button asks twice and wipes everything on the final confirm', async () => {
     stubNotification('granted')
-    vi.stubGlobal('location', { reload: vi.fn() })
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    // Issue #142 — the panic handler erases the transport identity BEFORE
+    // the wipe (never-fail try/catch in the component): the injected eraser
+    // observes the call, the wipe still runs to completion after it.
+    const clear = vi.fn(async () => {})
+    manager.setClearUserIdentityFactory(clear)
     useSettingsStore.getState().setSettings({ theme: 'dark' })
     localStorage.setItem('gritos:identity', '{"nickname":"zorro-bravo"}')
     localStorage.setItem('other-app:data', 'keep-me')
@@ -440,10 +450,17 @@ describe('Privacy tab (RF-07/RF-08)', () => {
 
     fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
 
+    // The wipe now completes asynchronously (the awaited transport-identity
+    // erasure precedes it, issue #142): the reload is its last step, so
+    // waiting for it settles every wipe assertion below.
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
     expect(Object.keys(localStorage).filter((key) => key.startsWith('gritos:'))).toEqual([])
     expect(localStorage.getItem('other-app:data')).toBe('keep-me')
     expect(useSettingsStore.getState().settings.theme).toBe('system')
     expect(useAppStore.getState().identity).toBeNull()
+    // The erasure step ran with the resolved appId, before the reload.
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(clear).toHaveBeenCalledWith('gritos-app-v1')
   })
 
   it('the panic button does nothing while the dialog is cancelled', () => {
@@ -455,6 +472,115 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
     expect(localStorage.getItem('gritos:identity')).not.toBeNull()
+  })
+
+  // -------------------------------------------------------------------------
+  // Issue #142 — the transport-identity controls: the dedicated forget row
+  // (confirm flow drives the injected eraser seam) and the regeneration,
+  // which now erases the persisted keypair too (fully new on the wire).
+  // -------------------------------------------------------------------------
+
+  it('Forget device transport identity confirms and erases through the seam', async () => {
+    stubNotification('granted')
+    const clear = vi.fn(async () => {})
+    manager.setClearUserIdentityFactory(clear)
+
+    renderModal()
+    openTab('Privacy')
+
+    // The honest disclosure next to the control.
+    expect(screen.getByText('Forget device transport identity')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Gritos keeps a device signing keypair in this browser \(IndexedDB\)/),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Forget device transport identity' }))
+
+    // The exact dialog body, inside a dialog named after the control.
+    expect(screen.getByRole('dialog', { name: 'Forget device transport identity' })).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'The device signing keypair stored in this browser will be erased. Peers will no longer recognize this device, and the next join will create a fresh keypair. Continue?',
+      ),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    // The eraser runs with the resolved appId; the dialog closes.
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1))
+    expect(clear).toHaveBeenCalledWith('gritos-app-v1')
+    expect(
+      screen.queryByRole('dialog', { name: 'Forget device transport identity' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('a failed transport-identity erasure surfaces as an inline alert', async () => {
+    stubNotification('granted')
+    manager.setClearUserIdentityFactory(
+      vi.fn(async () => {
+        throw new Error('idb unavailable')
+      }),
+    )
+
+    renderModal()
+    openTab('Privacy')
+    fireEvent.click(screen.getByRole('button', { name: 'Forget device transport identity' }))
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    // The exact failure line, honest about the nothing-forgotten state.
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'The device transport identity could not be erased from this browser. Nothing has been forgotten; try again.',
+      ),
+    )
+    // The control recovers: the busy flag is released, so a retry can start.
+    expect(screen.getByRole('button', { name: 'Forget device transport identity' })).toBeEnabled()
+  })
+
+  it('Regenerate identity also erases the transport identity (fully new on the wire)', async () => {
+    stubNotification('granted')
+    // A real session (no room needed: the re-announce loops over zero
+    // connections) and the injected eraser spy.
+    await manager.ensureSessionIdentity('zorro-bravo')
+    const fingerprintBefore = useAppStore.getState().identity?.fingerprint
+    const clear = vi.fn(async () => {})
+    manager.setClearUserIdentityFactory(clear)
+
+    renderModal()
+    openTab('Privacy')
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate identity' }))
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    // BOTH awaits ran: the session fingerprint swapped and the persisted
+    // transport keypair erasure followed it.
+    await waitFor(() =>
+      expect(useAppStore.getState().identity?.fingerprint).not.toBe(fingerprintBefore),
+    )
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1))
+    expect(clear).toHaveBeenCalledWith('gritos-app-v1')
+  })
+
+  it('a failed regeneration erasure surfaces as an inline alert', async () => {
+    stubNotification('granted')
+    await manager.ensureSessionIdentity('zorro-bravo')
+    manager.setClearUserIdentityFactory(
+      vi.fn(async () => {
+        throw new Error('idb unavailable')
+      }),
+    )
+
+    renderModal()
+    openTab('Privacy')
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate identity' }))
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'The regeneration could not be completed: the device transport key may not have been erased from this browser. Try “Forget device transport identity” again.',
+      ),
+    )
+    expect(screen.getByRole('button', { name: 'Regenerate identity' })).toBeEnabled()
   })
 })
 

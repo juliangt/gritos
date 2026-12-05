@@ -282,11 +282,31 @@ export const en = {
    */
   'settings.identityKeyAtRestNote':
     'Your private key is stored encrypted in this browser: the key that decrypts it lives in IndexedDB and nothing travels over the network. Even so, if something fully compromises this origin (a malicious extension, malware on your computer) it could use that key to impersonate you.',
-  'settings.regenerateHint': 'Generate a new ECDH key pair: your fingerprint will change for all your peers.',
+  'settings.regenerateHint': 'Generate a new ECDH key pair and erase the device transport key: your fingerprint and transport identity will change for all your peers.',
   'settings.regenerateIdentity': 'Regenerate identity',
   'settings.regenerateDialogBody':
     'A new key pair will be generated: your fingerprint will change and the DM channels with your peers will stop matching. Continue?',
   'settings.regenerateConfirm': 'Regenerate',
+  /** Surfaced inline when the regeneration or the transport-key erasure of
+   * the regenerate flow fails (issue #142): honest about the partial state. */
+  'settings.regenerateError':
+    'The regeneration could not be completed: the device transport key may not have been erased from this browser. Try “Forget device transport identity” again.',
+
+  /**
+   * Issue #142 — the persistent transport identity (Trystero 0.27's device
+   * signing keypair in IndexedDB): the forget row above the panic section.
+   * The hint is the honest disclosure of what is stored and what forgetting
+   * does; the button label doubles as the dialog title (the regenerate
+   * wording pattern).
+   */
+  'settings.forgetTransportIdentity': 'Forget device transport identity',
+  'settings.forgetTransportHint':
+    'Gritos keeps a device signing keypair in this browser (IndexedDB) so peers can recognize this device across reloads. Forgetting it erases that keypair: the next join creates a fresh one, and past conversations stay end-to-end encrypted either way.',
+  'settings.forgetTransportDialogBody':
+    'The device signing keypair stored in this browser will be erased. Peers will no longer recognize this device, and the next join will create a fresh keypair. Continue?',
+  'settings.forgetTransportConfirm': 'Forget',
+  'settings.forgetTransportError':
+    'The device transport identity could not be erased from this browser. Nothing has been forgotten; try again.',
 
   /** Network tab — auto-join (RF-02) and the custom-tracker list. */
   'settings.autoJoinLobbyLabel': 'Auto-join #lobby on start',

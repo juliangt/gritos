@@ -23,6 +23,15 @@ import { installFakeTrystero } from './fakeTrystero'
  * `gritos:*` keys (spec §8.2) removed (plus stray `gritos:*` defensively),
  * the IndexedDB key vault cleared (issue #24), in-memory stores reset, and
  * the app reloads. Keys outside the app namespace are never touched.
+ *
+ * Issue #142 — the Trystero transport identity (the device signing keypair
+ * persisted in IndexedDB) belongs to the same "no local trace" contract and
+ * is erased by the panic button's caller: PrivacyTab awaits
+ * `resetTransportIdentity()` in a never-fail try/catch BEFORE `panicWipe`
+ * (see the lib/panic.ts module doc). These suites pin the wipe itself plus
+ * the property that lets the call site stay simple: the erasure step
+ * resolves — never rejects — where IndexedDB does not exist, so the panic
+ * cannot hang or break in vault-less runtimes either.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -188,6 +197,15 @@ describe('IndexedDB key vault wipe (RF-08, issue #24)', () => {
     // panic flow (which calls it fire-and-forget) keeps working — the
     // panicWipe suites above run in exactly this environment.
     await expect(wipeKeyVault()).resolves.toBeUndefined()
+  })
+
+  it('the transport-identity erasure resolves where IndexedDB does not exist (issue #142)', async () => {
+    // The real `resetTransportIdentity` (the step the panic call site
+    // awaits before the wipe): Trystero's own clearUserIdentity guards on
+    // its hasIndexedDB probe, so a vault-less runtime resolves instead of
+    // rejecting — the never-fail panic contract holds without the caller's
+    // try/catch even needing to fire.
+    await expect(manager.resetTransportIdentity()).resolves.toBeUndefined()
   })
 
   it('panicWipe clears the wrapping key along with the localStorage keys', async () => {

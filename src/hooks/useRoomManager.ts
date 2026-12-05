@@ -7,6 +7,7 @@ import {
   openDmChannel,
   reconnectAll,
   regenerateSessionIdentity,
+  resetTransportIdentity,
   sendChat,
   sendDm,
   sendDmTyping,
@@ -75,6 +76,13 @@ export interface RoomManagerApi {
    * persists it and re-announces presence + keys. No-op without a session.
    */
   regenerateIdentity: () => Promise<void>
+  /**
+   * Issue #142 — erases the persisted transport identity (the Trystero
+   * signing keypair in IndexedDB, keyed by the appId). The next join
+   * creates a fresh one; rejections propagate so the caller surfaces
+   * them inline.
+   */
+  resetTransportIdentity: () => Promise<void>
   /**
    * RF-01 entry point: creates the session identity for `nickname`,
    * persists it — profile plus the §8.2 JWK pair since M3 — under
@@ -225,6 +233,8 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     changeNickname: changeNickname,
     reconnectAll: reconnect,
     regenerateIdentity: regenerate,
+    // Issue #142 — same stability rule: module function, returned as-is.
+    resetTransportIdentity,
     enterWithNickname,
     // Issue #97 — same stability rule for the manual-DM surface.
     startManualDmInvite,

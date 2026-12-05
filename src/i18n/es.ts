@@ -176,11 +176,22 @@ export const es: Translations = {
   'settings.identityKeyAtRestNote':
     'Tu clave privada se guarda cifrada en este navegador: la clave que la descifra vive en IndexedDB y nada viaja por la red. Aun así, si algo compromete por completo este origen (una extensión maliciosa, malware en tu equipo) podría usar esa clave para suplantarte.',
   'settings.regenerateHint':
-    'Genera un nuevo par de claves ECDH: tu huella cambiará para todos tus pares.',
+    'Genera un nuevo par de claves ECDH y borra la clave de transporte del dispositivo: tu huella y tu identidad de transporte cambiarán para todos tus pares.',
   'settings.regenerateIdentity': 'Regenerar la identidad',
   'settings.regenerateDialogBody':
     'Se generará un nuevo par de claves: tu huella cambiará y los canales DM con tus pares dejarán de coincidir. ¿Continuar?',
   'settings.regenerateConfirm': 'Regenerar',
+  'settings.regenerateError':
+    'No se pudo completar la regeneración: puede que la clave de transporte del dispositivo no se haya borrado de este navegador. Prueba de nuevo con «Olvidar la identidad de transporte del dispositivo».',
+
+  'settings.forgetTransportIdentity': 'Olvidar la identidad de transporte del dispositivo',
+  'settings.forgetTransportHint':
+    'Gritos guarda un par de claves de firma del dispositivo en este navegador (IndexedDB) para que los pares puedan reconocer este dispositivo entre recargas. Olvidarlo borra ese par de claves: la próxima conexión creará uno nuevo, y las conversaciones pasadas siguen cifradas de extremo a extremo en cualquier caso.',
+  'settings.forgetTransportDialogBody':
+    'Se borrará el par de claves de firma del dispositivo guardado en este navegador. Los pares dejarán de reconocer este dispositivo y la próxima conexión creará un par de claves nuevo. ¿Continuar?',
+  'settings.forgetTransportConfirm': 'Olvidar',
+  'settings.forgetTransportError':
+    'No se pudo borrar la identidad de transporte del dispositivo en este navegador. No se ha olvidado nada; inténtalo de nuevo.',
 
   'settings.autoJoinLobbyLabel': 'Unirse a #lobby automáticamente al iniciar',
   'settings.customTrackersHeading': 'Trackers personalizados',

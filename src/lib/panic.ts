@@ -23,6 +23,16 @@ import { DEFAULT_UI, UI_STORAGE_KEY, useUiStore } from '../stores/useUiStore'
  * (issue #24), in-memory stores return to their initial state and the app
  * reloads into a clean onboarding.
  *
+ * Issue #142 — the Trystero transport identity (the device signing keypair
+ * persisted in IndexedDB) is part of the same "no local trace" contract, but
+ * the caller erases it, not this module: the panic button's handler awaits
+ * `resetTransportIdentity()` (roomManager) in a never-fail try/catch BEFORE
+ * calling `panicWipe`, so the reload cannot race the IndexedDB delete and a
+ * failed erasure never blocks the wipe. This keeps panic.ts's erasures to
+ * the gritos-owned storage and stores; the browser's site-data clearing
+ * ("cookies and site data") is the environment-level fallback for both
+ * IndexedDB stores.
+ *
  * Store resets run BEFORE the storage wipe: the persisted stores rewrite
  * their keys on every state change, so clearing last is what leaves the
  * localStorage genuinely empty.

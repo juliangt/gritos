@@ -20,7 +20,11 @@ import { unmutePeerAction } from './messages'
  * unmute (issue #95), the P2P exposure disclosure (issue #35), an at-rest
  * storage note for the wrapped identity key (issue #24) and for the TURN
  * credentials (issue #30), identity regeneration behind a confirming
- * dialog, and the panic button behind a double confirmation. Every rendered
+ * dialog, the transport-identity forget control behind its own confirming
+ * dialog (issue #142 — regeneration runs the same erasure, so regenerating
+ * means becoming fully new on the wire), and the panic button behind a
+ * double confirmation (the handler erases the transport identity first, in
+ * a never-fail try/catch, so the wipe always completes). Every rendered
  * string resolves through `t` (issue #119 — locale-live).
  */
 
@@ -50,14 +54,24 @@ export function PrivacyTab() {
   const settings = useSettingsStore((state) => state.settings)
   const setSettings = useSettingsStore((state) => state.setSettings)
   // Never bootstraps an identity: regeneration acts on the session only.
-  const { regenerateIdentity, unmuteFromUi } = useRoomManager({ ensureIdentity: false })
+  const { regenerateIdentity, resetTransportIdentity, unmuteFromUi } = useRoomManager({
+    ensureIdentity: false,
+  })
   const [permission, setPermission] = useState<NotificationPermissionState>(() =>
     notificationPermissionState(),
   )
   const [regenerateDialogOpen, setRegenerateDialogOpen] = useState(false)
+  const [forgetDialogOpen, setForgetDialogOpen] = useState(false)
   const [panicDialogOpen, setPanicDialogOpen] = useState(false)
   const [panicFinalOpen, setPanicFinalOpen] = useState(false)
+  // Issue #142 — the regenerate busy flag covers BOTH awaits (the session
+  // keypair and the transport-keypair erasure): one flight, one spinner.
   const [regenerating, setRegenerating] = useState(false)
+  const [forgetting, setForgetting] = useState(false)
+  // Failures surface inline (the NetworkTab trackerError pattern): a failed
+  // erasure is visible, never swallowed.
+  const [regenerateError, setRegenerateError] = useState<string | null>(null)
+  const [forgetError, setForgetError] = useState<string | null>(null)
 
   const askPermission = async (): Promise<void> => {
     await requestNotificationPermission()
@@ -67,11 +81,43 @@ export function PrivacyTab() {
   const confirmRegenerate = async (): Promise<void> => {
     setRegenerateDialogOpen(false)
     setRegenerating(true)
+    setRegenerateError(null)
     try {
       await regenerateIdentity()
+      // Issue #142 — regenerating means becoming fully new on the wire: the
+      // persisted transport keypair dies with the session keypair.
+      await resetTransportIdentity()
+    } catch {
+      setRegenerateError(t('settings.regenerateError'))
     } finally {
       setRegenerating(false)
     }
+  }
+
+  const confirmForget = async (): Promise<void> => {
+    setForgetDialogOpen(false)
+    setForgetting(true)
+    setForgetError(null)
+    try {
+      await resetTransportIdentity()
+    } catch {
+      setForgetError(t('settings.forgetTransportError'))
+    } finally {
+      setForgetting(false)
+    }
+  }
+
+  const confirmPanic = async (): Promise<void> => {
+    // Issue #142 — the transport identity is storage too (RF-08's "no local
+    // trace"): erase it BEFORE panicWipe so the reload cannot race the
+    // IndexedDB delete. The panic never fails because of this step: the
+    // browser's site-data clearing remains the fallback.
+    try {
+      await resetTransportIdentity()
+    } catch {
+      // Best effort — the wipe below always completes.
+    }
+    panicWipe()
   }
 
   return (
@@ -170,6 +216,11 @@ export function PrivacyTab() {
       <div className="flex flex-col gap-2 border-t border-border pt-3">
         <p className="text-xs text-muted">{t('settings.identityKeyAtRestNote')}</p>
         <p className="text-xs text-muted">{t('settings.regenerateHint')}</p>
+        {regenerateError !== null && (
+          <p role="alert" className="text-xs text-accent">
+            {regenerateError}
+          </p>
+        )}
         <button
           type="button"
           onClick={() => setRegenerateDialogOpen(true)}
@@ -177,6 +228,26 @@ export function PrivacyTab() {
           className="self-start rounded-md border border-border px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
         >
           {t('settings.regenerateIdentity')}
+        </button>
+      </div>
+
+      {/* Issue #142 — the persistent transport identity: Trystero 0.27 keeps
+          a device signing keypair in IndexedDB (keyed by the appId), with
+          its own forget control. The hint is the honest disclosure. */}
+      <div className="flex flex-col gap-2 border-t border-border pt-3">
+        <p className="text-xs text-muted">{t('settings.forgetTransportHint')}</p>
+        {forgetError !== null && (
+          <p role="alert" className="text-xs text-accent">
+            {forgetError}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => setForgetDialogOpen(true)}
+          disabled={forgetting}
+          className="self-start rounded-md border border-border px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
+        >
+          {t('settings.forgetTransportIdentity')}
         </button>
       </div>
 
@@ -202,6 +273,16 @@ export function PrivacyTab() {
       />
 
       <ConfirmDialog
+        open={forgetDialogOpen}
+        title={t('settings.forgetTransportIdentity')}
+        body={t('settings.forgetTransportDialogBody')}
+        confirmLabel={t('settings.forgetTransportConfirm')}
+        danger
+        onConfirm={() => void confirmForget()}
+        onCancel={() => setForgetDialogOpen(false)}
+      />
+
+      <ConfirmDialog
         open={panicDialogOpen}
         title={t('panic.buttonLabel')}
         body={t('panic.dialogBody')}
@@ -222,7 +303,7 @@ export function PrivacyTab() {
         danger
         onConfirm={() => {
           setPanicFinalOpen(false)
-          panicWipe()
+          void confirmPanic()
         }}
         onCancel={() => setPanicFinalOpen(false)}
       />
