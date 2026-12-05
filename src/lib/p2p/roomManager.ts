@@ -158,6 +158,14 @@ import {
  * join/leave line gate additionally consults the announced `presence` fp
  * (see `mutedFingerprint`).
  *
+ * Issue #149 — the list can only ever be keyed by keys-derived (or
+ * TOFU-pinned) fingerprints: `Peer.fingerprint` never holds the declared
+ * `presence` fp (a peer that withholds `keys` simply shows no fingerprint,
+ * and the UI offers no mute or copy affordance for it), so the fail-open
+ * pass above can never bypass an existing entry and a spoofed declaration
+ * can never add one — the line-gate fallback on the announced fp can only
+ * suppress the spoofer's OWN join line.
+ *
  * Issue #98 — emoji reactions: one more action, `react` (spec §7.1), same
  * cosmetic control-plane class as receipts and typing (spec §9.5). Phase 1
  * wires the protocol only: broadcast by default (every peer maintains
@@ -2181,14 +2189,23 @@ function mutedFingerprint(fingerprint: string): boolean {
  * Issue #95 — whether `peerId`'s identity fingerprint is muted. The
  * fingerprint comes from the connection's keys-derived map (the same
  * crypto-trusted value the peer list shows), never from the spoofable
- * `presence` self-announcement. Fail-open by decision (issue #95): a peer
- * whose `keys` announce has not landed yet has no known fingerprint and is
- * NOT muted — presence and keys travel the same join burst, so the window
- * is tiny, and buffering or retro-filtering would cost more than the leak.
+ * `presence` self-announcement.
+ *
+ * Fail-open by decision (issue #95), restated for issue #149: content from
+ * a peer whose `keys` announce has not landed yet is NEVER muted — for a
+ * peer that announces keys moments later the window is tiny (presence and
+ * keys travel the same join burst, 6.3), and for a peer that never
+ * announces them it is unbounded (a content-drop grace window was
+ * explicitly rejected in issue #149). What makes the fail-open posture
+ * sound is that no mute entry can be created on such a peer's behalf
+ * either: `Peer.fingerprint` only ever carries keys-derived (or TOFU-pinned)
+ * values, so the UI offers no mute affordance for a keyless peer and a
+ * fail-open pass can never bypass an existing list entry.
+ *
  * (The join/leave line gate below is the one exception: there the announced
  * `fp` is consulted too, since on a fresh join it is all the identity
  * material received so far — and a spoofed value can only suppress the
- * spoofer's own line.)
+ * spoofer's own line, issue #149.)
  */
 function isMuted(connection: RoomInternals, peerId: string): boolean {
   const fingerprint = connection.peerKeyFps.get(peerId)
@@ -2466,13 +2483,17 @@ function createConnection(init: {
     // remains the peerId-prefix default set on peer join is kept, instead
     // of overwriting it with an unusable nickname.
     const nick = sanitizeRemoteNick(payload.nick)
-    // The fingerprint derived from the peer's `keys` action is the trusted
-    // one (§9.1): a diverging presence fingerprint never overwrites it and
-    // nothing is logged (§7.3 silence).
-    const patch: Partial<Peer> = {}
-    if (nick !== null) patch.nickname = nick
-    if (!connection.peerKeyFps.has(peerId)) patch.fingerprint = payload.fp
-    useAppStore.getState().updatePeer(connection.roomId, peerId, patch)
+    // Issue #149 — the self-declared `presence` fp NEVER lands in
+    // Peer.fingerprint: that field only ever carries crypto-trusted values
+    // (the keys-derived fingerprint from the `keys` handler below, or its
+    // TOFU pin). A peer that withholds `keys` simply shows no fingerprint —
+    // the UI renders no mute or copy affordance for it (both read
+    // Peer.fingerprint), so nothing can key the mute list on the declared
+    // value, and a diverging declaration is never even logged (§7.3
+    // silence).
+    if (nick !== null) {
+      useAppStore.getState().updatePeer(connection.roomId, peerId, { nickname: nick })
+    }
     // RF-06 — the first presence announcement of a peer becomes a discrete
     // system feed line; later ones are nickname changes and stay silent.
     // Issue #36 — beyond the per-peer rate cap the line is suppressed and
@@ -2480,11 +2501,12 @@ function createConnection(init: {
     // SYSTEM_LINE_RATE_CAP times) once the rolling window allows it again.
     // Issue #95 — a muted peer announces no line and stays unannounced
     // (no budget burned either): once unmuted, its next presence
-    // announcement surfaces the deferred join line. The line gate falls
-    // back to the announced `fp` because on a fresh join it is the only
-    // fingerprint received so far (the keys announce lands moments later,
-    // after the async hash) — and a spoofed value can only suppress the
-    // spoofer's own line.
+    // announcement surfaces the deferred join line. Issue #149 — the line
+    // gate still falls back to the announced `fp` (on a fresh join it is
+    // the only fingerprint material received so far; the keys announce
+    // lands moments later, after the async hash), but the declared value
+    // feeds no store state: it can only suppress the SPOOFER'S OWN line,
+    // never mute or drop the third party it names.
     const lineFingerprint = connection.peerKeyFps.get(peerId) ?? payload.fp
     if (
       nick !== null &&

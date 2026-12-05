@@ -204,10 +204,13 @@ export const en = {
     'You have a direct conversation open with this peer: muting them stops their room messages from reaching you and their direct messages will be ignored. You can undo this in Settings → Privacy. Continue?',
 
   /** Privacy tab — the local mute list: what it does, and why nicknames may
-   * be missing (they ride memory-only next to the persisted fingerprints). */
+   * be missing (they ride memory-only next to the persisted fingerprints).
+   * Issue #149 — the hint also states the keys-only keying rule: entries are
+   * added from a verified (keys-derived) fingerprint only, so a peer whose
+   * keys have not been received cannot be muted. */
   'settings.mutedPeersHeading': 'Muted peers',
   'settings.mutedPeersHint':
-    'These peers cannot send you room messages or direct messages. The nickname is only shown if you muted them in this session.',
+    'These peers cannot send you room messages or direct messages. An entry is only ever added from a peer\'s verified fingerprint — the one derived from their announced keys — never from a self-declared one, so a peer whose keys have not been received cannot be muted. The nickname is only shown if you muted them in this session.',
   /** Privacy tab — empty state when no fingerprint is muted. */
   'settings.emptyMutedPeers': 'You have not muted any peer.',
   /** Accessible name of a mute-list row's unmute button; the identifier is

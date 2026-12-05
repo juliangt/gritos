@@ -672,6 +672,50 @@ describe('inbound knock consent card', () => {
     const region = screen.getByRole('region', { name: KNOCK_CARDS_REGION_LABEL })
     expect(within(region).getAllByRole('status')).toHaveLength(2)
   })
+
+  it('silenciar mutes the sender’s keys-derived fingerprint, never a declared third party (issue #149)', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    // The sender's honest keys landed first (its real fingerprint is known).
+    await signalPeerJoins(room, peer)
+    renderLayout()
+
+    // The knock DECLARES a third party's fingerprint in `from.fp`.
+    const thirdParty = 'B31F09BC77D24E5A51C0FFEE12345678'
+    room.receive('knock', { type: 'knock', from: { fp: thirdParty, nick: 'luna-tercera' } }, peer.id)
+
+    const card = await screen.findByRole('status', { name: knockCardLabel('luna-tercera') })
+    fireEvent.click(within(card).getByRole('button', { name: KNOCK_MUTE_BUTTON }))
+
+    // The persistent list gains the sender's keys-derived fingerprint and
+    // NEVER the declared third party's.
+    await waitFor(() => {
+      expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([
+        canon(peer.fingerprint),
+      ])
+    })
+    expect(useSettingsStore.getState().settings.mutedFingerprints).not.toContain(thirdParty)
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('status', { name: knockCardLabel('luna-tercera') }),
+      ).not.toBeInTheDocument()
+    })
+  })
+
+  it('silenciar stays disabled while the sender’s keys-derived fingerprint is unknown (issue #149)', async () => {
+    const room = await enableSwarm()
+    renderLayout()
+
+    // Only the knock arrives — no `keys` announce, so the manager cannot
+    // resolve the sender's keys-derived fingerprint (identityFp: null) and
+    // the card offers no enabled mute: the declared fp mutes nothing.
+    const declared = 'B31F09BC77D24E5A51C0FFEE12345678'
+    room.receive('knock', { type: 'knock', from: { fp: declared, nick: 'fantasma' } }, 'peer-x')
+
+    const card = await screen.findByRole('status', { name: knockCardLabel('fantasma') })
+    expect(within(card).getByRole('button', { name: KNOCK_MUTE_BUTTON })).toBeDisabled()
+    expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([])
+  })
 })
 
 // ---------------------------------------------------------------------------
