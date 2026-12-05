@@ -3,14 +3,15 @@ import { MarkdownRenderer } from '../../lib/markdown/render'
 import { authorColor } from '../../lib/color'
 import { disambiguatedNickname } from '../../lib/nickname'
 import { formatTimeHHMM } from '../../lib/feed'
-import { getSelfPeerId, muteFromUi, toggleReaction } from '../../lib/p2p/roomManager'
+import {
+  getRoomSelfPeerId,
+  getSelfPeerId,
+  muteFromUi,
+  toggleReaction,
+} from '../../lib/p2p/roomManager'
 import { REACT_EMOJIS, type ReactEmoji } from '../../lib/p2p/protocol'
 import { useT } from '../../i18n/index'
-import {
-  muteAuthorAction,
-  reactionChipTooltip,
-  reactQuickPickLabel,
-} from '../settings/messages'
+import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
 import type { Message, Peer } from '../../stores/useAppStore'
 
 /** One aggregated chip: a whitelisted emoji and the peerIds reacting with it. */
@@ -138,7 +139,11 @@ export const MessageItem = memo(function MessageItem(props: {
     reactionsOffered && props.message.reactions !== undefined
       ? aggregateReactions(props.message.reactions)
       : []
-  const selfId = getSelfPeerId()
+  // Issue #142 — 0.27 transport identities are per swarm (the tab-wide
+  // `selfId` is gone), so "my" reaction peerId is the one of the room the
+  // message belongs to; DM rows (`dm:` roomIds) fall back to the
+  // active-view seam of `getSelfPeerId`.
+  const selfId = getRoomSelfPeerId(props.message.roomId) || getSelfPeerId()
   // Reactor peerIds → nicknames for the chip tooltip: the peers list the row
   // already receives (one entry on DM feeds), falling back to the raw peerId
   // for unknown peers; the own peerId resolves to the own nickname.
@@ -239,7 +244,11 @@ export const MessageItem = memo(function MessageItem(props: {
         </div>
       )}
       {chips.length > 0 && (
-        <div role="group" aria-label={t('common.reactionsRow')} className="mt-0.5 flex flex-wrap gap-1">
+        <div
+          role="group"
+          aria-label={t('common.reactionsRow')}
+          className="mt-0.5 flex flex-wrap gap-1"
+        >
           {chips.map(({ emo, peerIds }) => {
             const mine = peerIds.includes(selfId)
             return (

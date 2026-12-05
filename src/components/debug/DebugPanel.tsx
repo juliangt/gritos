@@ -82,7 +82,8 @@ export function DebugPanel() {
             </label>
             <span className="font-mono text-xs">{identity.fingerprint}</span>
             <span className="font-mono text-xs text-muted">
-              self: {getSelfPeerId().slice(0, 8)}
+              {/* Issue #142 — 0.27 peerIds are per transport: nothing joined yet shows no id. */}
+              self: {getSelfPeerId().slice(0, 8) || '—'}
             </span>
           </div>
         )}

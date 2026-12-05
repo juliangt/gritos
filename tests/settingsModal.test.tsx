@@ -271,6 +271,7 @@ describe('Red tab (RF-07)', () => {
     expect(firstRoom.leave).toHaveBeenCalledTimes(1)
     expect(fake.configs[1]?.config).toEqual({
       appId: 'gritos-app-v1',
+      identity: 'local',
       relayConfig: { urls: ['wss://nuevo.ejemplo'] },
     })
   })

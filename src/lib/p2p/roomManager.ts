@@ -1,7 +1,6 @@
 import {
   getRelaySockets,
   joinRoom as trysteroJoinRoom,
-  selfId as trysteroSelfId,
   type JoinRoomConfig,
   type MessageAction,
   type Room as TrysteroRoom,
@@ -357,6 +356,12 @@ export interface RoomConnection {
   readonly roomId: string
   readonly name: string
   readonly hasPassword: boolean
+  /**
+   * Issue #142 — THIS transport's own peerId. 0.27 endpoint identities are
+   * per `joinRoom` call (the old tab-wide `selfId` is gone), so each
+   * connection resolves one and holds it for its lifetime.
+   */
+  readonly selfPeerId: string
   status: RoomStatus
 }
 
@@ -506,6 +511,13 @@ interface RoomInternals extends RoomConnection {
   receiptTimer: ReturnType<typeof setTimeout> | null
   errorTimer: ReturnType<typeof setTimeout> | null
   typingTimer: ReturnType<typeof setInterval> | null
+  /**
+   * Issue #142 — 0.27 listener subscriptions return unsubscribe handles
+   * instead of the old null-assignable properties; teardownConnection
+   * invokes these to detach the peer join/leave wiring.
+   */
+  unsubscribePeerJoin: () => void
+  unsubscribePeerLeave: () => void
 }
 
 // ---------------------------------------------------------------------------
@@ -586,6 +598,12 @@ export type AuxiliarySwarmRoom = TrysteroRoom
  */
 function buildSwarmConfig(settings: Settings): JoinRoomConfig {
   const config: JoinRoomConfig = { appId: resolveTrysteroAppId() }
+  // Issue #142 — explicit `identity: 'local'` pin (the repo owner's product
+  // decision): 0.27 persists an ECDSA P-256 signing keypair in IndexedDB
+  // (keyed by the appId) and derives a stable `userId` from it, so peers can
+  // attribute one identity across reloads and tabs. Applies to room swarms
+  // AND the auxiliary signal swarm — they share this builder.
+  config.identity = 'local'
   if (settings.trackers.length > 0) {
     config.relayConfig = { urls: [...settings.trackers] }
   }
@@ -608,9 +626,38 @@ export function joinAuxiliarySwarm(roomId: string): AuxiliarySwarmRoom {
   return joinRoomImpl(buildSwarmConfig(settings), roomId)
 }
 
-/** The local Trystero peerId (stable per browser session). */
+/**
+ * Issue #142 — the local Trystero peerId, now PER TRANSPORT (0.27 removed the
+ * tab-wide `selfId`): every `joinRoom` call (each room and the auxiliary
+ * signal swarm) resolves its own endpoint identity, so "self" depends on which
+ * swarm is asked. Compatibility seam for the UI and tests: returns the ACTIVE
+ * room view's connection peerId when the store shows a room, the swarm that
+ * carries the open DM when it shows one, otherwise the most recently joined
+ * connection's — and '' when nothing is joined (never throws). Room-scoped
+ * reads use `getRoomSelfPeerId`.
+ */
 export function getSelfPeerId(): string {
-  return trysteroSelfId
+  const activeView = useAppStore.getState().activeView
+  if (activeView === null) return mostRecentSelfPeerId()
+  if (activeView.kind === 'room') {
+    return connections.get(activeView.id)?.selfPeerId ?? mostRecentSelfPeerId()
+  }
+  // DM view: the room-backed swarm that carries this DM is the first shared
+  // room holding the peer's key — the exact one `sendDm`/`toggleReaction(to)`
+  // send on. Signal-backed channels (fingerprint keys) resolve to null here
+  // and fall through to the most recent join.
+  return findSharedConnection(activeView.peerId)?.selfPeerId ?? mostRecentSelfPeerId()
+}
+
+/** The local peerId on `roomId`'s swarm, or '' when that room is not joined. */
+export function getRoomSelfPeerId(roomId: string): string {
+  return connections.get(roomId)?.selfPeerId ?? ''
+}
+
+/** The selfPeerId of the most recently joined connection, '' when none. */
+function mostRecentSelfPeerId(): string {
+  const last = [...connections.values()].at(-1)
+  return last?.selfPeerId ?? ''
 }
 
 let sessionIdentity: SessionIdentity | null = null
@@ -995,6 +1042,9 @@ export function onRecovered(listener: RecoveredListener): () => void {
  */
 function shareableFeedEnvelopes(roomId: string, limit: number): Envelope[] {
   const feed = useAppStore.getState().rooms[roomId]?.messages ?? []
+  // Issue #142 — own rows rebuild with THIS swarm's peerId (0.27 endpoint
+  // identities are per joinRoom call); '' when the room already left.
+  const selfPeerId = connections.get(roomId)?.selfPeerId ?? ''
   const now = Date.now()
   const shareable = feed.filter(
     (message) =>
@@ -1006,7 +1056,7 @@ function shareableFeedEnvelopes(roomId: string, limit: number): Envelope[] {
     v: PROTOCOL_VERSION,
     id: message.id,
     ts: message.ts,
-    from: message.authorId === 'self' ? trysteroSelfId : message.authorId,
+    from: message.authorId === 'self' ? selfPeerId : message.authorId,
     nick: message.authorNick,
     kind: 'chat' as const,
     enc: false,
@@ -1074,7 +1124,7 @@ export function requestHistory(roomId: string, n: number = MAX_HISTORY_REQUEST):
   if (
     !consumeRollingBudget(
       connection.historyAskTimes,
-      trysteroSelfId,
+      connection.selfPeerId,
       HISTORY_ASK_RATE_CAP,
       HISTORY_ASK_RATE_WINDOW_MS,
     )
@@ -1304,6 +1354,14 @@ async function doJoinRoom(normalized: string, password?: string): Promise<RoomCo
   const config = buildSwarmConfig(settings)
 
   const trysteroRoom = joinRoomImpl(config, roomId)
+  // Issue #142 — resolve THIS transport's peerId before the connection is
+  // registered anywhere: 0.27 endpoint identities are per joinRoom call, and
+  // nothing may gate or send on a peerId that has not landed. `getSelf`
+  // awaits only local work (endpoint identity + `identity: 'local'`
+  // resolution + roomId derivation — crypto/IndexedDB, no network), so it
+  // settles fast and works offline; a rejection propagates out of doJoinRoom
+  // and surfaces as the join's error exactly like every other join failure.
+  const selfInfo = await trysteroRoom.getSelf()
   // M4 (§9.3) — start the PBKDF2 derivation immediately; consumers await the
   // promise when sealing/unsealing. Memory-only: it dies with the
   // connection, and a reload re-derives from the re-entered password (RF-05).
@@ -1318,6 +1376,7 @@ async function doJoinRoom(normalized: string, password?: string): Promise<RoomCo
     name: normalized,
     password,
     hasPassword: password !== undefined,
+    selfPeerId: selfInfo.peerId,
     roomKey,
     status: 'searching',
     trystero: trysteroRoom,
@@ -1447,7 +1506,7 @@ export function sendChat(
   if (connection === undefined || identity === null) return null
 
   const envelope = createEnvelope({
-    from: trysteroSelfId,
+    from: connection.selfPeerId,
     nick: identity.identity.nickname,
     kind: 'chat',
     body: text.slice(0, MAX_PLAINTEXT_LENGTH),
@@ -1615,6 +1674,15 @@ export function openDmChannel(peerId: string): boolean {
 }
 
 /**
+ * Issue #142 — the first connection whose key space holds `peerId` (the room
+ * swarm a room-backed DM rides). Shared by `roomDmTransport` and the DM send
+ * paths that need the transport's own selfPeerId.
+ */
+function findSharedConnection(peerId: string): RoomInternals | null {
+  return [...connections.values()].find((entry) => entry.peerKeys.has(peerId)) ?? null
+}
+
+/**
  * Issue #105 (spec §12.5) — the ROOM backing of the DmTransport interface:
  * wraps the existing shared-connection internals (identity/ephemeral key
  * maps, directed `dm`/`typing`/`receipt` sends) so a room-backed channel and
@@ -1626,8 +1694,8 @@ export function openDmChannel(peerId: string): boolean {
  * reads unavailable).
  */
 export function roomDmTransport(peerId: string): DmTransport | null {
-  const shared = [...connections.values()].find((entry) => entry.peerKeys.has(peerId))
-  if (shared === undefined) return null
+  const shared = findSharedConnection(peerId)
+  if (shared === null) return null
   return {
     kind: 'room',
     channelKey: peerId,
@@ -1689,15 +1757,19 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
   if (channel === undefined || channel.global === true) return null
   if (text.length > MAX_PLAINTEXT_LENGTH) return null
 
+  // Issue #142 — the room-backed transport's swarm: its own transport peerId
+  // is the sender identity the wire envelope carries (0.27 endpoint
+  // identities are per joinRoom call).
+  const shared = findSharedConnection(peerId)
   const transport = roomDmTransport(peerId)
-  if (transport === null || !transport.available()) return null
+  if (shared === null || transport === null || !transport.available()) return null
 
   try {
     const key = await deriveDmSessionKey(identity.identity.fingerprint, transport)
     if (key === null) return null
     const sealed = await encryptDm(key, text)
     const envelope = createEnvelope({
-      from: trysteroSelfId,
+      from: shared.selfPeerId,
       nick: identity.identity.nickname,
       kind: 'dm',
       to: transport.peerId,
@@ -2025,14 +2097,18 @@ export function toggleReaction(
       ? store.dms[to]?.messages.find((entry) => entry.id === messageId)
       : store.rooms[roomId]?.messages.find((entry) => entry.id === messageId)
   if (message === undefined) return false
-  const on = !(message.reactions?.[emo as ReactEmoji] ?? []).includes(trysteroSelfId)
+  // Issue #142 — the "did I react" identity is the peerId of the swarm that
+  // carries this reaction: the DM target's shared room, or `roomId`'s own
+  // connection (0.27 endpoint identities are per joinRoom call).
+  const shared = to !== undefined ? findSharedConnection(to) : null
+  const selfPeerId = (shared ?? connections.get(roomId))?.selfPeerId ?? ''
+  const on = !(message.reactions?.[emo as ReactEmoji] ?? []).includes(selfPeerId)
   if (to !== undefined) {
-    store.applyDmMessageReactions(to, [messageId], emo, trysteroSelfId, on)
-    const shared = [...connections.values()].find((entry) => entry.peerKeys.has(to))
-    if (shared === undefined) return false
+    store.applyDmMessageReactions(to, [messageId], emo, selfPeerId, on)
+    if (shared === null) return false
     return sendReact(shared.roomId, [messageId], emo, on, to)
   }
-  store.applyMessageReactions(roomId, [messageId], emo, trysteroSelfId, on)
+  store.applyMessageReactions(roomId, [messageId], emo, selfPeerId, on)
   return sendReact(roomId, [messageId], emo, on)
 }
 
@@ -2228,6 +2304,7 @@ function publicViewOf(connection: RoomInternals): RoomConnection {
     roomId: connection.roomId,
     name: connection.name,
     hasPassword: connection.hasPassword,
+    selfPeerId: connection.selfPeerId,
     status: connection.status,
   }
 }
@@ -2237,6 +2314,8 @@ function createConnection(init: {
   name: string
   password?: string
   hasPassword: boolean
+  /** Issue #142 — this transport's own peerId, resolved in doJoinRoom. */
+  selfPeerId: string
   roomKey: Promise<CryptoKey> | null
   status: RoomStatus
   trystero: TrysteroRoom
@@ -2309,6 +2388,7 @@ function createConnection(init: {
     name: init.name,
     password: init.password,
     hasPassword: init.hasPassword,
+    selfPeerId: init.selfPeerId,
     roomKey: init.roomKey,
     sendChain: Promise.resolve(),
     status: init.status,
@@ -2333,6 +2413,8 @@ function createConnection(init: {
     receiptTimer: null,
     errorTimer: null,
     typingTimer: null,
+    unsubscribePeerJoin: () => {},
+    unsubscribePeerLeave: () => {},
   }
 
   // Issue #103 (spec §12.4) — the per-connection context every file
@@ -2359,7 +2441,7 @@ function createConnection(init: {
   }
   registerFileHost(fileHost)
 
-  actions.presence.onMessage = (payload, { peerId }) => {
+  actions.presence.onMessage((payload, { peerId }) => {
     if (typeof payload?.nick !== 'string' || typeof payload?.fp !== 'string') {
       return
     }
@@ -2398,9 +2480,9 @@ function createConnection(init: {
         appendSystemMessage(connection.roomId, joinSystemLine(nick))
       }
     }
-  }
+  })
 
-  actions.keys.onMessage = (data, { peerId }) => {
+  actions.keys.onMessage((data, { peerId }) => {
     // Trystero delivers binary payloads as ArrayBuffers (or TypedArrays).
     const bytes =
       data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : null
@@ -2431,9 +2513,9 @@ function createConnection(init: {
         syncExistingDmTofuState(peerId, fingerprint)
       }
     })
-  }
+  })
 
-  actions.ephkeys.onMessage = (data, { peerId }) => {
+  actions.ephkeys.onMessage((data, { peerId }) => {
     // Issue #93 (spec §12.1) — the session-ephemeral announce follows the
     // exact binary discipline of `keys`: Trystero delivers binary payloads
     // as ArrayBuffers (or TypedArrays), the transport cap applies, and only
@@ -2460,17 +2542,17 @@ function createConnection(init: {
     // session; the long-lived identity key stays the TOFU anchor under
     // `gritos:tofu`) and is never displayed. The key only feeds the v2 DM
     // derivation.
-  }
+  })
 
-  actions.chat.onMessage = (data, context) => {
+  actions.chat.onMessage((data, context) => {
     handleChatEnvelope(connection, data, context.peerId)
-  }
+  })
 
-  actions.dm.onMessage = (data, context) => {
+  actions.dm.onMessage((data, context) => {
     handleDmEnvelope(connection, data, context.peerId)
-  }
+  })
 
-  actions.typing.onMessage = (payload, { peerId }) => {
+  actions.typing.onMessage((payload, { peerId }) => {
     if (typeof payload?.on !== 'boolean') return
     // Issue #95 — a muted peer's typing flags (room and dm) never land.
     if (isMuted(connection, peerId)) return
@@ -2486,67 +2568,74 @@ function createConnection(init: {
     } else {
       useAppStore.getState().setTyping(connection.roomId, peerId, null)
     }
-  }
+  })
 
-  actions.receipt.onMessage = (payload, { peerId }) => {
+  actions.receipt.onMessage((payload, { peerId }) => {
     if (!validateReceipt(payload)) return
     useAppStore.getState().markMessagesDelivered(connection.roomId, payload.ids)
     // M3 — DM messages of the same author flip to ✓✓ too (RF-04).
     useAppStore.getState().markDmMessagesDelivered(peerId, payload.ids)
-  }
+  })
   // Issue #98 — reactions never touch the store in phase 1: the validated
   // payload goes through the onReact seam only (phase 2 subscribes to it).
-  actions.react.onMessage = (payload, { peerId }) => {
+  actions.react.onMessage((payload, { peerId }) => {
     handleReactPayload(connection, payload, peerId)
-  }
+  })
   // Issue #102 — history gossip never touches the store in phase 1 either:
   // validated traffic goes through the onHistRequest/onRecovered seams only
   // (phase 2 consent + state subscribe there).
-  actions['hist-req'].onMessage = (payload, { peerId }) => {
+  actions['hist-req'].onMessage((payload, { peerId }) => {
     handleHistRequest(connection, payload, peerId)
-  }
-  actions.hist.onMessage = (payload, { peerId }) => {
+  })
+  actions.hist.onMessage((payload, { peerId }) => {
     handleHistBatch(connection, payload, peerId)
-  }
+  })
   // Issue #103 (spec §12.4) — the five file actions share ONE pre-parse
   // gate: a muted sender's file traffic is content and drops before any
   // parsing, effect or state (the same door as chat/dm/typing, issue #95).
   // Everything after the gate (validation, caps, credit window, framing,
   // the state machine) lives in the engine.
-  actions['file-meta'].onMessage = (payload, { peerId }) => {
+  actions['file-meta'].onMessage((payload, { peerId }) => {
     if (isMuted(connection, peerId)) return
     handleFileMeta(fileHost, payload, peerId)
-  }
-  actions['file-chunk'].onMessage = (data, { peerId }) => {
+  })
+  actions['file-chunk'].onMessage((data, { peerId }) => {
     if (isMuted(connection, peerId)) return
     handleFileChunk(fileHost, data, peerId)
-  }
-  actions['file-ack'].onMessage = (payload, { peerId }) => {
+  })
+  actions['file-ack'].onMessage((payload, { peerId }) => {
     if (isMuted(connection, peerId)) return
     handleFileAck(fileHost, payload, peerId)
-  }
-  actions['file-end'].onMessage = (payload, { peerId }) => {
+  })
+  actions['file-end'].onMessage((payload, { peerId }) => {
     if (isMuted(connection, peerId)) return
     handleFileEnd(fileHost, payload, peerId)
-  }
-  actions['file-abort'].onMessage = (payload, { peerId }) => {
+  })
+  actions['file-abort'].onMessage((payload, { peerId }) => {
     if (isMuted(connection, peerId)) return
     handleFileAbort(fileHost, payload, peerId)
-  }
-  actions.ping.onMessage = (payload, { peerId }) => {
+  })
+  actions.ping.onMessage((payload, { peerId }) => {
     if (typeof payload?.t !== 'number' || !Number.isFinite(payload.t)) return
     safeSend(connection.actions.pong, { t: payload.t } satisfies PongPayload, { target: peerId })
-  }
+  })
 
-  actions.pong.onMessage = (payload, { peerId }) => {
+  actions.pong.onMessage((payload, { peerId }) => {
     if (typeof payload?.t !== 'number' || !Number.isFinite(payload.t)) return
     for (const listener of pongListeners) {
       listener(connection.roomId, peerId, payload.t)
     }
-  }
+  })
 
-  trysteroRoom.onPeerJoin = (peerId) => handlePeerJoin(connection, peerId)
-  trysteroRoom.onPeerLeave = (peerId) => handlePeerLeave(connection, peerId)
+  // Issue #142 — 0.27 listeners are subscribe-style: onPeerJoin(handler)
+  // returns the unsubscribe handle teardownConnection invokes (the old
+  // null-assignable `onPeerJoin`/`onPeerLeave` properties are gone).
+  connection.unsubscribePeerJoin = trysteroRoom.onPeerJoin((context) =>
+    handlePeerJoin(connection, context.peerId),
+  )
+  connection.unsubscribePeerLeave = trysteroRoom.onPeerLeave((context) =>
+    handlePeerLeave(connection, context.peerId),
+  )
 
   armErrorHeuristic(connection)
   return connection
@@ -2797,7 +2886,7 @@ function handleReactPayload(connection: RoomInternals, data: unknown, peerId: st
   if (isMuted(connection, peerId)) return
   const payload = parseReact(data)
   if (payload === null) return
-  if (payload.to !== undefined && payload.to !== trysteroSelfId) return
+  if (payload.to !== undefined && payload.to !== connection.selfPeerId) return
   if (!consumeReactBudget(connection, peerId)) return
   if (!markSeen(connection.seenIds, reactSeenKey(payload))) return
   for (const listener of reactListeners) {
@@ -2906,7 +2995,7 @@ function handleDmEnvelope(connection: RoomInternals, data: unknown, transportPee
   // Issue #93 (spec §12.1) — the parser only lets v2 dms through: a v1 dm
   // (old build) dies here, the accepted mixed-version degradation.
   if (envelope === null || envelope.kind !== 'dm') return
-  if (filterDmForSelf(envelope, trysteroSelfId) === null) return
+  if (filterDmForSelf(envelope, connection.selfPeerId) === null) return
   // Issue #19 — dedup against the session-wide set, not the connection's:
   // replays through other rooms or fresh connections must still be dropped.
   if (!shouldProcess(envelope, seenDmIds)) return
@@ -3104,8 +3193,10 @@ function teardownConnection(connection: RoomInternals): void {
     clearInterval(connection.typingTimer)
     connection.typingTimer = null
   }
-  connection.trystero.onPeerJoin = null
-  connection.trystero.onPeerLeave = null
+  // Issue #142 — 0.27 subscriptions detach through their handles (the old
+  // null-assignable listener properties are gone).
+  connection.unsubscribePeerJoin()
+  connection.unsubscribePeerLeave()
 }
 
 /**

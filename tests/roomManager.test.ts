@@ -135,7 +135,7 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
 
   it('passes appId always; custom trackers and ICE only when configured', async () => {
     await manager.joinRoom('lobby')
-    expect(fake.configs[0]?.config).toEqual({ appId: 'gritos-app-v1' })
+    expect(fake.configs[0]?.config).toEqual({ appId: 'gritos-app-v1', identity: 'local' })
 
     useSettingsStore.getState().setSettings({
       trackers: ['wss://custom.example'],
@@ -144,9 +144,21 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
     await manager.joinRoom('dev')
     expect(fake.configs[1]?.config).toEqual({
       appId: 'gritos-app-v1',
+      identity: 'local',
       relayConfig: { urls: ['wss://custom.example'] },
       rtcConfig: { iceServers: [{ urls: 'stun:stun.example:19302' }] },
     })
+  })
+
+  it('pins identity local on every swarm join (issue #142)', async () => {
+    // The repo owner's explicit decision: 0.27 persists a device signing
+    // keypair (IndexedDB, keyed by appId) and derives a stable `userId` from
+    // it, so the config must carry `identity: 'local'` verbatim — a missing
+    // pin would give every joinRoom call a throwaway endpoint identity.
+    await manager.joinRoom('lobby')
+    expect(fake.configs[0]?.config).toMatchObject({ identity: 'local' })
+    await manager.joinRoom('otra')
+    expect(fake.configs[1]?.config).toMatchObject({ identity: 'local' })
   })
 
   it('registers exactly the 17 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103)', async () => {
@@ -768,6 +780,7 @@ describe('leave and reconnect (RF-02, RF-07)', () => {
     expect(dev.room.leave).toHaveBeenCalledTimes(1)
     expect(fake.configs[2]?.config).toEqual({
       appId: 'gritos-app-v1',
+      identity: 'local',
       relayConfig: { urls: ['wss://new.example'] },
     })
     expect(fake.configs[3]?.roomId).toBe(dev.connection.roomId)
@@ -2313,15 +2326,15 @@ const packageJson = JSON.parse(packageJsonRaw) as {
 
 describe('Nostr transport contract (issue #132)', () => {
   it('depends on @trystero-p2p/nostr at the exact pinned version', () => {
-    expect(packageJson.dependencies?.['@trystero-p2p/nostr']).toBe('0.26.0')
+    expect(packageJson.dependencies?.['@trystero-p2p/nostr']).toBe('0.27.0')
 
     // Raw-bytes check: the specifier in package.json itself must be exactly
-    // "0.26.0" — a `^`/`~` prefix would violate the exact-pinning policy
+    // "0.27.0" — a `^`/`~` prefix would violate the exact-pinning policy
     // even though the parsed object above would look identical.
     const rawSpecifier = /"@trystero-p2p\/nostr":\s*"([^"]+)"/.exec(packageJsonRaw)
     expect(rawSpecifier).not.toBeNull()
     expect(rawSpecifier?.[1]).toMatch(/^\d+\.\d+\.\d+$/)
-    expect(rawSpecifier?.[1]).toBe('0.26.0')
+    expect(rawSpecifier?.[1]).toBe('0.27.0')
   })
 
   it('no longer depends on the WebTorrent transport package', () => {
