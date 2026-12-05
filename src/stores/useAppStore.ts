@@ -88,10 +88,14 @@ export interface Peer {
   id: string
   nickname: string
   /**
-   * Set once their `keys` action has been received. Issue #22 (TOFU): when
-   * the peer's live key diverges from the pinned first-seen fingerprint
-   * (`gritos:tofu`), this holds the pinned value — the authoritative
-   * displayed identity.
+   * Set once their `keys` action has been received — and NEVER from the
+   * spoofable self-declared `presence` fp (issue #149): every value here is
+   * crypto-trusted (keys-derived, or the TOFU pin of issue #22 when the
+   * peer's live key diverges from the pinned first-seen fingerprint under
+   * `gritos:tofu` — that pin stays the authoritative displayed identity).
+   * The UI's mute/copy affordances read this field, so a peer that
+   * withholds `keys` shows no fingerprint and offers nothing to key the
+   * mute list on.
    */
   fingerprint: string | null
   /** Last known RTT in ms. */

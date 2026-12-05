@@ -20,9 +20,14 @@ import { knockCardLabel, knockConsentText } from '../settings/messages'
  * Actions: [Accept] answers knock-ack(true) and opens the DM view (the
  * manager opens the «(global)» channel on both sides' convention); [Decline]
  * answers knock-ack(false) and forgets the sender (per-session state, no
- * contact store); [Mute] rejects AND persists the fingerprint into the
+ * contact store); [Mute] rejects AND persists a fingerprint into the
  * issue #95 mute list, whose gate drops every future knock from that sender
- * before any parse — the card simply never appears again.
+ * before any parse — the card simply never appears again. Issue #149 — the
+ * mute keys ONLY on the sender's keys-derived fingerprint
+ * (`identityFp`, resolved by the manager off the announced `keys`) and the
+ * button stays disabled while that value is unknown: the declared `from.fp`
+ * the card is keyed by is advisory routing (issue #150's scope), so a knock
+ * declaring a third party's fingerprint can never silence that third party.
  *
  * Cards render ONLY while `Settings.globalDm` is on: flipping it off tears
  * the swarm down (the manager drops every inbound knock) and this clears the
@@ -32,6 +37,7 @@ import { knockCardLabel, knockConsentText } from '../settings/messages'
 /** One displayed knock (the manager's validated, mute-gated payload). */
 interface CardKnock {
   readonly fp: string
+  readonly identityFp: string | null
   readonly nick: string
   readonly note?: string
 }
@@ -107,14 +113,21 @@ export function KnockConsentCards() {
             </button>
             <button
               type="button"
+              // Issue #149 — reject AND mute the sender's keys-derived
+              // fingerprint: the persistent issue #95 list silences every
+              // future knock (and DM) from THAT fingerprint. Disabled while
+              // `identityFp` is unknown — the declared `fp` above keys the
+              // card's routing only and never a mute entry, so a knock
+              // declaring a third party's fingerprint cannot mute that
+              // third party.
+              disabled={knock.identityFp === null}
               onClick={() => {
-                // Reject AND mute: the persistent issue #95 list silences
-                // every future knock (and DM) from this fingerprint.
+                if (knock.identityFp === null) return
                 rejectKnock(knock.fp)
-                useSettingsStore.getState().muteFingerprint(knock.fp, knock.nick)
+                useSettingsStore.getState().muteFingerprint(knock.identityFp, knock.nick)
                 resolve(knock.fp)
               }}
-              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:border-accent"
+              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:border-accent disabled:text-muted"
             >
               {t('common.mute')}
             </button>

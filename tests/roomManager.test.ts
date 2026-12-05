@@ -379,13 +379,17 @@ describe('presence and keys on peer join (§7.1)', () => {
     expect(keys.options).toEqual({ target: 'peer-1' })
   })
 
-  it('applies received presence to the peer entry', async () => {
+  it('applies received presence to the peer entry (nickname only, issue #149)', async () => {
     const { room, roomId } = await join('lobby')
     room.peerJoin('peer-1')
     room.receive('presence', { nick: 'zorro-bravo', fp: 'A31F 09BC 77D2 4E5A' }, 'peer-1')
     const peer = storedRoom(roomId).peers[0]
     expect(peer.nickname).toBe('zorro-bravo')
-    expect(peer.fingerprint).toBe('A31F 09BC 77D2 4E5A')
+    // Issue #149 — the self-declared `fp` never lands in Peer.fingerprint:
+    // that field only ever carries crypto-trusted values (keys-derived or
+    // TOFU-pinned), so a peer that withholds `keys` shows NO fingerprint and
+    // offers the UI nothing to key a mute on.
+    expect(peer.fingerprint).toBeNull()
   })
 
   it('caps an oversized remote nick at the local max (issue #28)', async () => {

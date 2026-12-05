@@ -420,11 +420,12 @@ describe('inbound knocks (mute gate, rate cap, consent)', () => {
     }
 
     // Five surface on the seam; the 6th is discarded without effect (the
-    // pending entry keeps the LATEST accepted knock).
+    // pending entry keeps the LATEST accepted knock). No keys announce ran
+    // here, so the mute key is still unknown (null, issue #149).
     expect(knocks).toHaveLength(5)
     expect(knocks[4]?.note).toBe('n4')
     expect(getPendingKnocks()).toEqual([
-      { fp: canon(peer.fingerprint), nick: 'zorro-b', note: 'n4' },
+      { fp: canon(peer.fingerprint), identityFp: null, nick: 'zorro-b', note: 'n4' },
     ])
   })
 
@@ -530,6 +531,64 @@ describe('inbound knocks (mute gate, rate cap, consent)', () => {
     room.peerLeave(peer.id)
     expect(useAppStore.getState().dms[canon(peer.fingerprint)]?.available).toBe(false)
     expect(useAppStore.getState().dms[canon(peer.fingerprint)]?.messages).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #149 — the consent card's mute key is the knocker's keys-derived
+// fingerprint (`SignalKnock.identityFp`): a knock declaring a third party's
+// fingerprint can never cause that third party to be muted, and the mute
+// action stays unavailable while the sender's keys-derived fp is unknown.
+// ---------------------------------------------------------------------------
+
+describe('knock-card mute key (issue #149)', () => {
+  it('a knock declaring a third-party fp exposes the sender’s keys-derived fp as the mute key', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    // M announces honest keys first (its real fp lands in peerKeyFps)…
+    await signalPeerJoins(room, peer)
+    const knocks: SignalKnock[] = []
+    onKnock((knock) => knocks.push(knock))
+
+    // …but DECLARES a third party's fingerprint in the knock.
+    const thirdParty = 'B31F09BC77D24E5A51C0FFEE12345678'
+    room.receive('knock', { type: 'knock', from: { fp: thirdParty, nick: 'alguien mas' } }, peer.id)
+
+    expect(knocks).toHaveLength(1)
+    // The card is keyed by the declared fp — knock routing stays declared-fp
+    // for now (issue #150's scope)…
+    expect(knocks[0]?.fp).toBe(thirdParty)
+    // …while the MUTE key is the sender's keys-derived fingerprint.
+    expect(knocks[0]?.identityFp).toBe(canon(peer.fingerprint))
+    expect(getPendingKnocks()).toEqual([
+      { fp: thirdParty, identityFp: canon(peer.fingerprint), nick: 'alguien mas' },
+    ])
+
+    // What the card's [Mute] does: mutes the keys-derived fp and NEVER the
+    // declared one — the third party stays out of the persistent list.
+    const muteKey = knocks[0]?.identityFp as string
+    expect(useSettingsStore.getState().muteFingerprint(muteKey, 'alguien mas')).toBe(true)
+    expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([
+      canon(peer.fingerprint),
+    ])
+  })
+
+  it('the mute key is null while the sender’s keys-derived fp is unknown (mute unavailable)', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    // The transport peer sends ONLY the knock — no whoami, no keys. The
+    // keys-derived fingerprint is unknown (null until the announce + async
+    // hash land), so the consent card's [Mute] has nothing to act on.
+    const knocks: SignalKnock[] = []
+    onKnock((knock) => knocks.push(knock))
+    room.receive('knock', { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } }, peer.id)
+
+    expect(knocks).toHaveLength(1)
+    expect(knocks[0]?.identityFp).toBeNull()
+    expect(getPendingKnocks()).toEqual([
+      { fp: canon(peer.fingerprint), identityFp: null, nick: 'zorro-b' },
+    ])
+    expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([])
   })
 })
 

@@ -135,7 +135,7 @@ export const es: Translations = {
 
   'settings.mutedPeersHeading': 'Pares silenciados',
   'settings.mutedPeersHint':
-    'Estos pares no pueden enviarte mensajes de sala ni mensajes directos. El apodo solo se muestra si los silenciaste en esta sesión.',
+    'Estos pares no pueden enviarte mensajes de sala ni mensajes directos. Una entrada solo se añade a partir de la huella derivada de las claves anunciadas por el par —nunca de una huella autodeclarada—, de modo que un par cuyas claves no se han recibido no puede ser silenciado. El apodo solo se muestra si los silenciaste en esta sesión.',
   'settings.emptyMutedPeers': 'No has silenciado a ningún par.',
   'settings.unmutePeerAction': 'Dejar de silenciar a {identifier}',
 

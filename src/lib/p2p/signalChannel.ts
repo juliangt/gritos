@@ -81,7 +81,12 @@ import { getTofuFingerprint, pinMatchesFingerprint, pinTofuFingerprint } from '.
  * only misroute its OWN traffic, never forge a channel's identity. The store
  * channel key is the declared fp the knock/accept flow used; the keys-
  * derived fp pins TOFU under it and flags `keyChanged` on divergence, the
- * exact room semantics under a fingerprint-shaped key.
+ * exact room semantics under a fingerprint-shaped key. Issue #149 extends
+ * the rule to moderation: the consent card's [Mute] keys ONLY on the
+ * knocker's keys-derived fp (`SignalKnock.identityFp`, disabled while
+ * unknown) — a knock declaring a third party's fingerprint can never add
+ * that third party to the mute list (the declared fp keeps serving knock
+ * routing, which is issue #150's scope).
  *
  * All Trystero access goes through roomManager's seams (`joinAuxiliarySwarm`,
  * `AuxiliarySwarmRoom`, identity/ephemeral material): this module never
@@ -112,7 +117,17 @@ export class KnockError extends Error {
 
 /** An inbound knock awaiting the phase-3 consent card (per-session state). */
 export interface SignalKnock {
+  /** The DECLARED sender fingerprint (canonical) — advisory routing only. */
   readonly fp: string
+  /**
+   * Issue #149 — the sender's keys-derived fingerprint (canonical,
+   * crypto-trusted): the ONLY value the consent card's [Mute] may key on.
+   * null while the sender's `keys` announce (or its still-async hash) has
+   * not landed — the mute action stays disabled meanwhile, so a knock
+   * declaring a third party's fingerprint can never cause that third party
+   * to be muted. Routing on the declared `fp` is issue #150's scope.
+   */
+  readonly identityFp: string | null
   readonly nick: string
   readonly note?: string
 }
@@ -175,6 +190,8 @@ interface PresenceEntry {
 
 interface InboundKnock {
   readonly nick: string
+  /** Issue #149 — the sender's keys-derived fp at knock time (null until known). */
+  readonly identityFp: string | null
   readonly note?: string
   readonly peerId: string
 }
@@ -446,14 +463,25 @@ function handleKnock(swarm: SignalSwarm, data: unknown, peerId: string): void {
   // routing and the accept flow can address the knocker even before their
   // whoami announce lands.
   swarm.declaredFps.set(peerId, payload.from.fp)
+  // Issue #149 — the card's mute key is the sender's keys-derived fp
+  // (crypto-trusted; already canonical in this map), captured at knock
+  // time. It is null until the `keys` announce + async hash landed — the
+  // announce travels the same join burst as the knock, but the hash
+  // settles asynchronously, so a fast knock can beat it; the card's [Mute]
+  // stays disabled meanwhile. The declared `from.fp` keys the card and the
+  // accept routing only (issue #150's scope) and never a mute entry: a
+  // knock naming a third party cannot silence that third party.
+  const identityFp = swarm.peerKeyFps.get(peerId) ?? null
   swarm.inboundKnocks.set(payload.from.fp, {
     nick: payload.from.nick,
+    identityFp,
     ...(payload.note !== undefined ? { note: payload.note } : {}),
     peerId,
   })
   for (const listener of knockListeners) {
     listener({
       fp: payload.from.fp,
+      identityFp,
       nick: payload.from.nick,
       ...(payload.note !== undefined ? { note: payload.note } : {}),
     })
@@ -893,6 +921,7 @@ export function getPendingKnocks(): SignalKnock[] {
   if (swarm === null) return []
   return [...swarm.inboundKnocks.entries()].map(([fp, knock]) => ({
     fp,
+    identityFp: knock.identityFp,
     nick: knock.nick,
     ...(knock.note !== undefined ? { note: knock.note } : {}),
   }))

@@ -384,3 +384,77 @@ describe('rehydrated mute list (gritos:settings on boot)', () => {
     expect(room.action('receipt').sends).toHaveLength(0)
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #149 — the mute list is keyed on keys-derived fingerprints only:
+// the self-declared `presence` fp never lands in Peer.fingerprint, so a
+// peer that withholds `keys` cannot be muted on its declared value's
+// behalf (the UI affordances read that field and render nothing) while its
+// content keeps flowing (fail-open unchanged), and an honest third party
+// it names is never dropped.
+// ---------------------------------------------------------------------------
+
+describe('declared presence fingerprints never key the mute list (issue #149)', () => {
+  it('a no-keys peer keeps a null fingerprint and nothing enters the mute list on its behalf', async () => {
+    const { roomId, room } = await join()
+    // fpV — the REAL fingerprint of a third party V, as the issue's repro
+    // declares it in the spammer's presence frame.
+    const V = await makeFakeRemotePeer('peer-v')
+
+    // S joins, declares V's fingerprint and sends NO keys announce.
+    room.peerJoin('peer-s')
+    room.receive('presence', { nick: 'spammer', fp: V.fingerprint }, 'peer-s')
+
+    // The peer entry shows the nick but NO fingerprint: the message-row and
+    // peer-list mute/copy affordances read this field and render nothing —
+    // there is nothing to key a mute on (the exact mechanism the issue
+    // prescribes). No fingerprint entered the mute list on S's behalf.
+    const spammer = storedRoom(roomId).peers.find((peer) => peer.id === 'peer-s')
+    expect(spammer?.nickname).toBe('spammer')
+    expect(spammer?.fingerprint).toBeNull()
+    expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([])
+
+    // Fail-open unchanged: S's content still arrives…
+    const spam = chatEnvelope({ from: 'peer-s', nick: 'spammer', body: 'spam 1' })
+    room.receive('chat', spam, 'peer-s')
+    expect(storedRoom(roomId).messages.map((message) => message.id)).toContain(spam.id)
+
+    // …and V, joining honestly (presence + keys → fpV), is NOT dropped: a
+    // muted-by-proxy third party was impossible to create above.
+    await fakePeerJoins(room, V, { nick: 'victima' })
+    await flushMicrotasks()
+    const hello = chatEnvelope({ from: V.id, nick: 'victima', body: 'hello' })
+    room.receive('chat', hello, V.id)
+    expect(storedRoom(roomId).messages.map((message) => message.id)).toContain(hello.id)
+  })
+
+  it('a keys-known peer still mutes by fingerprint across chat, dm and typing', async () => {
+    const { roomId, room } = await join()
+    await fakePeerJoins(room, A, { nick: 'zorro-bravo' })
+    await flushMicrotasks()
+    // The keys-derived fingerprint landed (fakePeerJoins announced keys):
+    // the UI affordances show it and muting keys the list on THAT value.
+    expect(storedRoom(roomId).peers.find((peer) => peer.id === A.id)?.fingerprint).toBe(
+      A.fingerprint,
+    )
+    expect(useSettingsStore.getState().muteFingerprint(A.fingerprint, 'zorro-bravo')).toBe(true)
+
+    // Chat, DM and typing all stay silenced for the keys-known peer (the
+    // same gates as issue #95; file transfers and signal knocks are pinned
+    // in fileTransfer.test.ts and signalChannelManager.test.ts).
+    room.receive('chat', chatEnvelope({ body: 'callado' }), A.id)
+    room.receive('typing', { on: true }, A.id)
+    // The feed holds only A's earlier join line — no user content lands.
+    expect(storedRoom(roomId).messages.filter((message) => message.kind === 'user')).toHaveLength(0)
+    expect(storedRoom(roomId).typing).toEqual({})
+
+    const mine = await myAnnouncedMaterial(room)
+    const dmListener = vi.fn()
+    const unsubscribeDm = manager.onDmReceived(dmListener)
+    room.receive('dm', await sealDmFromA('sin canal', mine), A.id)
+    await flushMicrotasks()
+    expect(useAppStore.getState().dms[A.id]).toBeUndefined()
+    expect(dmListener).not.toHaveBeenCalled()
+    unsubscribeDm()
+  })
+})

@@ -208,7 +208,9 @@ describe('MessageItem mute affordance (issue #95)', () => {
     expect(screen.queryByRole('button', { name: 'Mute @luna-cauta' })).not.toBeInTheDocument()
 
     // The author is visible but has not announced keys yet: nothing to key
-    // the mute on, so no affordance.
+    // the mute on, so no affordance. Issue #149 — a keyless peer stays in
+    // this state permanently (its self-declared presence fp never lands on
+    // the entry), so a declared fingerprint is never muteable here.
     rerender(
       <MessageFeed
         messages={makeMessages(1)}

@@ -424,13 +424,15 @@ describe('PeerList local mute (issue #95)', () => {
     expect(systemLines()).toContain('@luna-cauta is no longer muted')
   })
 
-  it('Mute stays disabled until the peer announces a fingerprint (issue #95)', () => {
+  it('Mute stays disabled until the peer announces a fingerprint (issue #95, #149)', () => {
     seedMutePeer(false)
     render(<Sidebar />)
     openPeerMenu()
     expect(screen.getByRole('menuitem', { name: 'Mute' })).toBeDisabled()
     // Same gate as Copy fingerprint: without an identity there is nothing
-    // to key the mute on.
+    // to key the mute on. Issue #149 — this is now the PERMANENT state of a
+    // peer that withholds `keys` (its self-declared presence fp never lands
+    // on the entry), so neither affordance can ever key on a declared value.
     expect(screen.getByRole('menuitem', { name: 'Copy fingerprint' })).toBeDisabled()
   })
 })
