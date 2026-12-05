@@ -24,7 +24,6 @@ import {
   TYPING_TTL_MS,
   consumeRollingBudget,
   ensureSessionIdentity,
-  getSelfPeerId,
   getSessionIdentity,
   joinAuxiliarySwarm,
   onIdentityMaterialRebroadcast,
@@ -183,6 +182,13 @@ interface InboundKnock {
 interface SignalSwarm {
   readonly roomId: string
   readonly room: AuxiliarySwarmRoom
+  /**
+   * Issue #142 — THIS swarm's own transport peerId. 0.27 endpoint identities
+   * are per `joinRoom` call (the old tab-wide `selfId` is gone), so the
+   * signal swarm resolves one in `joinSignalSwarm` before any handler is
+   * armed, and every self-gate/sender identity reads it.
+   */
+  readonly selfPeerId: string
   readonly actions: ReturnType<typeof makeSignalActions>
   /** Per-swarm dedup window for dm envelopes (spec §7.3). */
   readonly seenDmIds: BoundedSeenIds
@@ -206,15 +212,25 @@ interface SignalSwarm {
   readonly pendingReceipts: Map<string, string[]>
   receiptTimer: ReturnType<typeof setTimeout> | null
   typingTimer: ReturnType<typeof setInterval> | null
+  /**
+   * Issue #142 — 0.27 listener subscriptions return unsubscribe handles
+   * instead of the old null-assignable properties; `leaveSignalSwarm`
+   * invokes these to detach the peer join/leave wiring.
+   */
+  readonly unsubscribePeerJoin: () => void
+  readonly unsubscribePeerLeave: () => void
 }
 
 /**
  * Structural action handle — the shape of trystero's `makeAction` result the
  * manager actually touches (the real type lives behind roomManager's import).
+ * Issue #142: 0.27 listeners are subscribe-style — `onMessage(handler)`
+ * registers the handler and returns the unsubscribe function (the 0.26
+ * null-assignable property is gone).
  */
 interface SwarmAction<T> {
   send: (data: T, options?: { target?: string }) => Promise<void>
-  onMessage: ((data: T, context: { peerId: string }) => void | Promise<void>) | null
+  onMessage: (handler: (data: T, context: { peerId: string }) => unknown) => () => void
 }
 
 function makeSignalActions(room: AuxiliarySwarmRoom) {
@@ -505,7 +521,9 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
   if (senderIdFp !== undefined && isMutedFingerprint(senderIdFp)) return
   const envelope = parseEnvelope(data)
   if (envelope === null || envelope.kind !== 'dm') return
-  if (filterDmForSelf(envelope, getSelfPeerId()) === null) return
+  // Issue #142 — the directed-to-self gate compares against THIS swarm's
+  // transport peerId (0.27 endpoint identities are per joinRoom call).
+  if (filterDmForSelf(envelope, swarm.selfPeerId) === null) return
   if (!shouldProcess(envelope, swarm.seenDmIds)) return
   if (!envelope.enc || envelope.iv === null) return
 
@@ -691,10 +709,28 @@ async function joinSignalSwarm(): Promise<void> {
     // install a swarm (nothing was joined yet — the factory call follows).
     if (!globalDmEnabled() || swarmRef !== null) return
     const room = joinAuxiliarySwarm(roomId)
+    // Issue #142 — resolve this swarm's own transport peerId BEFORE arming
+    // any handler: 0.27 endpoint identities are per joinRoom call, and
+    // nothing may gate or announce on a peerId that has not landed. `getSelf`
+    // awaits only local work (crypto/IndexedDB, no network), so it settles
+    // fast and works offline; a rejection propagates like any other join
+    // failure (the `joining` flag resets in the finally below).
+    const selfInfo = await room.getSelf()
     const actions = makeSignalActions(room)
+    // Issue #142 — 0.27 listeners are subscribe-style: onPeerJoin(handler)
+    // returns the unsubscribe handle `leaveSignalSwarm` invokes (the old
+    // null-assignable properties are gone). The closures below read `swarm`
+    // only once it is fully built.
+    const unsubscribePeerJoin = room.onPeerJoin((context) =>
+      handleSignalPeerJoin(swarm, context.peerId),
+    )
+    const unsubscribePeerLeave = room.onPeerLeave((context) =>
+      handleSignalPeerLeave(swarm, context.peerId),
+    )
     const swarm: SignalSwarm = {
       roomId,
       room,
+      selfPeerId: selfInfo.peerId,
       actions,
       seenDmIds: new BoundedSeenIds(),
       peerKeys: new Map(),
@@ -709,17 +745,17 @@ async function joinSignalSwarm(): Promise<void> {
       pendingReceipts: new Map(),
       receiptTimer: null,
       typingTimer: null,
+      unsubscribePeerJoin,
+      unsubscribePeerLeave,
     }
-    actions.whoami.onMessage = (data, context) => handleWhoami(swarm, data, context.peerId)
-    actions.knock.onMessage = (data, context) => handleKnock(swarm, data, context.peerId)
-    actions['knock-ack'].onMessage = (data, context) => handleKnockAck(swarm, data, context.peerId)
-    actions.keys.onMessage = (data, context) => handleKeys(swarm, data, context.peerId)
-    actions.ephkeys.onMessage = (data, context) => handleEphKeys(swarm, data, context.peerId)
-    actions.dm.onMessage = (data, context) => handleSignalDm(swarm, data, context.peerId)
-    actions.typing.onMessage = (data, context) => handleSignalTyping(swarm, data, context.peerId)
-    actions.receipt.onMessage = (data, context) => handleSignalReceipt(swarm, data, context.peerId)
-    room.onPeerJoin = (peerId) => handleSignalPeerJoin(swarm, peerId)
-    room.onPeerLeave = (peerId) => handleSignalPeerLeave(swarm, peerId)
+    actions.whoami.onMessage((data, context) => handleWhoami(swarm, data, context.peerId))
+    actions.knock.onMessage((data, context) => handleKnock(swarm, data, context.peerId))
+    actions['knock-ack'].onMessage((data, context) => handleKnockAck(swarm, data, context.peerId))
+    actions.keys.onMessage((data, context) => handleKeys(swarm, data, context.peerId))
+    actions.ephkeys.onMessage((data, context) => handleEphKeys(swarm, data, context.peerId))
+    actions.dm.onMessage((data, context) => handleSignalDm(swarm, data, context.peerId))
+    actions.typing.onMessage((data, context) => handleSignalTyping(swarm, data, context.peerId))
+    actions.receipt.onMessage((data, context) => handleSignalReceipt(swarm, data, context.peerId))
     swarmRef = swarm
   } finally {
     joining = false
@@ -738,8 +774,10 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
   const swarm = swarmRef
   swarmRef = null
   if (swarm === null) return
-  swarm.room.onPeerJoin = null
-  swarm.room.onPeerLeave = null
+  // Issue #142 — 0.27 subscriptions detach through their handles (the old
+  // null-assignable listener properties are gone).
+  swarm.unsubscribePeerJoin()
+  swarm.unsubscribePeerLeave()
   try {
     void swarm.room.leave()
   } catch {
@@ -983,8 +1021,11 @@ export function signalDmTransport(fp: string): DmTransport | null {
  */
 export async function sendSignalDm(fp: string, text: string, ttl?: number): Promise<boolean> {
   const identity = getSessionIdentity()
-  const transport = signalDmTransport(fp)
-  if (identity === null || transport === null || !transport.available()) return false
+  const swarm = swarmRef
+  const transport = swarm === null ? null : signalDmTransport(fp)
+  if (identity === null || swarm === null || transport === null || !transport.available()) {
+    return false
+  }
   if (text.length > MAX_PLAINTEXT_LENGTH) return false
   const key = await deriveDmSessionKey(
     identity.identity.fingerprint,
@@ -994,7 +1035,9 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
   if (key === null) return false
   const sealed = await encryptDm(key, text)
   const envelope = createEnvelope({
-    from: getSelfPeerId(),
+    // Issue #142 — the sender identity is the signal swarm's own transport
+    // peerId (0.27 endpoint identities are per joinRoom call).
+    from: swarm.selfPeerId,
     nick: identity.identity.nickname,
     kind: 'dm',
     to: transport.peerId,

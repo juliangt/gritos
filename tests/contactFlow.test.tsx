@@ -60,6 +60,7 @@ import {
   knockConsentText,
 } from '../src/components/settings/messages'
 import {
+  FAKE_SELF_PEER_ID,
   installFakeTrystero,
   makeFakeRemotePeer,
   type FakeRemotePeer,
@@ -457,7 +458,10 @@ describe('Contact by fingerprint (knock out)', () => {
         from: peer.id,
         nick: 'zorro-b',
         kind: 'dm',
-        to: manager.getSelfPeerId(),
+        // Issue #142 — 0.27 peerIds are per swarm: address the signal swarm's
+        // own (fake-constant) transport peerId, not the room manager's seam
+        // (no room is joined in this flow, so getSelfPeerId() is '' there).
+        to: FAKE_SELF_PEER_ID,
         enc: true,
         iv: sealed.iv,
         body: sealed.payload,

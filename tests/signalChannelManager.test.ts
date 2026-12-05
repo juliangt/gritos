@@ -40,6 +40,7 @@ import { ROOMS_STORAGE_KEY } from '../src/lib/recentRooms'
 import { UI_STORAGE_KEY } from '../src/stores/useUiStore'
 import { TOFU_STORAGE_KEY, loadTofuPins } from '../src/lib/tofu'
 import {
+  FAKE_SELF_PEER_ID,
   fakePeerJoins,
   installFakeTrystero,
   makeFakeRemotePeer,
@@ -184,7 +185,10 @@ async function sealFromB(key: CryptoKey, text: string): Promise<Envelope> {
     from: 'peer-b',
     nick: 'zorro-b',
     kind: 'dm',
-    to: manager.getSelfPeerId(),
+    // Issue #142 — 0.27 peerIds are per swarm: address the signal swarm's own
+    // (fake-constant) transport peerId. `manager.getSelfPeerId()` only covers
+    // ROOM connections, and none is joined here.
+    to: FAKE_SELF_PEER_ID,
     enc: true,
     iv: sealed.iv,
     body: sealed.payload,

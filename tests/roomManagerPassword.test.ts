@@ -387,6 +387,7 @@ describe('key lifecycle (RF-05: memory only)', () => {
     expect(fake.configs[fake.configs.length - 1]?.roomId).toBe(first.roomId)
     expect(fake.configs[fake.configs.length - 1]?.config).toEqual({
       appId: 'gritos-app-v1',
+      identity: 'local',
       relayConfig: { urls: ['wss://nuevo.example'] },
     })
     expect(manager.getRoomConnection(first.roomId)?.hasPassword).toBe(true)

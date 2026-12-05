@@ -10,7 +10,7 @@ import runbook from '../docs/runbook-trackers.md?raw'
  * runbook). Keeps both from silently regressing:
  *
  *  1. the security reference's "Public relay notice" section documents the
- *     effective default relay list (the `wss://` URLs in Trystero 0.26.0's
+ *     effective default relay list (the `wss://` URLs in Trystero 0.27.0's
  *     `defaultRelayUrls`), and
  *  2. `docs/runbook-trackers.md` exists and names the tracker-error banner.
  *
@@ -23,35 +23,36 @@ import runbook from '../docs/runbook-trackers.md?raw'
  * from `defaultRelayUrls` in `@trystero-p2p/nostr/dist/index.mjs`.
  */
 const issueDefaultRelays = [
-  'wss://0x-nostr-relay.fly.dev',
-  'wss://bendernostur.duckdns.org:8443',
-  'wss://cdn.satellite.earth',
-  'wss://nos.lol',
+  'wss://bucket.coracle.social',
+  'wss://fanfares.nostr1.com',
+  'wss://no.str.cr',
+  'wss://nostr-01.yakihonne.com',
+  'wss://nostr-pub.wellorder.net',
+  'wss://nostr.azzamo.net',
   'wss://nostr.chaima.info',
-  'wss://nostr.christiansass.de',
-  'wss://nostr.rblb.it',
-  'wss://nostr.red5d.dev',
-  'wss://nostr.robosats.org',
-  'wss://nostr.stakey.net',
-  'wss://nostrcity-club.fly.dev',
-  'wss://relay-dev.gulugulu.moe',
-  'wss://relay.aarpia.com',
-  'wss://relay.agentry.com',
-  'wss://relay.bitmacro.cloud',
-  'wss://relay.bullishbounty.com',
-  'wss://relay.degmods.com',
-  'wss://relay.flashapp.me',
-  'wss://relay.grigic.org',
-  'wss://relay.hackshed.dev',
-  'wss://relay.kaleidoswap.com',
-  'wss://relay.layer.systems',
-  'wss://relay.nostr.blockhenge.com',
-  'wss://relay.nostr.dev.br',
-  'wss://relay.nostrmap.net',
-  'wss://relay.novospes.com',
-  'wss://relay.piazza.today',
-  'wss://relay.routstr.com',
-  'wss://testr.nymble.world',
+  'wss://nostr.data.haus',
+  'wss://nostr.hifish.org',
+  'wss://nostr.liberty.fans',
+  'wss://nostr.overmind.lol',
+  'wss://nostr.sathoarder.com',
+  'wss://nostrelay.circum.space',
+  'wss://relay.angor.io',
+  'wss://relay.ditto.pub',
+  'wss://relay.dwadziesciajeden.pl',
+  'wss://relay.fundstr.me',
+  'wss://relay.guggero.org',
+  'wss://relay.masize.com',
+  'wss://relay.minibolt.info',
+  'wss://relay.mostro.network',
+  'wss://relay.nostr.com',
+  'wss://relay.nostr.net',
+  'wss://relay.nostrhub.fr',
+  'wss://relay.notoshi.win',
+  'wss://relay.primal.net',
+  'wss://relay.snort.social',
+  'wss://relay.wavlake.com',
+  'wss://soloco.nl',
+  'wss://yabu.me',
 ]
 
 describe('tracker documentation (issues #51/#132)', () => {
@@ -81,9 +82,7 @@ describe('tracker documentation (issues #51/#132)', () => {
     // Scoped to the defaults bullet list — the only place security.md
     // enumerates relay URLs as `- `wss://…`` lines — so a hand-added URL
     // cannot masquerade as a library default.
-    const documented = [...security.matchAll(/^- `(wss:\/\/[^`]+)`$/gm)].map(
-      (match) => match[1],
-    )
+    const documented = [...security.matchAll(/^- `(wss:\/\/[^`]+)`$/gm)].map((match) => match[1])
     expect(documented.length).toBeGreaterThan(0)
     for (const url of documented) {
       expect(defaultRelayUrls).toContain(url)
