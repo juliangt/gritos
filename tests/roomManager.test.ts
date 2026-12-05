@@ -2313,15 +2313,15 @@ const packageJson = JSON.parse(packageJsonRaw) as {
 
 describe('Nostr transport contract (issue #132)', () => {
   it('depends on @trystero-p2p/nostr at the exact pinned version', () => {
-    expect(packageJson.dependencies?.['@trystero-p2p/nostr']).toBe('0.25.4')
+    expect(packageJson.dependencies?.['@trystero-p2p/nostr']).toBe('0.26.0')
 
     // Raw-bytes check: the specifier in package.json itself must be exactly
-    // "0.25.4" — a `^`/`~` prefix would violate the exact-pinning policy
+    // "0.26.0" — a `^`/`~` prefix would violate the exact-pinning policy
     // even though the parsed object above would look identical.
     const rawSpecifier = /"@trystero-p2p\/nostr":\s*"([^"]+)"/.exec(packageJsonRaw)
     expect(rawSpecifier).not.toBeNull()
     expect(rawSpecifier?.[1]).toMatch(/^\d+\.\d+\.\d+$/)
-    expect(rawSpecifier?.[1]).toBe('0.25.4')
+    expect(rawSpecifier?.[1]).toBe('0.26.0')
   })
 
   it('no longer depends on the WebTorrent transport package', () => {

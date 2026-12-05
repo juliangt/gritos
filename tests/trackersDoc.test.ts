@@ -10,7 +10,7 @@ import runbook from '../docs/runbook-trackers.md?raw'
  * runbook). Keeps both from silently regressing:
  *
  *  1. the security reference's "Public relay notice" section documents the
- *     effective default relay list (the `wss://` URLs in Trystero 0.25.4's
+ *     effective default relay list (the `wss://` URLs in Trystero 0.26.0's
  *     `defaultRelayUrls`), and
  *  2. `docs/runbook-trackers.md` exists and names the tracker-error banner.
  *
@@ -23,34 +23,35 @@ import runbook from '../docs/runbook-trackers.md?raw'
  * from `defaultRelayUrls` in `@trystero-p2p/nostr/dist/index.mjs`.
  */
 const issueDefaultRelays = [
-  'wss://basspistol.org',
-  'wss://bucket.coracle.social',
-  'wss://chorus.pjv.me',
-  'wss://koru.bitcointxoko.org',
+  'wss://0x-nostr-relay.fly.dev',
+  'wss://bendernostur.duckdns.org:8443',
+  'wss://cdn.satellite.earth',
   'wss://nos.lol',
-  'wss://nostr-01.uid.ovh',
-  'wss://nostr-01.yakihonne.com',
-  'wss://nostr-relay.corb.net',
-  'wss://nostr.data.haus',
-  'wss://nostr.islandarea.net',
-  'wss://nostr.sathoarder.com',
-  'wss://nostr.tegila.com.br',
-  'wss://nostr.vulpem.com',
-  'wss://purplerelay.com',
-  'wss://relay-can.zombi.cloudrodion.com',
-  'wss://relay-rpi.edufeed.org',
-  'wss://relay.agorist.space',
-  'wss://relay.artio.inf.unibe.ch',
-  'wss://relay.mostr.pub',
-  'wss://relay.mostro.network',
-  'wss://relay.sigit.io',
-  'wss://relay02.lnfi.network',
-  'wss://schnorr.me',
-  'wss://social.amanah.eblessing.co',
-  'wss://staging.yabu.me',
-  'wss://strfry.shock.network',
-  'wss://top.testrelay.top',
-  'wss://yabu.me/v2',
+  'wss://nostr.chaima.info',
+  'wss://nostr.christiansass.de',
+  'wss://nostr.rblb.it',
+  'wss://nostr.red5d.dev',
+  'wss://nostr.robosats.org',
+  'wss://nostr.stakey.net',
+  'wss://nostrcity-club.fly.dev',
+  'wss://relay-dev.gulugulu.moe',
+  'wss://relay.aarpia.com',
+  'wss://relay.agentry.com',
+  'wss://relay.bitmacro.cloud',
+  'wss://relay.bullishbounty.com',
+  'wss://relay.degmods.com',
+  'wss://relay.flashapp.me',
+  'wss://relay.grigic.org',
+  'wss://relay.hackshed.dev',
+  'wss://relay.kaleidoswap.com',
+  'wss://relay.layer.systems',
+  'wss://relay.nostr.blockhenge.com',
+  'wss://relay.nostr.dev.br',
+  'wss://relay.nostrmap.net',
+  'wss://relay.novospes.com',
+  'wss://relay.piazza.today',
+  'wss://relay.routstr.com',
+  'wss://testr.nymble.world',
 ]
 
 describe('tracker documentation (issues #51/#132)', () => {
