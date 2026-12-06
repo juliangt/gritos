@@ -542,6 +542,39 @@ export const en = {
   'feed.newMessagesOther': '↓ {count} new messages',
 
   /**
+   * Audit D6 (P2) — day-separator labels between rows of different local
+   * calendar days. Older days use the short date builder (lib/feed's
+   * `daySeparatorLabel`), which — like the whole i18n runtime — avoids
+   * `Intl` by design: a day-first 'day month' shape ('5 Dec') with the year
+   * appended only when it differs from the current one. The short month
+   * names get their own keys, so en/es parity stays compile-enforced.
+   */
+  'feed.dayToday': 'Today',
+  'feed.dayYesterday': 'Yesterday',
+  /** Audit D6 — short month names for day-separator dates ('5 Dec'). */
+  'feed.monthJan': 'Jan',
+  'feed.monthFeb': 'Feb',
+  'feed.monthMar': 'Mar',
+  'feed.monthApr': 'Apr',
+  'feed.monthMay': 'May',
+  'feed.monthJun': 'Jun',
+  'feed.monthJul': 'Jul',
+  'feed.monthAug': 'Aug',
+  'feed.monthSep': 'Sep',
+  'feed.monthOct': 'Oct',
+  'feed.monthNov': 'Nov',
+  'feed.monthDec': 'Dec',
+
+  /**
+   * Audit D6 (P2) — the unread divider rendered before the first unread row
+   * of a feed opened with unread > 0 (the position is captured in the store
+   * BEFORE the badge clears — see `lastReadCount`). Accent variant of the
+   * day separators; `role="separator"` plus this text keep it sensible to
+   * assistive tech.
+   */
+  'feed.unreadDivider': 'New messages',
+
+  /**
    * RF-05 — placeholder stored/rendered when a room chat arrives encrypted
    * and cannot be opened (theoretical no-key/derivation-collision case): the
    * raw ciphertext must NEVER reach the feed as text.

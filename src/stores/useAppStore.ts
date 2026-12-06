@@ -223,6 +223,18 @@ export interface Room {
    * written before the hint existed stay valid.
    */
   peerlessHint?: boolean
+  /**
+   * Audit D6 (P2) — how many of this feed's trailing rows were unread the
+   * last time this view was OPENED: captured in `setActiveView` the moment
+   * BEFORE the badge itself clears (the clearing semantics are untouched —
+   * same branch, same write), so the MessageFeed can place the "New
+   * messages" divider at the right row while `unread` is already 0.
+   * Reopening a fully-read view latches it back to 0 — that is what retires
+   * the divider after the user has seen the messages (switch away and back).
+   * 0/undefined = nothing was unread at the last open (no divider).
+   * Memory-only, like every Room field.
+   */
+  lastReadCount?: number
 }
 
 export interface DmChannel {
@@ -277,6 +289,15 @@ export interface DmChannel {
    * Trystero peerIds, a disjoint namespace from 32-hex fingerprints).
    */
   global?: boolean
+  /**
+   * Audit D6 (P2) — the DmChannel twin of `Room.lastReadCount`: how many of
+   * this channel's trailing rows were unread the last time the view was
+   * OPENED, captured in `setActiveView` BEFORE the badge clears so the feed
+   * can place the "New messages" divider (unread-clearing semantics
+   * untouched). Reopening a fully-read view latches it back to 0, retiring
+   * the divider. 0/undefined = nothing unread at the last open. Memory-only.
+   */
+  lastReadCount?: number
 }
 
 export type ActiveView = { kind: 'room'; id: string } | { kind: 'dm'; peerId: string }
@@ -565,7 +586,11 @@ export interface AppActions {
   setTyping: (roomId: string, peerId: string, ts: number | null) => void
   /**
    * M2 — switches the focused view without touching any room connection
-   * (RF-02); opening a room or a DM clears its unread badge (RF-04).
+   * (RF-02); opening a room or a DM clears its unread badge (RF-04). Audit
+   * D6 — the same write captures the pre-clear unread count into the
+   * target's `lastReadCount` (the "New messages" divider position); when
+   * the badge is already 0 it latches the capture back to 0, which retires
+   * the divider on the next open.
    */
   setActiveView: (view: ActiveView | null) => void
   /** M2 — recent room names, most-recent-first (RF-02, §8.2). */
@@ -781,8 +806,13 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       const room = state.rooms[roomId]
       if (room === undefined) return state
       if (room.messages.length === 0 && room.unread === 0) return state
+      // Audit D6 — the feed is emptied, so the captured divider position
+      // (if any) resets with it.
       return {
-        rooms: { ...state.rooms, [roomId]: { ...room, messages: [], unread: 0 } },
+        rooms: {
+          ...state.rooms,
+          [roomId]: { ...room, messages: [], unread: 0, lastReadCount: 0 },
+        },
       }
     }),
 
@@ -857,39 +887,46 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
     set((state) => {
       if (view === null) return { activeView: null }
       // Opening a room clears its unread badge (RF-02); opening a DM does
-      // the same for its channel (RF-04).
+      // the same for its channel (RF-04). Audit D6 — in the SAME write (so
+      // the clearing semantics are untouched) the pre-clear unread count is
+      // captured into `lastReadCount`: it is the "New messages" divider
+      // position the feed reads later, when `unread` is already 0. A view
+      // opened with everything read latches `lastReadCount` back to 0 —
+      // that retire is what keeps the divider from ever reappearing after
+      // the user has seen the messages (guarded, so an already-clean room
+      // still takes the cheap `{ activeView }` path below).
       if (view.kind === 'room') {
         const room = state.rooms[view.id]
-        if (room !== undefined && room.unread > 0) {
+        if (room !== undefined && (room.unread > 0 || (room.lastReadCount ?? 0) !== 0)) {
           return {
             activeView: view,
             rooms: {
               ...state.rooms,
-              [view.id]: { ...room, unread: 0 },
+              [view.id]: { ...room, unread: 0, lastReadCount: room.unread },
             },
           }
         }
       }
       if (view.kind === 'dm') {
         const channel = state.dms[view.peerId]
-        if (channel !== undefined && channel.unread > 0) {
+        if (channel !== undefined && (channel.unread > 0 || (channel.lastReadCount ?? 0) !== 0)) {
           return {
             activeView: view,
             dms: {
               ...state.dms,
-              [view.peerId]: { ...channel, unread: 0 },
+              [view.peerId]: { ...channel, unread: 0, lastReadCount: channel.unread },
             },
           }
         }
         // Issue #97 — a manual channel clears its badge the same way (the
         // key namespaces keep `dms` and `manualDms` disjoint).
         const manual = state.manualDms[view.peerId]
-        if (manual !== undefined && manual.unread > 0) {
+        if (manual !== undefined && (manual.unread > 0 || (manual.lastReadCount ?? 0) !== 0)) {
           return {
             activeView: view,
             manualDms: {
               ...state.manualDms,
-              [view.peerId]: { ...manual, unread: 0 },
+              [view.peerId]: { ...manual, unread: 0, lastReadCount: manual.unread },
             },
           }
         }

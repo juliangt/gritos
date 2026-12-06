@@ -871,3 +871,287 @@ describe('MessageFeed author grouping (audit D5)', () => {
     expect(within(body).getByLabelText('delivered')).toBeInTheDocument()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Audit D6 (P2) — hairline separators between feed rows. DAY separators
+// (centered, muted) render between rows whose local calendar days differ,
+// labelled Today / Yesterday / the localized short date (lib/feed's
+// differsLocalDay + daySeparatorLabel, driven by D5's day-key rule; no
+// `Intl` — the i18n runtime's design constraint). The UNREAD divider
+// (accent hairline, "New messages") renders before the first unread row:
+// the position is the unread count the STORE captured in setActiveView the
+// moment BEFORE it cleared the badge (`lastReadCount`), frozen at feed
+// mount. Both carry role="separator" with an accessible label, and a row
+// landing right after either renders as a D5 group start (nick shows).
+// ---------------------------------------------------------------------------
+
+describe('MessageFeed day separators (audit D6)', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000
+
+  function feedProps() {
+    return {
+      peers: [],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  function row(overrides: Partial<Message> = {}): Message {
+    return { ...makeMessages(1)[0]!, ...overrides }
+  }
+
+  /** The feed's message rows (the `.group` roots; separators are siblings). */
+  function feedRows(): HTMLElement[] {
+    return [...screen.getByRole('log').querySelectorAll('.group')] as HTMLElement[]
+  }
+
+  afterEach(cleanup)
+
+  it('inserts a Today separator between a yesterday row and a today row', () => {
+    const yesterday = Date.now() - DAY_MS
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[row({ ts: yesterday }), row({ id: 'm2', text: 'hola 1', ts: Date.now() })]}
+      />,
+    )
+
+    // The separator labels the LATER row's day; both labels ride the same
+    // hairline element, accessible name included (RNF-05).
+    const separator = screen.getByRole('separator', { name: 'Today' })
+    expect(within(separator).getByText('Today')).toBeInTheDocument()
+    expect(feedRows()).toHaveLength(2)
+  })
+
+  it('inserts a Yesterday separator between a two-days-ago row and a yesterday row', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ts: Date.now() - 2 * DAY_MS }),
+          row({ id: 'm2', text: 'hola 1', ts: Date.now() - DAY_MS }),
+        ]}
+      />,
+    )
+
+    const separator = screen.getByRole('separator', { name: 'Yesterday' })
+    expect(within(separator).getByText('Yesterday')).toBeInTheDocument()
+  })
+
+  it('labels an older day break with the localized short date (no Intl)', () => {
+    // Two fixed rows in the PREVIOUS real year: the label is the day-first
+    // short date with the year appended (those days are not this year's).
+    // Local Date constructors throughout, so the expectation holds in any
+    // timezone and on any run date.
+    const previousYear = new Date().getFullYear() - 1
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ts: new Date(previousYear, 11, 5, 22, 0, 0).getTime() }),
+          row({ id: 'm2', text: 'hola 1', ts: new Date(previousYear, 11, 6, 9, 0, 0).getTime() }),
+        ]}
+      />,
+    )
+
+    expect(screen.getByRole('separator', { name: `6 Dec ${previousYear}` })).toBeInTheDocument()
+  })
+
+  it('inserts nothing between same-day rows', () => {
+    const base = Date.now()
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[row({ ts: base }), row({ id: 'm2', text: 'hola 1', ts: base + 60_000 })]}
+      />,
+    )
+
+    expect(screen.queryAllByRole('separator')).toHaveLength(0)
+  })
+
+  it('a day-break row renders as a D5 group start: the nick shows despite the one-minute window', () => {
+    // Same author one minute across local midnight — inside the D5 window,
+    // but belongsToGroup refuses the day change, so both rows show the nick.
+    const beforeMidnight = new Date(2026, 5, 15, 23, 59, 0).getTime()
+    const afterMidnight = new Date(2026, 5, 16, 0, 0, 0).getTime()
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[row({ ts: beforeMidnight }), row({ id: 'm2', text: 'hola 1', ts: afterMidnight })]}
+      />,
+    )
+
+    expect(screen.getAllByText('luna-cauta')).toHaveLength(2)
+    expect(screen.getAllByRole('separator')).toHaveLength(1)
+    const rows = feedRows()
+    expect(rows[0]!.className).not.toContain('-mt-0.5')
+    expect(rows[1]!.className).not.toContain('-mt-0.5')
+  })
+})
+
+describe('MessageFeed unread divider (audit D6)', () => {
+  function feedProps() {
+    return {
+      peers: [],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  /** The feed's message rows (the `.group` roots; separators are siblings). */
+  function feedRows(): HTMLElement[] {
+    return [...screen.getByRole('log').querySelectorAll('.group')] as HTMLElement[]
+  }
+
+  afterEach(cleanup)
+
+  it('renders the divider before the first unread row when opened with unread > 0', () => {
+    // Four rows, two unread at open → the divider sits before index 2.
+    const { container } = render(
+      <MessageFeed {...feedProps()} messages={makeMessages(4)} unreadAtOpen={2} />,
+    )
+
+    const divider = screen.getByRole('separator', { name: 'New messages' })
+    expect(within(divider).getByText('New messages')).toBeInTheDocument()
+    const rows = [...container.querySelectorAll('.group')]
+    expect(rows).toHaveLength(4)
+    expect(rows[2]!.previousElementSibling).toBe(divider)
+    expect(rows[1]!.nextElementSibling).toBe(divider)
+  })
+
+  it('keeps the divider position frozen while the user reads (live arrivals never drag it)', () => {
+    const { rerender, container } = render(
+      <MessageFeed {...feedProps()} messages={makeMessages(4)} unreadAtOpen={2} />,
+    )
+
+    // An arrival rides in while the feed is open (unread stays 0): the
+    // divider must stay pinned before the SAME row, not slide to the tail.
+    rerender(
+      <MessageFeed
+        {...feedProps()}
+        messages={[...makeMessages(4), { ...makeMessages(1)[0]!, id: 'fresh', text: 'fresh' }]}
+        unreadAtOpen={2}
+      />,
+    )
+
+    const divider = screen.getByRole('separator', { name: 'New messages' })
+    const rows = [...container.querySelectorAll('.group')]
+    expect(rows).toHaveLength(5)
+    expect(rows[2]!.previousElementSibling).toBe(divider)
+    expect(rows[2]).toHaveTextContent('hola 2')
+  })
+
+  it('renders no divider when opened with everything read', () => {
+    const { container } = render(
+      <MessageFeed {...feedProps()} messages={makeMessages(4)} unreadAtOpen={0} />,
+    )
+    expect(container.querySelectorAll('[role="separator"]')).toHaveLength(0)
+
+    // The prop is optional: an absent capture (never opened under D6
+    // semantics) divides nothing either.
+    const noProp = render(<MessageFeed {...feedProps()} messages={makeMessages(4)} />)
+    expect(noProp.container.querySelectorAll('[role="separator"]')).toHaveLength(0)
+  })
+
+  it('a reopen with everything read retires the divider (remount with a zero capture)', () => {
+    // The first mount models "opened with unread": divider present.
+    const first = render(<MessageFeed {...feedProps()} messages={makeMessages(4)} unreadAtOpen={2} />)
+    expect(screen.getByRole('separator', { name: 'New messages' })).toBeInTheDocument()
+    first.unmount()
+
+    // Switching away and back remounts the feed (ChatLayout keys it per
+    // room/DM) — and the store has latched the capture to 0: no divider.
+    render(<MessageFeed {...feedProps()} messages={makeMessages(4)} unreadAtOpen={0} />)
+    expect(screen.queryByRole('separator', { name: 'New messages' })).not.toBeInTheDocument()
+  })
+
+  it('the row after the divider renders as a D5 group start: the nick shows', () => {
+    // One author, same day, inside the D5 window: without the divider rows
+    // 1..3 would all be continuations. With two unread, row 2 sits right
+    // after the divider and must open a fresh group.
+    const base = 1_760_000_000_000
+    const messages = makeMessages(4).map((message, index) => ({
+      ...message,
+      ts: base + index * 30_000,
+    }))
+    render(<MessageFeed {...feedProps()} messages={messages} unreadAtOpen={2} />)
+
+    const divider = screen.getByRole('separator', { name: 'New messages' })
+    const rows = feedRows()
+    expect(rows[2]!.previousElementSibling).toBe(divider)
+    // Nicks render on the two group starts only (row 0 and the row after
+    // the divider); the true continuations stay nick-less.
+    expect(screen.getAllByText('luna-cauta')).toHaveLength(2)
+    expect(rows[1]).not.toHaveTextContent('luna-cauta')
+    expect(within(rows[2] as HTMLElement).getByText('luna-cauta')).toBeInTheDocument()
+    expect(rows[3]).not.toHaveTextContent('luna-cauta')
+    expect(rows[2]!.className).not.toContain('-mt-0.5')
+    expect(rows[3]!.className).toContain('-mt-0.5')
+  })
+})
+
+describe('store capture of the unread boundary (audit D6)', () => {
+  function seedRoom(messages: Message[], unread: number): void {
+    useAppStore.getState().upsertRoom({
+      id: 'room-1',
+      name: 'lobby',
+      hasPassword: false,
+      status: 'connected',
+      peers: [],
+      messages,
+      typing: {},
+      unread,
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      historyAskDismissed: false,
+    })
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    useAppStore.setState({ rooms: {}, dms: {}, manualDms: {}, activeView: null })
+  })
+
+  it('captures the unread count at open BEFORE the badge clears (clearing semantics untouched)', () => {
+    seedRoom(makeMessages(5), 3)
+    useAppStore.getState().setActiveView({ kind: 'room', id: 'room-1' })
+
+    const room = useAppStore.getState().rooms['room-1']!
+    expect(room.unread).toBe(0) // the badge still clears on open (RF-02)
+    expect(room.lastReadCount).toBe(3) // captured in the same write, pre-clear
+  })
+
+  it('retires the capture on a clean reopen (the divider must not reappear)', () => {
+    seedRoom(makeMessages(5), 3)
+    useAppStore.getState().setActiveView({ kind: 'room', id: 'room-1' })
+    useAppStore.getState().setActiveView(null)
+    useAppStore.getState().setActiveView({ kind: 'room', id: 'room-1' })
+
+    expect(useAppStore.getState().rooms['room-1']!.lastReadCount).toBe(0)
+  })
+
+  it('captures the DM channel boundary the same way (RF-04 path)', () => {
+    useAppStore.getState().ensureDmChannel('peer-9', 'luna-cauta', null)
+    for (let index = 0; index < 3; index += 1) {
+      useAppStore.getState().appendDmMessage('peer-9', {
+        ...makeMessages(1)[0]!,
+        id: `dm${index}`,
+        authorId: 'peer-9',
+        authorNick: 'luna-cauta',
+        ts: 1_760_000_000_000 + index,
+      })
+    }
+    expect(useAppStore.getState().dms['peer-9']!.unread).toBe(3)
+
+    useAppStore.getState().setActiveView({ kind: 'dm', peerId: 'peer-9' })
+    const channel = useAppStore.getState().dms['peer-9']!
+    expect(channel.unread).toBe(0)
+    expect(channel.lastReadCount).toBe(3)
+  })
+})
