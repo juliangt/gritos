@@ -986,6 +986,18 @@ export const en = {
   'sidebar.roomPasswordAria': 'Room password',
   'sidebar.roomPasswordPlaceholder': 'Room password',
 
+  /** Audit E7 (RF-02) — at the active-room cap the popover offers the
+   * one-step swap under the cap notice: the helper line names the pending
+   * room ({name} is a normalized protocol token, hence the '#' glued to
+   * the placeholder), each active-room row carries the 'Leave & join'
+   * button (verb-first, docs/copy-style.md rule 2) and its accessible name
+   * names BOTH rooms — the one left and the one joined. The busy label
+   * follows the D17 pattern: the ellipsis marks the in-progress swap. */
+  'sidebar.leaveJoinHint': 'Leave one of your active rooms to join #{name}:',
+  'sidebar.leaveJoin': 'Leave & join',
+  'sidebar.leaveJoinAria': 'Leave {room} and join {name}',
+  'sidebar.leaveJoinBusy': 'Leaving & joining…',
+
   // -------------------------------------------------------------------------
   // slash — slash-command docs and local feedback/error lines (issue #99).
   // Feedback lines are local-only (never sent over the wire). The `usage`

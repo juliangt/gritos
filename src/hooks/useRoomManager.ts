@@ -46,7 +46,13 @@ export interface RoomManagerApi {
     name: string,
     password?: string,
   ) => Promise<{ roomId: string | null; error: string | null }>
-  leaveRoom: (roomId: string) => void
+  /**
+   * RF-02 — closes the room's mesh, frees timers and drops its state.
+   * Audit E7 — resolves when the leave is done, so the join popover's
+   * 'Leave & join' swap can run leave → join sequentially (the same
+   * discipline reconnectAll uses). Fire-and-forget callers are unaffected.
+   */
+  leaveRoom: (roomId: string) => Promise<void>
   sendChat: (roomId: string, text: string, ttl?: number, opts?: { isAction?: boolean }) => void
   sendTyping: (roomId: string, on: boolean) => void
   /**
@@ -154,9 +160,9 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     }
   }, [])
 
-  const leave = useCallback((roomId: string) => {
-    void leaveRoom(roomId)
-  }, [])
+  // Audit E7 — the promise is returned (not swallowed), so callers that
+  // need the leave finished before the next step can await it.
+  const leave = useCallback((roomId: string) => leaveRoom(roomId), [])
 
   // Issue #96 — the optional ttl (seconds) threads through to the envelope;
   // Phase 3 wires the composer selector to it. Issue #99 — the /me options

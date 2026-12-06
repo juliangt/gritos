@@ -3,17 +3,24 @@ import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { SelfInfo } from '@trystero-p2p/nostr'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import { useToastStore } from '../src/components/common/toastStore'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
-import { joinRoom, resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
+import { deriveRoomId } from '../src/lib/crypto/hashes'
+import {
+  joinRoom,
+  resetManagerForTests,
+  setJoinRoomFactory,
+  type TrysteroJoinRoom,
+} from '../src/lib/p2p/roomManager'
 import { ROOMS_STORAGE_KEY } from '../src/lib/recentRooms'
 import { ENCRYPTED_ROOM_HINT } from '../src/lib/rooms'
 import { useAppStore, type Message, type Peer, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { useUiStore } from '../src/stores/useUiStore'
-import { installFakeTrystero } from './fakeTrystero'
+import { FakeTrysteroRoom, installFakeTrystero } from './fakeTrystero'
 
 // Real timers: vitest fake timers swallow Node's webcrypto under jsdom and
 // several flows here create identities/join rooms.
@@ -284,9 +291,9 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(state.activeView).toEqual({ kind: 'room', id: joined?.id })
   })
 
-  // RF-02's at-cap OFFER to leave an active room and join the new one is
-  // planned (audit E7) and does not exist yet — what ships today is the
-  // manual Leave button pinned here, plus the cap rejection pinned above.
+  // The manual Leave button stays pinned here (audit B7's consent contract
+  // lives on it); RF-02's at-cap OFFER to leave an active room and join the
+  // new one SHIPS since audit E7 and is pinned by the suite below.
   it('leaves an active room via its own Leave button (RF-02)', async () => {
     const connection = await joinRoom('dev')
     render(<Sidebar />)
@@ -497,6 +504,235 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(dmRow).toHaveClass('font-semibold')
     expect(dmRow).toHaveClass(...accentBar)
     expect(roomRow).not.toHaveClass('before:bg-accent')
+  })
+})
+
+describe('At-cap leave & join offer (audit E7)', () => {
+  /**
+   * Audit E7 (umbrella #166, #286) — a capped join used to dead-end in the
+   * "Active room limit reached (N)" string (RF-02's offer clause was marked
+   * planned by K3). The popover now lists the active rooms under the notice
+   * with a 'Leave & join' button each: leave that room, then join the
+   * pending one sequentially — the typed name AND password carry through,
+   * and a suggested/recents rejection carries the attempted name (issue #87
+   * path). The B7 consent rides along (message-bearing rooms ask first),
+   * the in-flight row reuses the D17 busy pattern (pinned while the leave
+   * has already dropped the room from the store), and failure surfaces
+   * through the same alert line, where the offer list yields — the slot is
+   * free, so the typed join can simply be retried with Join.
+   */
+
+  /** Two real joins against the fake swarm, capped at two. */
+  async function joinToCap(): Promise<{ lobby: string; dev: string }> {
+    useSettingsStore.getState().setSettings({ maxActiveRooms: 2 })
+    const lobby = await joinRoom('lobby')
+    const dev = await joinRoom('dev')
+    return { lobby: lobby.roomId, dev: dev.roomId }
+  }
+
+  /** Opens the popover, submits `name` (with the optional password) at the
+   * cap and waits for the exact notice. */
+  async function capSubmit(name: string, password?: string): Promise<void> {
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+    fireEvent.change(screen.getByLabelText('Room name'), { target: { value: name } })
+    if (password !== undefined) {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Encrypted room' }))
+      fireEvent.change(screen.getByLabelText('Room password'), { target: { value: password } })
+    }
+    fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Active room limit reached (2)')
+  }
+
+  it('a capped submit shows the offer list naming every active room', async () => {
+    await joinToCap()
+    await capSubmit('tercera')
+
+    expect(screen.getByText('Leave one of your active rooms to join #tercera:')).toBeInTheDocument()
+    // One row per active room (scoped to the offer: the Active list renders
+    // the same '#name' tokens), each button naming BOTH rooms.
+    const offer = screen
+      .getByText('Leave one of your active rooms to join #tercera:')
+      .closest('div')
+    expect(offer).not.toBeNull()
+    expect(within(offer as HTMLElement).getByText('#lobby')).toBeInTheDocument()
+    expect(within(offer as HTMLElement).getByText('#dev')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join tercera' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Leave dev and join tercera' })).toBeEnabled()
+    // The offer is an offer: nothing joined, nothing left.
+    expect(Object.keys(useAppStore.getState().rooms)).toHaveLength(2)
+  })
+
+  it('Leave & join leaves the active room and joins the typed room in one step', async () => {
+    const { lobby } = await joinToCap()
+    await capSubmit('tercera')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+
+    await waitFor(() => {
+      const state = useAppStore.getState()
+      const joined = Object.values(state.rooms).find((roomEntry) => roomEntry.name === 'tercera')
+      expect(joined).toBeDefined()
+      expect(state.rooms[lobby]).toBeUndefined()
+      expect(Object.keys(state.rooms)).toHaveLength(2) // the cap still holds
+      expect(state.activeView).toEqual({ kind: 'room', id: joined?.id })
+    })
+    // Success closes the popover and clears the stale cap notice with it.
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Active room limit reached (2)')).not.toBeInTheDocument()
+  })
+
+  it('the typed password carries through the swap (RF-05)', async () => {
+    await joinToCap()
+    await capSubmit('tercera', 'clave-secreta')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+
+    // The swap's swarm keyed on the password-derived roomId (third join:
+    // the capped attempt never reached the factory) and the room is marked
+    // hasPassword — the offer carried the typed password through.
+    const expectedRoomId = await deriveRoomId('tercera', 'clave-secreta')
+    await waitFor(() => {
+      expect(useAppStore.getState().rooms[expectedRoomId]?.hasPassword).toBe(true)
+    })
+    expect(fake.configs[2]?.roomId).toBe(expectedRoomId)
+  })
+
+  it('a message-bearing room asks the B7 confirmation before the swap', async () => {
+    const { lobby } = await joinToCap()
+    useAppStore.getState().appendMessage(lobby, {
+      id: 'm-1',
+      roomId: lobby,
+      authorId: 'peer-aaaa3f1',
+      authorNick: 'luna-cauta',
+      text: 'only copy lives in memory',
+      ts: Date.now(),
+      encrypted: false,
+      status: 'delivered',
+      kind: 'user',
+    })
+    await capSubmit('tercera')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+    // The B7 pair: history-loss consent BEFORE anything is left.
+    expect(screen.getByRole('dialog', { name: 'Leave lobby?' })).toBeInTheDocument()
+    expect(useAppStore.getState().rooms[lobby]).toBeDefined()
+
+    // Cancel keeps everything: dialog closed, popover with its offer intact.
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'Leave lobby?' })).getByRole('button', {
+        name: 'Cancel',
+      }),
+    )
+    expect(screen.queryByRole('dialog', { name: 'Leave lobby?' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join tercera' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+    expect(screen.getByRole('dialog', { name: 'Leave lobby?' })).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    await waitFor(() => {
+      const state = useAppStore.getState()
+      expect(state.rooms[lobby]).toBeUndefined()
+      expect(Object.values(state.rooms).some((roomEntry) => roomEntry.name === 'tercera')).toBe(
+        true,
+      )
+    })
+  })
+
+  it('a failed swap surfaces the join error and the offer yields to it', async () => {
+    const { lobby, dev } = await joinToCap()
+    await capSubmit('tercera')
+    setJoinRoomFactory(
+      vi.fn((): FakeTrysteroRoom => {
+        throw new Error('boom — the swarm refused the join')
+      }) as unknown as TrysteroJoinRoom,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+
+    // The manager's error surfaces verbatim in the same alert line. Wait for
+    // the TEXT (not the alert role, which the stale cap notice already
+    // satisfies): the assertion must not resolve before the swap's async
+    // chain has settled — an early abort here would let the swap's join
+    // register its connection during the NEXT test and steal a cap slot.
+    await screen.findByText('boom — the swarm refused the join')
+    expect(screen.getByRole('alert')).toHaveTextContent('boom — the swarm refused the join')
+    // ...the consented leave stands, the other room stays...
+    expect(useAppStore.getState().rooms[lobby]).toBeUndefined()
+    expect(useAppStore.getState().rooms[dev]).toBeDefined()
+    // ...and the offer list yields to the non-cap error: the slot is free,
+    // so the typed join can simply be retried with Join.
+    expect(
+      screen.queryByText('Leave one of your active rooms to join #tercera:'),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Join' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Leaving & joining…' })).not.toBeInTheDocument()
+  })
+
+  it('the swap gives busy feedback and cannot double-fire (D17 pattern)', async () => {
+    await joinToCap()
+    await capSubmit('tercera')
+    // A room whose getSelf stays pending: holds the swap inside the join so
+    // the in-flight row is observable (the passwordRoomsUi D17 helper).
+    const room = new FakeTrysteroRoom('room-tercera')
+    let release: () => void = () => {}
+    const pendingSelf = new Promise<SelfInfo>((resolve) => {
+      release = () => resolve(room.selfInfo)
+    })
+    vi.spyOn(room, 'getSelf').mockReturnValue(pendingSelf)
+    const factory = vi.fn(() => room)
+    setJoinRoomFactory(factory as unknown as TrysteroJoinRoom)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+
+    // The leave landed (the store dropped lobby) but the join holds: the
+    // pinned busy row keeps the wait visible with the captured name.
+    await waitFor(() => expect(factory).toHaveBeenCalledTimes(1))
+    const busyRow = screen.getByRole('button', { name: 'Leaving & joining…' })
+    expect(busyRow).toBeDisabled()
+    // The G4 spinner rides as decoration; the label carries the state.
+    expect(busyRow.querySelector('span[aria-hidden="true"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Leave dev and join tercera' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Join' })).toBeDisabled()
+    // Double-fire is impossible while the sequence runs.
+    fireEvent.click(screen.getByRole('button', { name: 'Leaving & joining…' }))
+    expect(factory).toHaveBeenCalledTimes(1)
+
+    release()
+    await waitFor(() => {
+      expect(
+        Object.values(useAppStore.getState().rooms).some(
+          (roomEntry) => roomEntry.name === 'tercera',
+        ),
+      ).toBe(true)
+    })
+    expect(screen.queryByRole('button', { name: 'Leaving & joining…' })).not.toBeInTheDocument()
+  })
+
+  it('a suggested-room rejection offers the swap with the attempted name', async () => {
+    const { lobby } = await joinToCap()
+    render(<Sidebar />)
+
+    // The suggested-room path runs through Sidebar.joinByName (issue #87):
+    // the popover opens with the cap notice AND the offer, and its rows
+    // join the SUGGESTED room (a public join — no password exists there).
+    fireEvent.click(screen.getByRole('button', { name: '#general' }))
+    expect(await screen.findByText('Active room limit reached (2)')).toBeInTheDocument()
+    expect(screen.getByText('Leave one of your active rooms to join #general:')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join general' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join general' }))
+
+    await waitFor(() => {
+      const state = useAppStore.getState()
+      const joined = Object.values(state.rooms).find((roomEntry) => roomEntry.name === 'general')
+      expect(joined).toBeDefined()
+      expect(state.rooms[lobby]).toBeUndefined()
+      expect(state.activeView).toEqual({ kind: 'room', id: joined?.id })
+    })
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
   })
 })
 

@@ -160,6 +160,10 @@ export function Sidebar(props: {
   // Last joinByName rejection; rendered inside the open popover (issue #87),
   // so it is always set together with joinOpen and cleared on close/success.
   const [joinError, setJoinError] = useState<string | null>(null)
+  // Audit E7 — the name of THAT rejected join (a suggested or recents
+  // click), so a cap rejection inside the popover can offer 'Leave & join'
+  // with a known target. Same lifecycle as joinError.
+  const [joinAttemptName, setJoinAttemptName] = useState<string | null>(null)
   const joinFormOpen = joinOpen || joinPopoverName !== null
 
   const roomList = Object.values(rooms)
@@ -186,12 +190,22 @@ export function Sidebar(props: {
     const { roomId, error } = await joinRoomFocused(name)
     if (error !== null) {
       setJoinError(error)
+      setJoinAttemptName(name)
       setJoinOpen(true)
       return
     }
     setJoinError(null)
+    setJoinAttemptName(null)
     setJoinOpen(false)
     if (roomId !== null) props.onRoomOpened?.()
+  }
+
+  /** Closes the join popover and clears everything set with it. */
+  const closeJoinForm = () => {
+    setJoinOpen(false)
+    setJoinError(null)
+    setJoinAttemptName(null)
+    closeJoinPopover()
   }
 
   return (
@@ -227,19 +241,16 @@ export function Sidebar(props: {
               // Issue #87: a rejected joinByName (e.g. the RF-02 cap) surfaces
               // inside this popover; onJoined/onDismiss clear it with it.
               // Issue #99: an executor request prefills the name.
+              // Audit E7: the rejected join's name rides along, so a cap
+              // rejection can offer 'Leave & join' with a known target.
               initialName={joinPopoverName ?? undefined}
               managerError={joinError}
+              attemptedName={joinAttemptName ?? undefined}
               onJoined={() => {
-                setJoinOpen(false)
-                setJoinError(null)
-                closeJoinPopover()
+                closeJoinForm()
                 props.onRoomOpened?.()
               }}
-              onDismiss={() => {
-                setJoinOpen(false)
-                setJoinError(null)
-                closeJoinPopover()
-              }}
+              onDismiss={closeJoinForm}
             />
           )}
         </div>

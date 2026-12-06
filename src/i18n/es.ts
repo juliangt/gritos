@@ -678,6 +678,18 @@ export const es: Translations = {
   'sidebar.roomPasswordAria': 'Contraseña de la sala',
   'sidebar.roomPasswordPlaceholder': 'Contraseña de la sala',
 
+  // Auditoría E7 (RF-02) — al alcanzar el límite de salas activas, el
+  // popover ofrece el intercambio en un solo paso debajo del aviso: la
+  // línea de ayuda nombra la sala pendiente ({name} es un token de
+  // protocolo ya normalizado, de ahí la '#' pegada al placeholder), cada
+  // fila de sala activa lleva el botón «Dejar y entrar» (verbo primero,
+  // docs/copy-style.md, regla 2) y su nombre accesible nombra AMBAS salas.
+  // Tuteo («Abandona», «Dejando y entrando…»).
+  'sidebar.leaveJoinHint': 'Abandona una de tus salas activas para entrar en #{name}:',
+  'sidebar.leaveJoin': 'Dejar y entrar',
+  'sidebar.leaveJoinAria': 'Dejar la sala {room} y entrar en {name}',
+  'sidebar.leaveJoinBusy': 'Dejando y entrando…',
+
   // -------------------------------------------------------------------------
   // slash — slash-command docs and local feedback/error lines (issue #99).
   // Feedback lines are local-only (never sent over the wire). The help lines
