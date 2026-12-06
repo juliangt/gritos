@@ -23,6 +23,28 @@
   --gritos-text-muted: #6f6a65;
   --gritos-accent: #c2410c;
   --gritos-accent-text: #fffbeb;
+
+  /*
+   * Author identity palette (spec §10.4, audit A1): 12 fixed entries,
+   * indexed by hash(peerId) hue bucket — src/lib/color.ts only maps the
+   * hash to the var() reference. Per-theme shades because ONE color cannot
+   * pass WCAG AA 4.5:1 on both feed backgrounds (the relative-luminance
+   * windows are disjoint; see src/lib/color.ts). Entry k ≈ hue 30·k at
+   * saturation 65%, lightness tuned per hue so every entry is ≥ 5.18:1
+   * against the bg above; tests/color.test.ts pins every value.
+   */
+  --gritos-author-0: #c92b2b;
+  --gritos-author-1: #975c20;
+  --gritos-author-2: #6d6d17;
+  --gritos-author-3: #477619;
+  --gritos-author-4: #1a7a1a;
+  --gritos-author-5: #1a7949;
+  --gritos-author-6: #197575;
+  --gritos-author-7: #266cb2;
+  --gritos-author-8: #5757db;
+  --gritos-author-9: #8c42d7;
+  --gritos-author-10: #b426b4;
+  --gritos-author-11: #c22975;
 }
 
 .dark {
@@ -35,6 +57,20 @@
   --gritos-text-muted: #a8a29e;
   --gritos-accent: #fb923c;
   --gritos-accent-text: #1c1917;
+
+  /* Dark shades of the same 12 author entries (same indexing; see :root). */
+  --gritos-author-0: #db5757;
+  --gritos-author-1: #bb7128;
+  --gritos-author-2: #a8a824;
+  --gritos-author-3: #66a824;
+  --gritos-author-4: #24a824;
+  --gritos-author-5: #24a866;
+  --gritos-author-6: #24a8a8;
+  --gritos-author-7: #3786d5;
+  --gritos-author-8: #7777e2;
+  --gritos-author-9: #a366df;
+  --gritos-author-10: #d63ed6;
+  --gritos-author-11: #da4f94;
 }
 
 /* Expose the tokens as Tailwind utilities: bg-bg, bg-surface, border-border,

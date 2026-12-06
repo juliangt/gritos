@@ -1,6 +1,6 @@
 import { memo, useState } from 'react'
 import { MarkdownRenderer } from '../../lib/markdown/render'
-import { authorColor } from '../../lib/color'
+import { authorColor, selfColor } from '../../lib/color'
 import { disambiguatedNickname } from '../../lib/nickname'
 import { formatTimeHHMM } from '../../lib/feed'
 import {
@@ -53,10 +53,11 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
 
 /**
  * One flat feed bubble (spec §10.4): no per-message boxes; author in a
- * stable hash color, HH:MM from the author's ts, Markdown-subset body with
- * mention highlighting. Own messages align right and carry the dimmed
- * ✓/✓✓ receipt marker. System lines ('— nick joined —', FIFO
- * separator) render centered and muted.
+ * stable hash-indexed color (audit A1: a fixed AA-checked palette entry as
+ * a CSS token reference — the own nickname in the accent token), HH:MM from
+ * the author's ts, Markdown-subset body with mention highlighting. Own
+ * messages align right and carry the dimmed ✓/✓✓ receipt marker. System
+ * lines ('— nick joined —', FIFO separator) render centered and muted.
  *
  * Issue #95 — another peer's message row carries a discreet inline mute
  * affordance (accessible name 'Mute @nick') whenever the author is a
@@ -205,7 +206,13 @@ export const MessageItem = memo(function MessageItem(props: {
       }}
     >
       <div className="flex items-baseline gap-2 text-xs">
-        <span className="font-semibold" style={{ color: authorColor(props.message.authorId) }}>
+        <span
+          className="font-semibold"
+          // Audit A1 — the own nickname wears the accent token (selfColor),
+          // every other author a fixed AA-checked palette entry (both are
+          // CSS var() references; the theme flips the token underneath).
+          style={{ color: own ? selfColor() : authorColor(props.message.authorId) }}
+        >
           {displayName}
         </span>
         <time dateTime={new Date(props.message.ts).toISOString()} className="text-muted">
