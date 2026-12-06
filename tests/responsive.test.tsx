@@ -92,5 +92,11 @@ describe('Responsive ≤768 px (mobile drawer layout)', () => {
     expect(screen.getByText('**bold** · *italic* · `code`')).toHaveClass('hidden')
     // Compact header: room name plus the settings entry stay available.
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
+    // Audit B1 — the room header on a phone: the status group owns a
+    // full-width row under the title row and the duplicate peer count stays
+    // hidden (the §10.3 status text already carries the count).
+    const statusGroup = screen.getByText('Searching for peers on Nostr relays…').closest('div')
+    expect(statusGroup).toHaveClass('order-last', 'basis-full')
+    expect(screen.getByText('0 peers')).toHaveClass('hidden')
   })
 })

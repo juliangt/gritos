@@ -11,6 +11,15 @@ import { QrSharePopover } from './QrSharePopover'
 const COPIED_FEEDBACK_MS = 2_000
 
 /**
+ * Audit B1 — phone touch targets: the icon buttons keep their small glyphs
+ * and grow a ≥40×40 px hit area under 640 px (min-width/height + flex
+ * centering around the glyph, never a bigger glyph). Desktop keeps the
+ * compact padding of §10.1.
+ */
+const MOBILE_HIT_AREA =
+  'max-sm:inline-flex max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-center'
+
+/**
  * Main-area header (spec §10.1/§10.3): '#name' with the 🔒 marker, the
  * exact connection status text (RF-05: a password room that exhausts the
  * heuristic without peers shows the single not-found message), peer count,
@@ -19,6 +28,14 @@ const COPIED_FEEDBACK_MS = 2_000
  * share affordance (issue #41: navigator.share with a clipboard fallback;
  * the link carries only the room name) with the QR invite popover next to it
  * (issue #100: same link, scannable) and the settings entry (RF-07 modal).
+ *
+ * Audit B1 — under 640 px the single non-wrapping row truncated the room
+ * title to a couple of characters, so the header wraps into two rows: row 1
+ * keeps ☰ + the room title + the action buttons; row 2 is the status group
+ * (`order-last basis-full`), where the status text wraps instead of
+ * truncating and the duplicate peer count disappears (the §10.3 status text
+ * already carries it). At ≥640 px (`sm:`) the single §10.1 row comes back
+ * with the exact same element order as before.
  */
 export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => void }) {
   const t = useT()
@@ -34,11 +51,9 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
     if (room === null) return
     const url = buildRoomLink(room.name)
     if (typeof navigator.share === 'function') {
-      void navigator
-        .share({ title: t('chat.shareTitle', { name: room.name }), url })
-        .catch(() => {
-          // Share sheet dismissed — nothing to report.
-        })
+      void navigator.share({ title: t('chat.shareTitle', { name: room.name }), url }).catch(() => {
+        // Share sheet dismissed — nothing to report.
+      })
       return
     }
     void navigator.clipboard
@@ -53,13 +68,15 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
   }
 
   return (
-    <header className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2">
+    // Audit B1 — `flex-wrap` lets the status group take its own full-width
+    // row under 640 px; row-gap keeps the two rows separated.
+    <header className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2">
       <button
         type="button"
         onClick={props.onToggleSidebar}
         aria-label={t('chat.toggleSidebarAria')}
         title={t('chat.toggleSidebarTitle')}
-        className="rounded px-1.5 py-1 text-base leading-none hover:bg-bg"
+        className={`rounded px-1.5 py-1 text-base leading-none hover:bg-bg ${MOBILE_HIT_AREA}`}
       >
         ☰
       </button>
@@ -68,7 +85,10 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
         <h1 className="text-sm font-semibold">gritos</h1>
       ) : (
         <>
-          <h1 className="truncate text-sm font-semibold">
+          {/* Audit B1 — the title shares row 1 only with fixed-size buttons,
+              so `min-w-0 truncate` under real width pressure still leaves a
+              readable name: the status text is the element that yields. */}
+          <h1 className="min-w-0 truncate text-sm font-semibold">
             #{props.room.name}
             {props.room.hasPassword && (
               <span
@@ -81,15 +101,28 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
               </span>
             )}
           </h1>
-          <StatusDot status={props.room.status} />
-          <span className="min-w-0 truncate text-xs text-muted">{roomStatusText(props.room)}</span>
-          {/* Issue #125 — a peerless room over healthy trackers stays
-              `searching`: this subordinate line says the room may simply be
-              empty (never the error wording; the §10.3 texts stay pinned). */}
-          {props.room.peerlessHint === true && (
-            <span className="min-w-0 truncate text-xs text-muted">{t('chat.peerlessHint')}</span>
-          )}
-          <span className="ml-auto shrink-0 text-xs text-muted">
+          {/* Audit B1 — the status group is one full-width row on phones
+              (after the action row via `order-last basis-full`): the §10.3
+              text wraps there (`sm:truncate` keeps the desktop ellipsis) so
+              the error/searching wording stays readable, and the peerless
+              hint (issue #125) rides the same row. */}
+          <div className="order-last flex min-w-0 basis-full items-center gap-2 max-sm:flex-wrap sm:order-none sm:basis-auto">
+            <StatusDot status={props.room.status} />
+            <span className="min-w-0 text-xs text-muted sm:truncate">
+              {roomStatusText(props.room)}
+            </span>
+            {/* Issue #125 — a peerless room over healthy trackers stays
+                `searching`: this subordinate line says the room may simply be
+                empty (never the error wording; the §10.3 texts stay pinned). */}
+            {props.room.peerlessHint === true && (
+              <span className="min-w-0 text-xs text-muted sm:truncate">
+                {t('chat.peerlessHint')}
+              </span>
+            )}
+          </div>
+          {/* Audit B1 — mobile drops this duplicate count: the §10.3 status
+              text already carries it ('P2P channel established · N peers'). */}
+          <span className="ml-auto hidden shrink-0 text-xs text-muted sm:inline">
             {tPlural('common.peerCount', props.room.peers.length)}
           </span>
           <button
@@ -97,7 +130,7 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
             onClick={shareRoom}
             aria-label={t('chat.shareRoomAria')}
             title={t('chat.shareRoomAria')}
-            className="rounded px-1.5 py-1 text-base leading-none hover:bg-bg"
+            className={`rounded px-1.5 py-1 text-base leading-none hover:bg-bg ${MOBILE_HIT_AREA}`}
           >
             ⤴
           </button>
@@ -106,7 +139,7 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
             onClick={() => setQrOpen(true)}
             aria-label={t('qr.buttonLabel')}
             title={t('qr.buttonLabel')}
-            className="rounded px-1.5 py-1 text-xs font-semibold leading-none hover:bg-bg"
+            className={`rounded px-1.5 py-1 text-xs font-semibold leading-none hover:bg-bg ${MOBILE_HIT_AREA}`}
           >
             QR
           </button>
@@ -114,7 +147,10 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
       )}
 
       {copied && (
-        <span aria-live="polite" className="shrink-0 text-xs text-muted">
+        // Audit B1 — the transient feedback also steps below the action row
+        // on phones (`order-last`; the basis-full status row pushes it to
+        // its own line) instead of squeezing the room title.
+        <span aria-live="polite" className="order-last shrink-0 text-xs text-muted sm:order-none">
           {t('chat.linkCopied')}
         </span>
       )}
@@ -124,7 +160,7 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
         onClick={() => setSettingsOpen(true)}
         aria-label={t('common.settings')}
         title={t('common.settings')}
-        className="rounded px-1.5 py-1 text-base leading-none hover:bg-bg"
+        className={`rounded px-1.5 py-1 text-base leading-none hover:bg-bg ${MOBILE_HIT_AREA}`}
       >
         ⚙
       </button>
