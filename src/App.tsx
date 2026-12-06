@@ -23,7 +23,11 @@ export default function App() {
   const showDebug = useMemo(() => new URLSearchParams(window.location.search).has('debug'), [])
 
   return (
-    <div className="min-h-screen bg-bg text-text">
+    // Audit B4 — dynamic viewport wrapper (`min-h-dvh`, not the old fixed
+    // 100vh floor): under collapsing mobile toolbars 100vh is taller than
+    // the visible height, so the background would extend under the browser
+    // chrome (rationale shared with ChatLayout).
+    <div className="min-h-dvh bg-bg text-text">
       {identity === null ? <OnboardingScreen /> : <ChatLayout />}
       {import.meta.env.DEV && showDebug && <DebugPanel />}
       <UpdateToast />

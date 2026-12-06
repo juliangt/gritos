@@ -256,7 +256,18 @@ export function ChatLayout() {
   const desktopAsideVisible = !isMobile && !sidebarCollapsed
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    // Audit B4 — the shell is sized to the DYNAMIC viewport: a fixed 100vh
+    // height is taller than the visible viewport under mobile browser
+    // chrome (collapsing/expanding toolbars), so the composer could sit
+    // under the toolbar; `h-dvh` tracks the real visible height instead.
+    // No 100vh fallback: dvh is Baseline (Chrome/Edge 108, Firefox 101,
+    // Safari 15.4 — every browser in scope for a WebRTC + secure-context
+    // app) and audit B9 already ships `max-h-[90dvh]` fallback-free. On
+    // Chromium/Android the on-screen keyboard keeps shrinking this shell
+    // through the `interactive-widget=resizes-content` viewport meta
+    // (index.html); Firefox/Android resize by default and iOS Safari is
+    // unchanged (it pans the visual viewport).
+    <div className="flex h-dvh overflow-hidden">
       {/* RF-06 — latency is measured per room, not only for the focused one:
           every active room runs its own ping/pong loop. */}
       {Object.keys(rooms).map((roomId) => (

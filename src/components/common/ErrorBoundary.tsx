@@ -42,7 +42,10 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
             color: 'var(--gritos-text)',
             display: 'flex',
             justifyContent: 'center',
-            minHeight: '100vh',
+            // Audit B4 — dynamic viewport (no vh fallback; see ChatLayout):
+            // under collapsing mobile toolbars 100vh centers the crash card
+            // against a taller-than-visible box, pushing it under the chrome.
+            minHeight: '100dvh',
             padding: '1.5rem',
           }}
         >

@@ -3,6 +3,7 @@ import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import errorBoundaryTsx from '../src/components/common/ErrorBoundary.tsx?raw'
 import { ErrorBoundary } from '../src/components/common/ErrorBoundary'
 
 /**
@@ -33,6 +34,11 @@ describe('ErrorBoundary', () => {
     )
     expect(screen.getByRole('alert')).toBeInTheDocument()
     expect(screen.getByText('Something went wrong')).toBeInTheDocument()
+    // Audit B4 — the fallback centers against the DYNAMIC viewport: pinned
+    // on the source bytes because jsdom's CSS parser rejects the `dvh`
+    // unit, so the rendered inline style cannot carry it here.
+    expect(errorBoundaryTsx).toContain("minHeight: '100dvh'")
+    expect(errorBoundaryTsx).not.toContain("'100vh'")
     expect(screen.queryByText('Sala general')).not.toBeInTheDocument()
     // The crash is reported to console.error for diagnosability.
     expect(consoleSpy).toHaveBeenCalled()

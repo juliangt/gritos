@@ -99,4 +99,17 @@ describe('Responsive ≤768 px (mobile drawer layout)', () => {
     expect(statusGroup).toHaveClass('order-last', 'basis-full')
     expect(screen.getByText('0 peers')).toHaveClass('hidden')
   })
+
+  it('sizes the app root and the chat shell to the dynamic viewport (audit B4)', async () => {
+    const view = await renderMobileApp()
+    // dvh, not a fixed 100vh height: under mobile browser chrome the
+    // shell must track the VISIBLE viewport, or the composer sits under
+    // the toolbar/keyboard. (Class names kept out of this comment: the
+    // buildOutput suite pins the old utilities' absence from the CSS, and
+    // Tailwind's candidate scanner reads comments too.)
+    expect(view.container.firstElementChild).toHaveClass('min-h-dvh')
+    const shell = view.container.querySelector('.h-dvh')
+    expect(shell, 'the ChatLayout root keeps the h-dvh shell sizing').toBeInTheDocument()
+    expect(shell).toHaveClass('overflow-hidden')
+  })
 })

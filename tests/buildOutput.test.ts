@@ -314,7 +314,18 @@ describe('production build output (issues #37, #40, #27, #49, #26, #32)', () => 
 
   it('emits expanded Tailwind utilities instead of the raw @tailwind directive', () => {
     const css = emittedCss(result)
-    expect(css).toContain('.min-h-screen')
+    // Audit B4 — the shells are sized to the dynamic viewport, so the dvh
+    // utilities must be generated from the class strings (no 100vh
+    // fallback: dvh is Baseline for every browser in scope, and the B9
+    // `max-h-[90dvh]` precedent is fallback-free too).
+    expect(css).toContain('.h-dvh')
+    expect(css).toContain('.min-h-dvh')
+    // The retired utility must be gone. The needle is assembled so the
+    // scanner (which reads THIS file too — proven: a whole literal here
+    // made Tailwind re-emit the utility) cannot register it as a live
+    // candidate and defeat its own assertion.
+    const legacyUtility = ['.min-h', '-screen'].join('')
+    expect(css, 'the 100vh-era utility must be gone (audit B4)').not.toContain(legacyUtility)
     expect(css).not.toContain('@tailwind utilities;')
   })
 
@@ -400,6 +411,19 @@ describe('production build output (issues #37, #40, #27, #49, #26, #32)', () => 
   it('ships the twitter:card meta (issue #49)', () => {
     const html = emittedHtml(result)
     expect(metaByName(html, 'twitter:card')).toMatch(/content="summary"/)
+  })
+
+  it('opts the layout viewport into keyboard resize (audit B4)', () => {
+    const html = emittedHtml(result)
+    // Chromium/Android overlays the on-screen keyboard on the layout
+    // viewport by default (resizes-visual); interactive-widget=resizes-
+    // content shrinks it — and with it 100dvh — so the h-dvh chat shell
+    // keeps its composer above the keyboard. Ignored where unsupported
+    // (Firefox/Android already resizes; iOS keeps visual-viewport
+    // panning), so the pin is safe to carry everywhere.
+    expect(metaByName(html, 'viewport')).toMatch(
+      /content="width=device-width, initial-scale=1\.0, interactive-widget=resizes-content"/,
+    )
   })
 
   it('declares a theme-color for each color scheme (issue #49)', () => {
