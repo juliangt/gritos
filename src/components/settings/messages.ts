@@ -498,6 +498,22 @@ export const QR_DOWNLOAD_BUTTON = t('qr.downloadButton')
  * docblock; the contact flow reuses the same key). */
 export const QR_SAME_INSTALL_NOTE = t('qr.sameInstallNote')
 
+/** Audit G5 — the room QR modal's visible title with the room name
+ * («Scan to join #lobby»), mirroring the dialog's accessible name.
+ * Locale-live builder (see the module docblock). */
+export function qrTitleText(roomName: string): string {
+  return t('qr.title', { roomName })
+}
+
+/** Audit G5 — the modal's ✕ close control (accessible name).
+ * Legacy shim (module-load resolution; see the module docblock). */
+export const QR_CLOSE_ARIA = t('qr.closeAria')
+
+/** Audit G5 — plain scan instruction with the same-install disclosure,
+ * replacing the old link-topology wording in the room QR modal.
+ * Legacy shim (module-load resolution; see the module docblock). */
+export const QR_SCAN_NOTE = t('qr.scanNote')
+
 // ---------------------------------------------------------------------------
 // Issue #104 phase 4 — the service-worker update toast (App-level, bottom
 // corner): a waiting worker means a deployed new version is ready behind

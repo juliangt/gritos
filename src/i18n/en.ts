@@ -1094,6 +1094,14 @@ export const en = {
   'qr.downloadButton': 'Download PNG',
   /** Same-deployment disclosure (issue #100 Risks): a QR from another install joins nothing. */
   'qr.sameInstallNote': 'The QR links to this same installation.',
+  /** Audit G5 — visible modal title: the room being joined, `#`-prefixed. */
+  'qr.title': 'Scan to join #{roomName}',
+  /** Audit G5 — the ✕ close control's accessible name (the modal also
+   * closes on Esc and backdrop clicks). */
+  'qr.closeAria': 'Close the QR code',
+  /** Audit G5 — plain scan instruction replacing the old link-topology
+   * wording for the room QR, keeping the same-install disclosure. */
+  'qr.scanNote': 'Point another phone\'s camera at this code to open the room. It only works on this same installation.',
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, spec §12.2):

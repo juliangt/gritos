@@ -30,7 +30,13 @@ import { buildQrMatrix, type QrMatrix } from './qr'
  */
 export const QR_QUIET_ZONE_MODULES = 4
 
-/** On-screen canvas: pixels per module (CSS classes fix the display size). */
+/**
+ * On-screen canvas: pixels per module for the contact flow's QR (issue #105),
+ * the last consumer of the fixed-scale scheme. Audit G5 replaced the room QR
+ * popover's fixed 4 px/module with the DPR-aware integer scaling below
+ * (`qrOnscreenModulePx`/`qrOnscreenCssSize`/`qrDevicePixelRatio`); the
+ * contact screen keeps the original constant until its own pass.
+ */
 export const QR_ONSCREEN_MODULE_PX = 4
 
 /** PNG export: minimum pixels per module before the size floor kicks in. */
@@ -61,6 +67,55 @@ export function qrPixelSize(moduleCount: number, modulePx: number): number {
 export function qrExportModulePx(moduleCount: number): number {
   const side = moduleCount + 2 * QR_QUIET_ZONE_MODULES
   return Math.max(QR_EXPORT_MODULE_PX, Math.ceil(QR_EXPORT_MIN_PX / side))
+}
+
+/**
+ * Audit G5 (issue #270) — the room QR popover's on-screen floor: the canvas'
+ * CSS side never renders under this many CSS px (176 px was too small to
+ * scan comfortably from another phone; 224 px is the audit's minimum).
+ */
+export const QR_ONSCREEN_MIN_CSS_PX = 224
+
+/**
+ * Audit G5 — cap on `devicePixelRatio` when sizing the on-screen backing
+ * store, so a 4× screen can never blow the canvas up into a huge bitmap
+ * (3 covers every shipping phone; the headroom above it is not worth the
+ * memory).
+ */
+export const QR_MAX_PIXEL_RATIO = 3
+
+/**
+ * Audit G5 — whole CSS px per module for the on-screen canvas: the smallest
+ * integer that pushes the full side (quiet zone included) to at least
+ * `QR_ONSCREEN_MIN_CSS_PX`. Integer AND per-module: the previous fixed
+ * 4 px/module backing store was stretched to 176 CSS px (a non-integer
+ * upscale that blurred module edges, and a downscale for longer links).
+ */
+export function qrOnscreenModulePx(moduleCount: number): number {
+  const side = moduleCount + 2 * QR_QUIET_ZONE_MODULES
+  return Math.max(1, Math.ceil(QR_ONSCREEN_MIN_CSS_PX / side))
+}
+
+/**
+ * Audit G5 — the on-screen canvas' CSS side for a matrix: an exact integer
+ * multiple of the module grid (`qrOnscreenModulePx` × the full side), so the
+ * CSS box never resamples the symbol. The backing store must be this times
+ * `qrDevicePixelRatio` (see the popover) to stay edge-crisp on screen.
+ */
+export function qrOnscreenCssSize(moduleCount: number): number {
+  return qrPixelSize(moduleCount, qrOnscreenModulePx(moduleCount))
+}
+
+/**
+ * Audit G5 — clamps a `devicePixelRatio` reading into the integer 1..
+ * `QR_MAX_PIXEL_RATIO` range the on-screen painter supports: non-integer
+ * ratios (1.5, 2.625…) round, 0/undefined/NaN fall back to 1, anything
+ * above the cap truncates. Whole device px per module is what keeps the
+ * symbol free of anti-aliased edges.
+ */
+export function qrDevicePixelRatio(ratio: number | undefined): number {
+  const rounded = Math.round(ratio ?? 1)
+  return Math.min(QR_MAX_PIXEL_RATIO, Math.max(1, Number.isNaN(rounded) ? 1 : rounded))
 }
 
 /**

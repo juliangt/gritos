@@ -9,8 +9,12 @@ import {
   QR_DARK_COLOR,
   QR_EXPORT_MIN_PX,
   QR_LIGHT_COLOR,
-  QR_ONSCREEN_MODULE_PX,
+  QR_MAX_PIXEL_RATIO,
+  QR_ONSCREEN_MIN_CSS_PX,
+  qrDevicePixelRatio,
   qrExportModulePx,
+  qrOnscreenCssSize,
+  qrOnscreenModulePx,
   qrPngFilename,
   qrPixelSize,
 } from '../src/lib/qrCanvas'
@@ -18,22 +22,29 @@ import { buildRoomLink } from '../src/lib/shareLinks'
 import type { Room } from '../src/stores/useAppStore'
 import {
   QR_BUTTON_LABEL,
+  QR_CLOSE_ARIA,
   QR_DIALOG_LABEL,
   QR_DOWNLOAD_BUTTON,
-  QR_SAME_INSTALL_NOTE,
+  QR_SCAN_NOTE,
   qrCanvasLabel,
+  qrTitleText,
 } from '../src/components/settings/messages'
 import { installFakeTrystero } from './fakeTrystero'
 
 /**
  * Issue #100 (Phase 2) — the QR invite popover behind the header's 'QR'
  * button: it renders the exact share link (buildRoomLink output, never the
- * password — RF-05) as a canvas QR plus the link fallback, the same-install
- * note and the PNG download. jsdom ships no real canvas, so the 2D context
- * is stubbed with a minimal fillRect/fillStyle recorder: that keeps the
- * painting assertions non-visual but exact (module count, colors, geometry),
- * and the download path is exercised by stubbing toBlob + the object URL
- * (same spirit as the navigator.share/clipboard stubs in shareButton.test).
+ * password — RF-05) as a canvas QR plus the link fallback, the plain scan
+ * note and the PNG download. Audit G5 (issue #270) added the visible title
+ * and ✕ close control and replaced the fixed 4 px/module backing store with
+ * integer, DPR-aware scaling (asserted through the same recorder). jsdom
+ * ships no real canvas, so the 2D context is stubbed with a minimal
+ * fillRect/fillStyle recorder: that keeps the painting assertions
+ * non-visual but exact (module count, colors, geometry), and the download
+ * path is exercised by stubbing toBlob + the object URL (same spirit as the
+ * navigator.share/clipboard stubs in shareButton.test). jsdom's
+ * devicePixelRatio is 1, so the non-DPR tests read the CSS scale directly;
+ * the DPR variants stub the ratio and restore it.
  */
 
 beforeEach(() => {
@@ -147,13 +158,16 @@ function openQrPopover(roomOverrides: Partial<Room> = {}): HTMLElement {
 }
 
 describe('ChatHeader QR popover (issue #100, Phase 2)', () => {
-  it('opens with the named canvas, the share link and the same-install note', () => {
+  it('opens titled, with the named canvas, the share link and the plain scan note', () => {
     const dialog = openQrPopover({ name: 'lobby' })
 
+    // Audit G5 — a visible title mirroring the dialog's accessible name.
+    expect(within(dialog).getByRole('heading', { name: qrTitleText('lobby') })).toBeInTheDocument()
     expect(within(dialog).getByRole('img', { name: qrCanvasLabel('lobby') })).toBeInTheDocument()
     expect(within(dialog).getByText(buildRoomLink('lobby'))).toBeInTheDocument()
-    expect(within(dialog).getByText(QR_SAME_INSTALL_NOTE)).toBeInTheDocument()
+    expect(within(dialog).getByText(QR_SCAN_NOTE)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: QR_DOWNLOAD_BUTTON })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: QR_CLOSE_ARIA })).toBeInTheDocument()
   })
 
   it('offers no QR affordance without an active room', () => {
@@ -167,9 +181,17 @@ describe('ChatHeader QR popover (issue #100, Phase 2)', () => {
       name: qrCanvasLabel('lobby'),
     }) as HTMLCanvasElement
 
+    // Audit G5 — the CSS box is the exact integer multiple of the module
+    // grid (side ≥ QR_ONSCREEN_MIN_CSS_PX) and, at jsdom's ratio of 1, the
+    // backing store side equals it. No stretch, no resample.
     const matrix = buildQrMatrix(buildRoomLink('lobby'))
-    expect(canvas.width).toBe(qrPixelSize(matrix.moduleCount, QR_ONSCREEN_MODULE_PX))
-    expect(canvas.height).toBe(canvas.width)
+    const cssModule = qrOnscreenModulePx(matrix.moduleCount)
+    const cssSize = qrOnscreenCssSize(matrix.moduleCount)
+    expect(canvas.width).toBe(cssSize)
+    expect(canvas.width).toBeGreaterThanOrEqual(QR_ONSCREEN_MIN_CSS_PX)
+    expect(cssSize % (matrix.moduleCount + 2 * 4)).toBe(0)
+    expect(canvas.style.width).toBe(`${cssSize}px`)
+    expect(canvas.style.height).toBe(`${cssSize}px`)
 
     const context = contexts.get(canvas)
     expect(context).toBeDefined()
@@ -182,12 +204,12 @@ describe('ChatHeader QR popover (issue #100, Phase 2)', () => {
     const [background, ...modules] = context?.rects ?? []
     expect(background).toEqual({ x: 0, y: 0, w: canvas.width, h: canvas.height })
     for (const rect of modules) {
-      expect(rect.w).toBe(QR_ONSCREEN_MODULE_PX)
-      expect(rect.h).toBe(QR_ONSCREEN_MODULE_PX)
+      expect(rect.w).toBe(cssModule)
+      expect(rect.h).toBe(cssModule)
     }
   })
 
-  it('scales the canvas with long room names (no fixed size)', () => {
+  it('scales the canvas with long room names (integer multiple, still ≥ 224 CSS px)', () => {
     const longName = 'x'.repeat(32)
     const dialog = openQrPopover({ name: longName })
     const canvas = within(dialog).getByRole('img', {
@@ -196,8 +218,65 @@ describe('ChatHeader QR popover (issue #100, Phase 2)', () => {
 
     const matrix = buildQrMatrix(buildRoomLink(longName))
     expect(matrix.moduleCount).toBeGreaterThan(buildQrMatrix(buildRoomLink('lobby')).moduleCount)
-    expect(canvas.width).toBe(qrPixelSize(matrix.moduleCount, QR_ONSCREEN_MODULE_PX))
+    const cssModule = qrOnscreenModulePx(matrix.moduleCount)
+    const cssSize = qrOnscreenCssSize(matrix.moduleCount)
+    expect(canvas.width).toBe(cssSize)
+    expect(canvas.width).toBeGreaterThanOrEqual(QR_ONSCREEN_MIN_CSS_PX)
+    expect(canvas.style.width).toBe(`${cssSize}px`)
     expect(contexts.get(canvas)?.rects).toHaveLength(1 + countDark(matrix))
+    const [, ...modules] = contexts.get(canvas)?.rects ?? []
+    for (const rect of modules) {
+      expect(rect.w).toBe(cssModule)
+    }
+  })
+
+  it('paints a DPR-aware integer backing store, clamped by qrDevicePixelRatio', () => {
+    const matrix = buildQrMatrix(buildRoomLink('lobby'))
+    const cssModule = qrOnscreenModulePx(matrix.moduleCount)
+    const cssSize = qrOnscreenCssSize(matrix.moduleCount)
+    const originalRatio = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')
+    const setRatio = (value: number): void => {
+      Object.defineProperty(window, 'devicePixelRatio', { value, configurable: true })
+    }
+
+    try {
+      // A 2× phone: the backing store doubles (whole device px per module =
+      // cssModule × 2) while the CSS box — and the multiples it guarantees —
+      // stay untouched.
+      setRatio(2)
+      const dialog = openQrPopover({ name: 'lobby' })
+      const canvas = within(dialog).getByRole('img', {
+        name: qrCanvasLabel('lobby'),
+      }) as HTMLCanvasElement
+      expect(canvas.width).toBe(cssSize * 2)
+      expect(canvas.style.width).toBe(`${cssSize}px`)
+      const [, ...moduleRects] = contexts.get(canvas)?.rects ?? []
+      for (const rect of moduleRects) {
+        expect(rect.w).toBe(cssModule * 2)
+        expect(rect.h).toBe(cssModule * 2)
+      }
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('dialog', { name: QR_DIALOG_LABEL })).not.toBeInTheDocument()
+      // Fresh mount for the second ratio (openQrPopover renders its own
+      // ChatHeader; afterEach's cleanup does not run mid-test).
+      cleanup()
+
+      // A 5× reading clamps to QR_MAX_PIXEL_RATIO: the canvas never blows up.
+      setRatio(5)
+      const capped = openQrPopover({ name: 'lobby' })
+      const cappedCanvas = within(capped).getByRole('img', {
+        name: qrCanvasLabel('lobby'),
+      }) as HTMLCanvasElement
+      expect(cappedCanvas.width).toBe(cssSize * QR_MAX_PIXEL_RATIO)
+      expect(qrDevicePixelRatio(1.5)).toBe(2)
+      expect(qrDevicePixelRatio(undefined)).toBe(1)
+    } finally {
+      if (originalRatio === undefined) {
+        Reflect.deleteProperty(window, 'devicePixelRatio')
+      } else {
+        Object.defineProperty(window, 'devicePixelRatio', originalRatio)
+      }
+    }
   })
 
   it('never encodes a password-room secret: the link text and the painted matrix carry only the room name', () => {
@@ -216,7 +295,7 @@ describe('ChatHeader QR popover (issue #100, Phase 2)', () => {
       name: qrCanvasLabel('secreta'),
     }) as HTMLCanvasElement
     const matrix = buildQrMatrix(link)
-    expect(canvas.width).toBe(qrPixelSize(matrix.moduleCount, QR_ONSCREEN_MODULE_PX))
+    expect(canvas.width).toBe(qrOnscreenCssSize(matrix.moduleCount))
     expect(contexts.get(canvas)?.rects).toHaveLength(1 + countDark(matrix))
   })
 
@@ -306,6 +385,22 @@ describe('ChatHeader QR popover (issue #100, Phase 2)', () => {
     // Modal's shared focus trap listens on document (capture) — same target
     // as modal.test.tsx.
     fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: QR_DIALOG_LABEL })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('closes on the ✕ button and returns focus to the QR button (audit G5)', () => {
+    // Esc is unreachable on a keyboard-less phone — the ✕ is the pointer/tap
+    // close, with the A5 40×40 hit area around the glyph.
+    render(<ChatHeader room={room({ name: 'lobby' })} onToggleSidebar={vi.fn()} />)
+    const opener = screen.getByRole('button', { name: QR_BUTTON_LABEL })
+    opener.focus()
+    fireEvent.click(opener)
+    const dialog = screen.getByRole('dialog', { name: QR_DIALOG_LABEL })
+
+    const closeButton = within(dialog).getByRole('button', { name: QR_CLOSE_ARIA })
+    expect(closeButton).toHaveClass('min-h-10', 'min-w-10')
+    fireEvent.click(closeButton)
     expect(screen.queryByRole('dialog', { name: QR_DIALOG_LABEL })).not.toBeInTheDocument()
     expect(document.activeElement).toBe(opener)
   })

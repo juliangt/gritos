@@ -728,6 +728,9 @@ export const es: Translations = {
   'qr.canvasLabel': 'Código QR con el enlace de la sala {roomName}',
   'qr.downloadButton': 'Descargar PNG',
   'qr.sameInstallNote': 'El QR enlaza a esta misma instalación.',
+  'qr.title': 'Escanea para entrar en #{roomName}',
+  'qr.closeAria': 'Cerrar el código QR',
+  'qr.scanNote': 'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona en esta misma instalación.',
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, §12.2). The
