@@ -515,9 +515,11 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
           )}
           {/* Issue #99 — the rejected-submit hint (unknown verb, parse-level
             error): same static role="status" region pattern as the DM
-            states above; transient by content, cleared on edit/send/Esc. */}
+            states above; transient by content, cleared on edit/send/Esc.
+            Audit C8 — an error hint speaks in text-danger, while the
+            neutral DM/queue statuses above stay on the accent. */}
           {hint !== null && (
-            <span className="text-accent" role="status">
+            <span className="text-danger" role="status">
               {hint}
             </span>
           )}

@@ -202,7 +202,7 @@ export function PrivacyTab() {
             time, so it never shows for a wrapped record and disappears once
             the automatic re-wrap lands. */}
         {identityKeyStoredPlaintext() && (
-          <p className="text-xs text-accent" role="alert">
+          <p className="text-xs text-danger" role="alert">
             {t('settings.identityPlaintextNotice')}
           </p>
         )}
@@ -238,7 +238,9 @@ export function PrivacyTab() {
         <button
           type="button"
           onClick={() => setPanicDialogOpen(true)}
-          className={`self-start rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500 ${ACTION_AREA}`}
+          // Audit C8 — token-driven destructive fill; text-accent-text (not
+          // white) keeps the pair ≥ 4.5:1 in both themes (see ConfirmDialog).
+          className={`self-start rounded-md bg-danger px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`}
         >
           {t('panic.buttonLabel')}
         </button>

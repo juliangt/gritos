@@ -139,7 +139,7 @@ export function JoinRoomPopover(props: {
         </>
       )}
       {(error !== null || managerError !== null) && (
-        <p role="alert" className="text-xs text-accent">
+        <p role="alert" className="text-xs text-danger">
           {error ?? managerError}
         </p>
       )}

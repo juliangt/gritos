@@ -36,6 +36,24 @@
   --gritos-accent-text: #fffbeb;
 
   /*
+   * Semantic status colors (audit C8): danger / warning / success for error
+   * messages, destructive actions and the connection-status dot. Per-theme
+   * shades for the same reason as the author palette — one color cannot
+   * clear AA on both backgrounds. Usage modes pinned by tests/color.test.ts:
+   * danger renders as TEXT (role="alert" error lines) and as FILL
+   * (destructive buttons, the error dot) — ≥ 4.5:1 against bg and surface;
+   * warning / success render as dot FILLS only — ≥ 3:1 (WCAG 1.4.11).
+   */
+  /* red-600: 4.83:1 on surface, 4.62:1 on bg. */
+  --gritos-danger: #dc2626;
+  /* yellow-700 — deliberately YELLOW-amber, hues apart from the orange
+   * accent above, so a warning is never mistaken for the brand color.
+   * 4.92:1 on surface, 4.71:1 on bg (headroom over its 3:1 non-text duty). */
+  --gritos-warning: #a16207;
+  /* emerald-600: 3.77:1 on surface, 3.61:1 on bg (non-text minimum). */
+  --gritos-success: #059669;
+
+  /*
    * Author identity palette (spec §10.4, audit A1): 12 fixed entries,
    * indexed by hash(peerId) hue bucket — src/lib/color.ts only maps the
    * hash to the var() reference. Per-theme shades because ONE color cannot
@@ -77,6 +95,15 @@
   --gritos-accent: #fb923c;
   --gritos-accent-text: #1c1917;
 
+  /* Dark shades of the semantic status colors (see :root; audit C8). */
+  /* red-500: 4.65:1 on surface, 5.25:1 on bg. */
+  --gritos-danger: #ef4444;
+  /* amber-400: 10.48:1 on surface, 11.83:1 on bg — clearly yellow next to
+   * the orange dark accent above. */
+  --gritos-warning: #fbbf24;
+  /* emerald-500: 6.89:1 on surface, 7.79:1 on bg. */
+  --gritos-success: #10b981;
+
   /* Dark shades of the same 12 author entries (same indexing; see :root). */
   --gritos-author-0: #db5757;
   --gritos-author-1: #bb7128;
@@ -94,7 +121,7 @@
 
 /* Expose the tokens as Tailwind utilities: bg-bg, bg-surface, border-border,
    border-border-strong, bg-fill-subtle, text-text, text-muted, bg-accent,
-   text-accent… */
+   text-accent, bg-danger, text-danger, bg-warning, bg-success… */
 @theme inline {
   --color-bg: var(--gritos-bg);
   --color-surface: var(--gritos-surface);
@@ -105,6 +132,9 @@
   --color-muted: var(--gritos-text-muted);
   --color-accent: var(--gritos-accent);
   --color-accent-text: var(--gritos-accent-text);
+  --color-danger: var(--gritos-danger);
+  --color-warning: var(--gritos-warning);
+  --color-success: var(--gritos-success);
 }
 
 body {

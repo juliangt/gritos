@@ -41,7 +41,11 @@ export function ConfirmDialog(props: {
           onClick={props.onConfirm}
           className={
             props.danger === true
-              ? `rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500 ${ACTION_AREA}`
+              ? // Audit C8 — token-driven destructive fill. text-accent-text
+                // (not white) keeps the pair ≥ 4.5:1 in BOTH themes: 4.66:1
+                // on light, 4.65:1 on dark — white on the dark shade is
+                // only 3.76:1.
+                `rounded-md bg-danger px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`
               : `rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`
           }
         >
