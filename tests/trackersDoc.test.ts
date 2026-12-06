@@ -101,9 +101,10 @@ describe('tracker documentation (issues #51/#132)', () => {
   it('runbook pins the socket-check mechanism behind the notice (issue #125)', () => {
     // The banner fires only when an expiry finds NO open relay socket; the
     // empty-room and re-arm halves of that contract are both pinned, and the
-    // pre-#125 "no peers and no signals" wording stays dead.
-    expect(runbook).toContain('each expiry consults the live tracker sockets (issue #125)')
-    expect(runbook).toContain('no tracker socket open')
+    // pre-#125 "no peers and no signals" wording stays dead. Audit I1: the
+    // runbook's socket prose says "relay sockets" (one user-facing term).
+    expect(runbook).toContain('each expiry consults the live relay sockets (issue #125)')
+    expect(runbook).toContain('no relay socket open')
     expect(runbook).toContain('No one here yet — the room may be empty')
     expect(runbook).toContain('re-arms every ~15 s')
     expect(runbook).not.toContain('no peers and no signals')

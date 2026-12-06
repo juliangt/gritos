@@ -453,7 +453,7 @@ describe('connection status texts (spec §10.3 exact)', () => {
     expect(connectionStatusText('searching', 3)).toBe('Found 3 people — connecting…')
     expect(connectionStatusText('connected', 5)).toBe('Connected · 5 people with you')
     expect(connectionStatusText('error', 0)).toBe(
-      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
     )
   })
 })

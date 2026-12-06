@@ -56,7 +56,7 @@ describe('Network error banner (RNF-07)', () => {
     render(<NetworkErrorBanner />)
 
     expect(screen.getByRole('status')).toHaveTextContent(
-      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
     )
     expect(screen.getByRole('button', { name: 'Open settings' })).toBeInTheDocument()
   })
@@ -121,7 +121,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     // Row 1: the message group (dot + §10.3 text) spans the whole banner
     // width on phones.
     const text = screen.getByText(
-      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
     )
     const messageGroup = text.closest('div')
     expect(messageGroup).not.toBeNull()
@@ -133,7 +133,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     // container, so under 640 px they land on their own row below the
     // text (the ✕ dismiss stays the trailing element).
     const openSettings = screen.getByRole('button', { name: 'Open settings' })
-    const manualDm = screen.getByRole('button', { name: 'or connect without trackers' })
+    const manualDm = screen.getByRole('button', { name: 'or connect without relays' })
     const dismiss = screen.getByRole('button', { name: 'Dismiss the notice' })
     for (const button of [openSettings, manualDm, dismiss]) {
       expect(button.parentElement).toBe(banner)
@@ -145,7 +145,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     render(<NetworkErrorBanner />)
 
     const text = screen.getByText(
-      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
     )
     // The text keeps the grow-and-shrink pair: on its own full-width row it
     // renders at banner width instead of surviving next to the buttons.
@@ -170,7 +170,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     // The two text actions grow tall enough to tap, and a long secondary
     // label may wrap inside the button — layout only, the strings are
     // pinned and untouched.
-    for (const name of ['Open settings', 'or connect without trackers']) {
+    for (const name of ['Open settings', 'or connect without relays']) {
       const button = screen.getByRole('button', { name })
       expect(button).toHaveClass('max-sm:min-h-10', 'max-sm:whitespace-normal')
     }
@@ -201,7 +201,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     expect(banner).not.toHaveClass('flex-wrap')
 
     const messageGroup = screen
-      .getByText("Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.")
+      .getByText("Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.")
       .closest('div')
     expect(messageGroup).toHaveClass('flex-1')
 
@@ -211,7 +211,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
       banner,
       messageGroup as HTMLElement,
       screen.getByRole('button', { name: 'Open settings' }),
-      screen.getByRole('button', { name: 'or connect without trackers' }),
+      screen.getByRole('button', { name: 'or connect without relays' }),
       screen.getByRole('button', { name: 'Dismiss the notice' }),
     ]) {
       expect([...el.classList].some((className) => className.startsWith('sm:'))).toBe(false)

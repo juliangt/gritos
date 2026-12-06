@@ -106,9 +106,9 @@ describe('manual DM phase-4 documentation (issue #97)', () => {
     expect(security).toContain('reserved `manual:` keys')
   })
 
-  it('runbook: the zero-infrastructure path when trackers are unreachable', () => {
+  it('runbook: the zero-infrastructure path when relays are unreachable', () => {
     expect(runbook).toContain('## The zero-infrastructure path: DM via manual invite')
-    expect(runbook).toContain('or connect without trackers')
+    expect(runbook).toContain('or connect without relays')
     expect(runbook).toContain('(spec §12.2)')
   })
 

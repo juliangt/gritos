@@ -171,7 +171,7 @@ describe('🔒 indicators and not-found status (RF-05)', () => {
     expect(screen.getByText('Connection problem')).toBeInTheDocument()
     expect(
       screen.queryByText(
-        "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+        "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
       ),
     ).not.toBeInTheDocument()
     // Nothing is lost: the status dot's accessible name and tooltip carry
@@ -179,12 +179,12 @@ describe('🔒 indicators and not-found status (RF-05)', () => {
     const dot = screen.getByRole(
       'img',
       {
-        name: "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+        name: "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
       },
     )
     expect(dot).toHaveAttribute(
       'title',
-      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
     )
   })
 

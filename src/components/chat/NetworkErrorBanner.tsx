@@ -9,7 +9,7 @@ import { useT } from '../../i18n/index'
 
 /**
  * Audit B2 — the two text actions on the error banner grow ≥40 px tall on
- * phones, and a long label (the secondary 'or connect without trackers'
+ * phones, and a long label (the secondary 'or connect without relays'
  * shortcut) may wrap inside the button — a layout-only relief, the i18n
  * strings stay pinned.
  */

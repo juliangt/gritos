@@ -3,7 +3,7 @@
 |                |                                                                                                                                   |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | **Audience**   | App users (one page)                                                                                                              |
-| **Symptom**    | Non-blocking banner "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings." with the "Open settings" button |
+| **Symptom**    | Non-blocking banner "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings." with the "Open settings" button |
 | **References** | docs/security.md "Public relay notice" · `docs/qa-checklist.md` M6-10 · issues #51/#132                                                      |
 
 ---
@@ -13,9 +13,9 @@
 The browser failed to reach **any** discovery relay (the public Nostr servers that introduce peers to each other by exchanging the initial SDP _handshake_ over NIP-01). Consequences:
 
 - Rooms that are **already connected keep working**: messages travel over direct WebRTC channels, not through the relays.
-- **New peers** cannot be discovered: a room left searching never finds anyone, and once a ~15 s expiry finds no tracker socket open it shows the error banner below.
+- **New peers** cannot be discovered: a room left searching never finds anyone, and once a ~15 s expiry finds no relay socket open it shows the error banner below.
 
-The notice is not a blind timer: the heuristic behind it re-arms every ~15 s while a room searches, and each expiry consults the live tracker sockets (issue #125). It fires only when an expiry finds **no tracker socket open** — a real outage, not a quiet room. An empty room over healthy relays is signaling, not breakage: it stays on "Looking for people…" (the relay detail rides the status dot's tooltip, "Looking for people on the Nostr relays…"; the re-armed check still catches a network that drops later, within ~15 s of the drop) and the status dot carries the subtle hint (tooltip "No one here yet — the room may be empty") instead of the error — audit H1: one calm status line, no second stacked header text. It degrades gracefully: it never blocks the app nor disconnects anyone.
+The notice is not a blind timer: the heuristic behind it re-arms every ~15 s while a room searches, and each expiry consults the live relay sockets (issue #125). It fires only when an expiry finds **no relay socket open** — a real outage, not a quiet room. An empty room over healthy relays is signaling, not breakage: it stays on "Looking for people…" (the relay detail rides the status dot's tooltip, "Looking for people on the Nostr relays…"; the re-armed check still catches a network that drops later, within ~15 s of the drop) and the status dot carries the subtle hint (tooltip "No one here yet — the room may be empty") instead of the error — audit H1: one calm status line, no second stacked header text. It degrades gracefully: it never blocks the app nor disconnects anyone.
 
 ## First checks
 
@@ -42,7 +42,7 @@ A healthy relay answers with at least an `["EOSE", "test"]` frame — the reques
 ## Self-help: alternative relays
 
 1. Open **Settings → Network** (or press "Open settings" on the banner itself).
-2. Under "Add tracker", add one or more working `wss://` relay URLs (your own if you have them; only URLs starting with `wss://` are accepted).
+2. Under "Add relay", add one or more working `wss://` relay URLs (your own if you have them; only URLs starting with `wss://` are accepted).
 3. Press **Reconnect all**: network changes are not applied until the active rooms reconnect.
 4. If you leave the list **empty**, Trystero's default relays are used again (the ones embedded in each release; they are listed in docs/security.md, section "Public relay notice").
 
@@ -53,7 +53,7 @@ A healthy relay answers with at least an `["EOSE", "test"]` frame — the reques
 
 ## The zero-infrastructure path: DM via manual invite
 
-Without trackers there is no discovery, but a 1:1 DM is still possible: the manual invite wizard — "+ invite" in the direct-messages section, or the shortcut on the banner itself ("or connect without trackers") — establishes a direct channel by exchanging two invite blobs copy/paste with the other person, over whatever channel you already share (email, another messenger…). It is signaling with literally zero infrastructure: neither trackers nor a server take part in the handshake, and the encryption and the fingerprint verification are the same as in any DM (spec §12.2).
+Without reachable relays there is no discovery, but a 1:1 DM is still possible: the manual invite wizard — "+ invite" in the direct-messages section, or the shortcut on the banner itself ("or connect without relays") — establishes a direct channel by exchanging two invite blobs copy/paste with the other person, over whatever channel you already share (email, another messenger…). It is signaling with literally zero infrastructure: neither relays nor a server take part in the handshake, and the encryption and the fingerprint verification are the same as in any DM (spec §12.2).
 
 ## Reminder
 

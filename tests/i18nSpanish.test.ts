@@ -11,7 +11,7 @@ import { es } from '../src/i18n/es'
  *     key-change warning, the file-encryption warnings) — a mistranslated
  *     disclosure is a privacy problem, so these are exact-text pins, not
  *     prose checks,
- *  2. the GLOSSARY invariants from the es.ts header (tracker stays the
+ *  2. the GLOSSARY invariants from the es.ts header (relay stays the
  *     loanword, room is always «sala», knock is «solicitud de contacto»,
  *     opt-in is «activación voluntaria»), with a dictionary-wide ban on
  *     the rejected mistranslations,
@@ -54,7 +54,7 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
       'Las conexiones son P2P: quien comparta una sala contigo puede ver tu dirección IP.',
     )
     expect(es['settings.p2pIpExposureNote']).toBe(
-      'Las conexiones son P2P por diseño: quien comparta una sala contigo puede ver tu dirección IP, y configurar TURN no la oculta a los pares (el navegador sigue anunciando tu dirección pública). Los operadores de trackers ven metadatos de conexión con menos detalle: tu IP, identificadores opacos e instantes de conexión.',
+      'Las conexiones son P2P por diseño: quien comparta una sala contigo puede ver tu dirección IP, y configurar TURN no la oculta a los pares (el navegador sigue anunciando tu dirección pública). Los operadores de relays ven metadatos de conexión con menos detalle: tu IP, identificadores opacos e instantes de conexión.',
     )
   })
 
@@ -126,15 +126,23 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
 })
 
 describe('glossary invariants (es.ts header, enforced)', () => {
-  it('never translates tracker: the loanword stays, «rastreador» is banned', () => {
-    const trackerKeys = keys.filter((key) => en[key].toLowerCase().includes('tracker'))
-    expect(trackerKeys.length).toBeGreaterThanOrEqual(10)
-    for (const key of trackerKeys) {
-      expect(es[key].toLowerCase()).toContain('tracker')
+  it('never translates relay (audit I1): the loanword stays, «rastreador»/«repetidor»/«tracker» are banned', () => {
+    // Audit I1 unified the user-facing discovery term to "relays" in BOTH
+    // dictionaries (the old pin froze «tracker»; the en side no longer
+    // carries it, so the invariant follows the new term).
+    const relayKeys = keys.filter((key) => en[key].toLowerCase().includes('relay'))
+    expect(relayKeys.length).toBeGreaterThanOrEqual(10)
+    for (const key of relayKeys) {
+      expect(es[key].toLowerCase(), `relay glossary miss on ${key}`).toContain('relay')
     }
     for (const key of keys) {
       expect(es[key].toLowerCase()).not.toContain('rastreador')
       expect(es[key].toLowerCase()).not.toContain('seguidor')
+      expect(es[key].toLowerCase()).not.toContain('repetidor')
+      // No "tracker" survives anywhere in either dictionary's copy: the
+      // unification is total (dev-facing identifiers are not copy).
+      expect(en[key].toLowerCase()).not.toContain('tracker')
+      expect(es[key].toLowerCase()).not.toContain('tracker')
     }
   })
 

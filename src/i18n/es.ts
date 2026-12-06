@@ -14,7 +14,8 @@ import type { Translations } from './en'
  * for the same idea; the load-bearing rows are enforced by
  * tests/i18nSpanish.test.ts):
  *
- *   tracker        «tracker»        loanword, standard in this domain — never «rastreador»
+ *   relay          «relay(s)»       loanword, standard Nostr vocabulary — plural as in
+ *                                   English («relays»), never «rastreador»/«repetidor»
  *   peer           «par»            masculine; plural «pares»
  *   room           «sala»           never «habitación»/«canal»
  *   DM             «DM»             masculine loanword in tight/technical copy («abrir un
@@ -128,7 +129,7 @@ export const es: Translations = {
   // the history-gossip consent (#102) and the join-form texts (RF-02/RF-05).
   // -------------------------------------------------------------------------
 
-  'settings.trackerError': 'Las URLs de los trackers deben empezar por wss://',
+  'settings.trackerError': 'Las URLs de los relays deben empezar por wss://',
   'settings.iceError': 'Los servidores ICE deben empezar por stun: o turn:',
   'settings.maxRoomsError': 'El límite de salas activas debe estar entre 1 y 6.',
 
@@ -146,7 +147,7 @@ export const es: Translations = {
   'settings.p2pDisclosure':
     'Las conexiones son P2P: quien comparta una sala contigo puede ver tu dirección IP.',
   'settings.p2pIpExposureNote':
-    'Las conexiones son P2P por diseño: quien comparta una sala contigo puede ver tu dirección IP, y configurar TURN no la oculta a los pares (el navegador sigue anunciando tu dirección pública). Los operadores de trackers ven metadatos de conexión con menos detalle: tu IP, identificadores opacos e instantes de conexión.',
+    'Las conexiones son P2P por diseño: quien comparta una sala contigo puede ver tu dirección IP, y configurar TURN no la oculta a los pares (el navegador sigue anunciando tu dirección pública). Los operadores de relays ven metadatos de conexión con menos detalle: tu IP, identificadores opacos e instantes de conexión.',
 
   /**
    * Audit E5 — the Privacy-tab "Your identity" section: the user's own
@@ -262,11 +263,11 @@ export const es: Translations = {
   'settings.transportIdentityConfirm': 'Restablecer',
 
   'settings.autoJoinLobbyLabel': 'Unirse a #lobby automáticamente al iniciar',
-  'settings.customTrackersHeading': 'Trackers personalizados',
-  'settings.addTracker': 'Añadir tracker',
-  'settings.trackerRowLabel': 'Tracker {index}',
-  'settings.removeTrackerRowLabel': 'Quitar el tracker {index}',
-  'settings.removeTrackerTitle': 'Quitar el tracker',
+  'settings.customTrackersHeading': 'Relays personalizados',
+  'settings.addTracker': 'Añadir relay',
+  'settings.trackerRowLabel': 'Relay {index}',
+  'settings.removeTrackerRowLabel': 'Quitar el relay {index}',
+  'settings.removeTrackerTitle': 'Quitar el relay',
 
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
@@ -320,11 +321,12 @@ export const es: Translations = {
   'chat.connectedStatusOne': 'Conectado · {count} persona contigo',
   'chat.connectedStatusOther': 'Conectado · {count} personas contigo',
 
-  // «trackers» se mantiene a propósito: es la palabra que usan las etiquetas
-  // de la pestaña Red de Ajustes («Trackers personalizados»), para que la
-  // instrucción siga siendo seguible hasta la unificación tracker→relay (I1).
+  // Auditoría I1 — «relays» es el ÚNICO término de descubrimiento visible:
+  // coincide con la línea de estado («relays Nostr») y con las etiquetas de
+  // la pestaña Red de Ajustes («Relays personalizados» / «Añadir relay»),
+  // para que la instrucción siga siendo seguible.
   'chat.networkErrorBanner':
-    'No se alcanza la red que ayuda a la gente a encontrar esta sala — revisa tu conexión o configura trackers alternativos en Ajustes.',
+    'No se alcanza la red que ayuda a la gente a encontrar esta sala — revisa tu conexión o configura relays alternativos en Ajustes.',
 
   'chat.peerlessHint': 'Todavía no hay nadie — la sala puede estar vacía',
 
@@ -748,14 +750,14 @@ export const es: Translations = {
 
   'wizard.inviteEntry': '+ invitación',
   'wizard.inviteEntryTitle':
-    'Inicia una conversación directa sin trackers intercambiando invitaciones',
-  'wizard.bannerShortcut': 'o conéctate sin trackers',
+    'Inicia una conversación directa sin relays intercambiando invitaciones',
+  'wizard.bannerShortcut': 'o conéctate sin relays',
   'wizard.noRoomMarker': '(no room)',
   'wizard.noRoomTitle': 'Conversación creada manualmente mediante invitación, sin sala',
 
-  'wizard.label': 'Conexión manual sin trackers',
+  'wizard.label': 'Conexión manual sin relays',
   'wizard.intro':
-    'Crea una conversación directa sin trackers: intercambias dos invitaciones por cualquier canal (correo, otra mensajería) y la conexión es directa entre los dos.',
+    'Crea una conversación directa sin relays: intercambias dos invitaciones por cualquier canal (correo, otra mensajería) y la conexión es directa entre los dos.',
   'wizard.roleInviteButton': 'Crear invitación',
   'wizard.roleAnswerButton': 'Responder invitación',
 

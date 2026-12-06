@@ -287,8 +287,8 @@ describe('Red tab (RF-07)', () => {
       screen.getByText('Empty list: Trystero’s default Nostr relays are used.'),
     ).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add tracker' }))
-    const input = screen.getByLabelText('Tracker 1')
+    fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
+    const input = screen.getByLabelText('Relay 1')
     fireEvent.change(input, { target: { value: 'http://no' } })
     expect(screen.getByRole('alert')).toHaveTextContent(TRACKER_ERROR_TEXT)
     expect(useSettingsStore.getState().settings.trackers).toEqual([])
@@ -303,7 +303,7 @@ describe('Red tab (RF-07)', () => {
     useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
     renderModal()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove tracker 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove relay 1' }))
     expect(useSettingsStore.getState().settings.trackers).toEqual([])
     expect(
       screen.getByText('Empty list: Trystero’s default Nostr relays are used.'),
@@ -512,8 +512,8 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
     expect(screen.queryByText(en['settings.pendingChangesNotice'])).not.toBeInTheDocument()
 
     // An in-flight invalid edit: the draft differs from the saved store.
-    fireEvent.click(screen.getByRole('button', { name: 'Add tracker' }))
-    fireEvent.change(screen.getByLabelText('Tracker 1'), { target: { value: 'http://no' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
+    fireEvent.change(screen.getByLabelText('Relay 1'), { target: { value: 'http://no' } })
 
     // The muted-callout shape: the warning token lives in the left-border
     // accent only; the text stays the muted hint tone (not an alarm).
@@ -525,8 +525,8 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
     await joinConnectedRoom()
 
     renderModal()
-    fireEvent.click(screen.getByRole('button', { name: 'Add tracker' }))
-    const input = screen.getByLabelText('Tracker 1')
+    fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
+    const input = screen.getByLabelText('Relay 1')
     fireEvent.change(input, { target: { value: 'http://no' } })
     expect(screen.getByText(en['settings.pendingChangesNotice'])).toBeInTheDocument()
 
@@ -539,8 +539,8 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
 
   it('shows no notice for edited drafts while nothing is connected', () => {
     renderModal()
-    fireEvent.click(screen.getByRole('button', { name: 'Add tracker' }))
-    fireEvent.change(screen.getByLabelText('Tracker 1'), { target: { value: 'http://no' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
+    fireEvent.change(screen.getByLabelText('Relay 1'), { target: { value: 'http://no' } })
 
     expect(screen.queryByText(en['settings.pendingChangesNotice'])).not.toBeInTheDocument()
   })

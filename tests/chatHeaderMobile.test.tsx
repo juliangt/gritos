@@ -97,15 +97,15 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
     // detail survives (even with the banner dismissed).
     expect(
       screen.queryByText(
-        "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+        "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
       ),
     ).not.toBeInTheDocument()
     const dot = screen.getByRole('img', {
-      name: "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+      name: "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
     })
     expect(dot).toHaveAttribute(
       'title',
-      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
     )
 
     // Audit H1 — the peerless hint is not a stacked line anymore: it rides

@@ -186,7 +186,7 @@ export const en = {
   // -------------------------------------------------------------------------
 
   /** Network tab — inline validation (RF-07). */
-  'settings.trackerError': 'Tracker URLs must start with wss://',
+  'settings.trackerError': 'Relay URLs must start with wss://',
   'settings.iceError': 'ICE servers must start with stun: or turn:',
   'settings.maxRoomsError': 'The active-room limit must be between 1 and 6.',
 
@@ -216,13 +216,13 @@ export const en = {
   /**
    * Issue #35 — P2P exposure disclosures (onboarding line and Privacy-tab
    * note): direct WebRTC connections reveal the IP to room peers (and, in
-   * less detail, to tracker operators); a configured TURN does not hide it
+   * less detail, to relay operators); a configured TURN does not hide it
    * (the browser still announces the public address among the ICE candidates).
    */
   'settings.p2pDisclosure':
     'Connections are P2P: whoever shares a room with you can see your IP address.',
   'settings.p2pIpExposureNote':
-    'Connections are P2P by design: whoever shares a room with you can see your IP address, and configuring TURN does not hide it from peers (the browser keeps announcing your public address). Tracker operators see connection metadata in less detail: your IP, opaque ids and join instants.',
+    'Connections are P2P by design: whoever shares a room with you can see your IP address, and configuring TURN does not hide it from peers (the browser keeps announcing your public address). Relay operators see connection metadata in less detail: your IP, opaque ids and join instants.',
 
   /**
    * Audit E5 — the Privacy-tab "Your identity" section: the user's own
@@ -385,14 +385,14 @@ export const en = {
     'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signal swarm will see you as a new peer. Continue?',
   'settings.transportIdentityConfirm': 'Reset',
 
-  /** Network tab — auto-join (RF-02) and the custom-tracker list. */
+  /** Network tab — auto-join (RF-02) and the custom-relay list. */
   'settings.autoJoinLobbyLabel': 'Auto-join #lobby on start',
-  'settings.customTrackersHeading': 'Custom trackers',
-  'settings.addTracker': 'Add tracker',
+  'settings.customTrackersHeading': 'Custom relays',
+  'settings.addTracker': 'Add relay',
   /** Per-row accessible names; `{index}` is the 1-based row number. */
-  'settings.trackerRowLabel': 'Tracker {index}',
-  'settings.removeTrackerRowLabel': 'Remove tracker {index}',
-  'settings.removeTrackerTitle': 'Remove tracker',
+  'settings.trackerRowLabel': 'Relay {index}',
+  'settings.removeTrackerRowLabel': 'Remove relay {index}',
+  'settings.removeTrackerTitle': 'Remove relay',
 
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
@@ -469,13 +469,13 @@ export const en = {
    * RNF-07 — text of the non-blocking banner shown at the top of the chat
    * area while any active room sits in the `error` state (§10.3 wording).
    * Audit H4 — the jargon-free first clause names what failed in human
-   * terms; the second keeps the honest, actionable disclosure. "trackers"
-   * stays the noun DELIBERATELY: it is the word the Settings Network tab
-   * labels actually use ("Custom trackers" / "Add tracker"), so the
-   * instruction stays followable until the tracker→relay unification (I1).
+   * terms; the second keeps the honest, actionable disclosure. Audit I1 —
+   * "relays" is the ONE user-facing discovery term: it matches the status
+   * line's "Nostr relays" wording and the Settings Network tab labels
+   * ("Custom relays" / "Add relay"), so the instruction stays followable.
    */
   'chat.networkErrorBanner':
-    "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+    "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
 
   /**
    * Issue #125 — subtle hint riding the header status dot while a room
@@ -1123,18 +1123,18 @@ export const en = {
   'wizard.inviteEntry': '+ invite',
   /** Tooltip of the sidebar entry button. */
   'wizard.inviteEntryTitle':
-    'Start a direct conversation without trackers by exchanging invitations',
-  /** Tracker-error banner shortcut (visible text and accessible name). */
-  'wizard.bannerShortcut': 'or connect without trackers',
+    'Start a direct conversation without relays by exchanging invitations',
+  /** Relay-error banner shortcut (visible text and accessible name). */
+  'wizard.bannerShortcut': 'or connect without relays',
   /** DmList marker on manual channels (spec §12.2: «(no room)») — stays literal. */
   'wizard.noRoomMarker': '(no room)',
   /** Tooltip explaining the DmList marker. */
   'wizard.noRoomTitle': 'Manually created conversation via invitation, without a room',
 
   /** Wizard dialog accessible name, role-pick intro and role buttons. */
-  'wizard.label': 'Manual connection without trackers',
+  'wizard.label': 'Manual connection without relays',
   'wizard.intro':
-    'Create a direct conversation without trackers: you exchange two invitations over any channel (email, another messenger) and the connection is direct between you.',
+    'Create a direct conversation without relays: you exchange two invitations over any channel (email, another messenger) and the connection is direct between you.',
   'wizard.roleInviteButton': 'Create invitation',
   'wizard.roleAnswerButton': 'Answer invitation',
 
