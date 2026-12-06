@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react'
-import type { ThemeChoice } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useUiStore } from '../../stores/useUiStore'
 import { useAppStore } from '../../stores/useAppStore'
@@ -7,13 +6,9 @@ import { useRoomManager } from '../../hooks/useRoomManager'
 import { isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
-import {
-  setLanguagePreference,
-  useT,
-  type LanguageSetting,
-  type TranslationKey,
-} from '../../i18n/index'
+import { setLanguagePreference, useT, type LanguageSetting } from '../../i18n/index'
 import { Toggle } from './Toggle'
+import { LANGUAGE_OPTIONS, THEME_OPTIONS } from './appearanceOptions'
 
 /**
  * Appearance tab (RF-07/RF-10): the «Profile» section with the nickname
@@ -113,27 +108,10 @@ function ProfileSection() {
   )
 }
 
-const THEME_OPTIONS: { value: ThemeChoice; labelKey: TranslationKey }[] = [
-  { value: 'light', labelKey: 'settings.themeLight' },
-  { value: 'dark', labelKey: 'settings.themeDark' },
-  { value: 'system', labelKey: 'settings.themeSystem' },
-]
-
-/**
- * Issue #119 — the language picker's options in persisted-value order. Only
- * 'Auto' translates (`settings.languageAuto`); 'English'/'Español' are
- * endonyms that render in their own language under every locale, so they
- * stay literal (see the dictionary note on `settings.languageLabel`).
- */
-const LANGUAGE_OPTIONS: {
-  value: LanguageSetting
-  labelKey: TranslationKey | null
-  label: string
-}[] = [
-  { value: 'auto', labelKey: 'settings.languageAuto', label: '' },
-  { value: 'en', labelKey: null, label: 'English' },
-  { value: 'es', labelKey: null, label: 'Español' },
-]
+/** Audit G1 — the theme/language option lists moved to
+ * `./appearanceOptions` (a constants-only module, per the react-refresh
+ * contract) so the onboarding screen's quick pickers share this exact
+ * definition; the tab imports them like any other consumer. */
 
 export function AppearanceTab() {
   const t = useT()

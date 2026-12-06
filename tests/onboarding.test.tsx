@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { OnboardingScreen } from '../src/components/onboarding/OnboardingScreen'
 import { en } from '../src/i18n/en'
+import { getLocale, setLocale } from '../src/i18n/index'
 import { resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
 import { useAppStore } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { IDENTITY_STORAGE_KEY } from '../src/lib/crypto/identity'
 import { installFakeTrystero } from './fakeTrystero'
+import faviconSvg from '../public/favicon.svg?raw'
 
 // Real timers: vitest fake timers swallow Node's webcrypto resolution under
 // jsdom, and entering the app creates an identity (ECDH keypair).
@@ -23,6 +25,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  // The G1 quick-pickers flip the live locale; restore the suite's pin.
+  setLocale('en')
   resetManagerForTests()
   setJoinRoomFactory(null)
   vi.useRealTimers()
@@ -32,16 +36,65 @@ const input = () => screen.getByLabelText('Your nickname') as HTMLInputElement
 const submitForm = () => fireEvent.submit(screen.getByRole('form', { name: 'enter' }))
 
 describe('OnboardingScreen (RF-01, spec §10.2)', () => {
-  it('renders the spec layout: logo, field, surprise me, Enter →', () => {
+  it('renders the spec layout: mark, logo, field, Surprise me, Enter →', () => {
     render(<OnboardingScreen />)
     expect(screen.getByRole('heading', { level: 1, name: 'gritos' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'surprise me' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Surprise me' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enter →' })).toBeInTheDocument()
     expect(
       screen.getByText(
         'No server, no accounts: your messages travel directly between browsers and disappear on reload.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('shows the app mark: the favicon artwork inlined at 48px, decorative (audit G1)', () => {
+    const { container } = render(<OnboardingScreen />)
+    const mark = container.querySelector('main svg')
+    expect(mark).not.toBeNull()
+    expect(mark).toHaveAttribute('viewBox', '0 0 32 32')
+    expect(mark).toHaveAttribute('width', '48')
+    expect(mark).toHaveAttribute('height', '48')
+    expect(mark).toHaveAttribute('aria-hidden', 'true')
+    // The artwork must stay byte-faithful to the shipped favicon: the
+    // bubble path (the first `d` attribute in the source file) matches
+    // exactly (the raw import reads the file verbatim).
+    const faviconBubble = /d="([^"]+)"/.exec(faviconSvg)?.[1] ?? ''
+    expect(faviconBubble).not.toBe('')
+    expect(mark?.querySelector('path')?.getAttribute('d')).toBe(faviconBubble)
+  })
+
+  it('offers quick language + theme pickers that apply before entering (audit G1)', () => {
+    render(<OnboardingScreen />)
+    const language = screen.getByRole('combobox', { name: 'Language' }) as HTMLSelectElement
+    const theme = screen.getByRole('combobox', { name: 'Theme' }) as HTMLSelectElement
+    // The exact Appearance-tab option lists, in the same order.
+    expect([...language.options].map((option) => option.textContent)).toEqual([
+      'Auto',
+      'English',
+      'Español',
+    ])
+    expect([...theme.options].map((option) => option.textContent)).toEqual([
+      'Light',
+      'Dark',
+      'System',
+    ])
+    expect(language).toHaveValue('auto')
+    expect(theme).toHaveValue('system')
+
+    // Language: one change writes the persisted setting AND applies the
+    // locale live (the issue #119 invariant) — the screen relabels in place.
+    fireEvent.change(language, { target: { value: 'es' } })
+    expect(useSettingsStore.getState().settings.language).toBe('es')
+    expect(getLocale()).toBe('es')
+    expect(document.documentElement.lang).toBe('es')
+    expect(screen.getByRole('button', { name: 'Sorpréndeme' })).toBeInTheDocument()
+
+    // Theme: the persisted store value flips; useTheme applies it at App
+    // level (jsdom cannot observe the html class here — the store is the
+    // single source of truth, per RF-07/RF-10).
+    fireEvent.change(theme, { target: { value: 'dark' } })
+    expect(useSettingsStore.getState().settings.theme).toBe('dark')
   })
 
   it('fills the dynamic viewport, not a fixed 100vh (audit B4)', () => {
@@ -65,19 +118,76 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     expect(screen.getByRole('main')).toHaveClass('pt-safe-12')
   })
 
-  it('discloses the P2P IP exposure to room peers (issue #35)', () => {
+  it('discloses the P2P IP exposure to room peers as an info callout (issue #35, audit G1)', () => {
     render(<OnboardingScreen />)
     // Issue #119 phase 3 — the screen renders the live t() value now; pin
-    // the same string via the dictionary key (the shim was deleted).
-    expect(screen.getByText(en['settings.p2pDisclosure'])).toBeInTheDocument()
+    // the same string via the dictionary key (the shim was deleted). Audit
+    // G1 — the string stays byte-identical (contract-pinned); only the
+    // presentation changed: the shared info-callout look (FeedbackToast's
+    // info kind — surface + accent left border, muted text-xs message).
+    const callout = screen.getByText(en['settings.p2pDisclosure'])
+    expect(callout).toBeInTheDocument()
+    expect(callout).toHaveClass('border-l-4', 'border-l-accent', 'bg-surface', 'text-xs')
   })
 
-  it('surprise me fills a valid generated nickname', () => {
+  it('shows the random-nickname helper and a live length counter capped at 24 (audit G1)', () => {
+    render(<OnboardingScreen />)
+    expect(screen.getByText(en['onboarding.randomNicknameHint'])).toBeInTheDocument()
+    // The RF-01 limit enforced by the browser itself (was MAX+16 = 40).
+    expect(input()).toHaveAttribute('maxlength', '24')
+    expect(screen.getByText('0/24')).toBeInTheDocument()
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    expect(screen.getByText('11/24')).toBeInTheDocument()
+    fireEvent.change(input(), { target: { value: '' } })
+    expect(screen.getByText('0/24')).toBeInTheDocument()
+  })
+
+  it('Surprise me fills a valid generated nickname', () => {
     render(<OnboardingScreen />)
     expect(input().value).toBe('')
-    fireEvent.click(screen.getByRole('button', { name: 'surprise me' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }))
     // The field must hold a generator-valid nickname (sustantivo-adjetivo).
     expect(input().value).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
+  })
+
+  it('shows a disabled "Entering…" submit while the identity generates, refusing double-submits (audit G1)', async () => {
+    render(<OnboardingScreen />)
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+
+    // Stub the async generation: hold the FIRST keypair generation (the
+    // ECDH `generateKey` call identity.ts starts with) open until the busy
+    // assertions have run.
+    const subtle = crypto.subtle
+    const realGenerateKey = subtle.generateKey.bind(subtle)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const spy = vi
+      .spyOn(subtle, 'generateKey')
+      .mockImplementation(
+        (...args: Parameters<typeof realGenerateKey>) =>
+          realGenerateKey(...args).then((keypair) => gate.then(() => keypair)),
+      )
+
+    try {
+      submitForm()
+
+      // Synchronously busy: disabled, relabeled, and a second submit in the
+      // same flush is a no-op (the ref guard backs the React state).
+      const busy = screen.getByRole('button', { name: 'Entering…' })
+      expect(busy).toBeDisabled()
+      submitForm()
+      expect(screen.getByRole('button', { name: 'Entering…' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'Enter →' })).not.toBeInTheDocument()
+
+      release()
+      await waitFor(() => {
+        expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+      })
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('shows an inline error (no modal) for an invalid nickname', () => {

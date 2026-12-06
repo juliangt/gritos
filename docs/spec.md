@@ -63,7 +63,7 @@ Each requirement includes verifiable acceptance criteria. The `RF-xx` prefixes a
 
 ### RF-01 · Onboarding
 
-The user opens the URL and, if there is no local identity, is presented with a centered screen showing the app name, a nickname field and a "surprise me" button that autogenerates a friendly English nickname (format `noun-adjective`, e.g. `fox-bold`, `moon-wary`).
+The user opens the URL and, if there is no local identity, is presented with a centered screen showing the app name, a nickname field and a "Surprise me" button that autogenerates a friendly English nickname (format `noun-adjective`, e.g. `fox-bold`, `moon-wary`).
 
 **Acceptance**
 
@@ -542,7 +542,7 @@ Aesthetic: minimalist, fast, clean. Moderate information density, system sans ty
 
 ### 10.2 Onboarding (first visit)
 
-A centered screen over the theme background: the "gritos" typographic logo, the "Your nickname" field, a secondary "surprise me" button, the primary "Enter →" button. One-line text: "No server, no accounts: your messages travel directly between browsers and disappear on reload."
+A centered screen over the theme background: the app mark (the favicon artwork) above the "gritos" typographic logo, the "Your nickname" field with a "Leave empty for a random nickname" helper and a live `N/24` length counter, a secondary "Surprise me" button, the primary "Enter →" button, quick language and theme pickers in the top-right corner (the same options and write paths as Settings → Appearance), and the P2P IP disclosure (9.5, issue #35) as an info callout (audit G1). One-line text: "No server, no accounts: your messages travel directly between browsers and disappear on reload."
 
 ### 10.3 Connection states (exact texts)
 

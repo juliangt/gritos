@@ -1268,9 +1268,18 @@ export const en = {
   /** The nickname field: label (shared `common.yourNickname` for the visible
    * label) and the example placeholder. */
   'onboarding.nicknamePlaceholder': 'e.g. zorro-bravo',
-  /** The two actions: the random generator and the submit. */
-  'onboarding.surpriseButton': 'surprise me',
+  /** Audit G1 — the helper under the field: an empty submit generates a
+   * random nickname (RF-01 acceptance), so the field may stay empty. */
+  'onboarding.randomNicknameHint': 'Leave empty for a random nickname',
+  /** The two actions: the random generator and the submit. Audit G1 — the
+   * generator label reads as a sentence ("Surprise me"), no longer all
+   * lowercase. */
+  'onboarding.surpriseButton': 'Surprise me',
   'onboarding.enterButton': 'Enter →',
+  /** Audit G1 — the submit's busy label while the identity generates
+   * (keypair + fingerprint), shown disabled until the chat shell takes
+   * over. */
+  'onboarding.enteringButton': 'Entering…',
   /** Join hints: the #lobby auto-join note and the '#room' deep-link note
    * (prefix/suffix around the mono-styled '#{name}' token). */
   'onboarding.lobbyHint':

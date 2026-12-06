@@ -38,7 +38,7 @@ describe('App routing (M2: onboarding | chat shell)', () => {
     render(<App />)
     expect(screen.getByRole('heading', { level: 1, name: 'gritos' })).toBeInTheDocument()
     expect(screen.getByLabelText('Your nickname')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'surprise me' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Surprise me' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enter →' })).toBeInTheDocument()
     // The spec one-liner, exactly as in §10.2.
     expect(
