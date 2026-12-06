@@ -36,8 +36,10 @@ function renderInlineToken(token: InlineToken, keyPrefix: string): ReactNode {
     case 'italic':
       return <em key={keyPrefix}>{token.value}</em>
     case 'code':
+      // Audit A3: bg-surface was invisible on the feed background (1.04:1);
+      // the dedicated subtle fill keeps the chip readable in both themes.
       return (
-        <code key={keyPrefix} className="rounded bg-surface px-1 font-mono text-[0.9em]">
+        <code key={keyPrefix} className="rounded bg-fill-subtle px-1 font-mono text-[0.9em]">
           {token.value}
         </code>
       )
@@ -54,8 +56,11 @@ function renderInlineToken(token: InlineToken, keyPrefix: string): ReactNode {
         </a>
       )
     case 'mention':
+      // Audit A3: the same neutral subtle fill as code chips; the accent
+      // text alone marks the mention (also a contrast gain over the old
+      // accent/20 tint in both themes).
       return (
-        <span key={keyPrefix} className="rounded bg-accent/20 px-0.5 font-medium text-accent">
+        <span key={keyPrefix} className="rounded bg-fill-subtle px-0.5 font-medium text-accent">
           {token.value}
         </span>
       )
@@ -67,7 +72,7 @@ function renderBlock(block: MarkdownBlock, blockIndex: number): ReactNode {
     return (
       <pre
         key={`block-${blockIndex}`}
-        className="my-1 overflow-x-auto rounded border border-border bg-surface p-2 font-mono text-xs"
+        className="my-1 overflow-x-auto rounded border border-border bg-fill-subtle p-2 font-mono text-xs"
       >
         <code>{block.code}</code>
       </pre>

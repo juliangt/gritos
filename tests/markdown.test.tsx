@@ -17,7 +17,11 @@ describe('markdown subset (RF-03)', () => {
     renderText('**bold** and *italic* and `code` and [link](https://example.org)')
     expect(screen.getByText('bold').closest('strong')).toBeInTheDocument()
     expect(screen.getByText('italic').closest('em')).toBeInTheDocument()
-    expect(screen.getByText('code').closest('code')).toBeInTheDocument()
+    const code = screen.getByText('code').closest('code')
+    expect(code).toBeInTheDocument()
+    // Audit A3: the chip fill must be the dedicated subtle token (the old
+    // bg-surface read 1.04:1 on the feed background).
+    expect(code).toHaveClass('bg-fill-subtle')
     const link = screen.getByText('link').closest('a')
     expect(link).toHaveAttribute('href', 'https://example.org')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
@@ -25,7 +29,10 @@ describe('markdown subset (RF-03)', () => {
 
   it('renders fenced code blocks verbatim, without inline markup', () => {
     renderText('before\n```\n**not bold** and <b>html</b>\n```\nafter')
-    expect(screen.getByText('**not bold** and <b>html</b>').closest('pre')).toBeInTheDocument()
+    const pre = screen.getByText('**not bold** and <b>html</b>').closest('pre')
+    expect(pre).toBeInTheDocument()
+    // Audit A3: pre shares the subtle fill token with inline code.
+    expect(pre).toHaveClass('bg-fill-subtle')
     expect(screen.queryByText('not bold', { selector: 'strong' })).not.toBeInTheDocument()
     expect(screen.getByText('before')).toBeInTheDocument()
     expect(screen.getByText('after')).toBeInTheDocument()
@@ -106,7 +113,7 @@ describe('mentions (RF-03)', () => {
       'luna-cauta',
       'zorro-bravo',
     ])
-    const highlights = container.querySelectorAll('span.bg-accent\\/20')
+    const highlights = container.querySelectorAll('span.bg-fill-subtle')
     expect(highlights).toHaveLength(2)
     expect(highlights[0]?.textContent).toBe('@Luna-Cauta')
     expect(highlights[1]?.textContent).toBe('@ZORRO-BRAVO')
@@ -124,7 +131,7 @@ describe('mentions (RF-03)', () => {
     const { container } = renderText('write to a@b.com and @nobody', ['b'])
     // a@b.com: 'a' before @ is a word char → never a mention.
     // @nobody: not in the candidates → plain text.
-    expect(container.querySelectorAll('span.bg-accent\\/20')).toHaveLength(0)
+    expect(container.querySelectorAll('span.bg-fill-subtle')).toHaveLength(0)
     expect(container.textContent).toContain('a@b.com')
     expect(container.textContent).toContain('@nobody')
   })
