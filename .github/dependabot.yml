@@ -4,18 +4,16 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # Deliberate holds from the Node 26 / dependencies upgrade (#139): each
-    # waits on a tracked migration, not on a newer release. Remove the entry
-    # when its issue lands.
+    # Deliberate holds: each waits on a tracked migration, not on a newer
+    # release. Convention (issue #156): an ignore is removed in the SAME PR
+    # that lands its migration — a hold must never outlive the work it waits
+    # for, or it silently swallows every later release, security patches
+    # included (tests/dependabotHygiene.test.ts enforces this).
     ignore:
       # typescript-eslint's peer range (<6.1.0 as of 8.74.0) does not accept
-      # TS 7 yet — migration tracked in #141.
+      # TS 7 yet — migration tracked in #141. Remove in that PR.
       - dependency-name: typescript
         versions: [">=7"]
-      # 0.27.0 removes the selfId export (persistent-identity rework); we are
-      # on the 0.26.0 line until the protocol-layer migration in #142 lands.
-      - dependency-name: "@trystero-p2p/nostr"
-        versions: [">=0.27"]
 
   - package-ecosystem: github-actions
     directory: /
