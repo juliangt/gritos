@@ -35,7 +35,7 @@ Every mainstream chat needs a server that sees everything: accounts, history, me
 
 ## Features
 
-A keyboard-first, two-pane chat: multiple rooms with live presence, Markdown, typing indicators, ✓/✓✓ receipts, light/dark themes, mobile drawer layout.
+A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling (`Alt+↑`/`Alt+↓`) and a collapsible sidebar (`Ctrl/Cmd+B`), all documented in `/help` — with multiple rooms, live presence, Markdown, typing indicators, ✓/✓✓ receipts, light/dark themes and a mobile drawer layout.
 
 **Rooms**
 

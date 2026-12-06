@@ -12,6 +12,7 @@ import { ManualDmWizard } from '../dm/ManualDmWizard'
 import { ContactFlow } from '../dm/ContactFlow'
 import { KnockConsentCards } from '../dm/KnockConsentCards'
 import { SlashHelpModal } from './SlashHelpModal'
+import { QuickSwitcher } from './QuickSwitcher'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -30,6 +31,7 @@ import { useT } from '../../i18n/index'
 import { clearRoomHash, parseContactHash, parseRoomHash } from '../../lib/shareLinks'
 import { joinRoom, requestHistory } from '../../lib/p2p/roomManager'
 import { dmFeedLabel } from '../../lib/feed'
+import { switcherEntries } from '../../lib/rooms'
 
 /**
  * Spec §10.1 — when this matches, the sidebar becomes an overlay drawer.
@@ -58,7 +60,10 @@ function RoomLatencyLoop(props: { roomId: string }) {
  * the main area — header, feed, typing bar and composer. The active view is
  * either a room or a 1:1 DM (RF-04): the DM view reuses the same feed,
  * typing bar and composer with the fingerprint header. Switching views
- * never touches the room connections (RF-02).
+ * never touches the room connections (RF-02). Audit E3 — the keyboard-first
+ * navigation layer lives here too: Ctrl/Cmd+K opens the quick switcher and
+ * Alt+↑/↓ cycles the active rooms, both registered on the same window
+ * keydown as the Ctrl/Cmd+B toggle.
  */
 export function ChatLayout() {
   // Issue #119 — locale subscription: every rendered string resolves through
@@ -89,6 +94,9 @@ export function ChatLayout() {
   // points (sidebar "+ invite", tracker-error banner shortcut) flip it
   // and the modal renders once, over everything.
   const [manualWizardOpen, setManualWizardOpen] = useState(false)
+  // Audit E3 — the Ctrl/Cmd+K quick switcher is layout-level state like the
+  // wizard: one session-only flag, the modal renders once, over everything.
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
   // Issue #105 — the contact flow is layout-level state like the wizard:
   // the sidebar «+ contact» entry opens it, and a `#contact=<fp>` deep
   // link opens it prefilled with the linked fingerprint. The linked fp is
@@ -176,8 +184,23 @@ export function ChatLayout() {
     if (wasOn && !globalDm) setContactFlow({ open: false, prefill: null })
   }, [globalDm])
 
-  // Ctrl/Cmd+B toggles the sidebar (§10.1): collapse on desktop, drawer on
-  // mobile.
+  // Audit E3 — the shell's keyboard shortcuts, one window keydown:
+  // - Ctrl/Cmd+B toggles the sidebar (§10.1): collapse on desktop, drawer
+  //   on mobile.
+  // - Ctrl/Cmd+K opens the quick switcher. Safe to handle anywhere (no
+  //   input guard): with both modifiers held it cannot be ordinary typing,
+  //   and once the modal is open it owns the follow-up keys through its own
+  //   focus trap. Ctrl/Cmd+K is the quick-switcher convention elsewhere
+  //   (editors, Slack, GitHub), so preventDefault keeps the browser from
+  //   eating it (Chrome focuses the address bar, for one).
+  // - Alt+↑/↓ cycles the active ROOMS in `switcherEntries` order, wrapping
+  //   at both ends. Rooms only, by decision: cycling is about "the place I
+  //   was reading" and unread rooms are exactly what it should surface,
+  //   while DM channels are people — jumping into one unrequested reads as
+  //   an interruption, and they are one Ctrl/Cmd+K away (the switcher lists
+  //   both). Skipped while the event target is an input/textarea/select
+  //   (or contentEditable): the composer owns plain and shifted arrows
+  //   there, and Alt+arrows never hijack text entry.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -189,6 +212,55 @@ export function ChatLayout() {
         event.preventDefault()
         if (isMobile) setDrawerOpen((open) => !open)
         else toggleSidebar()
+        return
+      }
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'k'
+      ) {
+        event.preventDefault()
+        setQuickSwitcherOpen(true)
+        return
+      }
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        (event.key === 'ArrowDown' || event.key === 'ArrowUp')
+      ) {
+        const target = event.target
+        if (
+          target instanceof HTMLElement &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return
+        }
+        event.preventDefault()
+        const state = useAppStore.getState()
+        const rooms = switcherEntries(state).rooms
+        if (rooms.length === 0) return
+        const activeRoomId = state.activeView?.kind === 'room' ? state.activeView.id : null
+        const currentIndex =
+          activeRoomId === null ? -1 : rooms.findIndex((room) => room.id === activeRoomId)
+        // From no active room view, ArrowDown enters at the first room and
+        // ArrowUp at the last (the header switcher's arrows do the same
+        // from the trigger); otherwise cycle with wrap-around in both
+        // directions.
+        const nextIndex =
+          currentIndex === -1
+            ? event.key === 'ArrowDown'
+              ? 0
+              : rooms.length - 1
+            : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + rooms.length) % rooms.length
+        const next = rooms[nextIndex]
+        if (next === undefined) return
+        state.setActiveView({ kind: 'room', id: next.id })
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -538,6 +610,12 @@ export function ChatLayout() {
       {/* Issue #99 — /help overlay: the command table renders straight from
           SLASH_COMMANDS; Esc/backdrop close through the Modal base. */}
       <SlashHelpModal open={helpOpen} onClose={closeHelp} />
+
+      {/* Audit E3 — Ctrl/Cmd+K quick switcher: stacked like every other
+          dialog (the Modal/openDialogs contract), so when it opens over the
+          mobile drawer or another modal, Esc closes it topmost-first and
+          the surface below keeps its own trap. */}
+      <QuickSwitcher open={quickSwitcherOpen} onClose={() => setQuickSwitcherOpen(false)} />
 
       {/* Issue #99 — /clear confirmation (the mute-with-DM ConfirmDialog
           pattern): only an explicit confirm wipes the ACTIVE room's local
