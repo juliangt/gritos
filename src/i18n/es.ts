@@ -521,6 +521,11 @@ export const es: Translations = {
 
   'sidebar.dmSectionLabel': 'Mensajes directos',
 
+  // Auditoría E4 — el pie de identidad: nombre aria/título del disparador ⋯
+  // y nombre accesible del menú de cuenta (una sola redacción). Las entradas
+  // reutilizan `common.settings` y `dm.copyFingerprint`.
+  'sidebar.accountActionsLabel': 'Cuenta y ajustes',
+
   'sidebar.joinByNameLabel': 'Unirse por nombre',
   'sidebar.roomNameAria': 'Nombre de la sala',
   'sidebar.roomNamePlaceholder': 'nombre-sala',

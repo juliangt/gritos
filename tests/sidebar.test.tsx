@@ -4,11 +4,15 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
+import { FeedbackToast } from '../src/components/common/FeedbackToast'
+import { useToastStore } from '../src/components/common/toastStore'
+import { SettingsModal } from '../src/components/settings/SettingsModal'
 import { joinRoom, resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
 import { ROOMS_STORAGE_KEY } from '../src/lib/recentRooms'
 import { ENCRYPTED_ROOM_HINT } from '../src/lib/rooms'
 import { useAppStore, type Message, type Peer, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { useUiStore } from '../src/stores/useUiStore'
 import { installFakeTrystero } from './fakeTrystero'
 
 // Real timers: vitest fake timers swallow Node's webcrypto under jsdom and
@@ -18,6 +22,9 @@ let fake: ReturnType<typeof installFakeTrystero>
 beforeEach(() => {
   localStorage.clear()
   useSettingsStore.getState().resetSettings()
+  // Audit E4 — the shared settings seam is session-only store state: reset
+  // it so a suite that opened settings cannot leak into the next one.
+  useUiStore.setState({ settingsOpen: false })
   fake = installFakeTrystero()
 })
 
@@ -657,5 +664,151 @@ describe('RoomList leave ✕ visibility and confirmation (audit B7)', () => {
     expect(useAppStore.getState().rooms[connection.roomId]).toBeDefined()
     expect(useAppStore.getState().rooms[connection.roomId]?.messages).toHaveLength(1)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('Sidebar identity footer (audit E4)', () => {
+  // 128-bit fingerprint in the spaced 8×4 display form, as the session
+  // identity stores it (computeFingerprint's §9.1 format).
+  const OWN_FP = 'A31F 09BC 77D2 4E5A 51C0 FFEE 1234 5678'
+  const TRIGGER_NAME = 'Account and settings'
+
+  beforeEach(() => {
+    useToastStore.getState().dismiss()
+  })
+
+  afterEach(() => {
+    useToastStore.getState().dismiss()
+    Reflect.deleteProperty(window.navigator, 'clipboard')
+  })
+
+  function seedIdentity(): void {
+    useAppStore.getState().setIdentity({
+      nickname: 'zorro-bravo',
+      fingerprint: OWN_FP,
+      createdAt: 1_700_000_000_000,
+    })
+  }
+
+  function stubClipboard(writeText: ReturnType<typeof vi.fn>): void {
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+  }
+
+  /**
+   * ChatLayout's exact pair (audit E4): the sidebar plus THE one shared
+   * settings modal, driven by the `useUiStore.settingsOpen` seam.
+   */
+  function SidebarWithSharedSettings() {
+    const settingsOpen = useUiStore((state) => state.settingsOpen)
+    const closeSettings = useUiStore((state) => state.closeSettings)
+    return (
+      <>
+        <Sidebar />
+        <SettingsModal open={settingsOpen} onClose={closeSettings} />
+      </>
+    )
+  }
+
+  it('pins the own nickname and the account trigger below the lists', () => {
+    seedStore()
+    seedIdentity()
+    render(<Sidebar />)
+
+    const trigger = screen.getByRole('button', { name: TRIGGER_NAME })
+    const footer = trigger.closest('footer')
+    expect(footer).not.toBeNull()
+    // The nickname: bold, truncated, on the footer's left (C4-adjacent E4
+    // compactness — no status line, just the name).
+    const nickname = within(footer as HTMLElement).getByText('zorro-bravo')
+    expect(nickname).toHaveClass('font-semibold', 'truncate')
+    // The trigger rides the shared ghost style + ≥40 px hit area.
+    expect(trigger).toHaveClass('min-h-10', 'min-w-10', 'inline-flex')
+    // Pinned: the footer never scrolls away with the lists.
+    expect(footer).toHaveClass('shrink-0')
+  })
+
+  it('renders no footer without an identity (standalone renders stay unchanged)', () => {
+    seedStore()
+    render(<Sidebar />)
+    expect(screen.queryByRole('button', { name: TRIGGER_NAME })).not.toBeInTheDocument()
+  })
+
+  it('the menu opens with the Settings and Copy fingerprint entries and closes on Escape', () => {
+    seedStore()
+    seedIdentity()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: TRIGGER_NAME }))
+
+    const menu = screen.getByRole('menu', { name: TRIGGER_NAME })
+    // Reused copy (no new keys): `common.settings` + `dm.copyFingerprint`.
+    expect(within(menu).getByRole('menuitem', { name: 'Settings' })).toBeEnabled()
+    expect(within(menu).getByRole('menuitem', { name: 'Copy fingerprint' })).toBeEnabled()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: TRIGGER_NAME })).not.toBeInTheDocument()
+  })
+
+  it('Settings flips the shared seam and opens THE one settings modal (no second instance)', () => {
+    seedStore()
+    seedIdentity()
+    render(<SidebarWithSharedSettings />)
+    expect(useUiStore.getState().settingsOpen).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: TRIGGER_NAME }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Settings' }))
+
+    // The same seam the header ⚙ flips; ChatLayout's single instance opens.
+    expect(useUiStore.getState().settingsOpen).toBe(true)
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
+    // The menu closed after the action (PeerList menu contract).
+    expect(screen.queryByRole('menu', { name: TRIGGER_NAME })).not.toBeInTheDocument()
+  })
+
+  it('Copy fingerprint copies the spaced own fingerprint and confirms on the success toast', async () => {
+    seedStore()
+    seedIdentity()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    render(
+      <>
+        <Sidebar />
+        <FeedbackToast />
+      </>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: TRIGGER_NAME }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy fingerprint' }))
+
+    // Audit H2 contract, same as DmHeader/PeerList: success kind with the
+    // pinned `dm.fingerprintCopied` wording, spaced 8×4 form copied.
+    const toast = await screen.findByText('Fingerprint copied.')
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith(OWN_FP)
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'success')
+    expect(screen.queryByRole('menu', { name: TRIGGER_NAME })).not.toBeInTheDocument()
+  })
+
+  it('a denied clipboard shows the honest warning toast (no crash, no success)', async () => {
+    seedStore()
+    seedIdentity()
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    stubClipboard(writeText)
+    render(
+      <>
+        <Sidebar />
+        <FeedbackToast />
+      </>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: TRIGGER_NAME }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy fingerprint' }))
+
+    const toast = await screen.findByText('Copy failed — the browser blocked clipboard access.')
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'warning')
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Fingerprint copied.')).not.toBeInTheDocument()
   })
 })

@@ -59,7 +59,7 @@ beforeEach(() => {
   localStorage.clear()
   useAppStore.setState({ ...INITIAL_APP_STATE })
   useSettingsStore.getState().resetSettings()
-  useUiStore.setState({ sidebarCollapsed: false })
+  useUiStore.setState({ sidebarCollapsed: false, settingsOpen: false })
   fake = installFakeTrystero()
 })
 
@@ -85,10 +85,26 @@ function rawSettings(): Record<string, unknown> {
 }
 
 describe('SettingsModal shell (RF-07, RNF-05)', () => {
-  it('opens from the header gear and shows the three tabs', () => {
-    render(<ChatHeader room={null} onToggleSidebar={() => {}} />)
+  // Audit E4 — the header ⚙ flips the shared `useUiStore.settingsOpen` seam
+  // and ChatLayout renders THE one `<SettingsModal>` for the shell; the
+  // harness mounts the exact pair ChatLayout mounts so the standalone header
+  // drives the shared instance.
+  function HeaderWithSharedSettings() {
+    const settingsOpen = useUiStore((state) => state.settingsOpen)
+    const closeSettings = useUiStore((state) => state.closeSettings)
+    return (
+      <>
+        <ChatHeader room={null} onToggleSidebar={() => {}} />
+        <SettingsModal open={settingsOpen} onClose={closeSettings} />
+      </>
+    )
+  }
+
+  it('opens from the header gear (shared settings seam) and shows the three tabs', () => {
+    render(<HeaderWithSharedSettings />)
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
 
+    expect(useUiStore.getState().settingsOpen).toBe(true)
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Network' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Privacy' })).toBeInTheDocument()

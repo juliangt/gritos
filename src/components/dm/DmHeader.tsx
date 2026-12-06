@@ -1,12 +1,11 @@
-import { useState } from 'react'
 import type { DmChannel } from '../../stores/useAppStore'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { tPlural, useT } from '../../i18n/index'
+import { useUiStore } from '../../stores/useUiStore'
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { showToast } from '../common/toastStore'
 import { GearIcon, MenuIcon } from '../common/icons'
-import { SettingsModal } from '../settings/SettingsModal'
 
 /**
  * DM header (spec RF-04/§10.1): the peer's nickname, its fingerprint in the
@@ -32,10 +31,18 @@ import { SettingsModal } from '../settings/SettingsModal'
  * mobile row structure is untouched — the span was never part of the wrap
  * group), and a denied clipboard — previously swallowed silently — shows
  * the honest warning toast instead (`common.copyFailed`).
+ *
+ * Audit E4 — the ⚙ entry no longer owns a local settings state + modal
+ * instance: it flips the shared `useUiStore.settingsOpen` seam and ChatLayout
+ * renders THE one `<SettingsModal>` for the shell (so the sidebar identity
+ * footer's menu opens settings here too, where this header replaces
+ * ChatHeader).
  */
 export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: () => void }) {
   const t = useT()
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  // Audit E4 — the ⚙ flips the SHARED settings seam (useUiStore.settingsOpen);
+  // ChatLayout renders the one `<SettingsModal>` for the whole shell.
+  const openSettings = useUiStore((state) => state.openSettings)
   const channel = props.channel
 
   // Audit B3 — tap-to-copy: the fingerprint copies in the exact displayed
@@ -132,15 +139,13 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
 
       <button
         type="button"
-        onClick={() => setSettingsOpen(true)}
+        onClick={openSettings}
         aria-label={t('common.settings')}
         title={t('common.settings')}
         className={buttonStyle('ghost', 'ml-auto') + ` ${HIT_AREA}`}
       >
         <GearIcon />
       </button>
-
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </header>
   )
 }
