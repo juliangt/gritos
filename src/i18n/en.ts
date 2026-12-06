@@ -101,6 +101,17 @@ export const en = {
   'common.decline': 'Decline',
 
   /**
+   * Audit D2 — the undo toast every mute path shows (message-row inline
+   * button, the D1 touch-menu entry, the PeerList menu and its DM-channel
+   * confirm). The confirmation names the peer the way its row does
+   * (@nickname), the verb undoes the mute by fingerprint; the toast's ✕
+   * reuses the shared `common.dismissNotice` wording. The Undo pairing is
+   * transient (5 s) and always backs the SAME action, so one key each.
+   */
+  'common.mutedToast': 'Muted @{nickname}',
+  'common.undo': 'Undo',
+
+  /**
    * Issue #96 — composer TTL selector (room and DM modes). Only the wording
    * lives here: the selection itself is memory-only component state and is
    * never persisted.

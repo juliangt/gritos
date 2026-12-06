@@ -3,6 +3,7 @@ import { DebugPanel } from './components/debug/DebugPanel'
 import { OnboardingScreen } from './components/onboarding/OnboardingScreen'
 import { ChatLayout } from './components/chat/ChatLayout'
 import { UpdateToast } from './components/common/UpdateToast'
+import { UndoToast } from './components/common/UndoToast'
 import { useAppBootstrap } from './hooks/useAppBootstrap'
 import { useTheme } from './hooks/useTheme'
 import { useAppStore } from './stores/useAppStore'
@@ -14,7 +15,9 @@ import { useAppStore } from './stores/useAppStore'
  * branch — and the DebugPanel module itself — is dead-code-eliminated from
  * the bundle; `?debug` keeps working under `vite dev` (plan §4). The update
  * toast (issue #104, phase 4) rides above both screens: a deployed new
- * version is offered for reload from onboarding and chat alike.
+ * version is offered for reload from onboarding and chat alike. The undo
+ * toast (audit D2) mounts beside it for the same reach: a mute from any
+ * surface (message row, peer list) lands on the same single instance.
  */
 export default function App() {
   useTheme()
@@ -31,6 +34,7 @@ export default function App() {
       {identity === null ? <OnboardingScreen /> : <ChatLayout />}
       {import.meta.env.DEV && showDebug && <DebugPanel />}
       <UpdateToast />
+      <UndoToast />
     </div>
   )
 }

@@ -86,6 +86,15 @@ export const es: Translations = {
   'common.accept': 'Aceptar',
   'common.decline': 'Rechazar',
 
+  /**
+   * Audit D2 — the undo toast every mute path shows (message-row inline
+   * button, the D1 touch-menu entry, the PeerList menu and its DM-channel
+   * confirm). The confirmation names the peer the way its row does
+   * (@nickname); the ✕ reuses `common.dismissNotice`.
+   */
+  'common.mutedToast': '@{nickname} silenciado',
+  'common.undo': 'Deshacer',
+
   'common.ttlSelectLabel': 'Caducidad del mensaje',
   'common.noExpiryLabel': 'Sin caducidad',
   'common.ttl30Seconds': '30 segundos',

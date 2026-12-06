@@ -8,6 +8,7 @@ import {
   getSelfPeerId,
   muteFromUi,
   toggleReaction,
+  unmuteFromUi,
 } from '../../lib/p2p/roomManager'
 import { REACT_EMOJIS, type ReactEmoji } from '../../lib/p2p/protocol'
 import { useT } from '../../i18n/index'
@@ -21,6 +22,7 @@ import {
   SmileIcon,
 } from '../common/icons'
 import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
+import { showUndoToast } from '../common/undoToastStore'
 import type { Message, Peer } from '../../stores/useAppStore'
 
 /** One aggregated chip: a whitelisted emoji and the peerIds reacting with it. */
@@ -225,8 +227,25 @@ export const MessageItem = memo(function MessageItem(props: {
   // the mute on, so no affordance renders. Issue #153 — the accessible name
   // carries the DISPLAYED nickname (the same source as the row above).
   const authorFingerprint = own ? null : (authorPeer?.fingerprint ?? null)
+  // Audit D2 — the mute is no longer silent: when it lands, the undo toast
+  // (App-mounted, shared with the PeerList paths) confirms «Muted @nick»
+  // and its Undo button calls the exact inverse — unmute by the same
+  // fingerprint. A failed mute (malformed fingerprint, full list) stays
+  // honest: no toast for a mute that did not happen. Both triggers of this
+  // closure (the hover-revealed inline button and the D1 touch-menu entry)
+  // get the toast through this one seam.
   const muteAuthor =
-    authorFingerprint === null ? null : () => muteFromUi(authorFingerprint, displayName)
+    authorFingerprint === null
+      ? null
+      : () => {
+          if (!muteFromUi(authorFingerprint, displayName)) return
+          showUndoToast({
+            message: t('common.mutedToast', { nickname: displayName }),
+            onUndo: () => {
+              unmuteFromUi(authorFingerprint)
+            },
+          })
+        }
 
   // Issue #98 — reaction affordances. Manual channels (no room swarm) get
   // none: `reactToMessage` would silently drop the toggle.

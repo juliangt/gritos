@@ -1,0 +1,415 @@
+// @vitest-environment jsdom
+import './dom-setup'
+import '@testing-library/jest-dom/vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { UndoToast } from '../src/components/common/UndoToast'
+import {
+  DEFAULT_TOAST_DURATION_MS,
+  showUndoToast,
+  useUndoToastStore,
+} from '../src/components/common/undoToastStore'
+import { MessageFeed } from '../src/components/chat/MessageFeed'
+import { Sidebar } from '../src/components/sidebar/Sidebar'
+import { resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
+import { useAppStore, type Message, type Peer, type Room } from '../src/stores/useAppStore'
+import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { installFakeTrystero } from './fakeTrystero'
+
+/**
+ * Audit D2 (P1) — muting from a message row (inline button or D1 touch
+ * menu) or from the PeerList menu was instant with no feedback and no way
+ * back except Settings → Privacy. Every mute path now lands on the shared
+ * undo toast («Muted @nick — [Undo] (✕)»): the component tests pin the
+ * toast contract (single slot, timer reset per new toast, Undo calls the
+ * callback and closes, ✕ closes, ~5 s auto-dismiss under fake timers, the
+ * UpdateToast-mirroring styling), and the integration tests drive the REAL
+ * mute actions — MessageItem's row button and PeerList's direct menu entry
+ * plus its DM-channel confirmation — through the real settings store,
+ * asserting the Undo runs the exact inverse (unmute by fingerprint).
+ */
+
+/** Resets the toast state AND cancels any pending auto-dismiss timer left
+ * by a previous test (dismiss clears the module-level handle). */
+function resetUndoToast(): void {
+  useUndoToastStore.getState().dismiss()
+}
+
+describe('UndoToast component (audit D2)', () => {
+  beforeEach(resetUndoToast)
+
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+  })
+
+  it('renders nothing until a toast is shown', () => {
+    render(<UndoToast />)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('shows the message with a named Undo button and dismiss control', () => {
+    render(<UndoToast />)
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo: () => {} })
+    })
+
+    // role="status" is the app's inline-status vocabulary (§10.3): an
+    // implicit polite live region, so the message announces without
+    // stealing focus.
+    expect(screen.getByRole('status')).toHaveTextContent('Muted @luna-cauta')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+    // The ✕ shares the network banners' dismiss wording (duplicates
+    // collapsed per the i18n migration).
+    expect(screen.getByRole('button', { name: 'Dismiss the notice' })).toBeInTheDocument()
+  })
+
+  it('Undo calls the callback and closes', () => {
+    render(<UndoToast />)
+    const onUndo = vi.fn()
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo })
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(onUndo).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('dismiss (✕) just closes, without calling the callback or a later re-show', () => {
+    vi.useFakeTimers()
+    render(<UndoToast />)
+    const onUndo = vi.fn()
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo })
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss the notice' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    // The auto-dismiss timer the toast armed is cancelled: advancing past
+    // its deadline must not resurrect anything (nor undo anything).
+    act(() => {
+      vi.advanceTimersByTime(DEFAULT_TOAST_DURATION_MS + 1_000)
+    })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(onUndo).not.toHaveBeenCalled()
+  })
+
+  it('auto-dismisses after the default ~5 s without calling the callback', () => {
+    vi.useFakeTimers()
+    render(<UndoToast />)
+    const onUndo = vi.fn()
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo })
+    })
+
+    act(() => {
+      vi.advanceTimersByTime(DEFAULT_TOAST_DURATION_MS - 1)
+    })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(onUndo).not.toHaveBeenCalled()
+  })
+
+  it('a newer toast replaces the current one and restarts the timer', () => {
+    vi.useFakeTimers()
+    render(<UndoToast />)
+    const firstUndo = vi.fn()
+    const secondUndo = vi.fn()
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo: firstUndo })
+    })
+    act(() => {
+      vi.advanceTimersByTime(3_000)
+    })
+
+    // Latest wins: the single slot swaps its payload…
+    act(() => {
+      showUndoToast({ message: 'Muted @zorro-bravo', onUndo: secondUndo })
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Muted @zorro-bravo')
+
+    // …and the timer restarted: 3 s after the SECOND toast (6 s after the
+    // first, past its original deadline) the toast is still up.
+    act(() => {
+      vi.advanceTimersByTime(3_000)
+    })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(2_000)
+    })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(firstUndo).not.toHaveBeenCalled()
+    expect(secondUndo).not.toHaveBeenCalled()
+  })
+
+  it('honors a custom durationMs', () => {
+    vi.useFakeTimers()
+    render(<UndoToast />)
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo: () => {}, durationMs: 1_000 })
+    })
+
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('holds the payload without a mounted toast and shows it on the next mount', () => {
+    // The mute handlers call showUndoToast imperatively; the store keeps
+    // the toast until the App-level mount renders it (App remounts and
+    // StrictMode re-runs must not lose it).
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo: () => {} })
+    })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    render(<UndoToast />)
+    expect(screen.getByRole('status')).toHaveTextContent('Muted @luna-cauta')
+  })
+})
+
+describe('UndoToast styling pins (audits C2/C3/C6, B10 placement)', () => {
+  beforeEach(resetUndoToast)
+
+  afterEach(cleanup)
+
+  it('floats on the elevation token with the surface radius and fades in under the C6 guard', () => {
+    render(<UndoToast />)
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo: () => {} })
+    })
+
+    const toast = screen.getByRole('status')
+    // C2 — the floating surface carries the sm elevation token (never a
+    // Tailwind default), like the UpdateToast; C6 — the entrance is the
+    // gritos-fade-in class, defined only under
+    // prefers-reduced-motion: no-preference (index.css), so under `reduce`
+    // the toast renders statically.
+    expect(toast).toHaveClass('fixed', 'shadow-elevated-sm', 'rounded-lg', 'gritos-fade-in')
+    // C4/A5 — the controls ride the shared variants and hit areas.
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    expect(undo).toHaveClass('rounded-md', 'min-h-10', 'inline-flex', 'items-center')
+    const dismiss = screen.getByRole('button', { name: 'Dismiss the notice' })
+    expect(dismiss).toHaveClass('min-h-10', 'min-w-10')
+  })
+
+  it('mirrors the UpdateToast placement: desktop corner, top-center on compact shells', () => {
+    render(<UndoToast />)
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo: () => {} })
+    })
+
+    // Same className contract the updateToast suite pins (jsdom has no
+    // viewport): the desktop corner offsets, and the compact-shell branch
+    // that clears them, centers the box and moves it below the header —
+    // clear of the composer's Send button (B10's rationale verbatim).
+    const toast = screen.getByRole('status')
+    expect(toast).toHaveClass('bottom-4', 'right-4')
+    expect(toast).toHaveClass(
+      'compact-shell:top-safe-24',
+      'compact-shell:bottom-auto',
+      'compact-shell:left-1/2',
+      'compact-shell:right-auto',
+      'compact-shell:w-fit',
+      'compact-shell:-translate-x-1/2',
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Integration — the REAL mute actions land on the toast, and Undo runs the
+// exact inverse store action (unmute by fingerprint).
+// ---------------------------------------------------------------------------
+
+const PEER_FP = 'A31F 09BC 77D2 4E5A 0F1E 2D3C 4B5A 6978'
+const CANONICAL_FP = 'A31F09BC77D24E5A0F1E2D3C4B5A6978'
+
+function mutedFingerprints(): string[] {
+  return useSettingsStore.getState().settings.mutedFingerprints
+}
+
+describe('undo toast on the MessageItem mute path (audit D2)', () => {
+  const authorPeer = (): Peer[] => [
+    { id: 'peer-1', nickname: 'luna-cauta', fingerprint: PEER_FP, latencyMs: 42, degraded: false },
+  ]
+
+  function userMessage(): Message {
+    return {
+      id: 'm1',
+      roomId: 'room-1',
+      authorId: 'peer-1',
+      authorNick: 'luna-cauta',
+      text: 'hola',
+      ts: 1_760_000_000_000,
+      encrypted: false,
+      status: 'delivered',
+      kind: 'user',
+    }
+  }
+
+  function renderRowAndToast(): void {
+    render(
+      <>
+        <MessageFeed
+          messages={[userMessage()]}
+          peers={authorPeer()}
+          fifoTrimmed={false}
+          expiredCount={0}
+          recoveredCount={0}
+          ariaLabel="feed"
+        />
+        <UndoToast />
+      </>,
+    )
+  }
+
+  beforeEach(() => {
+    // Real timers: the row effect and the manager seam need none of the
+    // timing the fake timers would swallow; the toast simply outlives the
+    // test (the suite's resetUndoToast below clears it).
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    resetUndoToast()
+  })
+
+  afterEach(cleanup)
+
+  it('muting from the row shows «Muted @nick»; Undo unmutes by fingerprint', () => {
+    renderRowAndToast()
+
+    // The D1 inline affordance: same handler the touch-menu entry calls.
+    fireEvent.click(screen.getByRole('button', { name: 'Mute @luna-cauta' }))
+
+    expect(mutedFingerprints()).toEqual([CANONICAL_FP])
+    // The toast names the author the way the row does, and names Undo.
+    expect(screen.getByRole('status')).toHaveTextContent('Muted @luna-cauta')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+
+    // Undo runs the exact inverse: the canonical fingerprint leaves the
+    // list (the same unmute the Privacy tab's mute list performs).
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(mutedFingerprints()).toEqual([])
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('dismissing the toast keeps the mute in place', () => {
+    renderRowAndToast()
+    fireEvent.click(screen.getByRole('button', { name: 'Mute @luna-cauta' }))
+    expect(mutedFingerprints()).toEqual([CANONICAL_FP])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss the notice' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(mutedFingerprints()).toEqual([CANONICAL_FP])
+  })
+})
+
+describe('undo toast on the PeerList mute paths (audit D2)', () => {
+  beforeEach(() => {
+    // Real timers (the sidebar suite's rule: fake timers swallow Node's
+    // webcrypto under jsdom, and Sidebar mounts useRoomManager).
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    resetUndoToast()
+    // The trystero stub, same as the sidebar suite: the Sidebar under test
+    // reaches the room-manager seams through useRoomManager.
+    installFakeTrystero()
+  })
+
+  afterEach(() => {
+    cleanup()
+    resetManagerForTests()
+    setJoinRoomFactory(null)
+    vi.useRealTimers()
+  })
+
+  function peer(id: string, nickname: string): Peer {
+    return { id, nickname, fingerprint: null, latencyMs: 42, degraded: false }
+  }
+
+  function room(overrides: Partial<Room> = {}): Room {
+    return {
+      id: 'room-lobby',
+      name: 'lobby',
+      hasPassword: false,
+      status: 'connected',
+      peers: [],
+      messages: [],
+      typing: {},
+      unread: 0,
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      historyAskDismissed: false,
+      ...overrides,
+    }
+  }
+
+  function seedMutePeer(): void {
+    const store = useAppStore.getState()
+    // Focus first: the mute system line lands on the active room's feed.
+    store.setActiveView({ kind: 'room', id: 'room-lobby' })
+    store.upsertRoom(
+      room({
+        peers: [{ ...peer('peer-aaaa3f1', 'luna-cauta'), fingerprint: PEER_FP }],
+      }),
+    )
+  }
+
+  function openPeerMenu(): void {
+    const pares = within(screen.getByRole('region', { name: 'Peers' }))
+    fireEvent.click(pares.getByText('luna-cauta').closest('button') as HTMLElement)
+  }
+
+  it('the direct menu mute shows the toast; Undo unmutes by fingerprint', () => {
+    seedMutePeer()
+    render(
+      <>
+        <Sidebar />
+        <UndoToast />
+      </>,
+    )
+    openPeerMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Mute' }))
+
+    expect(mutedFingerprints()).toEqual([CANONICAL_FP])
+    expect(screen.getByRole('status')).toHaveTextContent('Muted @luna-cauta')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(mutedFingerprints()).toEqual([])
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('confirming the DM-channel dialog ALSO shows the toast (same feedback)', () => {
+    seedMutePeer()
+    // The open DM channel is what arms the confirmation dialog.
+    useAppStore.getState().ensureDmChannel('peer-aaaa3f1', 'luna-cauta', PEER_FP)
+    render(
+      <>
+        <Sidebar />
+        <UndoToast />
+      </>,
+    )
+    openPeerMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Mute' }))
+    // The dialog is unchanged — it discloses the DM loss first.
+    expect(screen.getByRole('dialog', { name: 'Mute peer' })).toBeInTheDocument()
+    expect(mutedFingerprints()).toEqual([])
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    // Confirming IS a mute like any other: it lands on the same toast.
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+    expect(mutedFingerprints()).toEqual([CANONICAL_FP])
+    expect(screen.getByRole('status')).toHaveTextContent('Muted @luna-cauta')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(mutedFingerprints()).toEqual([])
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+})
