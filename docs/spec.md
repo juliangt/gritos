@@ -602,7 +602,7 @@ A 100 % client-side feature: no protocol change whatsoever (section 7 stays inta
 Cross-cutting guarantees:
 
 - **An unknown verb is never sent**: `/foo …` produces only the local "Unknown command — /help" line — no literal text with `/` reaches the network by accident. To send a message that starts with `/` there is the escape documented in `/help`: `\/hello` sends "/hello" (the backslash is removed on send).
-- **Keyboard autocomplete (RNF-05)**: when typing `/`, the composer opens a candidate popup with the ARIA combobox pattern — the textarea is `role="combobox"`, the list `role="listbox"` with `aria-activedescendant`, options never focusable: focus never leaves the textarea; `↑ ↓ Enter Esc` govern the list, and a verb with no candidates opens no popup.
+- **Keyboard autocomplete (RNF-05)**: when typing `/`, the composer opens a candidate popup with the ARIA combobox pattern — while the popup is open the textarea is `role="combobox"`, the list `role="listbox"` with `aria-activedescendant` announcing the active candidate, options never focusable: focus never leaves the textarea; `↑ ↓ Enter Esc` govern the list, and a verb with no candidates opens no popup. The combobox role rides the popup's own gating (audit A12): at rest — plain text, an empty composer, a dismissed token or a candidate-less verb — the textarea announces as a plain textarea, never as a collapsed combobox.
 - **Every command is operable with the keyboard alone**, from opening the popup to execution.
 
 ### 10.8 Room sharing and QR invite code (issues #41 and #100)

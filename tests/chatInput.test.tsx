@@ -417,7 +417,10 @@ describe('ChatInput slash popup (issue #99 Phase 3)', () => {
     // Audit C2 — the popup floats above the composer (absolute, z-20), so
     // it carries the md elevation token and the strong border token.
     expect(listbox).toHaveClass('shadow-elevated-md', 'border-border-strong')
+    // Audit A12 — the combobox pattern exists only while the popup is open.
+    expect(textarea()).toHaveAttribute('role', 'combobox')
     expect(textarea()).toHaveAttribute('aria-expanded', 'true')
+    expect(textarea()).toHaveAttribute('aria-autocomplete', 'list')
     expect(textarea()).toHaveAttribute('aria-controls', listbox.id)
     const options = within(listbox).getAllByRole('option')
     expect(options).toHaveLength(SLASH_COMMANDS.length)
@@ -434,6 +437,27 @@ describe('ChatInput slash popup (issue #99 Phase 3)', () => {
         }),
       ).toBeInTheDocument()
     }
+  })
+
+  it('rests as a plain textarea — no phantom collapsed combobox (audit A12)', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    // Empty composer: a plain textarea, not a collapsed combobox.
+    expect(textarea()).not.toHaveAttribute('role')
+    expect(textarea()).not.toHaveAttribute('aria-expanded')
+    expect(textarea()).not.toHaveAttribute('aria-autocomplete')
+
+    // Plain prose never summons the pattern either.
+    fireEvent.change(textarea(), { target: { value: 'hola mundo' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(textarea()).not.toHaveAttribute('role')
+    expect(textarea()).not.toHaveAttribute('aria-expanded')
+
+    // A verb with no candidates ('/x') stays a plain textarea too.
+    fireEvent.change(textarea(), { target: { value: '/x' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(textarea()).not.toHaveAttribute('role')
+    expect(textarea()).not.toHaveAttribute('aria-expanded')
   })
 
   it('filters by verb prefix ("/n" → /nick, "/h" → /help)', () => {
@@ -453,7 +477,11 @@ describe('ChatInput slash popup (issue #99 Phase 3)', () => {
 
     fireEvent.change(textarea(), { target: { value: '\\/hola' } })
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-    expect(textarea()).toHaveAttribute('aria-expanded', 'false')
+    // Audit A12 — a closed popup leaves a plain textarea: no collapsed-
+    // combobox announcement, no autocomplete list semantics.
+    expect(textarea()).not.toHaveAttribute('role')
+    expect(textarea()).not.toHaveAttribute('aria-expanded')
+    expect(textarea()).not.toHaveAttribute('aria-autocomplete')
 
     fireEvent.change(textarea(), { target: { value: '/me se estira' } })
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
@@ -471,7 +499,15 @@ describe('ChatInput slash popup (issue #99 Phase 3)', () => {
     fireEvent.keyDown(textarea(), { key: 'Escape' })
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(textarea()).toHaveValue('/n')
-    expect(textarea()).toHaveAttribute('aria-expanded', 'false')
+    // Audit A12 — a dismissed token is a plain textarea again; typing
+    // re-opens the popup and the combobox semantics with it.
+    expect(textarea()).not.toHaveAttribute('role')
+    expect(textarea()).not.toHaveAttribute('aria-expanded')
+
+    // Esc is dismissal, not destruction: the next keystroke re-opens.
+    fireEvent.change(textarea(), { target: { value: '/r' } })
+    expect(slashListbox()).toBeInTheDocument()
+    expect(textarea()).toHaveAttribute('role', 'combobox')
 
     // Esc is dismissal, not destruction: the next keystroke re-opens.
     fireEvent.change(textarea(), { target: { value: '/r' } })

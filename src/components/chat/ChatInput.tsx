@@ -436,15 +436,22 @@ export function ChatInput(props: {
           // Issue #99 — ARIA combobox pattern for the slash popup: the
           // textarea keeps the focus and announces the active candidate
           // through aria-activedescendant (the options are never focusable).
-          role="combobox"
-          aria-expanded={slashOpen}
+          // Audit A12 — the pattern is honest only while the popup is
+          // actually open (the code's own gating: a `/`-token value with
+          // candidates and no Esc dismissal). At rest — plain text, an
+          // empty composer, a dismissed token or a candidate-less verb —
+          // the textarea announces as a plain textarea, never as a phantom
+          // collapsed combobox; the popup keys are gated on the same
+          // `slashOpen` condition, so the keyboard contract is unchanged.
+          role={slashOpen ? 'combobox' : undefined}
+          aria-expanded={slashOpen || undefined}
           aria-controls={slashOpen ? SLASH_LISTBOX_ID : undefined}
           aria-activedescendant={
             activeCandidate === undefined
               ? undefined
               : `${SLASH_OPTION_ID_PREFIX}-${activeCandidate.verb}`
           }
-          aria-autocomplete="list"
+          aria-autocomplete={slashOpen ? 'list' : undefined}
           onChange={(event) => {
             setValue(event.target.value)
             setSlashDismissed(false)
