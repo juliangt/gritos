@@ -11,6 +11,7 @@ import {
   REACTIONS_ROW_LABEL,
 } from '../src/components/settings/messages'
 import { REACT_EMOJIS } from '../src/lib/p2p/protocol'
+import { t } from '../src/i18n/index'
 import { useAppStore, type Message, type Peer } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 
@@ -35,6 +36,9 @@ vi.mock('../src/lib/p2p/roomManager', async (importOriginal) => {
 })
 
 const SELF_ID = 'self-peer-1'
+
+/** Audit D1 — the touch menu trigger/menu accessible name (exact-text contract). */
+const MESSAGE_ACTIONS_LABEL = t('common.messageActions')
 
 function peer(id: string, nickname: string): Peer {
   return { id, nickname, fingerprint: null, latencyMs: 42, degraded: false }
@@ -98,7 +102,9 @@ describe('clean rows (no reactions, closed bar)', () => {
   it('renders no chips row and no quick-pick, only the opener affordance', () => {
     renderFeed([makeMessage()])
 
-    // The opener is the always-reachable affordance (touch + keyboard).
+    // The opener is the row's reaction affordance (audit D1: hover-revealed
+    // on fine pointers, behind the touch menu on coarse ones — always in
+    // the DOM and reachable).
     expect(screen.getByRole('button', { name: REACTION_ADD_LABEL })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: REACTIONS_ROW_LABEL })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: REACTION_BAR_LABEL })).not.toBeInTheDocument()
@@ -109,6 +115,7 @@ describe('clean rows (no reactions, closed bar)', () => {
     renderFeed([makeMessage({ kind: 'system', authorId: 'system', text: '— hola —' })])
 
     expect(screen.queryByRole('button', { name: REACTION_ADD_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: REACTIONS_ROW_LABEL })).not.toBeInTheDocument()
   })
 })
@@ -214,6 +221,9 @@ describe('quick-pick bar', () => {
     ])
 
     expect(screen.queryByRole('button', { name: REACTION_ADD_LABEL })).not.toBeInTheDocument()
+    // Audit D1 — and no touch menu trigger either (the menu would have no
+    // React entry to offer).
+    expect(screen.queryByRole('button', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: REACTIONS_ROW_LABEL })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '👍 1' })).not.toBeInTheDocument()
   })
@@ -246,6 +256,98 @@ describe('keyboard reachability (RNF-05)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'React with 👍' }))
 
     expect(toggleReaction).toHaveBeenCalledWith('room-1', 'm0', '👍')
+  })
+})
+
+describe('message row actions (audit D1)', () => {
+  const PEER_FP = 'A31F 09BC 77D2 4E5A 0F1E 2D3C 4B5A 6978'
+  const CANONICAL_FP = 'A31F09BC77D24E5A0F1E2D3C4B5A6978'
+
+  function fingerprintedPeer(): Peer[] {
+    return [
+      { id: 'peer-1', nickname: 'luna-cauta', fingerprint: PEER_FP, latencyMs: 42, degraded: false },
+    ]
+  }
+
+  it('keeps the inline buttons layout-stable but transparent until row hover or focus-within', () => {
+    renderFeed([makeMessage()])
+
+    const opener = screen.getByRole('button', { name: REACTION_ADD_LABEL })
+    // Opacity only: the buttons keep their layout space on reveal — a
+    // hover/focus reveal never shifts the feed. jsdom cannot express
+    // :hover, so the classes are the pin (established pattern).
+    expect(opener).toHaveClass('opacity-0')
+    expect(opener).toHaveClass('group-hover:opacity-100')
+    // Tabbing to the (still tabbable) button reveals it through the row's
+    // focus-within.
+    expect(opener).toHaveClass('group-focus-within:opacity-100')
+    // The fade rides the C6 reduced-motion guard.
+    expect(opener).toHaveClass('motion-safe:transition-opacity')
+    // `hidden` never rides the opener itself — the space stays reserved
+    // (the pointer-coarse:hidden needle below is asserted separately).
+    expect(opener.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/)
+  })
+
+  it('drops the inline buttons on coarse pointers in favor of the per-row menu trigger', () => {
+    renderFeed([makeMessage()])
+
+    const opener = screen.getByRole('button', { name: REACTION_ADD_LABEL })
+    // The B7-verified v4 media-query variant: no hover on touch, so the
+    // always-tappable inline buttons are gone under (pointer: coarse).
+    expect(opener).toHaveClass('pointer-coarse:hidden')
+
+    // The subtle ⋯ trigger rides the timestamp line: hidden on fine
+    // pointers, shown only where the hover reveal cannot exist.
+    const trigger = screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL })
+    expect(trigger).toHaveClass('hidden', 'pointer-coarse:inline-flex')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('opens a per-row menu whose React entry pins the same quick-pick bar and routes through the manager', () => {
+    renderFeed([makeMessage()])
+
+    const trigger = screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL })
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+
+    fireEvent.click(within(menu).getByRole('menuitem', { name: REACTION_ADD_LABEL }))
+    // The menu closed into the SAME bar the opener pins (one code path).
+    expect(screen.queryByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
+    expect(screen.getByRole('group', { name: REACTION_BAR_LABEL })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'React with 🎉' }))
+    expect(toggleReaction).toHaveBeenCalledWith('room-1', 'm0', '🎉')
+  })
+
+  it('the menu Mute entry runs the same fingerprint-keyed mute as the inline button', () => {
+    renderFeed([makeMessage()], fingerprintedPeer())
+
+    // The inline affordance keeps the same touch model as the opener.
+    expect(screen.getByRole('button', { name: 'Mute @luna-cauta' })).toHaveClass(
+      'pointer-coarse:hidden',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    // Same label, same store action as the inline mute button.
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Mute @luna-cauta' }))
+
+    expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([CANONICAL_FP])
+  })
+
+  it('mirrors exactly the actions the row has, and closes on Escape', () => {
+    renderFeed([makeMessage()])
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    // Fingerprint-less author: the row has no mute affordance, the menu
+    // must not grow one.
+    expect(within(menu).getByRole('menuitem', { name: REACTION_ADD_LABEL })).toBeInTheDocument()
+    expect(within(menu).queryByRole('menuitem', { name: /Mute @/ })).not.toBeInTheDocument()
+
+    fireEvent.keyDown(screen.getByText('hola 0'), { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
   })
 })
 

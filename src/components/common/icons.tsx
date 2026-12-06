@@ -156,6 +156,20 @@ export function DoubleCheckIcon(props: IconProps) {
   )
 }
 
+/**
+ * Message-row actions menu trigger (audit D1): three horizontal dots, the
+ * ⋯ "more actions" glyph. Rendered as zero-length strokes with round caps
+ * (the same one-pixel-dot technique as the SmileIcon eyes), so the dots
+ * read as dots and not as rings at 14 px.
+ */
+export function EllipsisIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5.5 10h.01M10 10h.01M14.5 10h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}
+
 /** Jump to the newest messages (the ↓ of the frozen RF-03 label): arrow down. */
 export function ArrowDownIcon(props: IconProps) {
   return (

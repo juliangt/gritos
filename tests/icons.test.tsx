@@ -8,6 +8,7 @@ import {
   CheckIcon,
   CloseIcon,
   DoubleCheckIcon,
+  EllipsisIcon,
   GearIcon,
   LockIcon,
   MenuIcon,
@@ -36,6 +37,7 @@ const ICONS = [
   WarningIcon,
   CheckIcon,
   DoubleCheckIcon,
+  EllipsisIcon,
   ArrowDownIcon,
 ] as const
 

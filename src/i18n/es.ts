@@ -96,6 +96,7 @@ export const es: Translations = {
   'common.reactionBar': 'Reacciones rápidas',
   'common.reactionsRow': 'Reacciones',
   'common.reactQuickPick': 'Reaccionar con {emo}',
+  'common.messageActions': 'Acciones del mensaje',
 
   'common.updateAvailable': 'Nueva versión disponible',
   'common.updateReload': 'Recargar',
