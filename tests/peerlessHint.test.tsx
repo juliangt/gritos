@@ -5,14 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
 import { PEERLESS_ROOM_HINT_TEXT } from '../src/lib/rooms'
+import { en } from '../src/i18n/en'
 import { useAppStore, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 
 /**
- * Issue #125 — a genuinely empty room over healthy trackers stays
- * `searching`: ChatHeader must surface the latched `peerlessHint` as the
- * subordinate "may be empty" line (exact-text contract through
- * PEERLESS_ROOM_HINT_TEXT), never touching the pinned §10.3 status texts.
+ * Issue #125 + audit H1 — a genuinely empty room over healthy trackers
+ * stays `searching`: the latched `peerlessHint` nuance ("the room may be
+ * empty") NO LONGER stacks as a second status line in the header (H1
+ * de-alarm). It moved INTO the status dot: the dot's accessible name states
+ * the composed state (`chat.statusSearchingPeerless`) and its tooltip
+ * carries the pinned issue-#125 sentence, byte-identical. The pinned §10.3
+ * status texts render untouched as the single visible status line.
  */
 
 beforeEach(() => {
@@ -44,21 +48,37 @@ function room(overrides: Partial<Room> = {}): Room {
   }
 }
 
-describe('ChatHeader — peerless hint (issue #125)', () => {
-  it('renders no hint line for a room without the peerlessHint flag', () => {
+describe('ChatHeader — peerless hint (issue #125, audit H1)', () => {
+  it('renders no hint for a room without the peerlessHint flag: plain dot, one status line', () => {
     render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
 
     expect(screen.queryByText(PEERLESS_ROOM_HINT_TEXT)).not.toBeInTheDocument()
-    // The pinned §10.3 status text is the only status line.
+    // The pinned §10.3 status text is the only status line and the dot
+    // keeps its plain pinned label.
     expect(screen.getByText('Searching for peers on Nostr relays…')).toBeInTheDocument()
+    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'searching for peers')
   })
 
-  it('renders the exact hint text when the room latched peerlessHint', () => {
+  it('moves the hint into the status dot when the room latched peerlessHint', () => {
     render(<ChatHeader room={room({ peerlessHint: true })} onToggleSidebar={vi.fn()} />)
 
-    expect(screen.getByText(PEERLESS_ROOM_HINT_TEXT)).toBeInTheDocument()
-    expect(screen.getByText(PEERLESS_ROOM_HINT_TEXT)).toHaveClass('text-xs', 'text-muted')
-    // The §10.3 searching text stays as-is next to the hint.
+    // No second header line: the pinned hint sentence renders nowhere as
+    // text (it lives in the dot's title attribute, not the DOM text).
+    expect(screen.queryByText(PEERLESS_ROOM_HINT_TEXT)).not.toBeInTheDocument()
+    // ONE visible status line — the §10.3 searching text, unchanged.
     expect(screen.getByText('Searching for peers on Nostr relays…')).toBeInTheDocument()
+
+    // The dot carries the state: the composed accessible name…
+    const dot = screen.getByRole('img', { name: 'searching for peers — the room may be empty' })
+    // …and the tooltip keeps the pinned issue-#125 sentence, byte-identical
+    // (moved location: header line → dot title).
+    expect(dot).toHaveAttribute('title', PEERLESS_ROOM_HINT_TEXT)
+    expect(dot).toHaveClass('motion-safe:animate-pulse')
+  })
+
+  it('keeps the pinned strings byte-identical in the dictionary', () => {
+    // The exact-text contracts survive the H1 move untouched.
+    expect(en['chat.peerlessHint']).toBe('Still waiting for peers — the room may be empty')
+    expect(en['chat.statusSearching']).toBe('searching for peers')
   })
 })

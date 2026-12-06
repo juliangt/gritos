@@ -450,6 +450,14 @@ export const en = {
 
   /** StatusDot a11y labels per §10.3 room status (resolve at render). */
   'chat.statusSearching': 'searching for peers',
+  /**
+   * Audit H1 — StatusDot accessible name while a peerless room stays
+   * `searching` (the issue #125 hint latched): the "may be empty" nuance
+   * rides the dot's accessible name/title instead of stacking a second
+   * alarm line under the status text. One template per locale; the pinned
+   * `chat.statusSearching` and `chat.peerlessHint` strings stay untouched.
+   */
+  'chat.statusSearchingPeerless': 'searching for peers — the room may be empty',
   'chat.statusConnected': 'connected',
   'chat.statusError': 'no tracker access',
 
@@ -530,8 +538,13 @@ export const en = {
   'feed.ttlRowHint': 'Disappears at {time}',
 
   // Empty states (M6, spec §10.4 — discrete).
-  /** Empty room feed: invites sharing the room name (RF-02). */
-  'feed.emptyRoom': 'Share the room name so others can join.',
+  /**
+   * Empty room feed (RF-02). Audit H1 — the default first-run state (empty
+   * `#lobby`, still searching) reads as a calm narrative, not a problem:
+   * being first is normal, and the invitation to share the room name is the
+   * same ask as before, folded into one line.
+   */
+  'feed.emptyRoom': "You're the first one here — share the room name so people can join.",
   /** Empty DM feed (RF-04): the conversation exists but has no messages yet. */
   'feed.emptyDm': 'No messages yet. Write the first one.',
   /** Empty *Direct messages* section (RF-04): no open DM channels. */

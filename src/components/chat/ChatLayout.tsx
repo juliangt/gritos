@@ -250,6 +250,10 @@ export function ChatLayout() {
   // button dismisses (memory-only, per join); [Pedir] routes through the
   // manager's requestHistory, whose per-room ask budget rate-limits repeat
   // joins — the card never asks automatically and disappears on tap.
+  // Audit H1 — the card still renders in the default 0-peer empty room
+  // (deliberately NOT gated on peers here: a tap with zero peers PARKS the
+  // ask and the first peer join flushes it — pinned integration behavior).
+  // The peers gate is audit D10's item.
   const offerHistoryAsk =
     activeRoom !== null &&
     !activeRoom.historyAskDismissed &&

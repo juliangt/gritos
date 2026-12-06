@@ -15,7 +15,7 @@ The browser failed to reach **any** discovery relay (the public Nostr servers th
 - Rooms that are **already connected keep working**: messages travel over direct WebRTC channels, not through the relays.
 - **New peers** cannot be discovered: a room left searching never finds anyone, and once a ~15 s expiry finds no tracker socket open it shows the error banner below.
 
-The notice is not a blind timer: the heuristic behind it re-arms every ~15 s while a room searches, and each expiry consults the live tracker sockets (issue #125). It fires only when an expiry finds **no tracker socket open** — a real outage, not a quiet room. An empty room over healthy relays is signaling, not breakage: it stays on "Searching for peers on Nostr relays…" (the re-armed check still catches a network that drops later, within ~15 s of the drop) and the header adds the subtle hint "Still waiting for peers — the room may be empty" instead of the error. It degrades gracefully: it never blocks the app nor disconnects anyone.
+The notice is not a blind timer: the heuristic behind it re-arms every ~15 s while a room searches, and each expiry consults the live tracker sockets (issue #125). It fires only when an expiry finds **no tracker socket open** — a real outage, not a quiet room. An empty room over healthy relays is signaling, not breakage: it stays on "Searching for peers on Nostr relays…" (the re-armed check still catches a network that drops later, within ~15 s of the drop) and the status dot carries the subtle hint (tooltip and accessible name "Still waiting for peers — the room may be empty") instead of the error — audit H1: one calm status line, no second stacked header text. It degrades gracefully: it never blocks the app nor disconnects anyone.
 
 ## First checks
 

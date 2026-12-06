@@ -554,16 +554,22 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               {t('dm.legacyPeer')}
             </span>
           )}
+          {/* Audit H1 — the queue note reads NEUTRAL (text-muted): a room
+              still searching is the default first-run state, not a problem,
+              so it must not glow accent-orange next to the composer (the
+              wording itself is audit D12's to reword). The DM states above
+              keep the accent: a disconnected/legacy peer IS a problem. */}
           {queued && (
-            <span className="text-accent" role="status">
+            <span className="text-muted" role="status">
               {t('chat.queuedHint')}
             </span>
           )}
           {/* Issue #99 — the rejected-submit hint (unknown verb, parse-level
             error): same static role="status" region pattern as the DM
             states above; transient by content, cleared on edit/send/Esc.
-            Audit C8 — an error hint speaks in text-danger, while the
-            neutral DM/queue statuses above stay on the accent. */}
+            Audit C8 — an error hint speaks in text-danger, while the DM
+            statuses above stay on the accent and the room queue note (H1)
+            on the muted neutral. */}
           {hint !== null && (
             <span className="text-danger" role="status">
               {hint}

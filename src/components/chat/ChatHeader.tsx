@@ -17,11 +17,16 @@ const COPIED_FEEDBACK_MS = 2_000
  * Main-area header (spec §10.1/§10.3): '#name' with the 🔒 marker, the
  * exact connection status text (RF-05: a password room that exhausts the
  * heuristic without peers shows the single not-found message), peer count,
- * the issue #125 peerless hint line when the room latched it (still
- * `searching`, so the status text stays untouched), the sidebar toggle, the
- * share affordance (issue #41: navigator.share with a clipboard fallback;
- * the link carries only the room name) with the QR invite popover next to it
- * (issue #100: same link, scannable) and the settings entry (RF-07 modal).
+ * the sidebar toggle, the share affordance (issue #41: navigator.share with
+ * a clipboard fallback; the link carries only the room name) with the QR
+ * invite popover next to it (issue #100: same link, scannable) and the
+ * settings entry (RF-07 modal).
+ *
+ * Audit H1 — the status dot carries the issue #125 peerless nuance: when
+ * the room latched `peerlessHint` (still `searching`, so the pinned status
+ * text stays untouched) the "may be empty" information rides the dot's
+ * accessible name/title instead of stacking a second alarm line under the
+ * status text — the default empty room reads as ONE calm status line.
  *
  * Audit B1 — under 640 px the single non-wrapping row truncated the room
  * title to a couple of characters, so the header wraps into two rows: row 1
@@ -104,21 +109,14 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
           {/* Audit B1 — the status group is one full-width row on phones
               (after the action row via `order-last basis-full`): the §10.3
               text wraps there (`sm:truncate` keeps the desktop ellipsis) so
-              the error/searching wording stays readable, and the peerless
-              hint (issue #125) rides the same row. */}
+              the error/searching wording stays readable. Audit H1 — ONE
+              status line: the issue #125 peerless nuance rides the dot's
+              accessible name/title (StatusDot), never a stacked span. */}
           <div className="order-last flex min-w-0 basis-full items-center gap-2 max-sm:flex-wrap sm:order-none sm:basis-auto">
-            <StatusDot status={props.room.status} />
+            <StatusDot status={props.room.status} peerless={props.room.peerlessHint === true} />
             <span className="min-w-0 text-xs text-muted sm:truncate">
               {roomStatusText(props.room)}
             </span>
-            {/* Issue #125 — a peerless room over healthy trackers stays
-                `searching`: this subordinate line says the room may simply be
-                empty (never the error wording; the §10.3 texts stay pinned). */}
-            {props.room.peerlessHint === true && (
-              <span className="min-w-0 text-xs text-muted sm:truncate">
-                {t('chat.peerlessHint')}
-              </span>
-            )}
           </div>
           {/* Audit B1 — mobile drops this duplicate count: the §10.3 status
               text already carries it ('P2P channel established · N peers'). */}

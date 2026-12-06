@@ -289,6 +289,11 @@ export const es: Translations = {
   'chat.linkCopied': 'Enlace copiado',
 
   'chat.statusSearching': 'buscando pares',
+  // Audit H1 — StatusDot accessible name while a peerless room stays
+  // `searching` (the issue #125 hint latched): the "may be empty" nuance
+  // rides the dot's title/accessible name instead of stacking a second
+  // alarm line under the status text.
+  'chat.statusSearchingPeerless': 'buscando pares — la sala puede estar vacía',
   'chat.statusConnected': 'conectado',
   'chat.statusError': 'sin acceso a trackers',
 
@@ -339,7 +344,10 @@ export const es: Translations = {
   // atrás). El icono es el TimerIcon aria-hidden.
   'feed.ttlRowHint': 'Desaparece a las {time}',
 
-  'feed.emptyRoom': 'Comparte el nombre de la sala para que otros se unan.',
+  // Audit H1 — the empty room reads as a calm narrative, not a problem:
+  // being first is normal, the share-the-name ask stays folded into the
+  // one line.
+  'feed.emptyRoom': 'Eres la primera persona aquí — comparte el nombre de la sala para que más gente se una.',
   'feed.emptyDm': 'Aún no hay mensajes. Escribe el primero.',
   'feed.emptyDmList':
     'Aún no hay mensajes directos. Abre el menú de un par para iniciar una conversación cifrada.',

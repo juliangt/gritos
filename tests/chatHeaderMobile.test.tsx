@@ -92,9 +92,10 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
     expect(status).not.toHaveClass('truncate')
     expect(status).toHaveClass('sm:truncate')
 
-    const hint = screen.getByText('Still waiting for peers — the room may be empty')
-    expect(hint).not.toHaveClass('truncate')
-    expect(hint).toHaveClass('sm:truncate')
+    // Audit H1 — the peerless hint is not a stacked line anymore: it rides
+    // the status dot's title/accessible name, so the error wording stays
+    // the only status text in the header.
+    expect(screen.queryByText('Still waiting for peers — the room may be empty')).not.toBeInTheDocument()
 
     // The title keeps the min-w-0 + truncate pair: on phones it never
     // competes with the status row, so it only yields under real width
