@@ -9,9 +9,10 @@ import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSetting
 /**
  * Audit D15 (P3, umbrella #166) — the Settings → Appearance composer
  * Enter-key preference ('send' / 'newline'). Pins the tab's control face
- * (the theme/text-size groups' exact pattern: radio rows at the 40 px
- * floor, the tab writes the settings store only) and its persistence into
- * `gritos:settings` (no sixth localStorage key).
+ * (since audit F5 the theme/text-size/Enter picks share the segmented
+ * control — real same-name radios re-styled — with the tab writing the
+ * settings store only) and its persistence into `gritos:settings` (no
+ * sixth localStorage key).
  *
  * The apply path — ChatInput's keydown honoring the pick in both modes,
  * with the popup precedence and the helper-line swap — is pinned by
@@ -31,7 +32,7 @@ afterEach(() => {
 })
 
 describe('composer Enter-mode picker (Settings → Appearance, audit D15)', () => {
-  it('renders the two radio rows with Send message selected by default', () => {
+  it('renders the two segments with Send message selected by default', () => {
     render(<AppearanceTab />)
 
     expect(screen.getByRole('radio', { name: 'Send message' })).toBeChecked()

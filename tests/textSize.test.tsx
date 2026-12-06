@@ -75,7 +75,7 @@ describe('useTextSize — the apply path (audit C10)', () => {
 })
 
 describe('text-size picker (Settings → Appearance, audit C10)', () => {
-  it('renders the Small/Medium/Large radio group with Medium selected by default', () => {
+  it('renders the Small/Medium/Large segmented group with Medium selected by default', () => {
     render(<AppearanceTab />)
 
     const radios = screen.getByRole('radio', { name: 'Small' })
