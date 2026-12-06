@@ -112,6 +112,9 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
     expect(screen.getByRole('tab', { name: 'Network' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Privacy' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Appearance' })).toBeInTheDocument()
+    // Audit F2 — the nickname editor is no longer a strip above the tabs:
+    // it only renders inside the Appearance tabpanel (see the Profile suite).
+    expect(screen.queryByLabelText('Your nickname')).not.toBeInTheDocument()
   })
 
   it('closes on the ✕ button, Escape and the backdrop', () => {
@@ -979,9 +982,29 @@ describe('Appearance tab (RF-07/RF-10)', () => {
       sidebarCollapsed: true,
     })
   })
+
+  it('groups a Profile section at the top of the tab (audit F2)', () => {
+    renderModal()
+    openTab('Appearance')
+
+    // The F1/E5 section-heading vocabulary over the moved editor; the
+    // section is the FIRST block of the tab, ahead of the theme group.
+    const heading = screen.getByRole('heading', { name: 'Profile' })
+    expect(heading).toHaveClass('text-sm', 'font-semibold')
+    const section = heading.closest('section')
+    const tabpanel = screen.getByRole('tabpanel')
+    expect(section).not.toBeNull()
+    const tabRoot = tabpanel.firstElementChild
+    expect(section?.parentElement).toBe(tabRoot)
+    expect(tabRoot?.firstElementChild).toBe(section)
+    // The editor lives INSIDE the Appearance panel now — nothing renders
+    // above the tabs (pinned by the shell suite on the Network tab).
+    expect(within(section as HTMLElement).getByLabelText('Your nickname')).toBeInTheDocument()
+    expect(within(section as HTMLElement).getByRole('button', { name: 'Save nickname' })).toBeInTheDocument()
+  })
 })
 
-describe('nickname change from the modal (RF-01/RF-07)', () => {
+describe('nickname change — Appearance → Profile (RF-01/RF-07, audit F2)', () => {
   it('applies on blur: store + gritos:identity + presence re-announce', async () => {
     const { createSessionIdentity, exportIdentityJwks, persistIdentity } =
       await import('../src/lib/crypto/identity')
@@ -999,6 +1022,8 @@ describe('nickname change from the modal (RF-01/RF-07)', () => {
     const presenceBefore = fake.rooms[0].action('presence').sends.length
 
     renderModal()
+    // Audit F2 — the editor lives in the Appearance tab's Profile section.
+    openTab('Appearance')
     const input = screen.getByLabelText('Your nickname')
     expect(input).toHaveValue('zorro-bravo')
 
@@ -1023,11 +1048,65 @@ describe('nickname change from the modal (RF-01/RF-07)', () => {
 
   it('rejects invalid nicknames with the RF-01 inline error', () => {
     renderModal()
+    openTab('Appearance')
     const input = screen.getByLabelText('Your nickname')
     fireEvent.change(input, { target: { value: 'a' } })
     fireEvent.blur(input)
 
     expect(screen.getByRole('alert')).toHaveTextContent(en['errors.nicknameInvalid'])
     expect(useAppStore.getState().identity?.nickname).not.toBe('a')
+  })
+
+  it('saves through the Save nickname button (form submit, same RF-01 path)', async () => {
+    // A real session identity (like the blur test): setNickname acts on the
+    // manager's module session, and only bootstraps (async) without one.
+    const { createSessionIdentity, exportIdentityJwks, persistIdentity } =
+      await import('../src/lib/crypto/identity')
+    const session = await createSessionIdentity('zorro-bravo')
+    const { pubJwk, privJwk } = await exportIdentityJwks(session.keypair)
+    await persistIdentity({
+      nickname: 'zorro-bravo',
+      fingerprint: session.identity.fingerprint,
+      createdAt: session.identity.createdAt,
+      pubJwk,
+      privJwk,
+    })
+    await manager.joinRoom('lobby')
+
+    renderModal()
+    openTab('Appearance')
+    const input = screen.getByLabelText('Your nickname')
+    fireEvent.change(input, { target: { value: 'luna-cauta' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save nickname' }))
+
+    expect(useAppStore.getState().identity?.nickname).toBe('luna-cauta')
+    expect(input).toHaveValue('luna-cauta')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // The §8.2 identity record is re-persisted with the new nickname.
+    await waitFor(() => {
+      const persisted = JSON.parse(localStorage.getItem('gritos:identity') as string) as {
+        nickname: string
+      }
+      expect(persisted.nickname).toBe('luna-cauta')
+    })
+  })
+
+  it('an empty draft restores the current nickname and stays error-free', () => {
+    useAppStore.getState().setIdentity({
+      nickname: 'zorro-bravo',
+      fingerprint: 'A31F 09BC 77D2 4E5A 51C0 FFEE 1234 5678',
+      createdAt: 1_700_000_000_000,
+    })
+    renderModal()
+    openTab('Appearance')
+    const input = screen.getByLabelText('Your nickname')
+    expect(input).toHaveValue('zorro-bravo')
+
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.blur(input)
+
+    expect(input).toHaveValue('zorro-bravo')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
   })
 })
