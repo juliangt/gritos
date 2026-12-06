@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Modal } from '../common/Modal'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -20,11 +20,28 @@ import { PrivacyTab } from './PrivacyTab'
  * the modal applies on blur/Enter with the RF-01 validation, persists the
  * §8.2 identity record and re-announces presence (RF-01). Every rendered
  * string resolves through `t` (issue #119 — locale-live).
+ *
+ * Audit A6 — the tab strip is a complete APG tabs pattern: `role="tab"`
+ * buttons with stable ids wired to the single `role="tabpanel"` through
+ * `aria-controls`/`aria-labelledby`, roving `tabIndex` (selected tab 0,
+ * the rest −1) and arrow/Home/End keyboard support on the tablist with
+ * automatic activation (selection and focus move together). Initial
+ * focus stays on the ✕ (the base trap's first-focusable rule): moving
+ * modal-level initial focus to the active tab would change the shared
+ * `useFocusTrap` semantics pinned by the E3/drawer tests, and the tab
+ * strip sits only a few Tab stops into the dialog, so the APG entry
+ * preference is traded for trap stability here.
  */
 
 type SettingsTab = 'network' | 'privacy' | 'appearance'
 
 export type { SettingsTab }
+
+/** Stable DOM ids wiring the tabs pattern together (audit A6): all three
+ * tabs control the ONE panel, whose content swaps with the selection. */
+const TAB_PANEL_ID = 'settings-tabpanel'
+
+const tabId = (id: SettingsTab): string => `settings-tab-${id}`
 
 /** Labels are dictionary KEYS: they resolve through `t` at render time, so
  * a tab row is never frozen at module-load locale (issue #119). */
@@ -72,6 +89,38 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
   const [activeTab, setActiveTab] = useState<SettingsTab>(props.initialTab)
   const [nicknameDraft, setNicknameDraft] = useState(identity?.nickname ?? '')
   const [nicknameError, setNicknameError] = useState<string | null>(null)
+  // Audit A6 — roving focus: the tab buttons register here so the tablist
+  // keyboard handler can move focus together with the selection.
+  const tabRefs = useRef(new Map<SettingsTab, HTMLButtonElement>())
+
+  // Audit A6 — APG tabs keyboard interaction: Left/Right walk the tabs with
+  // wrapping (the strip is horizontal; the app renders LTR only), Home/End
+  // jump to the ends, and activation is automatic — the selection follows
+  // focus in the same keystroke. preventDefault keeps the arrows from
+  // scrolling the modal's inner overflow panel.
+  const onTablistKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const currentIndex = TABS.findIndex((tab) => tab.id === activeTab)
+    let next: SettingsTab
+    switch (event.key) {
+      case 'ArrowRight':
+        next = TABS[(currentIndex + 1) % TABS.length].id
+        break
+      case 'ArrowLeft':
+        next = TABS[(currentIndex - 1 + TABS.length) % TABS.length].id
+        break
+      case 'Home':
+        next = TABS[0].id
+        break
+      case 'End':
+        next = TABS[TABS.length - 1].id
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    tabRefs.current.get(next)?.focus()
+    setActiveTab(next)
+  }
 
   const applyNickname = (): void => {
     const normalized = normalizeNickname(nicknameDraft)
@@ -156,31 +205,49 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
       <div
         role="tablist"
         aria-label={t('settings.sectionsAria')}
+        onKeyDown={onTablistKeyDown}
         className="mt-3 flex gap-1 border-b border-border"
       >
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            // Audit A5 — the ~32 px tab rows grow a ≥40 px hit area; the
-            // underline and label styling are untouched.
-            className={
-              activeTab === tab.id
-                ? `rounded-t-md border-b-2 border-accent px-3 py-1.5 text-sm font-semibold ${ACTION_AREA}`
-                : `rounded-t-md border-b-2 border-transparent px-3 py-1.5 text-sm text-muted hover:text-text ${ACTION_AREA}`
-            }
-          >
-            {t(tab.labelKey)}
-          </button>
-        ))}
+        {TABS.map((tab) => {
+          const selected = activeTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              ref={(node) => {
+                if (node === null) tabRefs.current.delete(tab.id)
+                else tabRefs.current.set(tab.id, node)
+              }}
+              type="button"
+              role="tab"
+              id={tabId(tab.id)}
+              aria-controls={TAB_PANEL_ID}
+              aria-selected={selected}
+              // Audit A6 — roving tabindex: only the selected tab is in the
+              // Tab order; the arrows carry focus across the strip instead.
+              tabIndex={selected ? 0 : -1}
+              onClick={() => setActiveTab(tab.id)}
+              // Audit A5 — the ~32 px tab rows grow a ≥40 px hit area; the
+              // underline and label styling are untouched.
+              className={
+                selected
+                  ? `rounded-t-md border-b-2 border-accent px-3 py-1.5 text-sm font-semibold ${ACTION_AREA}`
+                  : `rounded-t-md border-b-2 border-transparent px-3 py-1.5 text-sm text-muted hover:text-text ${ACTION_AREA}`
+              }
+            >
+              {t(tab.labelKey)}
+            </button>
+          )
+        })}
       </div>
 
+      {/* Audit A6 — one panel labelled by the ACTIVE tab (aria-labelledby
+          replaces the static aria-label), focusable per the APG so Tab
+          lands inside the panel from the strip. */}
       <div
         role="tabpanel"
-        aria-label={t(TABS.find((tab) => tab.id === activeTab)?.labelKey ?? 'settings.tabNetwork')}
+        id={TAB_PANEL_ID}
+        aria-labelledby={tabId(activeTab)}
+        tabIndex={0}
         className="mt-3 min-h-0 flex-1 overflow-y-auto pr-1"
       >
         {activeTab === 'network' && <NetworkTab />}
