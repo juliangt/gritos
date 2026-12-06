@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { normalizeRoomName } from '../../lib/p2p/roomManager'
+import { ACTION_AREA } from '../common/hitArea'
 import { useT } from '../../i18n/index'
 import { useRoomManager } from '../../hooks/useRoomManager'
 
@@ -105,7 +106,9 @@ export function JoinRoomPopover(props: {
           <span className="font-mono text-text">#{normalized ?? '—'}</span>
         </p>
       )}
-      <label className="flex items-center gap-1.5 text-xs text-muted">
+      {/* Audit A5 — the whole label is the click target for the small
+          native checkbox; min-h-10 holds the row at the 40 px floor. */}
+      <label className="flex min-h-10 items-center gap-1.5 text-xs text-muted">
         <input
           type="checkbox"
           aria-label={t('common.encryptedRoomAria')}
@@ -144,7 +147,7 @@ export function JoinRoomPopover(props: {
         <button
           type="submit"
           disabled={busy}
-          className="rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text disabled:opacity-50"
+          className={`rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text disabled:opacity-50 ${ACTION_AREA}`}
         >
           {t('common.join')}
         </button>
@@ -152,7 +155,7 @@ export function JoinRoomPopover(props: {
           <button
             type="button"
             onClick={props.onDismiss}
-            className="rounded border border-border-strong px-3 py-1.5 text-xs"
+            className={`rounded border border-border-strong px-3 py-1.5 text-xs ${ACTION_AREA}`}
           >
             {t('common.cancel')}
           </button>

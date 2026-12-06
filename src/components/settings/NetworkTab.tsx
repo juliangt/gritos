@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { useT } from '../../i18n/index'
 import { Toggle } from './Toggle'
 
@@ -168,7 +169,7 @@ export function NetworkTab() {
               aria-label={t('settings.removeTrackerRowLabel', { index: index + 1 })}
               title={t('settings.removeTrackerTitle')}
               onClick={() => removeTrackerRow(index)}
-              className="rounded px-1.5 py-1 text-xs text-muted hover:bg-bg hover:text-text"
+              className={`rounded px-1.5 py-1 text-xs text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
             >
               ✕
             </button>
@@ -182,7 +183,7 @@ export function NetworkTab() {
         <button
           type="button"
           onClick={addTrackerRow}
-          className="self-start rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent"
+          className={`self-start rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent ${ACTION_AREA}`}
         >
           {t('settings.addTracker')}
         </button>
@@ -203,7 +204,7 @@ export function NetworkTab() {
                     url: event.target.value === 'turn' ? 'turn:' : 'stun:',
                   })
                 }
-                className="rounded-md border border-border-strong bg-surface px-1 py-1 text-xs"
+                className="min-h-10 rounded-md border border-border-strong bg-surface px-1 py-1 text-xs"
               >
                 <option value="stun">{t('settings.stunOption')}</option>
                 <option value="turn">{t('settings.turnOption')}</option>
@@ -222,7 +223,7 @@ export function NetworkTab() {
                 aria-label={t('settings.removeIceRowLabel', { index: index + 1 })}
                 title={t('settings.removeIceTitle')}
                 onClick={() => removeIceRow(index)}
-                className="rounded px-1.5 py-1 text-xs text-muted hover:bg-bg hover:text-text"
+                className={`rounded px-1.5 py-1 text-xs text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
               >
                 ✕
               </button>
@@ -265,7 +266,7 @@ export function NetworkTab() {
         <button
           type="button"
           onClick={addIceRow}
-          className="self-start rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent"
+          className={`self-start rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent ${ACTION_AREA}`}
         >
           {t('settings.addIceServer')}
         </button>
@@ -305,7 +306,7 @@ export function NetworkTab() {
         <button
           type="button"
           onClick={() => void reconnectAll()}
-          className="self-start rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90"
+          className={`self-start rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`}
         >
           {t('settings.reconnectAll')}
         </button>

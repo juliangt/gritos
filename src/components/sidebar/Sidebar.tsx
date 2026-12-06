@@ -6,6 +6,7 @@ import { JoinRoomPopover } from './JoinRoomPopover'
 import { useAppStore } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useUiStore } from '../../stores/useUiStore'
+import { ACTION_AREA } from '../common/hitArea'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useT } from '../../i18n/index'
 
@@ -91,7 +92,7 @@ export function Sidebar(props: {
           type="button"
           onClick={() => setJoinOpen((open) => !open)}
           aria-expanded={joinFormOpen}
-          className="rounded-md border border-border-strong px-2 py-1.5 text-left text-sm font-medium hover:border-accent"
+          className={`rounded-md border border-border-strong px-2 py-1.5 text-left text-sm font-medium hover:border-accent ${ACTION_AREA}`}
         >
           {t('sidebar.joinEntry')}
         </button>

@@ -2,16 +2,8 @@ import { useState } from 'react'
 import { useAppStore, type AppState } from '../../stores/useAppStore'
 import { SettingsModal } from '../settings/SettingsModal'
 import { StatusDot } from '../common/StatusDot'
+import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { useT } from '../../i18n/index'
-
-/**
- * Audit B2 — phone touch targets: the ✕ dismiss controls keep their small
- * glyph and grow a ≥40×40 px hit area under 640 px (min-width/height + flex
- * centering around the glyph, never a bigger glyph). Desktop keeps the
- * compact control.
- */
-const MOBILE_HIT_AREA =
-  'max-sm:inline-flex max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-center'
 
 /**
  * Audit B2 — the two text actions on the error banner grow ≥40 px tall on

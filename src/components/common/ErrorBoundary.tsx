@@ -71,6 +71,11 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
                 fontSize: '0.875rem',
                 fontWeight: 600,
                 margin: '1rem 0 0',
+                // Audit A5 — ≥40 px hit area, kept inline like every other
+                // style here (the fallback must render while the app tree
+                // is dead).
+                minHeight: '2.5rem',
+                minWidth: '2.5rem',
                 padding: '0.5rem 1rem',
               }}
             >

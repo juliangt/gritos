@@ -487,3 +487,47 @@ describe('PeerList local mute (issue #95)', () => {
     expect(screen.getByRole('menuitem', { name: 'Copy fingerprint' })).toBeDisabled()
   })
 })
+
+describe('RoomList leave ✕ hit area (audit A5)', () => {
+  it('grows the leave ✕ to a 40×40 px hit area while the row stays compact', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    // The audit measured the ✕ at 18.7×20 px. HIT_AREA gives it a real
+    // 40×40 px box (min-h-10/min-w-10 = 40 px) with the glyph centered.
+    const leave = screen.getByRole('button', { name: 'Leave lobby' })
+    expect(leave).toHaveClass(
+      'min-h-10',
+      'min-w-10',
+      'inline-flex',
+      'items-center',
+      'justify-center',
+    )
+
+    // -my-1.5 gives the row height back (40 − 12 = 28 px): the compact
+    // §10.1 rows don't grow — the extra hit box rides the 4 px inter-row
+    // gap (the slight-overlap override WCAG 2.5.8 target-size allows).
+    expect(leave).toHaveClass('-my-1.5')
+  })
+
+  it('the sidebar entry buttons clear the 40 px floor (audit A5)', () => {
+    // The '+ contact' entry rides the global-DM opt-in (Settings → Privacy).
+    useSettingsStore.getState().setSettings({ globalDm: true })
+    render(<Sidebar onOpenManualDm={vi.fn()} onOpenContact={vi.fn()} />)
+
+    // The '+ contact'/'+ invite' entries measured ~20 px tall.
+    for (const name of ['+ contact', '+ invite']) {
+      expect(screen.getByRole('button', { name })).toHaveClass(
+        'min-h-10',
+        'inline-flex',
+        'items-center',
+      )
+    }
+    // The '[+ Join]' entry measured ~34 px tall.
+    expect(screen.getByRole('button', { name: '[+ Join]' })).toHaveClass(
+      'min-h-10',
+      'inline-flex',
+      'items-center',
+    )
+  })
+})

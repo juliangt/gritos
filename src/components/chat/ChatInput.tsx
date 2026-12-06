@@ -5,6 +5,7 @@ import { useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
+import { ACTION_AREA } from '../common/hitArea'
 import { FileSendDialog } from './FileSendDialog'
 import {
   SLASH_COMMANDS,
@@ -451,8 +452,13 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               setHint(null)
             }
           }}
-          className="max-h-36 w-full resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50"
+          className="min-h-10 max-h-36 w-full resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50"
         />
+        {/* Audit A5 — every control in this bar carries a ≥40 px hit area
+            (`min-h-10` / ACTION_AREA, hitArea.ts): the audit measured the
+            Send button at 28 px and the TTL select / Attach at 26 px. The
+            fonts stay as they are — only the clickable box grows, and the
+            bar keeps its single row (items-center). */}
         <div className="flex items-center gap-3 text-xs text-muted">
           <span className="hidden sm:inline">{t('chat.markdownHint')}</span>
           {/* Issue #96 — native select (keyboard-operable by construction);
@@ -463,7 +469,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
             value={ttlDraft}
             disabled={blocked}
             onChange={(event) => setTtlDraft(event.target.value)}
-            className="rounded-md border border-border-strong bg-surface px-1 py-1 text-xs focus:border-accent disabled:opacity-50"
+            className="min-h-10 rounded-md border border-border-strong bg-surface px-1 py-1 text-xs focus:border-accent disabled:opacity-50"
           >
             <option value="">{t('common.noExpiryLabel')}</option>
             {TTL_CHOICES.map((seconds) => (
@@ -487,7 +493,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               aria-label={t('files.attachLabel')}
               disabled={blocked}
               onClick={() => setFileDialogOpen(true)}
-              className="rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent disabled:opacity-50"
+              className={`rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent disabled:opacity-50 ${ACTION_AREA}`}
             >
               {t('files.attachButton')}
             </button>
@@ -526,7 +532,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
           <button
             type="submit"
             disabled={!canSend}
-            className="ml-auto rounded-md bg-accent px-3 py-1.5 font-semibold text-accent-text disabled:opacity-40"
+            className={`ml-auto rounded-md bg-accent px-3 py-1.5 font-semibold text-accent-text disabled:opacity-40 ${ACTION_AREA}`}
           >
             {t('common.send')}
           </button>

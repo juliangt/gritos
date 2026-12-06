@@ -1,6 +1,9 @@
 /**
  * Settings toggle row (RF-07): label + optional hint on the left, checkbox
- * on the right. All changes persist to their store instantly.
+ * on the right. All changes persist to their store instantly. Audit A5 —
+ * the native checkbox keeps its small glyph (size-4), but the whole label
+ * row is its click target, so `min-h-10` holds the row at the ≥40 px hit
+ * area floor.
  */
 export function Toggle(props: {
   label: string
@@ -10,7 +13,7 @@ export function Toggle(props: {
   hint?: string
 }) {
   return (
-    <label className="flex items-start justify-between gap-3 py-1.5">
+    <label className="flex min-h-10 items-start justify-between gap-3 py-1.5">
       <span className="text-sm">
         {props.label}
         {props.hint !== undefined && (

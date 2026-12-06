@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Modal } from '../common/Modal'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { useT, type TranslationKey } from '../../i18n/index'
@@ -91,11 +92,13 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
     <>
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold">{t('common.settings')}</h2>
+        {/* Audit A5 — the ✕ was a ~28 px target; HIT_AREA grows it to
+            40×40 px around the same glyph. */}
         <button
           type="button"
           aria-label={t('settings.closeAria')}
           onClick={props.onClose}
-          className="rounded px-1.5 py-1 text-sm text-muted hover:bg-bg hover:text-text"
+          className={`rounded px-1.5 py-1 text-sm text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
         >
           ✕
         </button>
@@ -126,7 +129,7 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
           />
           <button
             type="submit"
-            className="shrink-0 rounded-md border border-border-strong px-2 py-1.5 text-xs hover:border-accent"
+            className={`shrink-0 rounded-md border border-border-strong px-2 py-1.5 text-xs hover:border-accent ${ACTION_AREA}`}
           >
             {t('settings.saveNickname')}
           </button>
@@ -150,10 +153,12 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
             role="tab"
             aria-selected={activeTab === tab.id}
             onClick={() => setActiveTab(tab.id)}
+            // Audit A5 — the ~32 px tab rows grow a ≥40 px hit area; the
+            // underline and label styling are untouched.
             className={
               activeTab === tab.id
-                ? 'rounded-t-md border-b-2 border-accent px-3 py-1.5 text-sm font-semibold'
-                : 'rounded-t-md border-b-2 border-transparent px-3 py-1.5 text-sm text-muted hover:text-text'
+                ? `rounded-t-md border-b-2 border-accent px-3 py-1.5 text-sm font-semibold ${ACTION_AREA}`
+                : `rounded-t-md border-b-2 border-transparent px-3 py-1.5 text-sm text-muted hover:text-text ${ACTION_AREA}`
             }
           >
             {t(tab.labelKey)}

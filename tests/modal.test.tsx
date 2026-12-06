@@ -190,3 +190,26 @@ describe('ConfirmDialog (RF-07/RF-08)', () => {
     expect(document.activeElement).toBe(screen.getByText('Cancel'))
   })
 })
+
+describe('ConfirmDialog hit areas (audit A5)', () => {
+  it('gives both dialog buttons a ≥40 px hit area without enlarging the labels', () => {
+    render(
+      <ConfirmDialog
+        open
+        title="Regenerate identity"
+        body="Continue?"
+        confirmLabel="Regenerate"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+
+    // Both buttons measured ~32 px tall (px-3 py-1.5 text-sm).
+    for (const button of [
+      screen.getByRole('button', { name: 'Cancel' }),
+      screen.getByTestId('confirm-dialog-confirm'),
+    ]) {
+      expect(button).toHaveClass('min-h-10', 'inline-flex', 'items-center')
+    }
+  })
+})

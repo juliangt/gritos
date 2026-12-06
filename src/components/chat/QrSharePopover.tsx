@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Modal } from '../common/Modal'
+import { ACTION_AREA } from '../common/hitArea'
 import { buildQrMatrix } from '../../lib/qr'
 import { QR_ONSCREEN_MODULE_PX, downloadQrPng, paintQr } from '../../lib/qrCanvas'
 import { buildRoomLink } from '../../lib/shareLinks'
@@ -47,10 +48,12 @@ export function QrSharePopover(props: { room: Room; open: boolean; onClose: () =
         />
         <p className="select-all break-all text-center font-mono text-xs text-muted">{link}</p>
         <p className="text-center text-xs text-muted">{t('qr.sameInstallNote')}</p>
+        {/* Audit A5 — the popover's only control grows a ≥40 px hit area
+            (`ACTION_AREA`); the link above stays the selectable fallback. */}
         <button
           type="button"
           onClick={() => downloadQrPng(link, props.room.name)}
-          className="rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text"
+          className={`rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text ${ACTION_AREA}`}
         >
           {t('qr.downloadButton')}
         </button>

@@ -9,6 +9,7 @@ import { identityKeyStoredPlaintext } from '../../lib/crypto/identity'
 import { getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { ConfirmDialog } from '../common/ConfirmDialog'
+import { ACTION_AREA } from '../common/hitArea'
 import { Toggle } from './Toggle'
 import { useT, type TranslationKey } from '../../i18n/index'
 import { unmutePeerAction } from './messages'
@@ -113,7 +114,7 @@ export function PrivacyTab() {
           type="button"
           onClick={() => void askPermission()}
           disabled={permission !== 'default'}
-          className="self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
+          className={`self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50 ${ACTION_AREA}`}
         >
           {t('settings.allowNotifications')}
         </button>
@@ -171,7 +172,7 @@ export function PrivacyTab() {
                       type="button"
                       aria-label={unmutePeerAction(nickname !== null ? `@${nickname}` : shortFp)}
                       onClick={() => unmuteFromUi(fingerprint)}
-                      className="shrink-0 rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent"
+                      className={`shrink-0 rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent ${ACTION_AREA}`}
                     >
                       {t('common.unmute')}
                     </button>
@@ -210,7 +211,7 @@ export function PrivacyTab() {
           type="button"
           onClick={() => setRegenerateDialogOpen(true)}
           disabled={regenerating}
-          className="self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
+          className={`self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50 ${ACTION_AREA}`}
         >
           {t('settings.regenerateIdentity')}
         </button>
@@ -226,7 +227,7 @@ export function PrivacyTab() {
           type="button"
           onClick={() => setTransportDialogOpen(true)}
           disabled={resettingTransport}
-          className="self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
+          className={`self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50 ${ACTION_AREA}`}
         >
           {t('settings.transportIdentityAction')}
         </button>
@@ -237,7 +238,7 @@ export function PrivacyTab() {
         <button
           type="button"
           onClick={() => setPanicDialogOpen(true)}
-          className="self-start rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500"
+          className={`self-start rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500 ${ACTION_AREA}`}
         >
           {t('panic.buttonLabel')}
         </button>

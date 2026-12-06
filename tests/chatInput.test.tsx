@@ -586,3 +586,29 @@ describe('ChatInput slash submit (issue #99 Phase 3)', () => {
     expect(textarea()).toHaveValue('')
   })
 })
+
+describe('ChatInput hit areas (audit A5)', () => {
+  it('grows ≥40 px hit areas on Send, Attach and the TTL select without enlarging the labels', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    // The audit measured Send at 54×28 px and the TTL select / Attach at
+    // 26 px tall. ACTION_AREA's `min-h-10` is the 40 px floor with the
+    // label vertically centered; the composer bar stays one row and the
+    // font sizes are untouched.
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveClass(
+      'min-h-10',
+      'inline-flex',
+      'items-center',
+    )
+    // The Attach button is named by its aria-label ('Attach a file').
+    expect(screen.getByRole('button', { name: 'Attach a file' })).toHaveClass(
+      'min-h-10',
+      'inline-flex',
+      'items-center',
+    )
+    expect(screen.getByLabelText(TTL_SELECT_LABEL)).toHaveClass('min-h-10')
+
+    // The single-line textarea clears the same floor.
+    expect(textarea()).toHaveClass('min-h-10')
+  })
+})
