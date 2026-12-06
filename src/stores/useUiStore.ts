@@ -34,6 +34,13 @@ export interface UiSession {
    * password form when that room exhausts the not-found heuristic.
    */
   recoveryRoom: string | null
+  /**
+   * Audit E4 — whether THE one settings modal (RF-07) is open. Every entry
+   * point (ChatHeader/DmHeader ⚙, the sidebar identity footer's menu) flips
+   * this flag and ChatLayout renders the single `<SettingsModal>` instance,
+   * so no surface ever double-mounts the dialog.
+   */
+  settingsOpen: boolean
 }
 
 export interface UiStore extends UiPersisted, UiSession {
@@ -50,6 +57,9 @@ export interface UiStore extends UiPersisted, UiSession {
   /** /room joined a room by name: arm its password-recovery offer. */
   armPasswordRecovery: (name: string) => void
   clearPasswordRecovery: () => void
+  /** Audit E4 — opens the shared settings modal (any entry point). */
+  openSettings: () => void
+  closeSettings: () => void
 }
 
 /** Same defensive raw-JSON storage as the settings store (§8.2). */
@@ -83,6 +93,7 @@ export const useUiStore = create<UiStore>()(
       helpOpen: false,
       clearFeedOpen: false,
       recoveryRoom: null,
+      settingsOpen: false,
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       openJoinPopover: (joinPopoverName) => set({ joinPopoverName }),
@@ -93,6 +104,8 @@ export const useUiStore = create<UiStore>()(
       cancelClearFeed: () => set({ clearFeedOpen: false }),
       armPasswordRecovery: (recoveryRoom) => set({ recoveryRoom }),
       clearPasswordRecovery: () => set({ recoveryRoom: null }),
+      openSettings: () => set({ settingsOpen: true }),
+      closeSettings: () => set({ settingsOpen: false }),
     }),
     {
       name: UI_STORAGE_KEY,

@@ -13,6 +13,7 @@ import { ContactFlow } from '../dm/ContactFlow'
 import { KnockConsentCards } from '../dm/KnockConsentCards'
 import { SlashHelpModal } from './SlashHelpModal'
 import { QuickSwitcher } from './QuickSwitcher'
+import { SettingsModal } from '../settings/SettingsModal'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -85,6 +86,13 @@ export function ChatLayout() {
   const cancelClearFeed = useUiStore((state) => state.cancelClearFeed)
   const slashRecoveryRoom = useUiStore((state) => state.recoveryRoom)
   const clearPasswordRecovery = useUiStore((state) => state.clearPasswordRecovery)
+  // Audit E4 — THE one settings modal (RF-07) for the whole shell: the
+  // ChatHeader/DmHeader ⚙ and the sidebar identity footer's menu all flip
+  // the same session-only `settingsOpen` seam, and this top-level instance
+  // renders it no matter which view is active (the sidebar footer must work
+  // in the DM view too, where ChatHeader is not mounted).
+  const settingsOpen = useUiStore((state) => state.settingsOpen)
+  const closeSettings = useUiStore((state) => state.closeSettings)
   const activeView = useAppStore((state) => state.activeView)
   const rooms = useAppStore((state) => state.rooms)
   const dms = useAppStore((state) => state.dms)
@@ -616,6 +624,12 @@ export function ChatLayout() {
           mobile drawer or another modal, Esc closes it topmost-first and
           the surface below keeps its own trap. */}
       <QuickSwitcher open={quickSwitcherOpen} onClose={() => setQuickSwitcherOpen(false)} />
+
+      {/* Audit E4 — the shared settings modal (RF-07): one instance for every
+          entry point (header ⚙ buttons, the sidebar identity footer's menu),
+          session-only like the overlays above (the store's `partialize`
+          never persists it). */}
+      <SettingsModal open={settingsOpen} onClose={closeSettings} />
 
       {/* Issue #99 — /clear confirmation (the mute-with-DM ConfirmDialog
           pattern): only an explicit confirm wipes the ACTIVE room's local

@@ -1,12 +1,11 @@
-import { useState } from 'react'
 import type { Room } from '../../stores/useAppStore'
 import { roomStatusText } from '../../lib/rooms'
 import { useT } from '../../i18n/index'
+import { useUiStore } from '../../stores/useUiStore'
 import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
-import { SettingsModal } from '../settings/SettingsModal'
 import { QrSharePopover } from './QrSharePopover'
 import { RoomSwitcher } from './RoomSwitcher'
 import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
@@ -65,6 +64,11 @@ import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
  * scope (ChatLayout passes `!isMobile && sidebarCollapsed`), so on mobile
  * — where the ☰ opens the drawer and B1's two-row layout rules — the
  * switcher never renders at all.
+ *
+ * Audit E4 — the ⚙ entry no longer owns a local settings state + modal
+ * instance: it flips the shared `useUiStore.settingsOpen` seam and ChatLayout
+ * renders THE one `<SettingsModal>` for the shell (the sidebar identity
+ * footer's menu opens the same instance).
  */
 export function ChatHeader(props: {
   room: Room | null
@@ -75,7 +79,11 @@ export function ChatHeader(props: {
   showSwitcher?: boolean
 }) {
   const t = useT()
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  // Audit E4 — the ⚙ flips the SHARED settings seam (useUiStore.settingsOpen):
+  // ChatLayout renders the one `<SettingsModal>` for the whole shell, so the
+  // header and the sidebar identity footer open the same instance without
+  // ever double-mounting it.
+  const openSettings = useUiStore((state) => state.openSettings)
   // Audit D11 — the local instance backs standalone renders (tests); when
   // the caller passes the shared one, this one simply stays dormant.
   const localShare = useRoomShare(props.room)
@@ -179,15 +187,13 @@ export function ChatHeader(props: {
 
       <button
         type="button"
-        onClick={() => setSettingsOpen(true)}
+        onClick={openSettings}
         aria-label={t('common.settings')}
         title={t('common.settings')}
         className={buttonStyle('ghost', 'px-1.5 py-1') + ` ${MOBILE_HIT_AREA}`}
       >
         <GearIcon />
       </button>
-
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       {props.room !== null && (
         <QrSharePopover room={props.room} open={share.qrOpen} onClose={share.closeQr} />

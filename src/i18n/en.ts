@@ -800,6 +800,11 @@ export const en = {
   /** DM section heading and its section accessible name (one wording). */
   'sidebar.dmSectionLabel': 'Direct messages',
 
+  /** Audit E4 — the identity footer: the ⋯ trigger's aria-label/title and
+   * the account menu's accessible name (one wording). The menu entries reuse
+   * `common.settings` and `dm.copyFingerprint`. */
+  'sidebar.accountActionsLabel': 'Account and settings',
+
   /** Join-by-name popover (RF-02/RF-05): the form, the name field (the
    * placeholder is a normalized-room-name hint — translated) and the live
    * join preview (the '#{name}' token stays protocol-shaped). */

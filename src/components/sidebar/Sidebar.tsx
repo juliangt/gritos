@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { RoomList } from './RoomList'
 import { PeerList } from './PeerList'
 import { DmList } from './DmList'
@@ -6,10 +6,125 @@ import { JoinRoomPopover } from './JoinRoomPopover'
 import { useAppStore } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useUiStore } from '../../stores/useUiStore'
-import { ACTION_AREA } from '../common/hitArea'
+import { displayFingerprint } from '../../lib/crypto/identity'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { EllipsisIcon } from '../common/icons'
+import { showToast } from '../common/toastStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useT } from '../../i18n/index'
+
+/**
+ * The identity footer (audit E4 — the sidebar had no self-identity surface):
+ * the user's own nickname on the left and a compact ⋯ trigger on the right
+ * opening the small account menu (the PeerList menu pattern: closes on Esc,
+ * outside clicks and after any action). Deliberately SMALL — no status line
+ * and no theme/language quick actions. Its entries:
+ * - `common.settings` flips the shared `useUiStore.settingsOpen` seam, so the
+ *   ONE `<SettingsModal>` ChatLayout renders opens (same instance the header
+ *   ⚙ opens — never a second mount).
+ * - `dm.copyFingerprint` copies the OWN fingerprint in the spaced 8×4 form
+ *   (`displayFingerprint`, the DmHeader/PeerList pattern) with the H2
+ *   feedback contract: success toast (`dm.fingerprintCopied`) or the honest
+ *   warning when the clipboard is denied (`common.copyFailed`).
+ * The footer is pinned below the lists (they keep their own scroll container)
+ * and rides the sidebar's padding, so the B5 drawer safe-area insets are
+ * untouched. It renders only with an identity (the shell only mounts with
+ * one), which also keeps identity-less standalone renders unchanged.
+ */
+function IdentityFooter() {
+  const t = useT()
+  const identity = useAppStore((state) => state.identity)
+  const openSettings = useUiStore((state) => state.openSettings)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const footerRef = useRef<HTMLElement>(null)
+
+  // The PeerList menu's close contract: Esc and any click outside the footer.
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+    const onPointerDown = (event: MouseEvent) => {
+      if (footerRef.current !== null && !footerRef.current.contains(event.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [menuOpen])
+
+  if (identity === null) return null
+
+  const openSettingsFromMenu = () => {
+    setMenuOpen(false)
+    openSettings()
+  }
+
+  // Same copy pattern as PeerList/DmHeader: the displayed spaced form, the
+  // shared feedback toast for success and for a denied clipboard.
+  const copyOwnFingerprint = () => {
+    setMenuOpen(false)
+    void navigator.clipboard
+      ?.writeText(displayFingerprint(identity.fingerprint))
+      .then(() => {
+        showToast({ kind: 'success', message: t('dm.fingerprintCopied') })
+      })
+      .catch(() => {
+        showToast({ kind: 'warning', message: t('common.copyFailed') })
+      })
+  }
+
+  return (
+    <footer
+      ref={footerRef}
+      className="relative mt-2 flex shrink-0 items-center gap-1 border-t border-border pt-2"
+    >
+      <span className="min-w-0 flex-1 truncate font-semibold">{identity.nickname}</span>
+      <button
+        type="button"
+        onClick={() => setMenuOpen((open) => !open)}
+        aria-expanded={menuOpen}
+        aria-haspopup="menu"
+        aria-label={t('sidebar.accountActionsLabel')}
+        title={t('sidebar.accountActionsLabel')}
+        className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
+      >
+        <EllipsisIcon size={16} />
+      </button>
+      {menuOpen && (
+        // Opens upward (the footer sits at the sidebar's bottom) with the
+        // PeerList menu's floating surface: strong border + md elevation.
+        <div
+          role="menu"
+          aria-label={t('sidebar.accountActionsLabel')}
+          className="absolute bottom-full right-0 z-10 mb-1 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={openSettingsFromMenu}
+            className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+          >
+            {t('common.settings')}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={copyOwnFingerprint}
+            className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+          >
+            {t('dm.copyFingerprint')}
+          </button>
+        </div>
+      )}
+    </footer>
+  )
+}
 
 /**
  * Collapsible sidebar (spec §10.1): *Activas*, *Sugeridas*, *Recientes*
@@ -17,6 +132,9 @@ import { useT } from '../../i18n/index'
  * (RF-06) and the "Direct messages" channels with their unread badges
  * (RF-04). Visibility/collapse is owned by the layout (desktop persistence
  * under `gritos:ui`; mobile drawer), this component renders the content.
+ * Audit E4 — a pinned identity footer (own nickname + the account menu)
+ * sits below the lists: the lists keep the one scroll container, the footer
+ * never scrolls away.
  */
 export function Sidebar(props: {
   onRoomOpened?: () => void
@@ -77,59 +195,67 @@ export function Sidebar(props: {
   }
 
   return (
-    <div className="flex h-full w-64 flex-col gap-4 overflow-y-auto border-r border-border bg-surface p-3 text-sm">
-      <RoomList
-        rooms={roomList}
-        recentRooms={recentRooms}
-        showRecents={rememberRooms}
-        activeRoomId={activeRoomId}
-        onOpenRoom={openRoom}
-        onLeaveRoom={(roomId) => leaveRoom(roomId)}
-        onJoinByName={(name) => void joinByName(name)}
-      />
+    // Audit E4 — the root is now a flex column (no scroll of its own): the
+    // lists scroll inside `min-h-0 flex-1` while the identity footer stays
+    // pinned below. Padding stays on the root, so the drawer's B5 safe-area
+    // insets keep framing the whole sidebar.
+    <div className="flex h-full w-64 flex-col border-r border-border bg-surface p-3 text-sm">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+        <RoomList
+          rooms={roomList}
+          recentRooms={recentRooms}
+          showRecents={rememberRooms}
+          activeRoomId={activeRoomId}
+          onOpenRoom={openRoom}
+          onLeaveRoom={(roomId) => leaveRoom(roomId)}
+          onJoinByName={(name) => void joinByName(name)}
+        />
 
-      <div className="flex flex-col gap-2">
-        {/* Audit C4 — the '[+ Join]' entry is the secondary variant (a
-            standalone control, not a list row). */}
-        <button
-          type="button"
-          onClick={() => setJoinOpen((open) => !open)}
-          aria-expanded={joinFormOpen}
-          className={buttonStyle('secondary', 'px-2 py-1.5 text-left text-sm font-medium') + ` ${ACTION_AREA}`}
-        >
-          {t('sidebar.joinEntry')}
-        </button>
-        {joinFormOpen && (
-          <JoinRoomPopover
-            // Issue #87: a rejected joinByName (e.g. the RF-02 cap) surfaces
-            // inside this popover; onJoined/onDismiss clear it with it.
-            // Issue #99: an executor request prefills the name.
-            initialName={joinPopoverName ?? undefined}
-            managerError={joinError}
-            onJoined={() => {
-              setJoinOpen(false)
-              setJoinError(null)
-              closeJoinPopover()
-              props.onRoomOpened?.()
-            }}
-            onDismiss={() => {
-              setJoinOpen(false)
-              setJoinError(null)
-              closeJoinPopover()
-            }}
-          />
-        )}
+        <div className="flex flex-col gap-2">
+          {/* Audit C4 — the '[+ Join]' entry is the secondary variant (a
+              standalone control, not a list row). */}
+          <button
+            type="button"
+            onClick={() => setJoinOpen((open) => !open)}
+            aria-expanded={joinFormOpen}
+            className={buttonStyle('secondary', 'px-2 py-1.5 text-left text-sm font-medium') + ` ${ACTION_AREA}`}
+          >
+            {t('sidebar.joinEntry')}
+          </button>
+          {joinFormOpen && (
+            <JoinRoomPopover
+              // Issue #87: a rejected joinByName (e.g. the RF-02 cap) surfaces
+              // inside this popover; onJoined/onDismiss clear it with it.
+              // Issue #99: an executor request prefills the name.
+              initialName={joinPopoverName ?? undefined}
+              managerError={joinError}
+              onJoined={() => {
+                setJoinOpen(false)
+                setJoinError(null)
+                closeJoinPopover()
+                props.onRoomOpened?.()
+              }}
+              onDismiss={() => {
+                setJoinOpen(false)
+                setJoinError(null)
+                closeJoinPopover()
+              }}
+            />
+          )}
+        </div>
+
+        <PeerList room={activeRoom} />
+
+        <DmList
+          channels={dmList}
+          activePeerId={activeDmPeerId}
+          onOpenDm={openDm}
+          onOpenInvite={props.onOpenManualDm}
+          onOpenContact={props.onOpenContact}
+        />
       </div>
 
-      <PeerList room={activeRoom} />
-
-      <DmList
-        channels={dmList}
-        activePeerId={activeDmPeerId}
-        onOpenDm={openDm}
-        onOpenInvite={props.onOpenManualDm}
-        onOpenContact={props.onOpenContact}
-      />
+      <IdentityFooter />
     </div>
   )
 }

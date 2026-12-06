@@ -195,3 +195,41 @@ describe('Drawer close affordance (audit B6)', () => {
     expect(document.activeElement).toBe(close)
   })
 })
+
+describe('Drawer identity footer (audit E4)', () => {
+  const TRIGGER_NAME = 'Account and settings'
+
+  it('the sidebar footer renders in the drawer and stays inside the trap cycle', async () => {
+    await renderMobileApp()
+    const { drawer } = openDrawerFromToggle()
+
+    // The footer (own nickname + account trigger) is the sidebar's pinned
+    // last row, so the drawer picks it up automatically.
+    const trigger = within(drawer).getByRole('button', { name: TRIGGER_NAME })
+    expect(within(drawer).getByText('zorro-bravo')).toBeInTheDocument()
+    expect(drawer.contains(trigger)).toBe(true)
+
+    // It is part of the focusables the trap cycles through (the pinned last
+    // row), and Tab/Shift+Tab from it never escape the drawer.
+    const focusables = drawerFocusables(drawer)
+    expect(focusables).toContain(trigger)
+    trigger.focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(drawer.contains(document.activeElement)).toBe(true)
+    trigger.focus()
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(drawer.contains(document.activeElement)).toBe(true)
+  })
+
+  it('the footer rides the sidebar padding, never the drawer safe-area insets (audit B5)', async () => {
+    await renderMobileApp()
+    const { drawer } = openDrawerFromToggle()
+
+    // B5's pl-safe/pr-safe live on the fixed overlay framing the whole panel;
+    // the pinned footer adds no inset/scroll classes of its own, so the
+    // notch clearance is untouched.
+    expect(drawer).toHaveClass('pl-safe', 'pr-safe')
+    const trigger = within(drawer).getByRole('button', { name: TRIGGER_NAME })
+    expect(trigger.className).not.toMatch(/safe|absolute inset/)
+  })
+})
