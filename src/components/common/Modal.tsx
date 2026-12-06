@@ -19,6 +19,16 @@ import { useFocusTrap } from '../../hooks/useFocusTrap'
  * so under `reduce` they resolve to nothing and the modal opens statically.
  * The panel class prefixes custom classNames too, so every consumer
  * (SettingsModal, the wizard, ConfirmDialog…) gets the same entrance.
+ *
+ * Audit B9 — every panel is capped at `max-h-[90dvh]` and scrolls
+ * internally (`overflow-y-auto`), in BOTH branches so consumers passing
+ * custom classNames (SettingsModal, FileSendDialog…) are capped too.
+ * Without the cap a tall modal (e.g. /help on a small or landscape phone)
+ * overflows the centered flex wrapper with its top out of view and
+ * unreachable; capped and self-scrolling, the whole panel always stays
+ * within the viewport. SettingsModal keeps its own inner scroll section —
+ * its `flex flex-col` + `min-h-0 flex-1` tabpanel shrinks to fit, so the
+ * base panel never overflows and only one scrollbar ever shows.
  */
 
 export interface ModalProps {
@@ -63,8 +73,8 @@ export function Modal(props: ModalProps) {
         tabIndex={-1}
         className={
           props.className
-            ? `gritos-modal-in ${props.className}`
-            : 'gritos-modal-in w-full max-w-sm rounded-lg border border-border bg-surface p-4 outline-none'
+            ? `gritos-modal-in max-h-[90dvh] overflow-y-auto ${props.className}`
+            : 'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-lg border border-border bg-surface p-4 outline-none'
         }
       >
         {props.children}
