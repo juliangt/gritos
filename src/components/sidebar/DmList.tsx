@@ -101,7 +101,7 @@ export function DmList(props: {
                 <span className="truncate">{channel.peerNick}</span>
                 {channel.manual === true && (
                   <span
-                    className="shrink-0 text-[10px] text-muted"
+                    className="shrink-0 text-xs text-muted"
                     title={t('wizard.noRoomTitle')}
                   >
                     {t('wizard.noRoomMarker')}
@@ -109,7 +109,7 @@ export function DmList(props: {
                 )}
                 {channel.global === true && (
                   <span
-                    className="shrink-0 text-[10px] text-muted"
+                    className="shrink-0 text-xs text-muted"
                     title={t('contact.globalMarkerTitle')}
                   >
                     {t('contact.globalMarker')}
