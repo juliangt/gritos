@@ -976,8 +976,12 @@ async function openSealedChunk(
  * MAX_TRANSFERS_PER_PEER cap, answered with an EXPLICIT `file-abort` so
  * the sender's UI can say "the peer is busy" (§12.4) → the duplicate-key
  * guard. Survivors become `offer` records and fire `onFileOffer` — no
- * other byte flows until acceptFileTransfer, no badge, no notification
- * (the card IS the notice, §12.4).
+ * other byte flows until acceptFileTransfer, and the ENGINE stays
+ * arrival-silent (no receipt, no mention, no notification; the card IS the
+ * in-view notice, §12.4). Audit G6 (issue #271): the one arrival cue is a
+ * UI-layer concern OFF this seam — `useFileTransferUnread` raises the
+ * conversation's unread badge when the offer lands outside the active
+ * view; nothing here touches the store.
  */
 export function handleFileMeta(host: FileTransferHost, raw: unknown, peerId: string): void {
   const meta = parseFileMeta(raw)

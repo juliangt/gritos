@@ -117,6 +117,12 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
       'Activación voluntaria: al activarlo entras en un enjambre público y bien conocido donde cada par con la opción activada puede ver tu IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Desactivado por defecto; desactivarlo abandona el enjambre al instante y cierra sus canales. Las entradas «+ contacto» de la barra lateral solo aparecen mientras el canal está activo.',
     )
   })
+
+  it('pins the collapsed knock-pill copy (audit G7, #272)', () => {
+    expect(es['contact.knockPillCountOne']).toBe('{count} solicitud de contacto')
+    expect(es['contact.knockPillCountOther']).toBe('{count} solicitudes de contacto')
+    expect(es['contact.knockPillMore']).toBe('+{count} más')
+  })
 })
 
 describe('glossary invariants (es.ts header, enforced)', () => {

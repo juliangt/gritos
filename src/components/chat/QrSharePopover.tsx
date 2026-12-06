@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Modal } from '../common/Modal'
-import { ACTION_AREA } from '../common/hitArea'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { CloseIcon } from '../common/icons'
 import { buildQrMatrix } from '../../lib/qr'
-import { QR_ONSCREEN_MODULE_PX, downloadQrPng, paintQr } from '../../lib/qrCanvas'
+import {
+  downloadQrPng,
+  paintQr,
+  qrDevicePixelRatio,
+  qrOnscreenCssSize,
+  qrOnscreenModulePx,
+} from '../../lib/qrCanvas'
 import { buildRoomLink } from '../../lib/shareLinks'
 import { useT } from '../../i18n/index'
-import { qrCanvasLabel } from '../settings/messages'
+import { QR_CLOSE_ARIA, qrCanvasLabel, qrTitleText } from '../settings/messages'
 import type { Room } from '../../stores/useAppStore'
 
 /**
@@ -20,6 +27,16 @@ import type { Room } from '../../stores/useAppStore'
  * role="dialog" naming, the Tab focus trap, Esc/backdrop close and the
  * focus return to the opener. The canvas colors are theme-independent on
  * purpose — see `lib/qrCanvas.ts` (scannability trumps theme).
+ *
+ * Audit G5 (issue #270) — the modal gained the visible title ('Scan to join
+ * #<room>', mirroring the G3 wizard pattern) and a ✕ close button (Esc is
+ * unreachable on a phone's keyboard-less scanner flow), both sharing the
+ * Settings header row layout; the ✕ carries the A5 40×40 hit area. The
+ * canvas dropped its fixed 4 px/module backing store (148 px stretched to
+ * 176 CSS px — a blurring non-integer upscale, a downscale for longer
+ * links) for integer scaling at every level: `qrOnscreenModulePx` CSS px per
+ * module (side ≥ 224 CSS px) and the backing store at that times the
+ * clamped `devicePixelRatio`, so no level ever resamples the symbol.
  */
 export function QrSharePopover(props: { room: Room; open: boolean; onClose: () => void }) {
   const t = useT()
@@ -27,6 +44,11 @@ export function QrSharePopover(props: { room: Room; open: boolean; onClose: () =
   // Exactly the string the share button copies — never any password.
   const link = useMemo(() => buildRoomLink(props.room.name), [props.room.name])
   const matrix = useMemo(() => buildQrMatrix(link), [link])
+  // Audit G5 — the CSS display side (an exact multiple of the module grid,
+  // ≥ 224 px) and the whole device px per module the backing store paints
+  // with; the ✕-to-module ratio stays integer on every screen density.
+  const cssSize = qrOnscreenCssSize(matrix.moduleCount)
+  const deviceModulePx = qrOnscreenModulePx(matrix.moduleCount) * qrDevicePixelRatio(window.devicePixelRatio)
 
   // Paint once the dialog is mounted (the canvas only exists while open).
   // Without a 2D context (jsdom) paintQr no-ops and the link fallback below
@@ -35,20 +57,39 @@ export function QrSharePopover(props: { room: Room; open: boolean; onClose: () =
     if (!props.open) return
     const canvas = canvasRef.current
     if (canvas === null) return
-    paintQr(canvas, matrix, QR_ONSCREEN_MODULE_PX)
-  }, [props.open, matrix])
+    paintQr(canvas, matrix, deviceModulePx)
+  }, [props.open, matrix, deviceModulePx])
 
   return (
     <Modal open={props.open} onClose={props.onClose} label={t('qr.dialogLabel')}>
       <div className="flex flex-col items-center gap-3">
+        {/* Audit G5 — visible title + ✕ close, the SettingsModal header row
+            (the title mirrors the dialog's accessible name). ✕ is a ghost
+            control with the A5 40×40 hit area around the same glyph. */}
+        <div className="flex items-center justify-between self-stretch">
+          <h2 className="text-base font-semibold leading-tight">{qrTitleText(props.room.name)}</h2>
+          <button
+            type="button"
+            aria-label={QR_CLOSE_ARIA}
+            onClick={props.onClose}
+            className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
+          >
+            <CloseIcon size={16} />
+          </button>
+        </div>
+        {/* Audit G5 — the CSS box is set exactly (no stretching classes): the
+            integer backing store maps 1:1 onto device pixels. The fixed
+            dark-on-white palette inside stays the scannability decision. */}
         <canvas
           ref={canvasRef}
           role="img"
           aria-label={qrCanvasLabel(props.room.name)}
-          className="h-44 w-44 rounded-lg border border-border bg-surface"
+          style={{ width: cssSize, height: cssSize }}
+          className="rounded-lg border border-border bg-surface"
         />
         <p className="select-all break-all text-center font-mono text-xs text-muted">{link}</p>
-        <p className="text-center text-xs text-muted">{t('qr.sameInstallNote')}</p>
+        {/* Audit G5 — plain instruction + the same-install disclosure. */}
+        <p className="text-center text-xs text-muted">{t('qr.scanNote')}</p>
         {/* Audit A5 — the popover's only control grows a ≥40 px hit area
             (`ACTION_AREA`); the link above stays the selectable fallback.
             Audit C4 — the audit's hoverless primary (accent fill, no hover

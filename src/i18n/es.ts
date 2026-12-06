@@ -700,6 +700,10 @@ export const es: Translations = {
   'files.progressSending': 'Enviando…',
   'files.progressReceiving': 'Recibiendo…',
   'files.progressLabel': 'Progreso de la transferencia',
+  // Auditoría G6 — unidades legibles en la línea de progreso: porcentaje y
+  // bytes transferidos/total (el recuento de chunks queda en los valores
+  // aria de la barra, donde pertenece la unidad honesta de la §12.4).
+  'files.progressDetail': '{percent} % · {transferred} de {total}',
 
   // The terminal states agree with «transferencia» (the card's subject).
   'files.done': 'Completada',
@@ -718,6 +722,11 @@ export const es: Translations = {
   'files.downloadButton': 'Descargar',
   'files.dismissButton': 'Descartar',
 
+  // Auditoría G6 — control de ampliación de la imagen completada y cierre ✕
+  // del visor (el visor es el Modal base con el nombre del archivo de título).
+  'files.enlargeImage': 'Ampliar imagen',
+  'files.viewerCloseAria': 'Cerrar el visor de imagen',
+
   // -------------------------------------------------------------------------
   // qr — the QR invite (issue #100). The QR encodes exactly buildRoomLink's
   // output (the room name only, never the password — RF-05).
@@ -728,6 +737,9 @@ export const es: Translations = {
   'qr.canvasLabel': 'Código QR con el enlace de la sala {roomName}',
   'qr.downloadButton': 'Descargar PNG',
   'qr.sameInstallNote': 'El QR enlaza a esta misma instalación.',
+  'qr.title': 'Escanea para entrar en #{roomName}',
+  'qr.closeAria': 'Cerrar el código QR',
+  'qr.scanNote': 'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona en esta misma instalación.',
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, §12.2). The
@@ -759,6 +771,33 @@ export const es: Translations = {
   'wizard.progressEstablishing': 'Estableciendo canal P2P…',
   'wizard.progressConnected': 'Canal P2P establecido',
   'wizard.retryButton': 'Empezar de nuevo',
+
+  // Audit G3 (issue #268) — wizard usability: visible title, step indicator,
+  // numbered instructions and field hints. The pinned strings above stay
+  // untouched; this block only ADDS keys.
+
+  'wizard.stepOf': 'Paso {step} de {total}',
+
+  'wizard.stepInviteTitle': 'Tu invitación',
+  'wizard.stepPasteAnswerTitle': 'La respuesta de tu contacto',
+  'wizard.stepPasteInviteTitle': 'La invitación que recibiste',
+  'wizard.stepAnswerTitle': 'Tu respuesta',
+
+  'wizard.createStep1':
+    'Copia esta invitación y envíala a tu contacto por cualquier canal (correo, otra mensajería…).',
+  'wizard.createStep2': 'Tu contacto genera su respuesta y te la envía.',
+  'wizard.createStep3': 'Pega abajo la respuesta que hayas recibido.',
+  'wizard.createStep4': 'Pulsa «Conectar»: cuando el canal esté listo, la conversación se abre.',
+
+  'wizard.answerPasteStep1': 'Pega abajo la invitación que hayas recibido.',
+  'wizard.answerPasteStep2': 'Pulsa «Generar respuesta»: obtendrás una respuesta que enviar.',
+  'wizard.answerReadyStep1': 'Copia esta respuesta y envíala de vuelta a tu contacto.',
+  'wizard.answerReadyStep2':
+    'Deja esta ventana abierta: el canal se establece cuando tu contacto se conecta.',
+
+  'wizard.pasteInvitePlaceholder': 'Pega aquí la invitación…',
+  'wizard.pasteAnswerPlaceholder': 'Pega aquí la respuesta…',
+  'wizard.expectedFingerprintPlaceholder': 'p. ej. 1A2B 3C4D 5E6F 7890 12AB 34CD 56EF 7890',
 
   'wizard.blobErrorEncoding': 'El texto pegado no es una invitación válida.',
   'wizard.blobErrorVersion': 'La invitación usa una versión de formato desconocida.',
@@ -816,6 +855,15 @@ export const es: Translations = {
   'contact.noteCounter': '{length}/140',
   'contact.knockSendButton': 'Enviar solicitud',
   'contact.knockWaiting': 'Solicitud enviada: esperando una respuesta…',
+  // Auditoría G4 — línea de espera con el apodo anunciado por el par; el
+  // contador de segundos se añade a la línea solo visualmente.
+  'contact.knockWaitingFor': 'Esperando a @{nick}…',
+  // Auditoría G4 — contador de segundos (solo visual, aria-hidden).
+  'contact.knockWaitingElapsed': '({seconds}s)',
+  // Auditoría G4 — tras 60 s sin respuesta: nota suave que sugiere cancelar
+  // (el botón Cancelar del diálogo sigue visible; sin timeout en el canal).
+  'contact.knockWaitingLong':
+    'Sin respuesta todavía: puede que el par se haya ido. Puedes cancelar e intentarlo más tarde.',
   'contact.knockRejected': 'Rechazada: el par no ha aceptado tu solicitud de contacto.',
   'contact.fpInvalid':
     'Eso no es una huella válida: debe constar de 8 grupos de 4 caracteres hexadecimales.',
@@ -831,6 +879,12 @@ export const es: Translations = {
   'contact.knockCardLabel': 'Solicitud de contacto de @{nick}',
   'contact.knockCardsRegionLabel': 'Solicitudes de contacto',
   'contact.knockNotePrefix': 'Nota: ',
+  // Audit G7 (issue #272) — the collapsed strip's ONE pill: the pending
+  // count as the …One/…Other plural pair; below, the line counting the
+  // requests queued beyond the expanded list's cap of 5.
+  'contact.knockPillCountOne': '{count} solicitud de contacto',
+  'contact.knockPillCountOther': '{count} solicitudes de contacto',
+  'contact.knockPillMore': '+{count} más',
 
   'contact.noIdentity': 'No hay identidad en esta sesión.',
 

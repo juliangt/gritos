@@ -215,4 +215,23 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
     expect(qaChecklist).toContain(FILE_ENC_STATE_CLEAR)
     expect(qaChecklist).toContain(fileRefusalText('concurrency-cap'))
   })
+
+  it('pins the audit-G6 amendments: the one unread-badge cue and the readable progress', () => {
+    // §8.1's zero-arrival note gained the one badge cue (the wording keeps
+    // the "the card IS the disclosure" anchor the older pin asserts).
+    expect(spec).toContain('Audit G6 (issue #271) amends the unread clause with ONE deliberate cue')
+    expect(spec).toContain(
+      "an incoming offer whose conversation is NOT the active view raises that conversation's unread badge",
+    )
+    // §12.4's store-representation note carries the same amendment.
+    expect(spec).toContain('Audit G6 (issue #271) adds ONE deliberate cue')
+    // The §7.1 file-meta row no longer promises a zero unread: the badge
+    // exception replaced the old "(no unread, …)" parenthetical.
+    expect(spec).not.toContain('(no unread, no notification, no receipt)')
+    expect(spec).toContain('except ONE cue from audit G6 (issue #271)')
+    // QA matrix: the percent + bytes progress format and the
+    // background-offer badge behavior.
+    expect(qaChecklist).toContain('percent plus transferred/total bytes, audit G6')
+    expect(qaChecklist).toContain("raises that conversation's unread badge")
+  })
 })

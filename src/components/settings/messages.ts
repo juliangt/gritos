@@ -20,7 +20,7 @@
  *   deleted.
  */
 
-import { t, type TranslationKey } from '../../i18n/index'
+import { t, tPlural, type TranslationKey } from '../../i18n/index'
 import type { FileFailureReason, SendFileRefusal } from '../../lib/p2p/fileTransfer'
 
 // ---------------------------------------------------------------------------
@@ -470,6 +470,15 @@ export const FILE_DOWNLOAD_BUTTON = t('files.downloadButton')
  * Legacy shim (module-load resolution; see the module docblock). */
 export const FILE_DISMISS_BUTTON = t('files.dismissButton')
 
+/** Audit G6 — the done image's enlarge control (the opener's accessible
+ * name). Legacy shim (module-load resolution; see the module docblock). */
+export const FILE_ENLARGE_IMAGE = t('files.enlargeImage')
+
+/** Audit G6 — the image viewer's ✕ close control (the viewer is the base
+ * Modal with the filename as its title). Legacy shim (module-load
+ * resolution; see the module docblock). */
+export const FILE_VIEWER_CLOSE_ARIA = t('files.viewerCloseAria')
+
 // ---------------------------------------------------------------------------
 // Issue #100 — QR invite (ChatHeader 'QR' button → popover over the share
 // affordance). The QR encodes exactly buildRoomLink's output (room name
@@ -497,6 +506,22 @@ export const QR_DOWNLOAD_BUTTON = t('qr.downloadButton')
  * joins nothing. Legacy shims (module-load resolution; see the module
  * docblock; the contact flow reuses the same key). */
 export const QR_SAME_INSTALL_NOTE = t('qr.sameInstallNote')
+
+/** Audit G5 — the room QR modal's visible title with the room name
+ * («Scan to join #lobby»), mirroring the dialog's accessible name.
+ * Locale-live builder (see the module docblock). */
+export function qrTitleText(roomName: string): string {
+  return t('qr.title', { roomName })
+}
+
+/** Audit G5 — the modal's ✕ close control (accessible name).
+ * Legacy shim (module-load resolution; see the module docblock). */
+export const QR_CLOSE_ARIA = t('qr.closeAria')
+
+/** Audit G5 — plain scan instruction with the same-install disclosure,
+ * replacing the old link-topology wording in the room QR modal.
+ * Legacy shim (module-load resolution; see the module docblock). */
+export const QR_SCAN_NOTE = t('qr.scanNote')
 
 // ---------------------------------------------------------------------------
 // Issue #104 phase 4 — the service-worker update toast (App-level, bottom
@@ -594,8 +619,23 @@ export const CONTACT_KNOCK_ENTRY_BUTTON = t('contact.knockEntryButton')
 export const CONTACT_KNOCK_SEND_BUTTON = t('contact.knockSendButton')
 
 /** Progress: the knock is out, waiting for the peer's consent (live region).
- * Legacy shim (module-load resolution; see the module docblock). */
-export const CONTACT_KNOCK_WAITING_TEXT = t('contact.knockWaiting')
+ * Audit G4 — the line names the peer when their presence nick is known;
+ * the generic `contact.knockWaiting` wording stays as the fallback the
+ * component renders through `t()`. Locale-live. */
+export function knockWaitingForText(nick: string): string {
+  return t('contact.knockWaitingFor', { nick })
+}
+
+/** Audit G4 — the display-only elapsed counter visually appended to the
+ * waiting line (aria-hidden there). Locale-live. */
+export function knockWaitingElapsedText(seconds: number): string {
+  return t('contact.knockWaitingElapsed', { seconds })
+}
+
+/** Audit G4 — the gentle «no answer yet» note shown after 60 s of silence,
+ * suggesting to cancel. Legacy shim (module-load resolution; see the
+ * module docblock). */
+export const CONTACT_KNOCK_WAITING_LONG_TEXT = t('contact.knockWaitingLong')
 
 /** Inline terminal state when the peer answered knock-ack(false).
  * Legacy shim (module-load resolution; see the module docblock). */
@@ -643,3 +683,18 @@ export const KNOCK_NOTE_PREFIX = t('contact.knockNotePrefix')
 export const KNOCK_ACCEPT_BUTTON = t('common.accept')
 export const KNOCK_REJECT_BUTTON = t('common.decline')
 export const KNOCK_MUTE_BUTTON = t('common.mute')
+
+// Audit G7 (issue #272) — the collapsed strip: ONE count pill expanding to
+// the capped per-sender card list.
+
+/** The pill's count label (the `contact.knockPillCount` plural pair).
+ * Locale-live. */
+export function knockPillCountText(count: number): string {
+  return tPlural('contact.knockPillCount', count)
+}
+
+/** The '+N more' line under the capped expanded list.
+ * Locale-live. */
+export function knockPillMoreText(count: number): string {
+  return t('contact.knockPillMore', { count })
+}

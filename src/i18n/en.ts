@@ -1057,6 +1057,10 @@ export const en = {
   'files.progressSending': 'Sending…',
   'files.progressReceiving': 'Receiving…',
   'files.progressLabel': 'Transfer progress',
+  /** Audit G6 — the transferring line's human units: the percent and the
+   * transferred/total bytes. The engine's chunk count stays on the
+   * progressbar's aria values, where the honest §12.4 unit belongs. */
+  'files.progressDetail': '{percent}% · {transferred} of {total}',
 
   /** Done card text, and the terminal declined/cancelled states. */
   'files.done': 'Completed',
@@ -1078,6 +1082,12 @@ export const en = {
   /** Dismiss control of a terminal card; revokes the object URL (§12.4). */
   'files.dismissButton': 'Dismiss',
 
+  /** Audit G6 — the done image's enlarge control (the opener's accessible
+   * name) and the image viewer's ✕ close control (the viewer is the base
+   * Modal with the filename as its title). */
+  'files.enlargeImage': 'Enlarge image',
+  'files.viewerCloseAria': 'Close the image viewer',
+
   // -------------------------------------------------------------------------
   // qr — the QR invite (issue #100, ChatHeader 'QR' button → popover over
   // the share affordance). The QR encodes exactly buildRoomLink's output
@@ -1094,6 +1104,14 @@ export const en = {
   'qr.downloadButton': 'Download PNG',
   /** Same-deployment disclosure (issue #100 Risks): a QR from another install joins nothing. */
   'qr.sameInstallNote': 'The QR links to this same installation.',
+  /** Audit G5 — visible modal title: the room being joined, `#`-prefixed. */
+  'qr.title': 'Scan to join #{roomName}',
+  /** Audit G5 — the ✕ close control's accessible name (the modal also
+   * closes on Esc and backdrop clicks). */
+  'qr.closeAria': 'Close the QR code',
+  /** Audit G5 — plain scan instruction replacing the old link-topology
+   * wording for the room QR, keeping the same-install disclosure. */
+  'qr.scanNote': 'Point another phone\'s camera at this code to open the room. It only works on this same installation.',
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, spec §12.2):
@@ -1143,6 +1161,41 @@ export const en = {
   'wizard.progressConnected': 'P2P channel established',
   /** Retry control after a guard failure (visible error + retry, RNF-07). */
   'wizard.retryButton': 'Start over',
+
+  // Audit G3 (issue #268) — wizard usability: visible title, step indicator,
+  // numbered instructions and field hints. Every pinned string above stays
+  // untouched; this block only ADDS keys.
+
+  /** Step indicator: the two blob exchanges every role walks (badge shown
+   * above the section of the exchange the user is in). */
+  'wizard.stepOf': 'Step {step} of {total}',
+
+  /** Step section headings — what the user is looking at in each exchange. */
+  'wizard.stepInviteTitle': 'Your invitation',
+  'wizard.stepPasteAnswerTitle': 'Your contact’s answer',
+  'wizard.stepPasteInviteTitle': 'The invitation you received',
+  'wizard.stepAnswerTitle': 'Your answer',
+
+  /** Numbered instructions, create role: the invite-blob section (1–2) and
+   * the answer-paste section (3–4), one short sentence per action in order. */
+  'wizard.createStep1':
+    'Copy this invitation and send it to your contact over any channel (email, another messenger…).',
+  'wizard.createStep2': 'Your contact generates their answer and sends it back to you.',
+  'wizard.createStep3': 'Paste the answer you received below.',
+  'wizard.createStep4': 'Press “Connect”: when the channel is ready, the conversation opens.',
+
+  /** Numbered instructions, answer role: the invite-paste screen (1–2) and
+   * the answer-blob screen (3–4). */
+  'wizard.answerPasteStep1': 'Paste the invitation you received below.',
+  'wizard.answerPasteStep2': 'Press “Generate answer”: you will get an answer to send back.',
+  'wizard.answerReadyStep1': 'Copy this answer and send it back to your contact.',
+  'wizard.answerReadyStep2': 'Keep this window open: the channel establishes when your contact connects.',
+
+  /** Field placeholders are short format hints; the visible labels carry the
+   * full text (audit G3: labels visible, placeholders stay hints). */
+  'wizard.pasteInvitePlaceholder': 'Paste the invitation here…',
+  'wizard.pasteAnswerPlaceholder': 'Paste the answer here…',
+  'wizard.expectedFingerprintPlaceholder': 'e.g. 1A2B 3C4D 5E6F 7890 12AB 34CD 56EF 7890',
 
   /**
    * Inline errors for a rejected paste, keyed by the engine's ManualBlobError
@@ -1231,8 +1284,21 @@ export const en = {
   'contact.noteCounter': '{length}/140',
   /** Button that validates the pasted fingerprint and knocks. */
   'contact.knockSendButton': 'Send knock',
-  /** Progress: the knock is out, waiting for the peer's consent (live region). */
+  /** Progress: the knock is out, waiting for the peer's consent (live region).
+   * Audit G4 — the fallback wording when the peer's presence nick is unknown;
+   * with a known nick the `knockWaitingFor` line renders instead. */
   'contact.knockWaiting': 'Knock sent: waiting for an answer…',
+  /** Audit G4 — waiting line with the peer's announced nick (issue #153's
+   * display authority). The elapsed count rides the line visually only. */
+  'contact.knockWaitingFor': 'Waiting for @{nick}…',
+  /** Audit G4 — display-only elapsed counter, visually appended to the
+   * waiting line and aria-hidden there (a `{length}/140`-style numeric
+   * fragment: identical in both locales, keyed so they could diverge). */
+  'contact.knockWaitingElapsed': '({seconds}s)',
+  /** Audit G4 — after 60 s of silence: a gentle note suggesting to cancel
+   * (the dialog's Cancel button stays visible throughout; no wire timeout). */
+  'contact.knockWaitingLong':
+    'No answer yet: the peer may have stepped away. You can cancel and try again later.',
   /** Inline terminal state when the peer answered knock-ack(false). */
   'contact.knockRejected': 'Declined: the peer has not accepted your contact.',
   /** Inline error for a paste that is not a fingerprint (the local form check). */
@@ -1257,6 +1323,14 @@ export const en = {
   'contact.knockCardsRegionLabel': 'Contact requests',
   /** Prefix of the optional note line rendered on the card. */
   'contact.knockNotePrefix': 'Note: ',
+  /** Audit G7 (issue #272) — the collapsed strip's ONE pill: the pending
+   * count as the …One/…Other plural pair (the pill is the disclosure
+   * trigger, `aria-expanded`, expanding to the per-sender cards). */
+  'contact.knockPillCountOne': '{count} contact request',
+  'contact.knockPillCountOther': '{count} contact requests',
+  /** Audit G7 — the line under the capped (5) expanded list counting the
+   * requests still queued beyond the cap. */
+  'contact.knockPillMore': '+{count} more',
 
   /** Phase 3 — the share screen's empty-session guard (no identity yet). */
   'contact.noIdentity': 'No identity in this session.',

@@ -1,14 +1,27 @@
+import { useState } from 'react'
 import { useT } from '../../i18n/index'
-import { ACTION_AREA } from '../common/hitArea'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
-import { fileCardLabel, fileFailureText, fileOfferText } from '../settings/messages'
+import { CloseIcon } from '../common/icons'
+import { Modal } from '../common/Modal'
+import {
+  FILE_ENLARGE_IMAGE,
+  FILE_VIEWER_CLOSE_ARIA,
+  fileCardLabel,
+  fileFailureText,
+  fileOfferText,
+} from '../settings/messages'
 import { formatFileSize } from '../../lib/fileSize'
-import type { FileTransferRecord } from '../../lib/p2p/fileTransfer'
+import { FILE_CHUNK_PAYLOAD_BYTES, type FileTransferRecord } from '../../lib/p2p/fileTransfer'
 
 /**
  * Issue #103 phase 4 — the transfer-cards area (spec §12.4): consent before
  * any byte, progress, honest terminal states. Files are NOT feed rows (the
- * §12.4 store note) and carry no arrival effects, so the cards render in
+ * §12.4 store note) and otherwise carry no arrival effects — audit G6
+ * (issue #271) added exactly ONE, outside this component: an offer landing
+ * in a non-active conversation raises that conversation's unread badge
+ * (`useFileTransferUnread` → the store's `incrementFileOfferUnread`), since
+ * these cards only render in the ACTIVE view's strip. The cards render in
  * their own strip below the feed and above the typing bar/composer — where
  * the user is looking when an offer or a progress bar needs a decision —
  * instead of inside the role="log" feed. Each card renders straight from
@@ -20,8 +33,27 @@ import type { FileTransferRecord } from '../../lib/p2p/fileTransfer'
 // ~28 px tall; ACTION_AREA raises every one of them to a ≥40 px hit area.
 // Audit C4 — both classes come from the shared variants (the download anchor
 // reuses the primary string; its disabled rules are inert on <a>).
+// Audit G6 (issue #271) — the transferring line reads percent +
+// transferred/total bytes (the chunk count stays on the progressbar's aria
+// values), and a done image opens THE base Modal as a titled image viewer.
 const cardActionButtonClass = buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
 const cardSecondaryButtonClass = buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+
+/**
+ * Audit G6 — the byte mark a human reads off the transferring line. Exact,
+ * not an estimate: `transferred` is CONTIGUOUS chunks (the receiver's
+ * `contiguousNext − 1` or the sender's acked-through mark, §12.4), so every
+ * full chunk carries exactly FILE_CHUNK_PAYLOAD_BYTES plaintext bytes and
+ * the clamp renders the exact total on the last chunk.
+ */
+function transferredBytesOf(transferred: number, size: number): number {
+  return Math.min(transferred * FILE_CHUNK_PAYLOAD_BYTES, size)
+}
+
+/** The rounded percent for the same line (0..100, never over on rounding). */
+function progressPercent(transferred: number, chunks: number): number {
+  return Math.min(100, Math.round((transferred / chunks) * 100))
+}
 
 function MetaLine({ record }: { record: FileTransferRecord }) {
   const t = useT()
@@ -60,6 +92,9 @@ function FileTransferCard(props: {
   const { meta, state } = record
   const incoming = record.direction === 'receive'
   const doneUrl = state === 'done' && incoming && record.url !== null ? record.url : null
+  // Audit G6 — the image viewer's open flag (done images only): the inline
+  // preview is the opener, the base Modal is the viewer.
+  const [viewerOpen, setViewerOpen] = useState(false)
 
   return (
     <article
@@ -113,16 +148,30 @@ function FileTransferCard(props: {
         <div className="mt-2 flex flex-col gap-1">
           <p className="text-xs text-muted">
             {incoming ? t('files.progressReceiving') : t('files.progressSending')}{' '}
-            {record.transferred}/{meta.chunks}
+            {t('files.progressDetail', {
+              percent: progressPercent(record.transferred, meta.chunks),
+              transferred: formatFileSize(transferredBytesOf(record.transferred, meta.size)),
+              total: formatFileSize(meta.size),
+            })}
           </p>
-          {/* §12.4 — chunk counts are the honest unit: `transferred` is the
-              receiver's contiguous chunks or the sender's acked ones. */}
+          {/* §12.4 — chunk counts are the honest ENGINE unit: `transferred`
+              is the receiver's contiguous chunks or the sender's acked ones,
+              and they stay on the progressbar's aria values. Audit G6 — the
+              line a human reads is percent + transferred/total bytes (exact:
+              contiguity makes chunk count × payload the real byte mark, the
+              last chunk clamped to `size`), and the same text rides
+              aria-valuetext for screen readers. */}
           <div
             role="progressbar"
             aria-label={t('files.progressLabel')}
             aria-valuemin={0}
             aria-valuemax={meta.chunks}
             aria-valuenow={record.transferred}
+            aria-valuetext={t('files.progressDetail', {
+              percent: progressPercent(record.transferred, meta.chunks),
+              transferred: formatFileSize(transferredBytesOf(record.transferred, meta.size)),
+              total: formatFileSize(meta.size),
+            })}
             className="h-1.5 w-full overflow-hidden rounded-full bg-border"
           >
             <div
@@ -146,10 +195,56 @@ function FileTransferCard(props: {
           {/* Images (mime image/*, within the engine's 20 MB cap by
               construction) render inline from the revocable blob URL with
               the sanitized name as alt; everything else gets a download
-              anchor. Senders keep their original file: no URL, no download. */}
+              anchor. Senders keep their original file: no URL, no download.
+              Audit G6 — the inline preview doubles as the enlarge control:
+              it opens THE base Modal as a titled viewer (the G5 header row —
+              filename as the visible title mirroring the dialog's accessible
+              name, the ✕ ghost close with its A5 hit area; Esc and backdrop
+              close too, focus returns to the opener) where the same blob URL
+              renders at up to 90vw/80dvh. The URL's ownership is untouched:
+              the viewer is just another <img> on the engine's revocable URL. */}
           {doneUrl !== null &&
             (meta.mime.startsWith('image/') ? (
-              <img src={doneUrl} alt={meta.name} className="mt-2 max-h-64 rounded-md" />
+              <>
+                <button
+                  type="button"
+                  aria-label={FILE_ENLARGE_IMAGE}
+                  onClick={() => setViewerOpen(true)}
+                  className="mt-2 block cursor-zoom-in overflow-hidden rounded-md"
+                >
+                  <img src={doneUrl} alt={meta.name} className="max-h-64" />
+                </button>
+                <Modal
+                  open={viewerOpen}
+                  onClose={() => setViewerOpen(false)}
+                  label={meta.name}
+                  className="max-w-[90vw] rounded-lg border border-border-strong bg-surface p-3"
+                >
+                  <div className="flex flex-col items-center gap-3">
+                    <div className="flex items-center justify-between gap-2 self-stretch">
+                      <h2 className="truncate text-base font-semibold leading-tight">
+                        {meta.name}
+                      </h2>
+                      <button
+                        type="button"
+                        aria-label={FILE_VIEWER_CLOSE_ARIA}
+                        onClick={() => setViewerOpen(false)}
+                        className={
+                          buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') +
+                          ` ${HIT_AREA}`
+                        }
+                      >
+                        <CloseIcon size={16} />
+                      </button>
+                    </div>
+                    <img
+                      src={doneUrl}
+                      alt={meta.name}
+                      className="max-h-[80dvh] w-auto max-w-full"
+                    />
+                  </div>
+                </Modal>
+              </>
             ) : (
               <a
                 href={doneUrl}

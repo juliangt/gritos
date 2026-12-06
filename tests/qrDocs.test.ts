@@ -7,7 +7,7 @@ import packageJsonRaw from '../package.json?raw'
 import {
   QR_BUTTON_LABEL,
   QR_DOWNLOAD_BUTTON,
-  QR_SAME_INSTALL_NOTE,
+  QR_SCAN_NOTE,
 } from '../src/components/settings/messages'
 
 /**
@@ -48,7 +48,11 @@ describe('QR invite codes documentation (issue #100)', () => {
     expect(features).toContain('fixed near-black-on-white')
     expect(features).toContain('same deployment')
     expect(features).toContain('`VITE_TRYSTERO_APP_ID`')
-    expect(features).toContain(`"${QR_SAME_INSTALL_NOTE}"`)
+    // Audit G5 — the docs quote the plain scan note the room popover now
+    // renders (the contact QR keeps the original `qr.sameInstallNote`).
+    expect(features).toContain(`"${QR_SCAN_NOTE}"`)
+    expect(features).toContain('Scan to join #<room>')
+    expect(features).toContain('integer, DPR-aware scaling')
   })
 
   it('names the new dependency with its exact installed pin in the supply-chain paragraph', () => {
@@ -72,12 +76,16 @@ describe('QR invite codes documentation (issue #100)', () => {
     expect(spec).toContain('(RF-05)')
   })
 
-  it('pins the fixed scan surface, the PNG export and the same-install note in the spec', () => {
+  it('pins the fixed scan surface, the PNG export and the plain scan note in the spec', () => {
     expect(spec).toContain('near-black modules on white')
     expect(spec).toContain('scannability trumps the theme')
     expect(spec).toContain(`"${QR_DOWNLOAD_BUTTON}"`)
     expect(spec).toContain('gritos-room-<name>.png')
-    expect(spec).toContain(`"${QR_SAME_INSTALL_NOTE}"`)
+    // Audit G5 — the spec quotes the plain scan note and pins the title /
+    // close / integer DPR-aware sizing decisions.
+    expect(spec).toContain(`"${QR_SCAN_NOTE}"`)
+    expect(spec).toContain('Scan to join #<room>')
+    expect(spec).toContain('integer, DPR-aware scaling')
     expect(spec).toContain('`VITE_TRYSTERO_APP_ID`')
   })
 
