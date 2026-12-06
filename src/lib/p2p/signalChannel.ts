@@ -385,6 +385,11 @@ function peerIdForChannelKey(swarm: SignalSwarm, fp: string): string | null {
  * regeneration re-keyed it) is swept so one transport peer holds at most one
  * row, and the LRU bound evaporates the least-recently-SEEN entry past
  * MAX_SIGNAL_PRESENCE — engine state, never a browsable directory (§12.5).
+ * Issue #153 — the announced whoami nick is the display authority: an
+ * EXISTING channel's label follows it (a rename re-announces whoami).
+ * Presence never OPENS a channel — the guard keeps creation on the
+ * accept/send/receive paths, where the same announced source is preferred
+ * over the envelope `nick`.
  */
 function writePresence(swarm: SignalSwarm, peerId: string, canonicalFp: string, nick: string): void {
   for (const [fp, entry] of swarm.presence) {
@@ -396,6 +401,9 @@ function writePresence(swarm: SignalSwarm, peerId: string, canonicalFp: string, 
     const oldest = swarm.presence.keys().next().value
     if (oldest === undefined) break
     swarm.presence.delete(oldest)
+  }
+  if (useAppStore.getState().dms[canonicalFp] !== undefined) {
+    reconcileSignalChannel(canonicalFp, nick, canonicalFp)
   }
 }
 
@@ -722,9 +730,15 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
       // The receive path MAY open the channel (RF-04: created on open/send/
       // receive), marked «(global)», pinning the keys-derived identity fp on
       // creation (the first-write-wins TOFU anchor for this contact).
+      // Issue #153 — the label is created from the sender's ANNOUNCED whoami
+      // nickname (presence, keyed by the same derived fp), never from the
+      // envelope `nick`: a correctly sealed DM claiming another contact's
+      // name cannot rename the channel. The envelope nick is the display-only
+      // fallback when no presence entry exists (LRU eviction).
       if (channel === undefined) {
         pinTofuFingerprint(channelKey, theirIdFp)
-        reconcileSignalChannel(channelKey, envelope.nick, theirIdFp)
+        const announcedNick = swarm.presence.get(channelKey)?.nick ?? ''
+        reconcileSignalChannel(channelKey, announcedNick !== '' ? announcedNick : envelope.nick, theirIdFp)
         useAppStore.getState().setDmAvailable(channelKey, true)
       } else {
         reconcileExistingSignalChannel(channelKey, theirIdFp)

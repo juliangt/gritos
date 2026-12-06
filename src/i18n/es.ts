@@ -282,6 +282,13 @@ export const es: Translations = {
   'feed.expiredSeparatorOne': '— {count} mensaje caducado —',
   'feed.expiredSeparatorOther': '— {count} mensajes caducados —',
   'feed.recoveredSeparator': '— mensajes recuperados de los pares —',
+  // Issue #153 — etiqueta visible de procedencia en cada fila recuperada
+  // (bajo el separador Y con esta marca): el `from`/`nick` de una fila
+  // reproducida lo declara el par que la comparte, así que la marca evita
+  // que una atribución falsificada pase por fila ordinaria del par nombrado.
+  'feed.recoveredRowBadge': 'recuperado',
+  'feed.recoveredRowNote':
+    'Repetido desde el historial compartido por un par: la atribución de autor no está verificada',
 
   'feed.emptyRoom': 'Comparte el nombre de la sala para que otros se unan.',
   'feed.emptyDm': 'Aún no hay mensajes. Escribe el primero.',

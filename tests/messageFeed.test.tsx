@@ -381,6 +381,118 @@ describe('MessageFeed recovered separator + dimming (issue #102)', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// Issue #153 — nickname display authority in the row rendering: the author's
+// ANNOUNCED nickname (the peers entry, bound to its transport identity) is
+// what renders while the author is present; the per-envelope `nick` is
+// display-only and surfaces only for departed authors. Recovered rows carry
+// the visible provenance badge.
+// ---------------------------------------------------------------------------
+
+describe('MessageItem announced-nickname authority (issue #153)', () => {
+  const ALICE: Peer = {
+    id: 'peer-alice-1a2b',
+    nickname: 'alice',
+    fingerprint: null,
+    latencyMs: null,
+    degraded: false,
+  }
+  const MALLORY: Peer = {
+    id: 'peer-mallory-9c8d',
+    nickname: 'mallory',
+    fingerprint: null,
+    latencyMs: null,
+    degraded: false,
+  }
+
+  afterEach(cleanup)
+
+  /** A row authored by mallory whose envelope claims `alice` — the issue's
+   * spoof. The store keeps the envelope nick (display-only). */
+  function spoofedRow(overrides: Partial<Message> = {}): Message {
+    return {
+      ...makeMessages(1)[0]!,
+      authorId: MALLORY.id,
+      authorNick: 'alice',
+      ...overrides,
+    }
+  }
+
+  function feedProps(peers: Peer[]) {
+    return {
+      peers,
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  it('renders the announced nickname of a present author, not the envelope nick (the issue reproduction fails)', () => {
+    // mallory announces `mallory` and posts an envelope claiming `alice`,
+    // with alice PRESENT: the row renders the announced name — never a bare
+    // other-peer's name.
+    render(<MessageFeed {...feedProps([ALICE, MALLORY])} messages={[spoofedRow()]} />)
+    expect(screen.getByText('mallory')).toBeInTheDocument()
+    expect(screen.queryByText('alice')).not.toBeInTheDocument()
+  })
+
+  it('duplicate announced names keep the RF-06 suffix computed on the announced source', () => {
+    // mallory ALSO announces `alice`: both peers share the announced name, so
+    // the spoofed row renders the suffix keyed by the AUTHOR's own peerId —
+    // it can never pass as alice's bare name.
+    const twin = { ...MALLORY, nickname: 'alice' }
+    render(<MessageFeed {...feedProps([ALICE, twin])} messages={[spoofedRow()]} />)
+    expect(screen.getByText('alice·9c8d')).toBeInTheDocument()
+  })
+
+  it('a departed author falls back to the envelope nick (documented display-only fallback)', () => {
+    // mallory left: its announced entry is gone, so the row shows the
+    // envelope nick — the documented display fallback for departed authors.
+    render(<MessageFeed {...feedProps([ALICE])} messages={[spoofedRow()]} />)
+    expect(screen.getByText('alice')).toBeInTheDocument()
+  })
+
+  it('the mute affordance is labelled with the displayed (announced) nickname', () => {
+    const fingerprinted = {
+      ...MALLORY,
+      fingerprint: 'A31F09BC77D24E5A0F1E2D3C4B5A6978',
+    }
+    render(
+      <MessageFeed
+        {...feedProps([ALICE, fingerprinted])}
+        messages={[spoofedRow()]}
+      />,
+    )
+    // The row displays `mallory`; the mute button names the same source, not
+    // the spoofed envelope nick.
+    expect(screen.getByRole('button', { name: 'Mute @mallory' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Mute @alice' })).not.toBeInTheDocument()
+  })
+
+  it('recovered rows carry a visible provenance badge; ordinary rows do not', () => {
+    const recovered = {
+      ...spoofedRow({ authorNick: 'mallory' }),
+      id: 'rec-1',
+      recovered: true,
+    }
+    render(
+      <MessageFeed
+        {...feedProps([MALLORY])}
+        messages={[...makeMessages(1), recovered]}
+        recoveredCount={1}
+      />,
+    )
+    const badge = screen.getByText('recovered')
+    expect(badge).toBeInTheDocument()
+    // The badge explains the provenance honestly (tooltip/accessible text).
+    expect(badge).toHaveAttribute('title', expect.stringContaining('unverified'))
+    // Exactly one badge: the ordinary row of the same author carries none —
+    // a recovered row can never pass as an ordinary row of the peer it names.
+    expect(screen.getAllByText('recovered')).toHaveLength(1)
+  })
+})
+
 describe('MessageFeed history-request card (issue #102 phase 3)', () => {
   afterEach(cleanup)
 

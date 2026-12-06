@@ -1033,6 +1033,41 @@ describe('DM over the signal swarm (E2EE v2 round trip)', () => {
     expect(await sendSignalDm('A31F09BC77D24E5A51C0FFEE12345678', 'x')).toBe(false)
   })
 
+  it('a sealed DM claiming another name never renames the channel; the announced whoami nick does (issue #153)', async () => {
+    const { room, peer, key } = await connectPair()
+    const channelKey = canon(peer.fingerprint)
+    // The channel was opened by the accepted knock with the ANNOUNCED whoami
+    // nick (presence), not any envelope field.
+    expect(useAppStore.getState().dms[channelKey]?.peerNick).toBe('zorro-b')
+
+    // A CORRECTLY sealed DM whose envelope nick claims `alice` (the issue's
+    // spoof: the header is authenticated, but the nick is display-only).
+    const spoofed = createEnvelope({
+      from: peer.id,
+      nick: 'alice',
+      kind: 'dm',
+      to: FAKE_SELF_PEER_ID,
+      enc: true,
+      iv: '',
+      body: '',
+      v: DM_PROTOCOL_VERSION,
+    })
+    const sealed = await encryptDm(key, 'hola', dmHeaderAad(spoofed))
+    spoofed.iv = sealed.iv
+    spoofed.body = sealed.payload
+    room.receive('dm', spoofed, peer.id)
+    await flushCrypto()
+
+    expect(useAppStore.getState().dms[channelKey]?.messages).toHaveLength(1)
+    expect(useAppStore.getState().dms[channelKey]?.messages[0]?.authorNick).toBe('alice')
+    expect(useAppStore.getState().dms[channelKey]?.peerNick).toBe('zorro-b')
+
+    // A rename announced via whoami DOES refresh the label (the announced
+    // source is the display authority, also on the signal swarm).
+    room.receive('whoami', { nick: 'zorro-b-renamed', fp: peer.fingerprint }, peer.id)
+    expect(useAppStore.getState().dms[channelKey]?.peerNick).toBe('zorro-b-renamed')
+  }, 15_000)
+
   it('TOFU pins stay identity-fp-only (never an ephemeral fingerprint)', async () => {
     const { room, peer, myEph } = await connectPair()
     expect(await sendSignalDm(peer.fingerprint, 'pin check')).toBe(true)

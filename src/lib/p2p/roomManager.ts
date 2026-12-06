@@ -221,6 +221,18 @@ import {
  *
  * Testability: the Trystero `joinRoom` function sits behind an injectable
  * factory (`setJoinRoomFactory`) so tests drive the manager with a fake.
+ *
+ * Issue #153 — nickname display authority: the nickname a peer ANNOUNCES in
+ * `presence` (bound to its DTLS-authenticated transport identity) is the
+ * trusted display source. Feed rows and DM channel labels resolve it first
+ * (the UI renders `peers[authorId].nickname` while the author is present;
+ * the spoofable per-envelope `nick` is display-only and surfaces for
+ * departed authors and recovered rows); the DM label is created AND
+ * refreshed from the announced source, and the DM/mention notifications name
+ * the sender by it. The envelope `nick` stays on the wire (it seeds a new
+ * channel whose sender has no presence entry, labels rows of departed
+ * authors and recovered rows) — but never refreshes a label, and the §9.5
+ * duplicate-nickname disambiguation (RF-06) runs on the announced source.
  */
 
 /** RF-02 — normalized names: 1–32 chars of [a-z0-9_-]. */
@@ -450,6 +462,17 @@ interface RoomInternals extends RoomConnection {
   readonly peerEphFps: Map<string, string>
   /** Peers whose presence was already announced in the feed (join lines). */
   readonly announcedPeers: Set<string>
+  /**
+   * Issue #153 — the nickname each peer ANNOUNCED via `presence` (last one
+   * wins), the display authority for feed rows, DM channel labels and
+   * notifications: it is bound to the peer's DTLS-authenticated transport
+   * identity, unlike the per-envelope `nick` the sender picks per message.
+   * Distinct from `announcedPeers` (the join-line latch, which rate caps and
+   * mutes can suppress): every valid presence announce lands here. Kept
+   * across peer leaves — a departed author's last announced nick stays the
+   * honest display fallback — and freed with the connection.
+   */
+  readonly announcedNicks: Map<string, string>
   /**
    * Issue #36 — timestamps of the join/leave system lines already emitted
    * per peer (each queue holds at most SYSTEM_LINE_RATE_CAP entries),
@@ -1154,7 +1177,12 @@ export function requestHistory(roomId: string, n: number = MAX_HISTORY_REQUEST):
 /**
  * Issue #102 phase 3 — one recovered envelope becomes a Message row through
  * the SAME shape the live path appends (author peerId, author nick, author
- * ts preserved for display), flagged `recovered: true`. `encrypted` mirrors
+ * ts preserved for display), flagged `recovered: true`. Issue #153 — the
+ * `from`/`nick` pair is whatever the SHARER declared (the row cannot be
+ * re-attributed here), so the row keeps the envelope `nick` as its
+ * display-only authorNick and the UI renders every recovered row under a
+ * visible provenance badge: a replayed row must never pass as an ordinary
+ * row of the peer it names. `encrypted` mirrors
  * the live convention: the stored row is plaintext when it could be opened,
  * the `feed.encryptedPlaceholder` text with `encrypted: true` when it could
  * not (the placeholder is never re-gossiped — shareableFeedEnvelopes drops
@@ -1667,6 +1695,24 @@ function peerNicknameOf(peerId: string): { nickname: string; fingerprint: string
   for (const room of Object.values(useAppStore.getState().rooms)) {
     const peer = room.peers.find((entry) => entry.id === peerId)
     if (peer !== undefined) return { nickname: peer.nickname, fingerprint: peer.fingerprint }
+  }
+  return null
+}
+
+/**
+ * Issue #153 — the nickname `peerId` last ANNOUNCED via `presence` in any
+ * active room (sanitized at the boundary), or null when it has never
+ * announced one. This — not the per-envelope `nick` the sender picks per
+ * message — is the display authority for DM channel labels and the DM/mention
+ * notifications: it is bound to the peer's DTLS-authenticated transport
+ * identity. Kept across peer leaves, so a departed author's last announced
+ * nick remains the honest display fallback before the envelope nick is
+ * consulted.
+ */
+function announcedNicknameOf(peerId: string): string | null {
+  for (const connection of connections.values()) {
+    const nick = connection.announcedNicks.get(peerId)
+    if (nick !== undefined) return nick
   }
   return null
 }
@@ -2307,9 +2353,12 @@ export function peerEphemeralKeyOf(
  * first-seen fingerprint (`gritos:tofu`) is authoritative for display, and
  * a live fingerprint that differs flags the channel `keyChanged` (advisory)
  * instead of silently rotating the shown identity. Creates the channel when
- * missing — the open/send/receive path. A pin persisted by the previous
- * 64-bit format (issue #23) is the same key: the live 128-bit fingerprint
- * is displayed and nothing is flagged.
+ * missing — the open/send/receive path. `peerNick` rides the same
+ * reconciliation (issue #153): callers pass the ANNOUNCED nickname — the
+ * display authority, bound to the transport identity — or '' to keep the
+ * stored label; the spoofable per-envelope `nick` is never a refresh source.
+ * A pin persisted by the previous 64-bit format (issue #23) is the same key:
+ * the live 128-bit fingerprint is displayed and nothing is flagged.
  */
 function syncDmTofuState(peerId: string, peerNick: string, liveFingerprint: string | null): void {
   const state = useAppStore.getState()
@@ -2435,6 +2484,7 @@ function createConnection(init: {
     peerEphKeys: new Map<string, Uint8Array>(),
     peerEphFps: new Map<string, string>(),
     announcedPeers: new Set<string>(),
+    announcedNicks: new Map<string, string>(),
     systemLineTimes: new Map<string, number[]>(),
     reactTimes: new Map<string, number[]>(),
     histReqTimes: new Map<string, number[]>(),
@@ -2494,7 +2544,21 @@ function createConnection(init: {
     // value, and a diverging declaration is never even logged (§7.3
     // silence).
     if (nick !== null) {
+      // Issue #153 — the announced nick is recorded per connection (the
+      // display authority: feed rows, DM labels and notifications resolve it
+      // first) and an EXISTING DM channel's label follows it live (a rename
+      // re-announces presence). Presence never OPENS a channel (RF-04:
+      // creation stays on the open/send/receive paths, where the same
+      // announced source is preferred over the envelope `nick`), and the
+      // null fingerprint touches neither the TOFU pin nor the `keyChanged`
+      // flag — those belong to the keys receive path (presence can arrive
+      // before the peer's keys do; the store freezes the nick on a flagged
+      // channel all the same).
+      connection.announcedNicks.set(peerId, nick)
       useAppStore.getState().updatePeer(connection.roomId, peerId, { nickname: nick })
+      if (useAppStore.getState().dms[peerId] !== undefined) {
+        useAppStore.getState().ensureDmChannel(peerId, nick, null)
+      }
     }
     // RF-06 — the first presence announcement of a peer becomes a discrete
     // system feed line; later ones are nickname changes and stay silent.
@@ -2828,9 +2892,18 @@ function appendRoomChat(
   // RF-09 — a received message mentioning the own nickname surfaces through
   // the mention seam (the notifications hook applies the hidden/settings/
   // permission gate). Encrypted placeholders can never match a nickname.
+  // Issue #153 — the notification names the author by its ANNOUNCED nickname
+  // (the presence value bound to its transport identity); the envelope `nick`
+  // is the display-only fallback for an author that never announced or
+  // already left.
   const ownNick = sessionIdentity?.identity.nickname
   if (ownNick !== undefined && !encrypted && mentionsNickname(text, ownNick)) {
-    emitMentionReceived(connection.roomId, connection.name, envelope.nick, text)
+    emitMentionReceived(
+      connection.roomId,
+      connection.name,
+      announcedNicknameOf(authorId) ?? envelope.nick,
+      text,
+    )
   }
 }
 
@@ -3117,7 +3190,21 @@ async function decryptDmEnvelope(
     // with zero side effects (no channel, no receipt, no notification), the
     // same §7.3 silence as the catch below.
     if (text.length > MAX_PLAINTEXT_LENGTH) return
-    syncDmTofuState(senderId, envelope.nick, theirIdFp)
+    // Issue #153 — the channel label comes from the sender's ANNOUNCED
+    // nickname (the presence value bound to its transport identity), never
+    // from the envelope `nick`: a correctly sealed DM claiming another peer's
+    // name cannot rename the channel. The envelope nick only seeds a NEW
+    // channel whose sender has never announced a presence nick at all —
+    // display-only first-seen fallback — and never refreshes an existing
+    // label (the '' convention keeps it).
+    const announcedNick = announcedNicknameOf(senderId)
+    const channelNick =
+      announcedNick !== null
+        ? announcedNick
+        : useAppStore.getState().dms[senderId] === undefined
+          ? envelope.nick
+          : ''
+    syncDmTofuState(senderId, channelNick, theirIdFp)
     // Issue #96 — expiry on the RECEIVER clock: Date.now() at the append.
     const expiresAt = expiresAtFor(envelope.ttl, Date.now())
     useAppStore.getState().appendDmMessage(senderId, {
@@ -3136,7 +3223,10 @@ async function decryptDmEnvelope(
     // §6.4/§7.1 — the DM answers with the same debounced directed receipt
     // as a room chat message.
     queueReceipt(connection, senderId, envelope.id)
-    emitDmReceived(senderId, envelope.nick, text)
+    // Issue #153 — the notification names the sender by its ANNOUNCED
+    // nickname too (the envelope nick is the display-only fallback for an
+    // author that never announced or already left).
+    emitDmReceived(senderId, announcedNick ?? envelope.nick, text)
   } catch {
     // Wrong key, tampered tag or malformed payload (§7.3): silent discard.
   }
