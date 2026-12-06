@@ -3,12 +3,14 @@ import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { UndoToast } from '../src/components/common/UndoToast'
+import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import {
   DEFAULT_TOAST_DURATION_MS,
+  showToast,
   showUndoToast,
-  useUndoToastStore,
-} from '../src/components/common/undoToastStore'
+  useToastStore,
+  type ToastKind,
+} from '../src/components/common/toastStore'
 import { MessageFeed } from '../src/components/chat/MessageFeed'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
 import { resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
@@ -17,26 +19,35 @@ import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { installFakeTrystero } from './fakeTrystero'
 
 /**
- * Audit D2 (P1) — muting from a message row (inline button or D1 touch
- * menu) or from the PeerList menu was instant with no feedback and no way
- * back except Settings → Privacy. Every mute path now lands on the shared
- * undo toast («Muted @nick — [Undo] (✕)»): the component tests pin the
- * toast contract (single slot, timer reset per new toast, Undo calls the
- * callback and closes, ✕ closes, ~5 s auto-dismiss under fake timers, the
- * UpdateToast-mirroring styling), and the integration tests drive the REAL
- * mute actions — MessageItem's row button and PeerList's direct menu entry
- * plus its DM-channel confirmation — through the real settings store,
- * asserting the Undo runs the exact inverse (unmute by fingerprint).
+ * Audit D2 (P1), generalized by audit H2 (P2) into the app's ONE shared
+ * feedback toast system. Muting from a message row (inline button or D1
+ * touch menu) or from the PeerList menu was instant with no feedback and
+ * no way back except Settings → Privacy; every mute path lands on the
+ * shared toast («Muted @nick — [Undo] (✕)») through the `showUndoToast`
+ * wrapper, whose contract these tests pin (single slot, timer reset per
+ * new toast, Undo calls the callback and closes, ✕ closes, ~5 s
+ * auto-dismiss under fake timers, the UpdateToast-mirroring styling), and
+ * the integration tests drive the REAL mute actions — MessageItem's row
+ * button and PeerList's direct menu entry plus its DM-channel confirmation
+ * — through the real settings store, asserting the Undo runs the exact
+ * inverse (unmute by fingerprint).
+ *
+ * H2's generalization adds: the kind system (info/success/warning/danger,
+ * C8 accent borders) and generic one-shot actions beyond Undo. The migrated
+ * copy confirmations (PeerList's fingerprint copy, ChatHeader's link copy,
+ * DmHeader's copy) and their previously silent clipboard denials are pinned
+ * in feedbackToast's PeerList section, shareButton.test.tsx and
+ * dmHeaderMobile.test.tsx.
  */
 
 /** Resets the toast state AND cancels any pending auto-dismiss timer left
  * by a previous test (dismiss clears the module-level handle). */
-function resetUndoToast(): void {
-  useUndoToastStore.getState().dismiss()
+function resetToast(): void {
+  useToastStore.getState().dismiss()
 }
 
-describe('UndoToast component (audit D2)', () => {
-  beforeEach(resetUndoToast)
+describe('FeedbackToast component (audit D2, generalized by H2)', () => {
+  beforeEach(resetToast)
 
   afterEach(() => {
     cleanup()
@@ -44,12 +55,12 @@ describe('UndoToast component (audit D2)', () => {
   })
 
   it('renders nothing until a toast is shown', () => {
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('shows the message with a named Undo button and dismiss control', () => {
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     act(() => {
       showUndoToast({ message: 'Muted @luna-cauta', onUndo: () => {} })
     })
@@ -65,7 +76,7 @@ describe('UndoToast component (audit D2)', () => {
   })
 
   it('Undo calls the callback and closes', () => {
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     const onUndo = vi.fn()
     act(() => {
       showUndoToast({ message: 'Muted @luna-cauta', onUndo })
@@ -78,7 +89,7 @@ describe('UndoToast component (audit D2)', () => {
 
   it('dismiss (✕) just closes, without calling the callback or a later re-show', () => {
     vi.useFakeTimers()
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     const onUndo = vi.fn()
     act(() => {
       showUndoToast({ message: 'Muted @luna-cauta', onUndo })
@@ -97,7 +108,7 @@ describe('UndoToast component (audit D2)', () => {
 
   it('auto-dismisses after the default ~5 s without calling the callback', () => {
     vi.useFakeTimers()
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     const onUndo = vi.fn()
     act(() => {
       showUndoToast({ message: 'Muted @luna-cauta', onUndo })
@@ -117,7 +128,7 @@ describe('UndoToast component (audit D2)', () => {
 
   it('a newer toast replaces the current one and restarts the timer', () => {
     vi.useFakeTimers()
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     const firstUndo = vi.fn()
     const secondUndo = vi.fn()
     act(() => {
@@ -150,7 +161,7 @@ describe('UndoToast component (audit D2)', () => {
 
   it('honors a custom durationMs', () => {
     vi.useFakeTimers()
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     act(() => {
       showUndoToast({ message: 'Muted @luna-cauta', onUndo: () => {}, durationMs: 1_000 })
     })
@@ -170,18 +181,18 @@ describe('UndoToast component (audit D2)', () => {
     })
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
 
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     expect(screen.getByRole('status')).toHaveTextContent('Muted @luna-cauta')
   })
 })
 
-describe('UndoToast styling pins (audits C2/C3/C6, B10 placement)', () => {
-  beforeEach(resetUndoToast)
+describe('FeedbackToast styling pins (audits C2/C3/C6, B10 placement)', () => {
+  beforeEach(resetToast)
 
   afterEach(cleanup)
 
   it('floats on the elevation token with the surface radius and fades in under the C6 guard', () => {
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     act(() => {
       showUndoToast({ message: 'Muted @luna-cauta', onUndo: () => {} })
     })
@@ -201,7 +212,7 @@ describe('UndoToast styling pins (audits C2/C3/C6, B10 placement)', () => {
   })
 
   it('mirrors the UpdateToast placement: desktop corner, top-center on compact shells', () => {
-    render(<UndoToast />)
+    render(<FeedbackToast />)
     act(() => {
       showUndoToast({ message: 'Muted @luna-cauta', onUndo: () => {} })
     })
@@ -265,7 +276,7 @@ describe('undo toast on the MessageItem mute path (audit D2)', () => {
           recoveredCount={0}
           ariaLabel="feed"
         />
-        <UndoToast />
+        <FeedbackToast />
       </>,
     )
   }
@@ -273,10 +284,10 @@ describe('undo toast on the MessageItem mute path (audit D2)', () => {
   beforeEach(() => {
     // Real timers: the row effect and the manager seam need none of the
     // timing the fake timers would swallow; the toast simply outlives the
-    // test (the suite's resetUndoToast below clears it).
+    // test (the suite's resetToast below clears it).
     localStorage.clear()
     useSettingsStore.getState().resetSettings()
-    resetUndoToast()
+    resetToast()
   })
 
   afterEach(cleanup)
@@ -316,7 +327,7 @@ describe('undo toast on the PeerList mute paths (audit D2)', () => {
     // webcrypto under jsdom, and Sidebar mounts useRoomManager).
     localStorage.clear()
     useSettingsStore.getState().resetSettings()
-    resetUndoToast()
+    resetToast()
     // The trystero stub, same as the sidebar suite: the Sidebar under test
     // reaches the room-manager seams through useRoomManager.
     installFakeTrystero()
@@ -372,7 +383,7 @@ describe('undo toast on the PeerList mute paths (audit D2)', () => {
     render(
       <>
         <Sidebar />
-        <UndoToast />
+        <FeedbackToast />
       </>,
     )
     openPeerMenu()
@@ -393,7 +404,7 @@ describe('undo toast on the PeerList mute paths (audit D2)', () => {
     render(
       <>
         <Sidebar />
-        <UndoToast />
+        <FeedbackToast />
       </>,
     )
     openPeerMenu()
@@ -411,5 +422,88 @@ describe('undo toast on the PeerList mute paths (audit D2)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(mutedFingerprints()).toEqual([])
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit H2 — the generalized API: kinds, generic one-shot actions, and the
+// `showUndoToast` wrapper contract that keeps D2's call sites unchanged.
+// ---------------------------------------------------------------------------
+
+const COPY_FAILED = 'Copy failed — the browser blocked clipboard access.'
+
+describe('FeedbackToast kinds and generic actions (audit H2)', () => {
+  beforeEach(resetToast)
+
+  afterEach(cleanup)
+
+  it('renders the C8 accent border per kind (data-kind carries the kind too)', () => {
+    render(<FeedbackToast />)
+
+    const accents: Record<ToastKind, string> = {
+      info: 'border-l-accent',
+      success: 'border-l-success',
+      warning: 'border-l-warning',
+      danger: 'border-l-danger',
+    }
+    for (const kind of Object.keys(accents) as ToastKind[]) {
+      act(() => {
+        showToast({ kind, message: `${kind} feedback` })
+      })
+      const toast = screen.getByRole('status')
+      expect(toast).toHaveAttribute('data-kind', kind)
+      expect(toast).toHaveClass('border-l-4', accents[kind])
+      expect(toast).toHaveTextContent(`${kind} feedback`)
+      // Latest wins: the next kind replaces the previous payload.
+      act(() => {
+        resetToast()
+      })
+    }
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('renders a generic one-shot action: its label names it, it runs and closes', () => {
+    render(<FeedbackToast />)
+    const onAction = vi.fn()
+    act(() => {
+      showToast({
+        kind: 'success',
+        message: 'Link copied',
+        action: { label: 'Open link', onAction },
+      })
+    })
+
+    expect(screen.getByRole('status')).toHaveTextContent('Link copied')
+    expect(screen.getByRole('button', { name: 'Open link' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open link' }))
+    expect(onAction).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('plain feedback renders no action button, only the message and the dismiss ✕', () => {
+    render(<FeedbackToast />)
+    act(() => {
+      showToast({ kind: 'warning', message: COPY_FAILED })
+    })
+
+    expect(screen.getByRole('status')).toHaveTextContent(COPY_FAILED)
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Dismiss the notice' })).toBeInTheDocument()
+  })
+
+  it('showUndoToast stays the D2 contract: info kind, the shared Undo label', () => {
+    render(<FeedbackToast />)
+    const onUndo = vi.fn()
+    act(() => {
+      showUndoToast({ message: 'Muted @luna-cauta', onUndo })
+    })
+
+    const toast = screen.getByRole('status')
+    expect(toast).toHaveAttribute('data-kind', 'info')
+    expect(toast).toHaveClass('border-l-accent')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(onUndo).toHaveBeenCalledTimes(1)
   })
 })

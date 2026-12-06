@@ -8,7 +8,7 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
 import { WarningIcon } from '../common/icons'
-import { showUndoToast } from '../common/undoToastStore'
+import { showUndoToast } from '../common/toastStore'
 import { tPlural, useT } from '../../i18n/index'
 
 /*
