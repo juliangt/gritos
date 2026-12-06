@@ -661,6 +661,41 @@ describe('At-cap leave & join offer (audit E7)', () => {
     })
   })
 
+  it('the consent dialog shields the portaled popover from the outside-close (audit G8)', async () => {
+    const { lobby } = await joinToCap()
+    useAppStore.getState().appendMessage(lobby, {
+      id: 'm-1',
+      roomId: lobby,
+      authorId: 'peer-aaaa3f1',
+      authorNick: 'luna-cauta',
+      text: 'only copy lives in memory',
+      ts: Date.now(),
+      encrypted: false,
+      status: 'delivered',
+      kind: 'user',
+    })
+    await capSubmit('tercera')
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+    const dialog = screen.getByRole('dialog', { name: 'Leave lobby?' })
+
+    // Audit G8 — the popover now portals to body, and the dialog portals
+    // there too. A pointer-down INSIDE the dialog flow (the modal overlay,
+    // which covers the whole screen while it is up) belongs to that flow —
+    // its own Esc/backdrop contract governs — never to an outside dismissal
+    // of the popover underneath: the offer row stays live beneath it.
+    fireEvent.mouseDown(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('dialog', { name: 'Leave lobby?' })).toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join tercera' })).toBeEnabled()
+
+    // The dialog's own backdrop contract keeps working WITH the popover up:
+    // a backdrop press cancels the dialog and still spares the popover.
+    fireEvent.mouseDown(screen.getByRole('dialog', { name: 'Leave lobby?' }).parentElement!)
+    expect(screen.queryByRole('dialog', { name: 'Leave lobby?' })).not.toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join tercera' })).toBeEnabled()
+  })
+
   it('a failed swap surfaces the join error and the offer yields to it', async () => {
     const { lobby, dev } = await joinToCap()
     await capSubmit('tercera')
@@ -1454,5 +1489,132 @@ describe('Sidebar identity footer (audit E4)', () => {
     expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'warning')
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('Fingerprint copied.')).not.toBeInTheDocument()
+  })
+})
+
+describe('Anchored join popover (audit G8)', () => {
+  /**
+   * Audit G8 (umbrella #166, #286) — the join popover used to expand INLINE
+   * under the + Join trigger, pushing the whole sidebar content down. It now
+   * renders through the E8 anchored-popover contract, extracted into
+   * hooks/useAnchoredPopover and shared with the peer menu: portaled to
+   * body, fixed under the trigger, closed by Esc (focus back to the
+   * trigger, A7), by any scroll/resize while open, and by a pointer-down
+   * beyond the trigger and the popover itself. Everything already pinned
+   * keeps working unchanged: the trigger still toggles, the issue #99
+   * executor seam still opens it prefilled, and the E7 offer, D17 busy and
+   * error-alert behaviors live inside untouched (their suites run above and
+   * in passwordRoomsUi.test.tsx).
+   */
+
+  it('the open popover portals out of the sidebar scroll container, anchored to the trigger', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+
+    const form = screen.getByRole('form', { name: 'Join by name' })
+    // No longer a descendant of the sidebar's `overflow-y-auto` wrapper:
+    // opening it cannot push the sidebar content down (the G8 complaint),
+    // and no list growth can clip it.
+    const scrollable = screen
+      .getByRole('region', { name: 'Active rooms' })
+      .closest('.overflow-y-auto')
+    expect(scrollable).not.toBeNull()
+    expect(scrollable?.contains(form)).toBe(false)
+    // It lives directly under the portal target (body), floated by a fixed
+    // wrapper — the E8 anchor discipline shared with the peer menu.
+    expect(form.parentElement).toHaveStyle({ position: 'fixed' })
+    expect(form.parentElement?.parentElement).toBe(document.body)
+    // The trigger announces the popover it owns (the account-menu idiom).
+    const trigger = screen.getByRole('button', { name: '+ Join' })
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+  })
+
+  it('closes on Escape and hands the focus back to the + Join trigger (RNF-05, audit A7)', () => {
+    seedStore()
+    render(<Sidebar />)
+    const trigger = screen.getByRole('button', { name: '+ Join' })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+    // A7 — the dismissal hands the focus back to the trigger instead of
+    // letting it fall to <body>.
+    expect(trigger).toHaveFocus()
+  })
+
+  it('clicking + Join again toggles the popover closed (pre-G8 behavior)', () => {
+    seedStore()
+    render(<Sidebar />)
+    const trigger = screen.getByRole('button', { name: '+ Join' })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.click(trigger)
+
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+  })
+
+  it('closes on a pointer-down outside the trigger and the popover, never on one inside', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+    const form = screen.getByRole('form', { name: 'Join by name' })
+
+    // The popover counts as inside (typing, picking an offer row).
+    fireEvent.mouseDown(form)
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+    // The trigger counts as inside too: its own click toggle stays the one
+    // handler for it (a mousedown-outside close would fight the toggle and
+    // re-open the popover on every click).
+    fireEvent.mouseDown(screen.getByRole('button', { name: '+ Join' }))
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+  })
+
+  it('closes when anything scrolls while open — the fixed anchor is stale (audit E8)', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.scroll(window)
+
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+  })
+
+  it('a scroll scoped to the popover itself does not close it (the E7 list scrolls internally)', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+    const form = screen.getByRole('form', { name: 'Join by name' })
+
+    // G8 — the offer list caps at a max-height and scrolls internally; a
+    // scroll whose target lives inside the popover moves no anchor.
+    fireEvent.scroll(form)
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+  })
+
+  it('still opens prefilled from the /room executor seam and clears it on close (issue #99)', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    // No click exists on this path — the anchor effect measures the trigger
+    // whenever the seam opens the form.
+    act(() => {
+      useUiStore.getState().openJoinPopover('micasa')
+    })
+    expect(screen.getByLabelText('Room name')).toHaveValue('micasa')
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+    expect(useUiStore.getState().joinPopoverName).toBeNull()
+    expect(screen.getByRole('button', { name: '+ Join' })).toHaveFocus()
   })
 })

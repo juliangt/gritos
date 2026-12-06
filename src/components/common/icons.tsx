@@ -275,3 +275,33 @@ export function CopyIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Password show action (audit G8): an eye — almond outline plus pupil.
+ * Decoration only: the toggle that renders it carries the localized action
+ * label (`sidebar.showPasswordAria`).
+ */
+export function EyeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M2.25 10C4.4 6.6 7 4.9 10 4.9s5.6 1.7 7.75 5.1C15.6 13.4 13 15.1 10 15.1S4.4 13.4 2.25 10Z" />
+      <circle cx="10" cy="10" r="2.5" />
+    </IconBase>
+  )
+}
+
+/**
+ * Password hide action (audit G8): the same eye with a corner-to-corner
+ * slash — the field is currently in plain text and the tap will hide it.
+ * Decoration only: the toggle that renders it carries the localized action
+ * label (`sidebar.hidePasswordAria`).
+ */
+export function EyeOffIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M2.25 10C4.4 6.6 7 4.9 10 4.9s5.6 1.7 7.75 5.1C15.6 13.4 13 15.1 10 15.1S4.4 13.4 2.25 10Z" />
+      <circle cx="10" cy="10" r="2.5" />
+      <path d="m3.5 3.5 13 13" />
+    </IconBase>
+  )
+}

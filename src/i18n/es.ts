@@ -693,6 +693,11 @@ export const es: Translations = {
   'sidebar.encryptedRoomText': '🔒 Sala cifrada',
   'sidebar.roomPasswordAria': 'Contraseña de la sala',
   'sidebar.roomPasswordPlaceholder': 'Contraseña de la sala',
+  // Auditoría G8 — el botón ojo de mostrar/ocultar la contraseña: el nombre
+  // accesible (y el tooltip) enuncia la ACCIÓN del toque y cambia con la
+  // visibilidad del campo.
+  'sidebar.showPasswordAria': 'Mostrar contraseña',
+  'sidebar.hidePasswordAria': 'Ocultar contraseña',
 
   // Auditoría E7 (RF-02) — al alcanzar el límite de salas activas, el
   // popover ofrece el intercambio en un solo paso debajo del aviso: la

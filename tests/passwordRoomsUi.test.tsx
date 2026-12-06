@@ -133,6 +133,61 @@ describe('JoinRoomPopover — encrypted room toggle (RF-05)', () => {
   })
 })
 
+describe('password show/hide toggle (audit G8)', () => {
+  /**
+   * Audit G8 (umbrella #166, #286) — the password field had no way to verify
+   * what was typed. A ghost eye button at the row's end flips the field's
+   * `type` between password and text, and its accessible name states the
+   * ACTION the tap performs, flipping with the visibility (the glyphs are
+   * the shared aria-hidden EyeIcon/EyeOffIcon set). The row holds the A5
+   * 40 px floor, and the flip touches nothing else: a shown password joins
+   * exactly like a hidden one.
+   */
+  it('the eye flips the field between password and text and swaps its accessible name', () => {
+    render(<JoinRoomPopover onJoined={vi.fn()} />)
+
+    // No toggle until the field exists.
+    fireEvent.click(screen.getByLabelText('Encrypted room'))
+    const field = screen.getByLabelText('Room password')
+    expect(field).toHaveAttribute('type', 'password')
+    // Resting state offers SHOWING; 'Hide' is not on offer yet.
+    expect(screen.queryByRole('button', { name: 'Hide password' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }))
+    expect(screen.getByLabelText('Room password')).toHaveAttribute('type', 'text')
+    expect(screen.queryByRole('button', { name: 'Show password' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Hide password' })).toBeInTheDocument()
+
+    // And back: the action label flips with the field both ways.
+    fireEvent.click(screen.getByRole('button', { name: 'Hide password' }))
+    expect(screen.getByLabelText('Room password')).toHaveAttribute('type', 'password')
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Hide password' })).not.toBeInTheDocument()
+  })
+
+  it('a shown password still joins exactly like a hidden one', async () => {
+    const onJoined = vi.fn()
+    render(<JoinRoomPopover onJoined={onJoined} />)
+
+    fireEvent.change(screen.getByLabelText('Room name'), { target: { value: 'secreta' } })
+    fireEvent.click(screen.getByLabelText('Encrypted room'))
+    // Type while shown: the value lands the same and the join derives the
+    // same password-keyed roomId.
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }))
+    fireEvent.change(screen.getByLabelText('Room password'), { target: { value: 'clave' } })
+
+    fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))
+
+    const expectedRoomId = await deriveRoomId('secreta', 'clave')
+    await waitFor(() => {
+      expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+      expect(fake.configs[0]?.roomId).toBe(expectedRoomId)
+      expect(onJoined).toHaveBeenCalledWith(expectedRoomId)
+    })
+    expect(useAppStore.getState().rooms[expectedRoomId]?.hasPassword).toBe(true)
+  })
+})
+
 describe('JoinRoomPopover — join busy feedback (audit D17)', () => {
   /**
    * A room whose `getSelf` stays pending until the test releases it: the

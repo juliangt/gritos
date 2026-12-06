@@ -505,3 +505,36 @@ filter blocks; settingsPersistence / settingsValidation for the record).
 | QA-E10-4  | Join 5 rooms and accumulate 5 recents, then type "alp" and "#alp" into the filter               | The input appears strictly past 8 rows; only matching rows render across Active, Suggested and Recent (case-insensitive; the leading `#` is ignored); sections with zero matches disappear; when nothing matches a single muted line 'No rooms match "<query>"' replaces them (Spanish: 'Ninguna sala coincide con "<query>"')                                          |           |         |
 | QA-E10-5  | With a query active, press Esc, then leave rooms until the list is short again                  | Esc clears the query and every row returns (the empty-state helpers render again); once below the threshold the input itself disappears with any leftover text                                                                                                                                                                                                      |           |         |
 | QA-E10-6  | Spanish locale: read the disclosure's accessible name and the filter input                      | "Mostrar u ocultar las salas sugeridas" / "Filtrar salas" / "Filtrar salas…" — en/es parity via the `sidebar.suggestedToggleAria` / `sidebar.roomSearch*` keys (compile-enforced)                                                                                                                                                                                  |           |         |
+
+## Audit G8 — join popover details (password show/hide + anchored popover)
+
+Umbrella #166 / #286. Two details on the join popover: the encrypted-room
+password field offered no way to verify what was typed, and OPENING the
+popover expanded inline under the + Join trigger, pushing the whole sidebar
+content down. Shipped scope: the password row gains an eye show/hide toggle
+(ghost icon button; `type` flips password/text so the browser only renders
+the secret when asked; the accessible name and tooltip state the ACTION —
+`sidebar.showPasswordAria` / `sidebar.hidePasswordAria`, en/es
+compile-enforced; the row holds the A5 40 px floor), and the sidebar's
+popover now renders in a portal anchored to the + Join trigger (the E8
+fixed-anchor discipline, extracted into hooks/useAnchoredPopover and shared
+with the peer menu): it closes on Esc (focus back to the trigger), on any
+scroll or viewport resize while open, and on a pointer-down beyond the
+trigger and the popover itself — while a modal riding on top (the E7 swap
+consent) shields it, the dialog's own Esc/backdrop contract governing
+instead. The E7 offer list caps at a max-height and scrolls internally
+(scrolls scoped to the popover itself never trip the close-on-scroll), so a
+big cap cannot stretch the popover past the viewport. The two standalone
+ChatLayout mounts (the deep-link password recovery form and the
+no-active-room empty state) stay inline — they are page content, not
+sidebar floats. All E7/D17/B7 behavior inside the popover is unchanged.
+Automated pins: tests/sidebar.test.tsx (anchored-popover + dialog-shield
+blocks) and tests/passwordRoomsUi.test.tsx (toggle block).
+
+| #         | Action                                                                                                  | Expected                                                                                                                                                                                                                                                                   |           |         |
+| --------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------- |
+| QA-G8-1   | Open + Join, tick "Encrypted room", tap the eye at the password row's end                                | The field flips to plain text and back (the aria-hidden glyph swaps eye → slashed eye); the toggle's accessible name/tooltip states the action, flipping with the visibility ("Show password" / "Hide password"; Spanish "Mostrar contraseña" / "Ocultar contraseña"); the row keeps the 40 px hit floor |           |         |
+| QA-G8-2   | Open + Join and compare the sidebar layout                                                              | The popover floats OVER the content, anchored just under the + Join button (strong border + elevated shadow); the rooms/peers/DMs below keep their exact position — nothing is pushed down; a tall E7 offer list scrolls internally instead of stretching the popover past the viewport |           |         |
+| QA-G8-3   | With the popover open: scroll any list, resize the window, press Esc, pointer-down outside / inside     | Any scroll or resize closes it (the fixed anchor is stale); Esc closes it and puts the focus back on + Join; a pointer-down beyond the trigger and the popover closes it; a pointer-down inside the popover (or on the trigger itself) never closes it — the trigger's own click still toggles |           |         |
+| QA-G8-4   | At the cap, submit a new name so the Leave & join offer appears, put a message in an active room and tap its Leave & join | The B7 confirm dialog opens over the popover; pointer-downs inside the dialog (or its backdrop) never close the popover underneath — the backdrop press still cancels just the dialog (QA-E7-3 unchanged: Cancel keeps the popover with its notice and offer list) |           |         |
+| QA-G8-5   | Run `/room <name>` with the popover closed (issue #99)                                                  | The popover still opens prefilled, anchored to + Join without any click; Esc clears the ui-store seam with it and restores the focus; the two inline ChatLayout mounts (password recovery, empty-state CTA) behave exactly as before |           |         |

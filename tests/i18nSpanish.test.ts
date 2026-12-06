@@ -123,6 +123,13 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     expect(es['contact.knockPillCountOther']).toBe('{count} solicitudes de contacto')
     expect(es['contact.knockPillMore']).toBe('+{count} más')
   })
+
+  it('pins the password show/hide action labels (audit G8)', () => {
+    // The eye toggle's accessible names state the ACTION, flipping with the
+    // field's visibility — the imperative pair, en/es compile-enforced.
+    expect(es['sidebar.showPasswordAria']).toBe('Mostrar contraseña')
+    expect(es['sidebar.hidePasswordAria']).toBe('Ocultar contraseña')
+  })
 })
 
 describe('glossary invariants (es.ts header, enforced)', () => {

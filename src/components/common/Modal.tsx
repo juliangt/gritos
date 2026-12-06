@@ -70,6 +70,13 @@ export function Modal(props: ModalProps) {
   return createPortal(
     <div
       className="gritos-fade-in fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4 dark:bg-black/50"
+      // Audit G8 — marks this overlay for the shared anchored-popover's
+      // outside-close (hooks/useAnchoredPopover): a pointer-down inside an
+      // open modal — e.g. the E7 swap consent riding on the join popover —
+      // belongs to an in-progress dialog flow whose own Esc/backdrop
+      // contract governs, never to an outside dismissal of the surface
+      // underneath.
+      data-gritos-overlay="true"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCloseRef.current()
       }}

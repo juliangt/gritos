@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { normalizeRoomName } from '../../lib/p2p/roomManager'
 import { MAX_ACTIVE_ROOMS, MIN_ACTIVE_ROOMS } from '../../lib/validateSettings'
-import { ACTION_AREA } from '../common/hitArea'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { Spinner } from '../common/Spinner'
 import { ConfirmDialog } from '../common/ConfirmDialog'
+import { EyeIcon, EyeOffIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useAppStore, type Room } from '../../stores/useAppStore'
@@ -54,6 +55,20 @@ import { useAppStore, type Room } from '../../stores/useAppStore'
  * (zero active rooms cannot happen at the cap — `maxActiveRooms ≥ 1` and
  * every connection upserts a store room — or the pending room is unknown),
  * the plain error string stays as the fallback.
+ *
+ * Audit G8 — two details. The password field gains a show/hide toggle (the
+ * eye / slashed-eye ghost button at the row's end): `type` flips
+ * password/text so the browser only renders the secret when asked, and the
+ * accessible name states the ACTION ("Show password" / "Hide password",
+ * i18n'd, en/es compile-enforced) with the row holding the A5 40 px floor.
+ * The sidebar renders THIS component through the shared anchored-popover
+ * contract (hooks/useAnchoredPopover — Sidebar owns the anchor, the portal
+ * and the dismissals); the two standalone ChatLayout mounts (the deep-link
+ * recovery form and the no-active-room empty state) stay inline — they are
+ * page content, not sidebar floats. The E7 offer list caps at a max-height
+ * and scrolls internally (the shared hook ignores scrolls scoped to the
+ * popover itself), so a big cap cannot stretch the popover past the
+ * viewport.
  */
 export function JoinRoomPopover(props: {
   /** Called with the joined roomId; joinRoomFocused already focuses it. */
@@ -80,6 +95,10 @@ export function JoinRoomPopover(props: {
   const [name, setName] = useState(props.initialName ?? '')
   const [encrypted, setEncrypted] = useState(false)
   const [password, setPassword] = useState('')
+  // Audit G8 — the password field's visibility (the eye toggle): false
+  // renders `type="password"`, true `type="text"`. Independent of `password`
+  // itself, so a flip never touches what is typed.
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   // Audit E7 — the pending room to swap in after the popover's own submit
@@ -282,18 +301,39 @@ export function JoinRoomPopover(props: {
       </label>
       {encrypted && (
         <>
-          <input
-            aria-label={t('sidebar.roomPasswordAria')}
-            type="password"
-            placeholder={t('sidebar.roomPasswordPlaceholder')}
-            spellCheck={false}
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value)
-              setError(null)
-            }}
-            className="w-full rounded-md border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
-          />
+          {/* Audit G8 — the password row: the field plus the show/hide eye
+              toggle (the glyph swaps with the state and is aria-hidden
+              decoration; the accessible name — and tooltip — state the
+              ACTION, flipping with the visibility, and `type` flips
+              password/text so the browser never renders the secret unless
+              asked). The row holds the A5 40 px floor (min-h-10), like the
+              checkbox row above, with the toggle carrying the shared
+              HIT_AREA box. */}
+          <div className="flex min-h-10 items-center gap-1">
+            <input
+              aria-label={t('sidebar.roomPasswordAria')}
+              type={showPassword ? 'text' : 'password'}
+              placeholder={t('sidebar.roomPasswordPlaceholder')}
+              spellCheck={false}
+              value={password}
+              onChange={(event) => {
+                setPassword(event.target.value)
+                setError(null)
+              }}
+              className="min-w-0 flex-1 rounded-md border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((shown) => !shown)}
+              aria-label={
+                showPassword ? t('sidebar.hidePasswordAria') : t('sidebar.showPasswordAria')
+              }
+              title={showPassword ? t('sidebar.hidePasswordAria') : t('sidebar.showPasswordAria')}
+              className={buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`}
+            >
+              {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+            </button>
+          </div>
           <p className="text-xs text-muted">{t('settings.encryptedRoomHint')}</p>
         </>
       )}
@@ -316,7 +356,11 @@ export function JoinRoomPopover(props: {
           <p className="text-xs text-muted">
             {t('sidebar.leaveJoinHint', { name: leaveJoinTarget.name })}
           </p>
-          <ul className="flex flex-col">
+          {/* Audit G8 — the list caps at a max-height and scrolls
+              internally, so a high cap cannot stretch the popover past the
+              viewport (the anchored popover ignores scrolls scoped to
+              itself, so this scroller never trips the close-on-scroll). */}
+          <ul className="flex max-h-40 flex-col overflow-y-auto">
             {swapRows.map((row) => (
               <li key={row.id} className="flex items-center gap-1">
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">#{row.name}</span>

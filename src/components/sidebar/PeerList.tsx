@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import type { ReactElement, ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { type Peer, type Room, useAppStore } from '../../stores/useAppStore'
 import { canonicalFingerprint } from '../../lib/crypto/dm'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { disambiguatedNickname } from '../../lib/nickname'
+import { renderInPortal, useAnchoredPopover } from '../../hooks/useAnchoredPopover'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { ConfirmDialog } from '../common/ConfirmDialog'
@@ -27,19 +26,13 @@ const SELECTED_ROW_CLASSES =
   'before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-accent before:content-[""]'
 
 /**
- * Audit E8 — the open peer menu renders through a portal into document.body,
- * so it escapes the sidebar's `overflow-y-auto` scroll container: absolutely
- * positioned inside it, a long peer list could clip the menu or demand
- * scrolling to reach its items (the Modal/toast precedent — the only other
- * portal consumers in the app). The client-only app never server-renders,
- * but the guard keeps a render without a portal target (SSR, exotic test
- * harnesses) from crashing: it falls back to the old in-place markup.
+ * Audit E8 — the open peer menu renders through a portal into document.body
+ * (`renderInPortal`, the shared anchored-popover route), so it escapes the
+ * sidebar's `overflow-y-auto` scroll container: absolutely positioned inside
+ * it, a long peer list could clip the menu or demand scrolling to reach its
+ * items (the Modal/toast precedent — the only other portal consumers in the
+ * app).
  */
-function renderPeerMenu(menu: ReactElement): ReactNode {
-  const body = typeof document === 'undefined' ? null : document.body
-  if (body === null) return menu
-  return createPortal(menu, body)
-}
 
 /**
  * *Pares* section (RF-06): peers of the active view with nickname and
@@ -76,8 +69,12 @@ function renderPeerMenu(menu: ReactElement): ReactNode {
  * positioned INSIDE the sidebar's `overflow-y-auto` list wrapper, so a long
  * peer list could clip it or demand scrolling to reach its items. Scroll
  * (anywhere, capture phase) or a viewport resize while it is open closes
- * the menu — the anchor is stale by then (close-on-scroll chosen over
- * repositioning, see the effect comment below).
+ * the menu — the anchor is stale by then. Audit G8 — that whole anchor
+ * contract (portal, fixed anchor, Esc/outside/scroll dismissals, the A7
+ * focus-on-open and Esc focus-return hands) is extracted into the shared
+ * `hooks/useAnchoredPopover` so the join popover rides the exact same
+ * behavior; the menu keeps only its row-specific bits (the arrow cycling
+ * below, the per-row trigger).
  */
 export function PeerList({ room }: { room: Room | null }) {
   const t = useT()
@@ -85,78 +82,28 @@ export function PeerList({ room }: { room: Room | null }) {
   // Issue #95 — peer waiting for the mute confirmation (open DM channel).
   const [confirmMutePeer, setConfirmMutePeer] = useState<Peer | null>(null)
   const sectionRef = useRef<HTMLElement>(null)
-  // Audit A7 — the open menu's own element (item focus + arrow cycling) and
-  // the trigger that opened it (Esc hands the focus back to it).
-  const menuRef = useRef<HTMLDivElement>(null)
+  // Audit A7 — the trigger that opened the menu (Esc hands the focus back
+  // to it), and the open menu's own element (item focus + arrow cycling —
+  // the hook's popoverRef).
   const triggerRef = useRef<HTMLButtonElement | null>(null)
-  // Audit E8 — where the portaled menu floats: the trigger's viewport rect
-  // taken at open time (fixed positioning; jsdom rects are all-zero, which
-  // is harmless for the suites — they assert behavior, not coordinates).
-  const [menuPos, setMenuPos] = useState({ top: 0, left: 0 })
+  // Audit E8/G8 — the shared anchored-floating-surface contract: portal +
+  // fixed anchor + the dismissal set + the focus hands (jsdom rects are
+  // all-zero, which is harmless — the suites assert behavior, not
+  // coordinates). The names carry the E8 originals (menuRef/menuPos).
+  const { popoverRef: menuRef, pos: menuPos, openAt: anchorMenuAt } = useAnchoredPopover({
+    open: menuPeerId !== null,
+    onClose: () => setMenuPeerId(null),
+    insideRefs: [sectionRef],
+    returnFocusRef: triggerRef,
+    focusOnOpen: true,
+  })
   const { openDm, muteFromUi, unmuteFromUi } = useRoomManager()
   const dms = useAppStore((state) => state.dms)
   const mutedFingerprints = useSettingsStore((state) => state.settings.mutedFingerprints)
 
-  // Menu closes on Esc and on any click outside the section (§10.1). Audit
-  // A7 — Esc ALSO returns the focus to the trigger (the standard menu
-  // dismissal contract: keyboard users get their place back instead of
-  // falling to <body>); an outside click leaves the focus alone, the user
-  // has already moved it to whatever they clicked. Audit E8 — the menu now
-  // lives in a portal OUTSIDE the section's DOM, so it counts as "inside"
-  // alongside the section: its own mousedowns belong to the menu (items act
-  // on click), everything beyond both still closes it.
-  useEffect(() => {
-    if (menuPeerId === null) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMenuPeerId(null)
-        triggerRef.current?.focus()
-      }
-    }
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node
-      const insideSection = sectionRef.current !== null && sectionRef.current.contains(target)
-      const insideMenu = menuRef.current !== null && menuRef.current.contains(target)
-      if (!insideSection && !insideMenu) {
-        setMenuPeerId(null)
-      }
-    }
-    // Audit E8 — the portal anchors the menu to the trigger's viewport rect
-    // AT OPEN (fixed), so once anything scrolls (the sidebar lists, the
-    // feed, the page) or the viewport resizes, that anchor is stale and the
-    // menu closes rather than drift. Deliberate choice over
-    // recompute-on-scroll: a transient menu re-following its row mid-choice
-    // is motion without value, and dismissal is the standard popover answer
-    // to a moved anchor. Capture phase so the lists' internal scroller is
-    // caught too.
-    const closeOnMove = () => setMenuPeerId(null)
-    window.addEventListener('keydown', onKeyDown)
-    document.addEventListener('mousedown', onPointerDown)
-    window.addEventListener('scroll', closeOnMove, { capture: true, passive: true })
-    window.addEventListener('resize', closeOnMove)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      document.removeEventListener('mousedown', onPointerDown)
-      window.removeEventListener('scroll', closeOnMove, { capture: true })
-      window.removeEventListener('resize', closeOnMove)
-    }
-  }, [menuPeerId])
-
-  // Audit A7 — opening the menu moves the focus into it, to the first item
-  // (the keyChanged alert above the items is a status paragraph, never a
-  // tab stop). Content re-renders while open (a mute flip, a keyChanged
-  // flag) do not re-run this — only a menuPeerId change does (open, or
-  // trigger → trigger while another menu is up), and each of those SHOULD
-  // land on the new menu's first item.
-  useEffect(() => {
-    if (menuPeerId === null) return
-    // Audit E8 — preventScroll: the menu is fixed in a portal now, and a
-    // focus-induced scroll of the page would fire the closeOnMove listener
-    // above and close the menu in the same tick it opened.
-    menuRef.current
-      ?.querySelector<HTMLButtonElement>('button[role="menuitem"]')
-      ?.focus({ preventScroll: true })
-  }, [menuPeerId])
+  // Audit A7/E8 — the dismissal contract (Esc with focus return, outside
+  // pointer-down, scroll/resize) and the focus-on-open hand live in the
+  // shared `useAnchoredPopover` above since audit G8.
 
   // Audit A7 — menu arrows, the RoomSwitcher convention: focus walks the
   // items cyclically, wrapping at both ends. The menu div receives the
@@ -164,7 +111,8 @@ export function PeerList({ room }: { room: Room | null }) {
   const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     const items = Array.from(
-      menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ?? [],
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ??
+        [],
     )
     if (items.length === 0) return
     event.preventDefault()
@@ -300,11 +248,11 @@ export function PeerList({ room }: { room: Room | null }) {
                   // leaves the button unfocused, e.g. Safari).
                   const trigger = event.currentTarget
                   triggerRef.current = trigger
-                  // Audit E8 — anchor the portal to THIS trigger: the old
-                  // in-row `left-2 top-7` offsets, measured from the row's
-                  // viewport position (+8 px inset, +2 px gap).
-                  const rect = trigger.getBoundingClientRect()
-                  setMenuPos({ top: rect.bottom + 2, left: rect.left + 8 })
+                  // Audit E8/G8 — anchor the portal to THIS trigger via the
+                  // shared hook (the old in-row `left-2 top-7` offsets,
+                  // measured from the row's viewport position: +8 px inset,
+                  // +2 px gap).
+                  anchorMenuAt(trigger)
                   setMenuPeerId((current) => (current === peer.id ? null : peer.id))
                 }}
                 aria-expanded={menuPeerId === peer.id}
@@ -338,7 +286,7 @@ export function PeerList({ room }: { room: Room | null }) {
                 )}
               </button>
               {menuPeerId === peer.id &&
-                renderPeerMenu(
+                renderInPortal(
                   <div
                     style={{ position: 'fixed', top: menuPos.top, left: menuPos.left }}
                     className="z-10"

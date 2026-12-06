@@ -1006,6 +1006,11 @@ export const en = {
   'sidebar.encryptedRoomText': '🔒 Encrypted room',
   'sidebar.roomPasswordAria': 'Room password',
   'sidebar.roomPasswordPlaceholder': 'Room password',
+  /** Audit G8 — the password field's show/hide eye toggle: the accessible
+   * name (and tooltip) states the ACTION the tap performs, flipping with the
+   * field's visibility. */
+  'sidebar.showPasswordAria': 'Show password',
+  'sidebar.hidePasswordAria': 'Hide password',
 
   /** Audit E7 (RF-02) — at the active-room cap the popover offers the
    * one-step swap under the cap notice: the helper line names the pending
