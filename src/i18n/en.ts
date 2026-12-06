@@ -385,10 +385,10 @@ export const en = {
    * from the panic button (everything).
    */
   'settings.transportIdentityNote':
-    'The P2P layer keeps a transport signing key in this browser that may persist between visits. Resetting it deletes that key and reloads the app: rooms and the signal swarm will see you as a new peer. Your nickname and fingerprint are not affected.',
+    'The P2P layer keeps a transport signing key in this browser that may persist between visits. Resetting it deletes that key and reloads the app: rooms and the signaling channel will see you as a new peer. Your nickname and fingerprint are not affected.',
   'settings.transportIdentityAction': 'Reset transport identity',
   'settings.transportIdentityDialogBody':
-    'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signal swarm will see you as a new peer. Continue?',
+    'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signaling channel will see you as a new peer. Continue?',
   'settings.transportIdentityConfirm': 'Reset',
 
   /** Network tab — auto-join (RF-02) and the custom-relay list. */
@@ -1025,22 +1025,24 @@ export const en = {
   'files.recipientDm': 'Recipient: {peerNick}',
 
   /** Pre-send encryption notices: room key (§9.3), DM key v2 (§9.2, always
-   * sealed) and the §12.4 DTLS-only warning for public rooms (the exact
-   * disclosure). */
+   * sealed) and the §12.4 DTLS-only warning for public rooms (the disclosure,
+   * plain-language since audit I4: the honest "not protected end-to-end"
+   * leads, DTLS survives as the technical parenthetical). */
   'files.encNoticeRoom':
     'It will be encrypted with the room key: only someone with the password will be able to read it.',
   'files.encNoticeDm': 'It will be encrypted end-to-end with this conversation’s DM key.',
   'files.encWarningPublic':
-    'Public room: no E2E encryption — DTLS only. The content does not travel end-to-end encrypted.',
+    'Public room: this file will not be protected end-to-end. It only travels with the connection’s standard encryption (DTLS).',
 
   /**
    * Card encryption lines. The wire cannot say whether the key is the room's
    * or the DM's (§12.4's one ambiguity — GCM resolves it per chunk), so
    * incoming cards stay honest with the generic sealed line; the clear line
-   * is the public-room DTLS-only state.
+   * is the public-room DTLS-only state (audit I4: spelled out, DTLS as the
+   * parenthetical).
    */
   'files.encStateSealed': 'End-to-end encrypted.',
-  'files.encStateClear': 'No E2E encryption — DTLS only.',
+  'files.encStateClear': 'Not end-to-end encrypted — standard connection encryption (DTLS) only.',
 
   /** Dialog buttons. */
   'files.sendButton': 'Send file',
@@ -1126,16 +1128,23 @@ export const en = {
   'qr.canvasLabel': 'QR code with the link of room {roomName}',
   /** Button that downloads the QR as a PNG file (also the contact QR). */
   'qr.downloadButton': 'Download PNG',
-  /** Same-deployment disclosure (issue #100 Risks): a QR from another install joins nothing. */
-  'qr.sameInstallNote': 'The QR links to this same installation.',
+  /**
+   * Same-deployment disclosure (issue #100 Risks): a QR from another install
+   * joins nothing. Audit I4 — plain contact-link first clause, the scope
+   * disclosure second ("app", not "installation" — the same term both QR
+   * notes use now).
+   */
+  'qr.sameInstallNote': 'This code carries your contact link: it only works within this same app.',
   /** Audit G5 — visible modal title: the room being joined, `#`-prefixed. */
   'qr.title': 'Scan to join #{roomName}',
   /** Audit G5 — the ✕ close control's accessible name (the modal also
    * closes on Esc and backdrop clicks). */
   'qr.closeAria': 'Close the QR code',
   /** Audit G5 — plain scan instruction replacing the old link-topology
-   * wording for the room QR, keeping the same-install disclosure. */
-  'qr.scanNote': 'Point another phone\'s camera at this code to open the room. It only works on this same installation.',
+   * wording for the room QR, keeping the same-install disclosure. Audit I4 —
+   * the disclosure clause says "app" instead of "installation" (pinned in
+   * spec §10.8 / QA-100-7, updated in the same commit). */
+  'qr.scanNote': 'Point another phone\'s camera at this code to open the room. It only works within this same app.',
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, spec §12.2):
@@ -1263,10 +1272,14 @@ export const en = {
    * Privacy tab — the honest §9.5 disclosure under the toggle: what joining
    * exposes, what the off-by-default mitigation means, and that leaving is
    * instant. Also the hint that explains where the «+ Contact» entries come
-   * from while the setting is off.
+   * from while the setting is off. Audit I4 — plain language: the off-by-
+   * default opener replaces the "Opt-in:" label and the "well-known swarm"
+   * becomes the public channel everyone with the setting shares; every
+   * disclosure (IP/fingerprint/nickname exposure, knocks, instant leave,
+   * the '+ Contact' gating) survives.
    */
   'contact.toggleHint':
-    'Opt-in: turning it on puts you in a public, well-known swarm where every peer with the setting active can see your IP, your fingerprint and your nickname, and knock you by fingerprint to open a DM with you. Off by default; turning it off leaves the swarm instantly and closes its channels. The sidebar’s ‘+ Contact’ entries only appear while the channel is active.',
+    'This channel is off by default. Turning it on puts you in a public channel shared with everyone who has it on: they can see your IP address, your fingerprint and your nickname, and knock you by fingerprint to open a DM with you. Turning it off leaves the channel instantly and closes the direct conversations it carries. The sidebar’s ‘+ Contact’ entries only appear while the channel is active.',
 
   /** Sidebar DM section entry (visible text and accessible name), sibling of «+ Invite». */
   'contact.entry': '+ Contact',

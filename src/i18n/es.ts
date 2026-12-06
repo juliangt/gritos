@@ -34,10 +34,14 @@ import type { Translations } from './en'
  *   share          «compartir»
  *   join           «unirse»
  *   reload         «recargar»
- *   swarm          «enjambre»
+ *   swarm          «enjambre»       no visible string uses it since audit I4
+ *                                   (the exposure copy says «canal público»);
+ *                                   keep the pairing if the term ever returns
  *   expiry/TTL     «caducidad»      expired: «caducado»
- *   E2E            «E2E»            terse card states (mirroring en); prose notices spell
- *                                   «de extremo a extremo» — the same mix as en
+ *   E2E            «de extremo a extremo»   spelled out in every visible string
+ *                                   since audit I4 (the old terse «E2E» card
+ *                                   states are gone); «DTLS» survives only as a
+ *                                   technical parenthetical
  *   transfer       «transferencia»  feminine — the card status participles agree with it
  *                                   («Completada», «Rechazada», «Cancelada»)
  *
@@ -684,14 +688,16 @@ export const es: Translations = {
   'files.recipientLabel': 'Destinatario',
   'files.recipientDm': 'Destinatario: {peerNick}',
 
+  // Auditoría I4 — el aviso honesto va primero en llano («no viajará
+  // protegido de extremo a extremo»); DTLS queda como paréntesis técnico.
   'files.encNoticeRoom':
     'Se cifrará con la clave de la sala: solo alguien con la contraseña podrá leerlo.',
   'files.encNoticeDm': 'Se cifrará de extremo a extremo con la clave DM de esta conversación.',
   'files.encWarningPublic':
-    'Sala pública: sin cifrado E2E — solo DTLS. El contenido no viaja cifrado de extremo a extremo.',
+    'Sala pública: este archivo no viajará protegido de extremo a extremo. Solo viaja con el cifrado estándar de la conexión (DTLS).',
 
   'files.encStateSealed': 'Cifrado de extremo a extremo.',
-  'files.encStateClear': 'Sin cifrado E2E — solo DTLS.',
+  'files.encStateClear': 'Sin cifrado de extremo a extremo: solo el cifrado estándar de la conexión (DTLS).',
 
   'files.sendButton': 'Enviar archivo',
 
@@ -756,10 +762,12 @@ export const es: Translations = {
   'qr.dialogLabel': 'Código QR de la sala',
   'qr.canvasLabel': 'Código QR con el enlace de la sala {roomName}',
   'qr.downloadButton': 'Descargar PNG',
-  'qr.sameInstallNote': 'El QR enlaza a esta misma instalación.',
+  // Auditoría I4 — lenguaje llano en las dos notas QR: el alcance honesto
+  // («esta misma app») sustituye a «instalación», en paralelo con en.
+  'qr.sameInstallNote': 'Este código lleva tu enlace de contacto: solo funciona dentro de esta misma app.',
   'qr.title': 'Escanea para entrar en #{roomName}',
   'qr.closeAria': 'Cerrar el código QR',
-  'qr.scanNote': 'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona en esta misma instalación.',
+  'qr.scanNote': 'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona dentro de esta misma app.',
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, §12.2). (The
@@ -851,8 +859,13 @@ export const es: Translations = {
   // -------------------------------------------------------------------------
 
   'contact.toggleLabel': 'Canal DM global',
+  // Auditoría I4 — lenguaje llano: abre el estado por defecto («desactivado
+  // por defecto») en lugar de la etiqueta «Activación voluntaria», y el
+  // «enjambre bien conocido» pasa a «canal público compartido». Toda la
+  // exposición honesta del §9.5 sigue ahí (IP, huella, apodo, solicitudes,
+  // salida instantánea, compuerta de «+ Contacto»).
   'contact.toggleHint':
-    'Activación voluntaria: al activarlo entras en un enjambre público y bien conocido donde cada par con la opción activada puede ver tu IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Desactivado por defecto; desactivarlo abandona el enjambre al instante y cierra sus canales. Las entradas «+ Contacto» de la barra lateral solo aparecen mientras el canal está activo.',
+    'Este canal está desactivado por defecto. Al activarlo entras en un canal público compartido con todas las personas que tienen esta opción activada: podrán ver tu dirección IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Al desactivarlo sales del canal al instante y se cierran las conversaciones directas que transporta. Las entradas «+ Contacto» de la barra lateral solo aparecen mientras el canal está activo.',
 
   'contact.entry': '+ Contacto',
   'contact.entryTitle':

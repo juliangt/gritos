@@ -100,19 +100,21 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     expect(es['dm.manualDmAction']).toBe('Iniciar un DM manual')
   })
 
-  it('pins the file-encryption honesty lines (#103, §12.4)', () => {
+  it('pins the file-encryption honesty lines (#103, §12.4; plain-language since audit I4)', () => {
     expect(es['files.encWarningPublic']).toBe(
-      'Sala pública: sin cifrado E2E — solo DTLS. El contenido no viaja cifrado de extremo a extremo.',
+      'Sala pública: este archivo no viajará protegido de extremo a extremo. Solo viaja con el cifrado estándar de la conexión (DTLS).',
     )
-    expect(es['files.encStateClear']).toBe('Sin cifrado E2E — solo DTLS.')
+    expect(es['files.encStateClear']).toBe(
+      'Sin cifrado de extremo a extremo: solo el cifrado estándar de la conexión (DTLS).',
+    )
     expect(es['files.refusalDmKeyUnavailable']).toBe(
       'Sin clave DM disponible: el archivo nunca viaja sin cifrar.',
     )
   })
 
-  it('pins the global-swarm exposure disclosure (#105, §12.5)', () => {
+  it('pins the global-channel exposure disclosure (#105, §12.5; plain-language since audit I4)', () => {
     expect(es['contact.toggleHint']).toBe(
-      'Activación voluntaria: al activarlo entras en un enjambre público y bien conocido donde cada par con la opción activada puede ver tu IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Desactivado por defecto; desactivarlo abandona el enjambre al instante y cierra sus canales. Las entradas «+ Contacto» de la barra lateral solo aparecen mientras el canal está activo.',
+      'Este canal está desactivado por defecto. Al activarlo entras en un canal público compartido con todas las personas que tienen esta opción activada: podrán ver tu dirección IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Al desactivarlo sales del canal al instante y se cierran las conversaciones directas que transporta. Las entradas «+ Contacto» de la barra lateral solo aparecen mientras el canal está activo.',
     )
   })
 
@@ -163,8 +165,10 @@ describe('glossary invariants (es.ts header, enforced)', () => {
     }
     // Audit I3 — the global marker's tooltip is the `dm.*Mark*` key now
     // (§10.10); the «activación voluntaria» rendering rides with it.
+    // (Audit I4 — `contact.toggleHint` dropped the label for the plain
+    // off-by-default opener; the honest default stays pinned instead.)
     expect(es['dm.globalMarkTitle']).toContain('activación voluntaria')
-    expect(es['contact.toggleHint']).toMatch(/^Activación voluntaria:/)
+    expect(es['contact.toggleHint']).toMatch(/^Este canal está desactivado por defecto\./)
   })
 
   it('keeps the app Settings modal as «Ajustes» (with the settings-path arrows intact)', () => {

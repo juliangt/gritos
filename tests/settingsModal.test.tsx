@@ -853,9 +853,10 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset transport identity' }))
 
     // The exact confirm copy: a new transport identity, reload, nothing else.
+    // (Audit I4 — "signaling channel" replaces the "signal swarm" jargon.)
     expect(
       screen.getByText(
-        'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signal swarm will see you as a new peer. Continue?',
+        'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signaling channel will see you as a new peer. Continue?',
       ),
     ).toBeInTheDocument()
     // Nothing was cleared before the confirmation.
