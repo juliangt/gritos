@@ -503,14 +503,15 @@ export function applyReactionsToMessages(
 }
 
 /**
- * spec §10.3 — exact connection status header texts, including the
- * best-effort transition state (searching with peers already discovered but
- * no DataChannel yet): "Conectando (N pares encontrados)…".
+ * spec §10.3 — exact connection status header texts (audit H4: human-first
+ * wording), including the best-effort transition state (searching with
+ * peers already discovered but no DataChannel yet): "Encontradas N personas
+ * — conectando…".
  *
  * Issue #119 phase 2 — i18n: the three templates live in `chat.*`; the two
  * count-based ones are `…One`/`…Other` pairs selected by `tPlural` (English
- * singular grammar at count 1 — '1 peer'/'1 peer found' — matching the
- * seeded `common.peerCount` convention). Locale-live: resolves on every
+ * singular grammar at count 1 — '1 person with you'/'1 person' — matching
+ * the seeded `common.peerCount` convention). Locale-live: resolves on every
  * call, so non-React callers (roomStatusText, the debug panel) see the
  * current locale.
  */

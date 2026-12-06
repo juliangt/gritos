@@ -76,19 +76,21 @@ describe('dictionary parity and seed shape', () => {
 
 describe('migrated builders resolve the exact legacy strings (en)', () => {
   it('keeps the §10.3 connection-status texts, plural pair included', () => {
-    expect(connectionStatusText('searching', 0)).toBe('Searching for peers on Nostr relays…')
-    expect(connectionStatusText('searching', 3)).toBe('Connecting (3 peers found)…')
-    expect(connectionStatusText('connected', 5)).toBe('P2P channel established · 5 peers')
+    expect(connectionStatusText('searching', 0)).toBe('Looking for people…')
+    expect(connectionStatusText('searching', 3)).toBe('Found 3 people — connecting…')
+    expect(connectionStatusText('connected', 5)).toBe('Connected · 5 people with you')
     expect(connectionStatusText('error', 0)).toBe(en['chat.networkErrorBanner'])
     // The count-based templates are …One/…Other pairs: English gains the
     // singular grammar at count 1 (matching the seeded common.peerCount).
-    expect(connectionStatusText('connected', 1)).toBe('P2P channel established · 1 peer')
-    expect(connectionStatusText('searching', 1)).toBe('Connecting (1 peer found)…')
+    expect(connectionStatusText('connected', 1)).toBe('Connected · 1 person with you')
+    expect(connectionStatusText('searching', 1)).toBe('Found 1 person — connecting…')
     expect(tPlural('chat.connectedStatus', 1)).toBe(t('chat.connectedStatusOne', { count: 1 }))
   })
 
   it('keeps the RNF-07 banner wording identical through the rooms shim and the key', () => {
-    expect(NETWORK_ERROR_BANNER_TEXT).toBe('No tracker access — check your connection or configure alternative trackers')
+    expect(NETWORK_ERROR_BANNER_TEXT).toBe(
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+    )
     expect(NETWORK_ERROR_BANNER_TEXT).toBe(t('chat.networkErrorBanner'))
   })
 

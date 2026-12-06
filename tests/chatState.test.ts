@@ -449,11 +449,11 @@ describe('arrival order + 2 s ts-window (spec §7.3)', () => {
 
 describe('connection status texts (spec §10.3 exact)', () => {
   it('uses the exact spec strings', () => {
-    expect(connectionStatusText('searching', 0)).toBe('Searching for peers on Nostr relays…')
-    expect(connectionStatusText('searching', 3)).toBe('Connecting (3 peers found)…')
-    expect(connectionStatusText('connected', 5)).toBe('P2P channel established · 5 peers')
+    expect(connectionStatusText('searching', 0)).toBe('Looking for people…')
+    expect(connectionStatusText('searching', 3)).toBe('Found 3 people — connecting…')
+    expect(connectionStatusText('connected', 5)).toBe('Connected · 5 people with you')
     expect(connectionStatusText('error', 0)).toBe(
-      'No tracker access — check your connection or configure alternative trackers',
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
     )
   })
 })

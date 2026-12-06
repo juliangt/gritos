@@ -54,13 +54,19 @@ function roomWithPeers(peers: Peer[]): Room {
 describe('StatusDot — a11y labels resolve through t', () => {
   it('renders the three §10.3 status labels (en)', () => {
     const { rerender } = render(<StatusDot status="searching" />)
-    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'searching for peers')
+    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'looking for people')
+    // Audit H4 — the technical relay detail the visible §10.3 line dropped
+    // rides the plain searching dot's tooltip.
+    expect(screen.getByRole('img')).toHaveAttribute(
+      'title',
+      'Looking for people on the Nostr relays…',
+    )
     rerender(<StatusDot status="connected" />)
     expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'connected')
     rerender(<StatusDot status="error" />)
-    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'no tracker access')
+    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'connection problem')
     // The exact-text contract: the rendered strings are the dictionary's.
-    expect(en['chat.statusSearching']).toBe('searching for peers')
+    expect(en['chat.statusSearching']).toBe('looking for people')
   })
 
   it('is locale-live: the label flips with the locale and back', () => {
@@ -68,10 +74,10 @@ describe('StatusDot — a11y labels resolve through t', () => {
     setLocale('es')
     rerender(<StatusDot status="searching" />)
     expect(screen.getByRole('img')).toHaveAttribute('aria-label', t('chat.statusSearching'))
-    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'buscando pares')
+    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'buscando personas')
     setLocale('en')
     rerender(<StatusDot status="searching" />)
-    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'searching for peers')
+    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'looking for people')
   })
 })
 
@@ -80,20 +86,21 @@ describe('ChatHeader — peer count through the tPlural pair', () => {
     const { rerender } = render(
       <ChatHeader room={roomWithPeers([peer('a')])} onToggleSidebar={() => {}} />,
     )
-    // The count rides the §10.3 status text ('· 1 peer'), the only place
-    // it renders since audit E1 dropped the separate `common.peerCount`
-    // span (the old hardcoded 'peer'/'peers' ternary died with issue #119).
-    expect(screen.getByText('P2P channel established · 1 peer')).toBeInTheDocument()
+    // The count rides the §10.3 status text ('· 1 person with you'), the
+    // only place it renders since audit E1 dropped the separate
+    // `common.peerCount` span (the old hardcoded 'peer'/'peers' ternary
+    // died with issue #119; audit H4 humanized the sentence).
+    expect(screen.getByText('Connected · 1 person with you')).toBeInTheDocument()
 
     rerender(<ChatHeader room={roomWithPeers([peer('a'), peer('b')])} onToggleSidebar={() => {}} />)
-    expect(screen.getByText('P2P channel established · 2 peers')).toBeInTheDocument()
+    expect(screen.getByText('Connected · 2 people with you')).toBeInTheDocument()
     // No bare count element anywhere (the status span's full text does not
     // match a bare query — this asserts the duplicate's absence).
-    expect(screen.queryByText('2 peers')).not.toBeInTheDocument()
+    expect(screen.queryByText('2 people')).not.toBeInTheDocument()
 
     // The pair itself, at the template level.
-    expect(tPlural('chat.connectedStatus', 1)).toBe('P2P channel established · 1 peer')
-    expect(tPlural('chat.connectedStatus', 2)).toBe('P2P channel established · 2 peers')
+    expect(tPlural('chat.connectedStatus', 1)).toBe('Connected · 1 person with you')
+    expect(tPlural('chat.connectedStatus', 2)).toBe('Connected · 2 people with you')
   })
 })
 

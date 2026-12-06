@@ -21,8 +21,8 @@ import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
  *
  * Audit E1 — the header states each fact once. The peer count is not a
  * separate element (the old desktop-only `· N peers` span duplicated the
- * count the §10.3 status text already carries: 'P2P channel established ·
- * N peers'); and in the tracker-error state the header shows the short
+ * count the §10.3 status text already carries: 'Connected · N people with
+ * you', audit H4 wording); and in the tracker-error state the header shows the short
  * `chat.statusErrorShort` label instead of repeating the NetworkErrorBanner
  * sentence — the banner owns the detail, and the status dot's
  * tooltip/accessible name carries the full §10.3 sentence (`errorDetail`)

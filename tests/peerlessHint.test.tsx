@@ -54,9 +54,14 @@ describe('ChatHeader — peerless hint (issue #125, audit H1)', () => {
 
     expect(screen.queryByText(PEERLESS_ROOM_HINT_TEXT)).not.toBeInTheDocument()
     // The pinned §10.3 status text is the only status line and the dot
-    // keeps its plain pinned label.
-    expect(screen.getByText('Searching for peers on Nostr relays…')).toBeInTheDocument()
-    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'searching for peers')
+    // keeps its plain pinned label (its tooltip carries the relay detail —
+    // audit H4).
+    expect(screen.getByText('Looking for people…')).toBeInTheDocument()
+    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'looking for people')
+    expect(screen.getByRole('img')).toHaveAttribute(
+      'title',
+      'Looking for people on the Nostr relays…',
+    )
   })
 
   it('moves the hint into the status dot when the room latched peerlessHint', () => {
@@ -66,10 +71,10 @@ describe('ChatHeader — peerless hint (issue #125, audit H1)', () => {
     // text (it lives in the dot's title attribute, not the DOM text).
     expect(screen.queryByText(PEERLESS_ROOM_HINT_TEXT)).not.toBeInTheDocument()
     // ONE visible status line — the §10.3 searching text, unchanged.
-    expect(screen.getByText('Searching for peers on Nostr relays…')).toBeInTheDocument()
+    expect(screen.getByText('Looking for people…')).toBeInTheDocument()
 
     // The dot carries the state: the composed accessible name…
-    const dot = screen.getByRole('img', { name: 'searching for peers — the room may be empty' })
+    const dot = screen.getByRole('img', { name: 'looking for people — the room may be empty' })
     // …and the tooltip keeps the pinned issue-#125 sentence, byte-identical
     // (moved location: header line → dot title).
     expect(dot).toHaveAttribute('title', PEERLESS_ROOM_HINT_TEXT)
@@ -83,8 +88,9 @@ describe('ChatHeader — peerless hint (issue #125, audit H1)', () => {
   })
 
   it('keeps the pinned strings byte-identical in the dictionary', () => {
-    // The exact-text contracts survive the H1 move untouched.
-    expect(en['chat.peerlessHint']).toBe('Still waiting for peers — the room may be empty')
-    expect(en['chat.statusSearching']).toBe('searching for peers')
+    // The exact-text contracts survive the H1 move untouched (audit H4
+    // humanized their wording; the composition stayed intact).
+    expect(en['chat.peerlessHint']).toBe('No one here yet — the room may be empty')
+    expect(en['chat.statusSearching']).toBe('looking for people')
   })
 })

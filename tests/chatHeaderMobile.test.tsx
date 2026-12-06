@@ -70,7 +70,7 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
     // spans the whole header width (`basis-full`); ≥640 px restores the
     // single §10.1 row in the original DOM order (`sm:order-none`/
     // `sm:basis-auto`).
-    const statusGroup = screen.getByText('P2P channel established · 2 peers').closest('div')
+    const statusGroup = screen.getByText('Connected · 2 people with you').closest('div')
     expect(statusGroup).not.toBeNull()
     expect(statusGroup?.parentElement).toBe(header)
     expect(statusGroup).toHaveClass('order-last', 'basis-full')
@@ -97,19 +97,21 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
     // detail survives (even with the banner dismissed).
     expect(
       screen.queryByText(
-        'No tracker access — check your connection or configure alternative trackers',
+        "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
       ),
     ).not.toBeInTheDocument()
-    const dot = screen.getByRole('img', { name: 'No tracker access — check your connection or configure alternative trackers' })
+    const dot = screen.getByRole('img', {
+      name: "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+    })
     expect(dot).toHaveAttribute(
       'title',
-      'No tracker access — check your connection or configure alternative trackers',
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
     )
 
     // Audit H1 — the peerless hint is not a stacked line anymore: it rides
     // the status dot's title/accessible name, so the short error label stays
     // the only status text in the header.
-    expect(screen.queryByText('Still waiting for peers — the room may be empty')).not.toBeInTheDocument()
+    expect(screen.queryByText('No one here yet — the room may be empty')).not.toBeInTheDocument()
 
     // The title keeps the min-w-0 + truncate pair: on phones it never
     // competes with the status row, so it only yields under real width
@@ -123,9 +125,9 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
     // The old desktop-only span (B1's `hidden sm:inline`) is gone entirely:
     // the §10.3 status text is the single source of the count, exactly as
     // pinned in the spec table. (The status span's full text does not match
-    // a bare getByText('2 peers'), so this asserts the duplicate's absence.)
-    expect(screen.queryByText('2 peers')).not.toBeInTheDocument()
-    expect(screen.getByText('P2P channel established · 2 peers')).toBeInTheDocument()
+    // a bare getByText('2 people'), so this asserts the duplicate's absence.)
+    expect(screen.queryByText('2 people')).not.toBeInTheDocument()
+    expect(screen.getByText('Connected · 2 people with you')).toBeInTheDocument()
 
     // Audit E1 — the share button inherited the span's `ml-auto` (sm: only,
     // so the B1 phone rows stay left-packed): the trailing action cluster

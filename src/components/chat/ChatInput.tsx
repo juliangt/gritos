@@ -561,7 +561,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               room, and one static line cannot be accurate across the three
               states that land here — a healthy empty room (the default
               first-run state; the feed's D11 narrative owns it), the
-              transient 'Connecting (N peers found)…' handshake (the peer is
+              transient 'Found N people — connecting…' handshake (the peer is
               NOT alone, so an 'you're alone' reword would lie) and a real
               network `error` (the E1 header label + NetworkErrorBanner own
               it). Each state already has its owner, and once a message

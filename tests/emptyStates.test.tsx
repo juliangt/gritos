@@ -111,8 +111,8 @@ describe('M6 empty states (discrete)', () => {
     // H1 de-alarm: with the room still searching, the only status line is
     // the pinned §10.3 text — no second header line, the nuance lives in
     // the status dot (peerlessHint.test.tsx).
-    expect(screen.getByText('Searching for peers on Nostr relays…')).toBeInTheDocument()
-    expect(screen.queryByText('Still waiting for peers — the room may be empty')).not.toBeInTheDocument()
+    expect(screen.getByText('Looking for people…')).toBeInTheDocument()
+    expect(screen.queryByText('No one here yet — the room may be empty')).not.toBeInTheDocument()
 
     useAppStore.setState((state) => {
       const roomId = (state.activeView as { kind: 'room'; id: string }).id

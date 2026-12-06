@@ -1,9 +1,9 @@
-# Gritos — Runbook: "No tracker access"
+# Gritos — Runbook: the "Can't reach the network…" notice
 
 |                |                                                                                                                                   |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | **Audience**   | App users (one page)                                                                                                              |
-| **Symptom**    | Non-blocking banner "No tracker access — check your connection or configure alternative trackers" with the "Open settings" button |
+| **Symptom**    | Non-blocking banner "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings." with the "Open settings" button |
 | **References** | docs/security.md "Public relay notice" · `docs/qa-checklist.md` M6-10 · issues #51/#132                                                      |
 
 ---
@@ -15,7 +15,7 @@ The browser failed to reach **any** discovery relay (the public Nostr servers th
 - Rooms that are **already connected keep working**: messages travel over direct WebRTC channels, not through the relays.
 - **New peers** cannot be discovered: a room left searching never finds anyone, and once a ~15 s expiry finds no tracker socket open it shows the error banner below.
 
-The notice is not a blind timer: the heuristic behind it re-arms every ~15 s while a room searches, and each expiry consults the live tracker sockets (issue #125). It fires only when an expiry finds **no tracker socket open** — a real outage, not a quiet room. An empty room over healthy relays is signaling, not breakage: it stays on "Searching for peers on Nostr relays…" (the re-armed check still catches a network that drops later, within ~15 s of the drop) and the status dot carries the subtle hint (tooltip and accessible name "Still waiting for peers — the room may be empty") instead of the error — audit H1: one calm status line, no second stacked header text. It degrades gracefully: it never blocks the app nor disconnects anyone.
+The notice is not a blind timer: the heuristic behind it re-arms every ~15 s while a room searches, and each expiry consults the live tracker sockets (issue #125). It fires only when an expiry finds **no tracker socket open** — a real outage, not a quiet room. An empty room over healthy relays is signaling, not breakage: it stays on "Looking for people…" (the relay detail rides the status dot's tooltip, "Looking for people on the Nostr relays…"; the re-armed check still catches a network that drops later, within ~15 s of the drop) and the status dot carries the subtle hint (tooltip "No one here yet — the room may be empty") instead of the error — audit H1: one calm status line, no second stacked header text. It degrades gracefully: it never blocks the app nor disconnects anyone.
 
 ## First checks
 
