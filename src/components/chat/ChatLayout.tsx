@@ -272,15 +272,22 @@ export function ChatLayout() {
           aria-modal="true"
           aria-label={t('chat.sidebarDrawerLabel')}
         >
+          {/* Audit C6 — the drawer slides in (150 ms) over a fading
+              backdrop. The classes only exist inside the
+              `prefers-reduced-motion: no-preference` block of index.css,
+              so under `reduce` the drawer opens statically. Slide-in only,
+              on purpose: closing unmounts immediately (stateless, the
+              focus/Esc contract above), and a slide-out would need a
+              delayed-unmount state machine for one cosmetic frame. */}
           <div
-            className="absolute inset-0 bg-black/50"
+            className="gritos-fade-in absolute inset-0 bg-black/50"
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
           <div
             ref={drawerPanelRef}
             tabIndex={-1}
-            className="relative h-full shadow-xl focus:outline-none"
+            className="gritos-drawer-in relative h-full shadow-xl focus:outline-none"
           >
             {sidebar}
           </div>

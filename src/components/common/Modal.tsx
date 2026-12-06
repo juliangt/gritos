@@ -12,6 +12,13 @@ import { useFocusTrap } from '../../hooks/useFocusTrap'
  * Esc, so confirming a dialog never dismisses the settings modal behind it.
  * (The trap/Esc/focus coordination is shared with the mobile drawer in
  * `useFocusTrap`.)
+ *
+ * Audit C6 — a minimal entrance: the overlay fades and the panel fades in
+ * with a 0.98→1 scale (150 ms). Both are plain classes (`gritos-*`) that
+ * index.css only defines inside `prefers-reduced-motion: no-preference`,
+ * so under `reduce` they resolve to nothing and the modal opens statically.
+ * The panel class prefixes custom classNames too, so every consumer
+ * (SettingsModal, the wizard, ConfirmDialog…) gets the same entrance.
  */
 
 export interface ModalProps {
@@ -43,7 +50,7 @@ export function Modal(props: ModalProps) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4"
+      className="gritos-fade-in fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCloseRef.current()
       }}
@@ -55,8 +62,9 @@ export function Modal(props: ModalProps) {
         aria-label={label}
         tabIndex={-1}
         className={
-          props.className ??
-          'w-full max-w-sm rounded-lg border border-border bg-surface p-4 outline-none'
+          props.className
+            ? `gritos-modal-in ${props.className}`
+            : 'gritos-modal-in w-full max-w-sm rounded-lg border border-border bg-surface p-4 outline-none'
         }
       >
         {props.children}

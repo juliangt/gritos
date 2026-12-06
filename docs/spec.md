@@ -575,7 +575,7 @@ Issue #119: the titles and bodies localize with the app locale at fire time (§1
 ### 10.6 Themes
 
 - Tailwind with the `class` strategy (`dark` on `<html>`); `system` observes `prefers-color-scheme` live.
-- Smooth theme transition (150 ms); no flash on load (a minimal inline script applies the class before the bundle).
+- Smooth theme transition: themed colors fade over 150 ms — suppressed, like the modal and drawer entrance motion (audit C6), under `prefers-reduced-motion: reduce`; no flash on load (a minimal inline script applies the class before the bundle).
 
 ### 10.7 Slash commands (issue #99)
 
