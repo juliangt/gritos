@@ -320,6 +320,62 @@ describe('ChatInput TTL selector (issue #96)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Audit D7 (P1) — the armed expiry pick used to be visible only as the
+// small native select's changed option, while silently persisting across
+// sends. While an expiry is armed a visible accent chip rides beside the
+// select (the picked option's localized label + an ✕ that resets it to the
+// default). The select itself, its options and the TTL semantics on the
+// send path are untouched: presentation only.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput armed-expiry chip (audit D7)', () => {
+  const CHIP_DISMISS = 'Clear the message expiry'
+
+  it('the default state renders no chip', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    expect(screen.queryByText(`Expiry: ${TTL_5M_LABEL}`)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: CHIP_DISMISS })).not.toBeInTheDocument()
+  })
+
+  it('arming an expiry shows the chip beside the select with the picked option label', () => {
+    render(<ChatInput room={makeRoom()} />)
+    pickTtl('300')
+
+    // The chip's visible label reuses the select option's exact copy.
+    const label = screen.getByText(`Expiry: ${TTL_5M_LABEL}`)
+    // Beside the select: immediate sibling in the composer bar's single
+    // row (A5/D1 — no extra line, the bar keeps its one-row layout).
+    expect(label.parentElement!.previousElementSibling).toBe(ttlSelect())
+    // The ✕ inside the chip is reachable by its accessible name.
+    expect(screen.getByRole('button', { name: CHIP_DISMISS })).toBeInTheDocument()
+  })
+
+  it('the chip ✕ resets the select to No expiry and the next send omits the ttl', () => {
+    render(<ChatInput room={makeRoom()} />)
+    pickTtl('300')
+    fireEvent.click(screen.getByRole('button', { name: CHIP_DISMISS }))
+
+    expect(ttlSelect()).toHaveValue('')
+    expect(screen.queryByText(`Expiry: ${TTL_5M_LABEL}`)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: CHIP_DISMISS })).not.toBeInTheDocument()
+
+    // And the cleared pick is the one the send path sees (two-arg call).
+    fireEvent.change(textarea(), { target: { value: 'sin ttl otra vez' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(sendChat.mock.calls[0]).toHaveLength(2)
+  })
+
+  it('a DM-mode arm shows the chip too (both composer modes)', () => {
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true }} />)
+    pickTtl('30')
+
+    expect(screen.getByText(`Expiry: ${TTL_30S_LABEL}`)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: CHIP_DISMISS })).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Issue #99 Phase 3 — slash commands in the composer. The popup is a plain
 // listbox driven by the textarea (ARIA combobox pattern): the options are
 // never focusable, so the focus stays on the input through every

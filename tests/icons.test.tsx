@@ -15,6 +15,7 @@ import {
   MutedSpeakerIcon,
   ShareIcon,
   SmileIcon,
+  TimerIcon,
   WarningIcon,
 } from '../src/components/common/icons'
 
@@ -39,6 +40,7 @@ const ICONS = [
   DoubleCheckIcon,
   EllipsisIcon,
   ArrowDownIcon,
+  TimerIcon,
 ] as const
 
 describe('icon set (audit C1)', () => {

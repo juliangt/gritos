@@ -20,6 +20,7 @@ import {
   EllipsisIcon,
   MutedSpeakerIcon,
   SmileIcon,
+  TimerIcon,
 } from '../common/icons'
 import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
 import { showUndoToast } from '../common/undoToastStore'
@@ -166,6 +167,15 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * itself up 2 px against the feed's uniform 4 px gap (`-mt-0.5`) — half the
  * group-start spacing, no cramming. Reactions, mute, TTL, receipts stay
  * per-message and are untouched by grouping.
+ *
+ * Audit D7 (P1) — a self-destructing message (one carrying `expiresAt`) was
+ * invisible as such: nothing rendered the TTL, so recipients could not tell
+ * a row will vanish. Such rows now render a small timer badge right after
+ * the HH:MM — on own rows inside the D4 trailing meta cluster, on others'
+ * rows on the author line — with the localized hint and the expiry's
+ * absolute local time (aria-label + title; the icon is the aria-hidden
+ * TimerIcon). Presentation only: TTL semantics, the sweep and the composer
+ * control are untouched.
  *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
@@ -334,6 +344,28 @@ export const MessageItem = memo(function MessageItem(props: {
         {t('feed.recoveredRowBadge')}
       </span>
     ) : null
+  // Audit D7 (P1) — self-destructing messages were invisible as such: a row
+  // carrying `expiresAt` now renders a small timer badge so recipients can
+  // tell the message will vanish. Same pattern as the own-row receipt span
+  // (aria-hidden icon; the span's aria-label/title speak) with the
+  // localized hint and the expiry's absolute local HH:MM — the same clock
+  // render as the row time; the audit's countdown stays optional and is not
+  // built here. The badge is information, not an action: it stays visible
+  // (no hover reveal) and rides the row's meta line right after the HH:MM
+  // on BOTH shapes — the D4 trailing cluster on own rows, the author line
+  // on others'.
+  const ttlHint =
+    props.message.expiresAt !== undefined
+      ? t('feed.ttlRowHint', { time: formatTimeHHMM(props.message.expiresAt) })
+      : null
+  const ttlBadge =
+    ttlHint !== null && (
+      <span className="text-xs text-muted" aria-label={ttlHint} title={ttlHint}>
+        {/* Audit C1 — the timer glyph is the shared TimerIcon (aria-hidden);
+            the span's aria-label/title keep speaking the hint. */}
+        <TimerIcon size={12} />
+      </span>
+    )
   const touchTrigger =
     (reactionsOffered || muteAuthor !== null) && (
       /* Audit D1 — the coarse-pointer path: a small muted ⋯ trigger next
@@ -487,6 +519,7 @@ export const MessageItem = memo(function MessageItem(props: {
             </span>
           )}
           {timeEl}
+          {ttlBadge}
           {recoveredBadge}
           {touchTrigger}
           {reactionOpener}
@@ -507,8 +540,9 @@ export const MessageItem = memo(function MessageItem(props: {
         )}
         {own && (
           /* Audit D4 — the own row's trailing meta: HH:MM + the ✓/✓✓
-             receipt (plus the D1 chrome and the provenance badge) as ONE
-             atomic cluster riding the body's inline flow. A short own
+             receipt (plus the D1 chrome, the D7 TTL badge and the
+             provenance badge) as ONE atomic cluster riding the body's
+             inline flow. A short own
              message renders body text → time → receipt on a single visual
              line; a wrapped body flows the cluster naturally after the
              last word — `inline-flex` keeps it a single inline-level box
@@ -518,6 +552,7 @@ export const MessageItem = memo(function MessageItem(props: {
              glyphs on the body text's baseline. */
           <span className="ml-2 inline-flex items-baseline gap-1 whitespace-nowrap text-xs text-muted">
             {timeEl}
+            {ttlBadge}
             <span
               className="text-xs text-muted"
               aria-label={

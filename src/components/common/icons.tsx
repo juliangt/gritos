@@ -179,3 +179,19 @@ export function ArrowDownIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Self-destructing message (audit D7): stopwatch glyph — a top stem, a body
+ * circle and a hand pointing at twelve. Decoration only: the badge that
+ * renders it carries its own aria-label/title with the localized expiry
+ * hint.
+ */
+export function TimerIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 2.5v2.25" />
+      <circle cx="10" cy="11.25" r="6.5" />
+      <path d="M10 11.25V8.25" />
+    </IconBase>
+  )
+}
