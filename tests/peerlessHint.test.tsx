@@ -73,7 +73,13 @@ describe('ChatHeader — peerless hint (issue #125, audit H1)', () => {
     // …and the tooltip keeps the pinned issue-#125 sentence, byte-identical
     // (moved location: header line → dot title).
     expect(dot).toHaveAttribute('title', PEERLESS_ROOM_HINT_TEXT)
-    expect(dot).toHaveClass('motion-safe:animate-pulse')
+    // Audit A8 — the searching shape is the spinner ring inside the
+    // role="img" wrapper: the spin stays behind motion-safe (audit A9).
+    expect(dot.firstElementChild).toHaveClass(
+      'motion-safe:animate-spin',
+      'border-warning',
+      'border-t-transparent',
+    )
   })
 
   it('keeps the pinned strings byte-identical in the dictionary', () => {

@@ -114,7 +114,7 @@ describe('latency engine (RF-06)', () => {
     expect(harness.degraded).toHaveLength(0)
 
     harness.advanceMs(PING_INTERVAL_MS)
-    harness.engine.tick() // miss 3 → ⚪
+    harness.engine.tick() // miss 3 → degraded
     expect(harness.degraded).toEqual(['a'])
     expect(harness.sends).toHaveLength(4) // keeps pinging, never disconnects
   })
@@ -229,11 +229,11 @@ describe('useLatency hook (RF-06)', () => {
     expect(peer.degraded).toBe(false)
   })
 
-  it('marks the peer degraded (⚪) after 3 unanswered windows and recovers on pong', async () => {
+  it('marks the peer degraded (hollow no-data mark) after 3 unanswered windows and recovers on pong', async () => {
     const { room, roomId } = await joinWithPeer()
     renderHook(() => useLatency(roomId))
 
-    // Window 1: initial ping. Windows 2–3: misses 1–2 (still 🟡/🔴 territory).
+    // Window 1: initial ping. Windows 2–3: misses 1–2 (still mid/poor band).
     await vi.advanceTimersByTimeAsync(PING_INTERVAL_MS * 3)
     expect(storedPeer(roomId).degraded).toBe(false)
 
@@ -252,7 +252,7 @@ describe('useLatency hook (RF-06)', () => {
     expect(peer.latencyMs).toBe(80)
   })
 
-  it('clears latencyMs on degradation (⚪ = sin datos)', async () => {
+  it('clears latencyMs on degradation (the no-data band)', async () => {
     const { room, roomId } = await joinWithPeer()
     renderHook(() => useLatency(roomId))
 
@@ -262,7 +262,7 @@ describe('useLatency hook (RF-06)', () => {
     room.receive('pong', { t: (ping.data as { t: number }).t }, 'peer-1')
     expect(storedPeer(roomId).latencyMs).toBe(30)
 
-    // Three silent windows wipe the previous RTT (RF-06 ⚪).
+    // Three silent windows wipe the previous RTT (RF-06 no-data band).
     await vi.advanceTimersByTimeAsync(PING_INTERVAL_MS * 4)
     expect(storedPeer(roomId).latencyMs).toBeNull()
     expect(storedPeer(roomId).degraded).toBe(true)

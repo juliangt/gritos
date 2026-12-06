@@ -513,12 +513,21 @@ export function connectionStatusText(status: RoomStatus, peerCount: number): str
   }
 }
 
-/** RF-06 — latency dot: 🟢 <150 ms, 🟡 150–400 ms, 🔴 >400 ms, ⚪ sin datos/degradado. */
-export function latencyDot(latencyMs: number | null, degraded: boolean): string {
-  if (degraded || latencyMs === null) return '⚪'
-  if (latencyMs < 150) return '🟢'
-  if (latencyMs <= 400) return '🟡'
-  return '🔴'
+/**
+ * Audit A8 — the per-peer latency bands (RF-06), as a shape/color KIND
+ * instead of an emoji glyph. The old 🟢🟡🔴⚪ scale was four identical
+ * circles differing only by color (WCAG 1.4.1); `LatencyMark` renders each
+ * kind as a shape-coded mark and pairs it with the textual state in its
+ * accessible name. Deterministic mapping, same thresholds as the emoji.
+ */
+export type LatencyMarkKind = 'good' | 'mid' | 'poor' | 'none'
+
+/** RF-06 — latency bands: good <150 ms, mid 150–400 ms, poor >400 ms, none = no data/degraded. */
+export function latencyMarkKind(latencyMs: number | null, degraded: boolean): LatencyMarkKind {
+  if (degraded || latencyMs === null) return 'none'
+  if (latencyMs < 150) return 'good'
+  if (latencyMs <= 400) return 'mid'
+  return 'poor'
 }
 
 /**

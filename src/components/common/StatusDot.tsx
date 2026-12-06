@@ -1,16 +1,26 @@
 import type { RoomStatus } from '../../stores/useAppStore'
 import { useT, type TranslationKey } from '../../i18n/index'
+import { WarningIcon } from './icons'
 
 /**
- * Connection status dot (RF-06 / §10.1): warning amber pulsing while
- * searching, success green once connected, danger red on the tracker-error
- * heuristic — all through the semantic status tokens (audit C8), never raw
- * Tailwind palette shades. The per-peer latency scale (🟢🟡🔴⚪) lives in
- * `latencyDot` (stores/useAppStore), which speaks in emoji, not classes.
- * The a11y labels are dictionary KEYS resolved through `t` at render time
- * (issue #119): a module-level string map would freeze the boot locale.
- * The pulse is wrapped in `motion-safe:` (audit A9) so it dies under
- * `prefers-reduced-motion: reduce`, matching the C6 CSS guard.
+ * Connection status dot (RF-06 / §10.1), shape-coded since audit A8 —
+ * color is never the only channel (WCAG 1.4.1). Every state keeps its
+ * semantic status token (audit C8, never raw Tailwind palette shades) AND
+ * gets a distinct shape:
+ *
+ *   searching → hollow ring in warning with a transparent top arc,
+ *               spinning under the motion-safe guard (audit A9's
+ *               `motion-safe:` variant = the C6 reduced-motion guard);
+ *               under `prefers-reduced-motion: reduce` it stays a static
+ *               ring — still shape-distinct from the other two states. The
+ *               spin REPLACES the old pulse: one coherent searching visual.
+ *   connected → solid dot, success (the only filled circle).
+ *   error     → the shared WarningIcon triangle (audit C1), danger.
+ *
+ * The per-peer latency marks speak the same vocabulary through LatencyMark
+ * (solid dot vs hollow ring). The a11y labels are dictionary KEYS resolved
+ * through `t` at render time (issue #119): a module-level string map would
+ * freeze the boot locale.
  *
  * Audit H1 — a peerless room (issue #125: the §10.3 heuristic expired over
  * reachable trackers with zero peers, so the room stays `searching`) no
@@ -23,24 +33,40 @@ import { useT, type TranslationKey } from '../../i18n/index'
  * peer arrival clears it), and the plain labels stay byte-identical
  * everywhere else.
  */
-const STATUS_STYLES: Record<RoomStatus, { className: string; labelKey: TranslationKey }> = {
-  searching: { className: 'bg-warning motion-safe:animate-pulse', labelKey: 'chat.statusSearching' },
-  connected: { className: 'bg-success', labelKey: 'chat.statusConnected' },
-  error: { className: 'bg-danger', labelKey: 'chat.statusError' },
+const STATUS_LABEL_KEYS: Record<RoomStatus, TranslationKey> = {
+  searching: 'chat.statusSearching',
+  connected: 'chat.statusConnected',
+  error: 'chat.statusError',
 }
+
+/** `searching` shape: the spinning ring (static ring when motion-reduced). */
+const RING_CLASSES =
+  'inline-block h-2 w-2 rounded-full border-[1.5px] border-warning border-t-transparent motion-safe:animate-spin'
+
+/** `connected` shape: the solid dot — the only filled circle in the set. */
+const DOT_CLASSES = 'inline-block h-2 w-2 rounded-full bg-success'
 
 export function StatusDot({ status, peerless = false }: { status: RoomStatus; peerless?: boolean }) {
   const t = useT()
-  const style = STATUS_STYLES[status]
   const peerlessSearching = peerless && status === 'searching'
-  const label = peerlessSearching ? t('chat.statusSearchingPeerless') : t(style.labelKey)
+  const label = peerlessSearching ? t('chat.statusSearchingPeerless') : t(STATUS_LABEL_KEYS[status])
   const title = peerlessSearching ? t('chat.peerlessHint') : label
   return (
     <span
       role="img"
       aria-label={label}
       title={title}
-      className={`inline-block h-2 w-2 shrink-0 rounded-full ${style.className}`}
-    />
+      className={`inline-flex shrink-0 items-center justify-center ${
+        status === 'error' ? 'text-danger' : ''
+      }`}
+    >
+      {status === 'error' ? (
+        // IconBase marks the artwork aria-hidden; this span's role/aria-label
+        // keep announcing the state (same pattern as PeerList's keyChanged ⚠).
+        <WarningIcon size={12} />
+      ) : (
+        <span aria-hidden="true" className={status === 'searching' ? RING_CLASSES : DOT_CLASSES} />
+      )}
+    </span>
   )
 }

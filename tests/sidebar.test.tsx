@@ -100,13 +100,43 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(screen.queryByRole('region', { name: 'Recent rooms' })).not.toBeInTheDocument()
   })
 
-  it('lists the peers of the active view with latency dots and dedup suffixes', () => {
+  it('lists the peers of the active view with latency marks and dedup suffixes (audit A8)', () => {
     seedStore()
     render(<Sidebar />)
     const pares = screen.getByRole('region', { name: 'Peers' })
-    expect(pares.textContent).toContain('🟢')
+    // Audit A8 — the 🟢🟡🔴⚪ emoji scale is gone; every peer row carries a
+    // shape-coded mark whose accessible name states the band AND the value.
+    expect(pares.textContent).not.toContain('🟢')
+    const marks = screen.getAllByRole('img', { name: 'good latency · 42 ms' })
+    expect(marks).toHaveLength(2)
+    for (const mark of marks) {
+      expect(mark).toHaveClass('bg-success', 'rounded-full')
+      // The plain value is the pointer/tooltip channel; the state text rides
+      // the accessible name above.
+      expect(mark).toHaveAttribute('title', '42 ms')
+    }
     expect(pares.textContent).toContain('luna-cauta·a3f1')
     expect(pares.textContent).toContain('luna-cauta·b9c2')
+  })
+
+  it('makes the latency mark a keyboard-reachable tab stop carrying state + ms (audit A8)', () => {
+    seedStore()
+    // One peer without a measurement: the hollow 'none' mark — its state
+    // text instead of a value, never a bare colored dot.
+    useAppStore.getState().updatePeer('room-lobby', 'peer-aaaa3f1', { latencyMs: null })
+    render(<Sidebar />)
+    // tabIndex={0} on the role="img" mark: keyboard focus announces
+    // 'good latency · 42 ms', the same information pointer users get.
+    const measured = screen.getAllByRole('img', { name: 'good latency · 42 ms' })
+    expect(measured).toHaveLength(1) // only peer-bbbb9c2 still measures
+    expect(measured[0]).toHaveAttribute('tabindex', '0')
+    expect(measured[0]).toHaveAttribute('title', '42 ms')
+    // The no-data peer gets the hollow ring and its state text.
+    const noData = screen.getByRole('img', { name: 'no latency data' })
+    expect(noData).toHaveClass('border-muted', 'border-[1.5px]', 'rounded-full')
+    expect(noData).not.toHaveClass('bg-success')
+    expect(noData).toHaveAttribute('tabindex', '0')
+    expect(noData).toHaveAttribute('title', 'no latency data')
   })
 
   it('shows a searching status dot for a disconnected room', () => {
@@ -341,7 +371,12 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(section.textContent).toContain('luna-cauta')
     expect(section.textContent).toContain('zorro-bravo')
     expect(screen.getByLabelText('1 unread')).toBeInTheDocument()
-    expect(screen.getByLabelText('peer disconnected')).toBeInTheDocument() // unavailable channel
+    // Audit A8 — the unavailable channel's marker is the hollow LatencyMark
+    // (the old ⚪ emoji is gone), same textual state as before.
+    expect(section.textContent).not.toContain('⚪')
+    const disconnected = screen.getByLabelText('peer disconnected') // unavailable channel
+    expect(disconnected).toHaveClass('border-muted', 'rounded-full')
+    expect(disconnected).toHaveAttribute('title', 'The peer has disconnected')
 
     fireEvent.click(screen.getByText('zorro-bravo'))
     expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-bbbb9c2' })

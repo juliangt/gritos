@@ -697,11 +697,20 @@ export const en = {
   'sidebar.peerCountOne': 'Peer ({count})',
   'sidebar.peerCountOther': 'Peers ({count})',
   'sidebar.emptyPeers': 'No peers yet. Share the room name so others can join.',
-  /** Per-peer affordances: latency dot, rotation ⚠, and the menu. */
-  'sidebar.latencyAria': 'latency',
+  /** Per-peer affordances: latency mark, rotation ⚠, and the menu. */
+  /**
+   * Audit A8 — per-peer latency band names (LatencyMark): the shape/color
+   * mark pairs with the TEXTUAL state in its accessible name, and the
+   * measured value rides the same name + tooltip ('good latency · 84 ms').
+   * The bands are RF-06's thresholds via `latencyMarkKind`.
+   */
+  'sidebar.latencyGood': 'good latency',
+  'sidebar.latencyMid': 'fair latency',
+  'sidebar.latencyPoor': 'poor latency',
+  'sidebar.latencyNone': 'no latency data',
   'sidebar.fingerprintChangedAria': 'fingerprint changed',
   'sidebar.peerActionsLabel': 'Actions for {nickname}',
-  /** DmList ⚪ marker accessible name (the tooltip is `dm.peerDisconnected`). */
+  /** DmList disconnected-marker accessible name (the tooltip is `dm.peerDisconnected`). */
   'sidebar.peerDisconnectedAria': 'peer disconnected',
 
   /** DM section heading and its section accessible name (one wording). */
