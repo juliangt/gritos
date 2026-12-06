@@ -544,7 +544,13 @@ describe('PWA manifest, icons + service worker (issue #104)', () => {
   interface WebManifest {
     name: string
     short_name: string
+    description: string
+    id: string
+    lang: string
+    dir: string
     display: string
+    orientation: string
+    categories: string[]
     start_url: string
     scope: string
     theme_color: string
@@ -611,18 +617,43 @@ describe('PWA manifest, icons + service worker (issue #104)', () => {
   })
 
   it('names the app and installs standalone from fully relative URLs', () => {
-    expect(manifest.name, 'the install prompt name').toBe('Gritos')
-    expect(manifest.short_name).toBe('Gritos')
+    // Audit J1: the brand is lowercase everywhere (title, og:site_name) —
+    // the manifest follows, so the install prompt matches the product.
+    expect(manifest.name, 'the install prompt name').toBe('gritos')
+    expect(manifest.short_name).toBe('gritos')
     expect(manifest.display).toBe('standalone')
     // start_url and scope resolve against the manifest URL, so './' keeps
     // installs working from GitHub Pages project sites (/<repo>/) too —
     // the acceptance criterion of issue #104.
     expect(manifest.start_url).toBe('./')
     expect(manifest.scope).toBe('./')
+    // Audit J1: the app identity resolves against the manifest URL like
+    // start_url/scope, so a moved deployment keeps its installed identity.
+    expect(manifest.id).toBe('./')
     // No origin-pinned URLs anywhere: they would break deployments that
     // move between paths or domains.
     expect(distManifest).not.toMatch(/https?:\/\//)
-    expect(distManifest, 'no root-absolute URL fields').not.toMatch(/"(start_url|scope)": "\//)
+    expect(distManifest, 'no root-absolute URL fields').not.toMatch(
+      /"(start_url|scope|id)": "\//,
+    )
+  })
+
+  it('declares pure-metadata: description, lang, dir, orientation, categories (audit J1)', () => {
+    // The description mirrors the <meta name="description"> of index.html
+    // (same text, both must track the product blurb).
+    expect(manifest.description).toBe(
+      'gritos — serverless P2P chat: no accounts, end-to-end encryption, ephemeral. Messages travel directly between browsers.',
+    )
+    // Language/direction mirror <html lang="en"> (LTR): the UI is English
+    // (issue #121) and no translation flips the writing direction.
+    expect(manifest.lang).toBe('en')
+    expect(manifest.dir).toBe('ltr')
+    // A chat app works in any orientation; leaving it unset lets some
+    // browsers default to lock portrait on installed builds, so declare
+    // 'any' explicitly.
+    expect(manifest.orientation).toBe('any')
+    // Store/launcher categorization.
+    expect(manifest.categories).toEqual(['social', 'communication'])
   })
 
   it('pins theme_color and background_color to the light surface token', () => {
