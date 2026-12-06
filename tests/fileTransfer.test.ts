@@ -86,6 +86,12 @@ function flushCrypto(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 25))
 }
 
+/**
+ * One macrotask, for pacing injections or ordering deterministic
+ * synchronous events. NOT a settle wait: assertions that depend on the
+ * async chunk pipeline (fileId lookup, recvChain, WebCrypto decrypt) must
+ * use `vi.waitFor` — one tick is not always enough under load (issue #207).
+ */
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
@@ -839,13 +845,16 @@ describe('credit window (§12.4)', () => {
       room.receive('file-chunk', makeFrame(fileId, seq, plain), A.id)
       await tick()
     }
-    // 1 (accept) + window acks at 8 and 16 + the final ack.
-    expect(ackPairs()).toEqual([
-      [1, 8],
-      [9, 8],
-      [17, 8],
-      [chunks + 1, 0],
-    ])
+    // 1 (accept) + window acks at 8 and 16 + the final ack. The grant-0 ack
+    // is sent from the async chunk pipeline, so wait for the full sequence.
+    await vi.waitFor(() =>
+      expect(ackPairs()).toEqual([
+        [1, 8],
+        [9, 8],
+        [17, 8],
+        [chunks + 1, 0],
+      ]),
+    )
   })
 })
 
@@ -898,10 +907,12 @@ describe('framing (§12.4)', () => {
     room.receive('file-chunk', makeFrame(offered.fileId, 0, plain1), A.id) // < 1
     const plain2 = bytes.slice(files.FILE_CHUNK_PAYLOAD_BYTES)
     room.receive('file-chunk', makeFrame(offered.fileId, 2, plain2), A.id)
-    await tick()
-    const record = files.getFileTransferRecord(offered.transferKey)
-    expect(record?.state).toBe('done')
-    expect(record?.transferred).toBe(2)
+    // Completion happens inside the async chunk pipeline — wait for it.
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(offered.transferKey)
+      expect(record?.state).toBe('done')
+      expect(record?.transferred).toBe(2)
+    })
   })
 
   it('aborts at the first byte that would exceed size (per-seq length discipline)', async () => {
@@ -910,14 +921,17 @@ describe('framing (§12.4)', () => {
     const offered = await offerAndAccept(room, bytes.length)
     const oversized = patternBytes(files.FILE_CHUNK_PAYLOAD_BYTES + 1)
     room.receive('file-chunk', makeFrame(offered.fileId, 1, oversized), A.id)
-    await tick()
-    const record = files.getFileTransferRecord(offered.transferKey)
-    expect(record?.state).toBe('failed')
-    expect(record?.failureReason).toBe('size-limit')
-    // The sender is told so it does not stall out.
-    expect(room.action('file-abort').sends).toEqual([
-      { data: { id: offered.id }, options: { target: A.id } },
-    ])
+    // The size-limit failure fires from the async chunk pipeline — wait for
+    // the transition and its file-abort.
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(offered.transferKey)
+      expect(record?.state).toBe('failed')
+      expect(record?.failureReason).toBe('size-limit')
+      // The sender is told so it does not stall out.
+      expect(room.action('file-abort').sends).toEqual([
+        { data: { id: offered.id }, options: { target: A.id } },
+      ])
+    })
   })
 
   it('fails the whole transfer on a GCM open failure without hurting a sibling transfer', async () => {
@@ -946,17 +960,23 @@ describe('framing (§12.4)', () => {
     const tampered = Uint8Array.from(sealed)
     tampered[tampered.length - 1] ^= 0xff
     room.receive('file-chunk', makeFrame(first.fileId, 1, tampered), A.id)
-    await tick()
-    expect(files.getFileTransferRecord(first.transferKey)?.state).toBe('failed')
-    expect(files.getFileTransferRecord(first.transferKey)?.failureReason).toBe('crypto')
+    // The GCM open failure resolves inside the async chunk pipeline (key
+    // candidate resolution + WebCrypto decrypt), so wait for the transition
+    // instead of assuming one macrotask settles it.
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(first.transferKey)
+      expect(record?.state).toBe('failed')
+      expect(record?.failureReason).toBe('crypto')
+    })
     // The sibling streams on untouched.
     room.receive(
       'file-chunk',
       makeFrame(second.fileId, 1, await sealChunk(key, patternBytes(60))),
       A.id,
     )
-    await tick()
-    expect(files.getFileTransferRecord(second.transferKey)?.state).toBe('done')
+    await vi.waitFor(() =>
+      expect(files.getFileTransferRecord(second.transferKey)?.state).toBe('done'),
+    )
   })
 
   it('ignores frames that are too short, too big or not binary at all', async () => {
@@ -1043,8 +1063,9 @@ describe('abort, decline and cancel (§12.4)', () => {
       makeFrame(fileId, 1, bytes.slice(0, files.FILE_CHUNK_PAYLOAD_BYTES)),
       A.id,
     )
-    await tick()
-    expect(files.getFileTransferRecord(transferKey)?.transferred).toBe(1)
+    await vi.waitFor(() =>
+      expect(files.getFileTransferRecord(transferKey)?.transferred).toBe(1),
+    )
     expect(files.cancelFileTransfer(transferKey)).toBe(true)
     const record = files.getFileTransferRecord(transferKey)
     expect(record?.state).toBe('aborted')
@@ -1212,10 +1233,13 @@ describe('stall timeouts (§12.4)', () => {
     )
     await tick()
     room.receive('file-end', { id }, A.id)
-    await tick()
-    const record = files.getFileTransferRecord(transferKey)
-    expect(record?.state).toBe('failed')
-    expect(record?.failureReason).toBe('completeness')
+    // The fail-fast fires once the pending chunk pipeline settles — wait for
+    // it instead of assuming one macrotask is enough.
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(transferKey)
+      expect(record?.state).toBe('failed')
+      expect(record?.failureReason).toBe('completeness')
+    })
   })
 })
 
@@ -1365,11 +1389,14 @@ describe('completeness (§12.4)', () => {
     await expect(files.acceptFileTransfer(transferKey)).resolves.toBe(true)
     const fileId = await fileIdOf(id)
     room.receive('file-chunk', makeFrame(fileId, 1, patternBytes(50)), A.id)
-    await tick()
-    const record = files.getFileTransferRecord(transferKey)
-    expect(record?.state).toBe('failed')
-    expect(record?.failureReason).toBe('completeness')
-    expect(record?.url).toBeNull()
+    // The completeness failure fires from the async chunk pipeline — wait
+    // for the transition instead of assuming one macrotask settles it.
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(transferKey)
+      expect(record?.state).toBe('failed')
+      expect(record?.failureReason).toBe('completeness')
+      expect(record?.url).toBeNull()
+    })
     expect(blobRegistry.size).toBe(0)
   })
 })
