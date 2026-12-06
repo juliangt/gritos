@@ -268,16 +268,29 @@ export const es: Translations = {
   // status (§10.3/RF-05).
   // -------------------------------------------------------------------------
 
-  'chat.searchingStatus': 'Buscando pares en los relays Nostr…',
-  'chat.connectingStatusOne': 'Conectando ({count} par encontrado)…',
-  'chat.connectingStatusOther': 'Conectando ({count} pares encontrados)…',
-  'chat.connectedStatusOne': 'Canal P2P establecido · {count} par',
-  'chat.connectedStatusOther': 'Canal P2P establecido · {count} pares',
+  // Auditoría H4 — la línea visible va primero en humano; el detalle
+  // técnico («en los relays Nostr») vive en el tooltip del punto de estado
+  // (`chat.statusSearchingDetail`), a un paso del ratón.
+  'chat.searchingStatus': 'Buscando personas…',
+  'chat.connectingStatusOne': 'Encontrada {count} persona — conectando…',
+  'chat.connectingStatusOther': 'Encontradas {count} personas — conectando…',
+  // El contador cuenta a las OTRAS personas de la sala: «contigo» lo mantiene
+  // honesto («N personas aquí» se leería incluyendo al usuario local).
+  'chat.connectedStatusOne': 'Conectado · {count} persona contigo',
+  'chat.connectedStatusOther': 'Conectado · {count} personas contigo',
 
+  // «trackers» se mantiene a propósito: es la palabra que usan las etiquetas
+  // de la pestaña Red de Ajustes («Trackers personalizados»), para que la
+  // instrucción siga siendo seguible hasta la unificación tracker→relay (I1).
   'chat.networkErrorBanner':
-    'Sin acceso a trackers — revisa tu conexión o configura trackers alternativos',
+    'No se alcanza la red que ayuda a la gente a encontrar esta sala — revisa tu conexión o configura trackers alternativos en Ajustes.',
 
-  'chat.peerlessHint': 'Aún esperando pares — la sala puede estar vacía',
+  'chat.peerlessHint': 'Todavía no hay nadie — la sala puede estar vacía',
+
+  // Auditoría H4 — tooltip del punto de estado en `searching` simple: el
+  // detalle técnico que la línea visible dejó fuera sobrevive aquí, a
+  // demanda. El estado sin pares lo sustituye por `chat.peerlessHint`.
+  'chat.statusSearchingDetail': 'Buscando personas en los relays Nostr…',
 
   'chat.insecureContextBanner':
     'No se pudo conectar — WebRTC y el cifrado requieren HTTPS o localhost (contexto no seguro). Consulta el README para servir la aplicación por HTTPS.',
@@ -291,14 +304,17 @@ export const es: Translations = {
   'chat.shareTitle': 'Sala #{name} en gritos',
   'chat.linkCopied': 'Enlace copiado',
 
-  'chat.statusSearching': 'buscando pares',
+  'chat.statusSearching': 'buscando personas',
   // Audit H1 — StatusDot accessible name while a peerless room stays
   // `searching` (the issue #125 hint latched): the "may be empty" nuance
   // rides the dot's title/accessible name instead of stacking a second
-  // alarm line under the status text.
-  'chat.statusSearchingPeerless': 'buscando pares — la sala puede estar vacía',
+  // alarm line under the status text. (Audit H4 humanized the pinned
+  // wordings; the composition stays intact.)
+  'chat.statusSearchingPeerless': 'buscando personas — la sala puede estar vacía',
   'chat.statusConnected': 'conectado',
-  'chat.statusError': 'sin acceso a trackers',
+  // Audit H4 — generic dot label; the header's error dot carries the full
+  // §10.3 sentence through `errorDetail` instead.
+  'chat.statusError': 'problema de conexión',
   // Audit E1 — the visible header status line while a public room sits in
   // the `error` state: a SHORT label, because the §10.3 sentence
   // (`chat.networkErrorBanner`) would repeat the NetworkErrorBanner below

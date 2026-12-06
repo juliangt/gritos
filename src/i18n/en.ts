@@ -402,29 +402,52 @@ export const en = {
   // not-found status (§10.3/RF-05, routed through errors.roomNotFound).
   // -------------------------------------------------------------------------
 
-  /** §10.3 header status: searching with no peers discovered yet. */
-  'chat.searchingStatus': 'Searching for peers on Nostr relays…',
+  /**
+   * §10.3 header status: searching with no peers discovered yet. Audit H4 —
+   * the visible line is human-first; the technical "on the Nostr relays"
+   * disclosure moved to the status dot's tooltip
+   * (`chat.statusSearchingDetail`), one hover away.
+   */
+  'chat.searchingStatus': 'Looking for people…',
   /** §10.3 transition state: peers discovered, no DataChannel yet (2–6 s). */
-  'chat.connectingStatusOne': 'Connecting ({count} peer found)…',
-  'chat.connectingStatusOther': 'Connecting ({count} peers found)…',
-  /** §10.3 connected: at least one active DataChannel. */
-  'chat.connectedStatusOne': 'P2P channel established · {count} peer',
-  'chat.connectedStatusOther': 'P2P channel established · {count} peers',
+  'chat.connectingStatusOne': 'Found {count} person — connecting…',
+  'chat.connectingStatusOther': 'Found {count} people — connecting…',
+  /**
+   * §10.3 connected: at least one active DataChannel. The count is the OTHER
+   * people in the room, so "with you" keeps it honest ("N people here" would
+   * read as including the local user).
+   */
+  'chat.connectedStatusOne': 'Connected · {count} person with you',
+  'chat.connectedStatusOther': 'Connected · {count} people with you',
 
   /**
    * RNF-07 — text of the non-blocking banner shown at the top of the chat
    * area while any active room sits in the `error` state (§10.3 wording).
+   * Audit H4 — the jargon-free first clause names what failed in human
+   * terms; the second keeps the honest, actionable disclosure. "trackers"
+   * stays the noun DELIBERATELY: it is the word the Settings Network tab
+   * labels actually use ("Custom trackers" / "Add tracker"), so the
+   * instruction stays followable until the tracker→relay unification (I1).
    */
   'chat.networkErrorBanner':
-    'No tracker access — check your connection or configure alternative trackers',
+    "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
 
   /**
-   * Issue #125 — subtle line under the header status while a room latched the
-   * peerless hint: the §10.3 heuristic expired over REACHABLE trackers with
-   * zero peers, so the room stays `searching` (an empty room is not a broken
-   * network) and this says so without the error banner's wording.
+   * Issue #125 — subtle hint riding the header status dot while a room
+   * latched the peerless state: the §10.3 heuristic expired over REACHABLE
+   * trackers with zero peers, so the room stays `searching` (an empty room
+   * is not a broken network) and this says so without the error banner's
+   * wording.
    */
-  'chat.peerlessHint': 'Still waiting for peers — the room may be empty',
+  'chat.peerlessHint': 'No one here yet — the room may be empty',
+
+  /**
+   * Audit H4 — the plain `searching` dot's tooltip: the technical detail
+   * the visible status line dropped ("on the Nostr relays") survives here,
+   * on demand, one hover away. The peerless latch overrides it with
+   * `chat.peerlessHint` (the more urgent nuance wins the tooltip).
+   */
+  'chat.statusSearchingDetail': 'Looking for people on the Nostr relays…',
 
   /**
    * Issue #43 — text of the non-blocking banner shown at the top of the chat
@@ -455,17 +478,18 @@ export const en = {
   'chat.linkCopied': 'Link copied',
 
   /** StatusDot a11y labels per §10.3 room status (resolve at render). */
-  'chat.statusSearching': 'searching for peers',
+  'chat.statusSearching': 'looking for people',
   /**
    * Audit H1 — StatusDot accessible name while a peerless room stays
    * `searching` (the issue #125 hint latched): the "may be empty" nuance
    * rides the dot's accessible name/title instead of stacking a second
-   * alarm line under the status text. One template per locale; the pinned
-   * `chat.statusSearching` and `chat.peerlessHint` strings stay untouched.
+   * alarm line under the status text. One template per locale; audit H4
+   * humanized the pinned wordings, keeping the composition intact.
    */
-  'chat.statusSearchingPeerless': 'searching for peers — the room may be empty',
+  'chat.statusSearchingPeerless': 'looking for people — the room may be empty',
   'chat.statusConnected': 'connected',
-  'chat.statusError': 'no tracker access',
+  /** Audit H4 — generic dot label (the header's error dot carries the full §10.3 sentence via `errorDetail` instead). */
+  'chat.statusError': 'connection problem',
   /**
    * Audit E1 — the visible header status line while a public room sits in
    * the `error` state: a SHORT label, because the §10.3 sentence

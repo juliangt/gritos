@@ -171,18 +171,20 @@ describe('🔒 indicators and not-found status (RF-05)', () => {
     expect(screen.getByText('Connection problem')).toBeInTheDocument()
     expect(
       screen.queryByText(
-        'No tracker access — check your connection or configure alternative trackers',
+        "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
       ),
     ).not.toBeInTheDocument()
     // Nothing is lost: the status dot's accessible name and tooltip carry
     // the exact §10.3 sentence.
     const dot = screen.getByRole(
       'img',
-      { name: 'No tracker access — check your connection or configure alternative trackers' },
+      {
+        name: "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+      },
     )
     expect(dot).toHaveAttribute(
       'title',
-      'No tracker access — check your connection or configure alternative trackers',
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
     )
   })
 

@@ -142,7 +142,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
   it('shows a searching status dot for a disconnected room', () => {
     seedStore()
     render(<Sidebar />)
-    expect(screen.getByLabelText('searching for peers')).toBeInTheDocument()
+    expect(screen.getByLabelText('looking for people')).toBeInTheDocument()
   })
 
   it('opens the join popover with live normalization preview and the password behind the toggle', async () => {

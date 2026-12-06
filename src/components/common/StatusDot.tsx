@@ -40,11 +40,22 @@ import { WarningIcon } from './icons'
  * instead and nothing is lost — including after the banner is dismissed.
  * Without the prop every dot (the banner's own ones included) keeps the
  * generic `chat.statusError` label, byte-identical.
+ *
+ * Audit H4 — the human-first §10.3 lines keep their honest technical detail
+ * on demand: the plain `searching` dot's tooltip carries the relay detail
+ * the visible status line dropped (`chat.statusSearchingDetail` — "on the
+ * Nostr relays"); the peerless latch still overrides it with the issue-#125
+ * sentence, and `connected`/`error` keep their label as the tooltip.
  */
 const STATUS_LABEL_KEYS: Record<RoomStatus, TranslationKey> = {
   searching: 'chat.statusSearching',
   connected: 'chat.statusConnected',
   error: 'chat.statusError',
+}
+
+/** Audit H4 — tooltip per state (defaults to the label when no detail key). */
+const STATUS_TITLE_KEYS: Partial<Record<RoomStatus, TranslationKey>> = {
+  searching: 'chat.statusSearchingDetail',
 }
 
 /** `searching` shape: the spinning ring (static ring when motion-reduced). */
@@ -71,7 +82,11 @@ export function StatusDot({
   const detail = status === 'error' && errorDetail !== undefined ? errorDetail : null
   const label =
     detail ?? (peerlessSearching ? t('chat.statusSearchingPeerless') : t(STATUS_LABEL_KEYS[status]))
-  const title = detail ?? (peerlessSearching ? t('chat.peerlessHint') : label)
+  const title =
+    detail ??
+    (peerlessSearching
+      ? t('chat.peerlessHint')
+      : t(STATUS_TITLE_KEYS[status] ?? STATUS_LABEL_KEYS[status]))
   return (
     <span
       role="img"

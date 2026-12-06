@@ -94,8 +94,8 @@ describe('tracker documentation (issues #51/#132)', () => {
     expect(runbook.length).toBeGreaterThan(0)
   })
 
-  it('runbook names the tracker-error banner', () => {
-    expect(runbook).toContain('No tracker access')
+  it('runbook names the tracker-error banner (audit H4 wording)', () => {
+    expect(runbook).toContain("Can't reach the network")
   })
 
   it('runbook pins the socket-check mechanism behind the notice (issue #125)', () => {
@@ -104,14 +104,16 @@ describe('tracker documentation (issues #51/#132)', () => {
     // pre-#125 "no peers and no signals" wording stays dead.
     expect(runbook).toContain('each expiry consults the live tracker sockets (issue #125)')
     expect(runbook).toContain('no tracker socket open')
-    expect(runbook).toContain('Still waiting for peers — the room may be empty')
+    expect(runbook).toContain('No one here yet — the room may be empty')
     expect(runbook).toContain('re-arms every ~15 s')
     expect(runbook).not.toContain('no peers and no signals')
   })
 
   it('runbook quotes the current searching status and points at the relay notice', () => {
-    expect(runbook).toContain('Searching for peers on Nostr relays…')
+    expect(runbook).toContain('Looking for people…')
+    expect(runbook).toContain('Looking for people on the Nostr relays…')
     expect(runbook).toContain('Public relay notice')
     expect(runbook).not.toContain('Searching for peers on the torrent network')
+    expect(runbook).not.toContain('Searching for peers on Nostr relays')
   })
 })

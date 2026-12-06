@@ -29,7 +29,10 @@ afterEach(() => {
 describe('StatusDot — shape language (audit A8)', () => {
   it('searching renders the spinning warning ring (static ring when motion-reduced)', () => {
     render(<StatusDot status="searching" />)
-    const dot = screen.getByRole('img', { name: 'searching for peers' })
+    const dot = screen.getByRole('img', { name: 'looking for people' })
+    // Audit H4 — the tooltip carries the relay detail the visible §10.3
+    // line dropped (the honest technical disclosure, on demand).
+    expect(dot).toHaveAttribute('title', 'Looking for people on the Nostr relays…')
     // The wrapper announces the state; the inner shape is decoration.
     const ring = dot.firstElementChild
     expect(ring).toHaveClass(
@@ -54,7 +57,7 @@ describe('StatusDot — shape language (audit A8)', () => {
 
   it('error renders the warning triangle in danger, not a colored dot', () => {
     render(<StatusDot status="error" />)
-    const dot = screen.getByRole('img', { name: 'no tracker access' })
+    const dot = screen.getByRole('img', { name: 'connection problem' })
     // Audit C1 — the artwork is the shared WarningIcon svg (aria-hidden);
     // the wrapper carries role="img" + the danger token via currentColor.
     expect(dot.querySelector('svg')).toBeInTheDocument()
@@ -75,9 +78,9 @@ describe('StatusDot — shape language (audit A8)', () => {
   it('composes the peerless accessible name on the searching ring (audit H1 intact)', () => {
     render(<StatusDot status="searching" peerless />)
     const dot = screen.getByRole('img', {
-      name: 'searching for peers — the room may be empty',
+      name: 'looking for people — the room may be empty',
     })
-    expect(dot).toHaveAttribute('title', 'Still waiting for peers — the room may be empty')
+    expect(dot).toHaveAttribute('title', 'No one here yet — the room may be empty')
     expect(dot.firstElementChild).toHaveClass('motion-safe:animate-spin')
   })
 })

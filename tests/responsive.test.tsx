@@ -117,7 +117,7 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     // full-width row under the title row. Audit E1 — there is no separate
     // peer-count element in any viewport anymore (the §10.3 status text
     // carries the count when connected; a searching room states none).
-    const statusGroup = screen.getByText('Searching for peers on Nostr relays…').closest('div')
+    const statusGroup = screen.getByText('Looking for people…').closest('div')
     expect(statusGroup).toHaveClass('order-last', 'basis-full')
     expect(screen.queryByText('0 peers')).not.toBeInTheDocument()
   })

@@ -56,7 +56,7 @@ describe('Network error banner (RNF-07)', () => {
     render(<NetworkErrorBanner />)
 
     expect(screen.getByRole('status')).toHaveTextContent(
-      'No tracker access — check your connection or configure alternative trackers',
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
     )
     expect(screen.getByRole('button', { name: 'Open settings' })).toBeInTheDocument()
   })
@@ -121,7 +121,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     // Row 1: the message group (dot + §10.3 text) spans the whole banner
     // width on phones.
     const text = screen.getByText(
-      'No tracker access — check your connection or configure alternative trackers',
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
     )
     const messageGroup = text.closest('div')
     expect(messageGroup).not.toBeNull()
@@ -145,7 +145,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     render(<NetworkErrorBanner />)
 
     const text = screen.getByText(
-      'No tracker access — check your connection or configure alternative trackers',
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
     )
     // The text keeps the grow-and-shrink pair: on its own full-width row it
     // renders at banner width instead of surviving next to the buttons.
@@ -201,7 +201,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     expect(banner).not.toHaveClass('flex-wrap')
 
     const messageGroup = screen
-      .getByText('No tracker access — check your connection or configure alternative trackers')
+      .getByText("Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.")
       .closest('div')
     expect(messageGroup).toHaveClass('flex-1')
 
