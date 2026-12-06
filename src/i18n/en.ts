@@ -46,9 +46,11 @@
  *
  * Grammar/protocol fragments that stay English inside every locale (the
  * migration audit's freeze list): slash `usage` strings (`{usage}` content,
- * e.g. '/nick <name>'), the '(no room)'/'(global)' DmList markers and the
- * '#room-name' pieces of /rooms output — they are protocol-shaped tokens,
- * not prose.
+ * e.g. '/nick <name>') and the '#room-name' pieces of /rooms output — they
+ * are protocol-shaped tokens, not prose. (The DmList channel markers were
+ * on this freeze list as the literals '(no room)'/'(global)' until audit
+ * I3 replaced them with icons + translated tooltips — §10.10; no other
+ * UI text is frozen anymore.)
  */
 
 /**
@@ -827,6 +829,20 @@ export const en = {
    * wording plus the history-retention clause. */
   'dm.peerDisconnectedHistory': 'The peer has disconnected — the history remains',
 
+  /**
+   * Audit I3 (spec §10.10) — the DmList channel-kind markers: the frozen
+   * English literals '(no room)' (manual, §12.2) and '(global)' (global,
+   * §12.5) became the shared DmChannelMark glyphs (chain link / globe) and
+   * these translated strings. The aria key names the mark for screen
+   * readers; the title key is the pointer tooltip with the fuller clause.
+   * Rendered by DmList and the collapsed-header RoomSwitcher alike.
+   */
+  'dm.manualMarkAria': 'Manual DM — no shared room',
+  'dm.manualMarkTitle': 'No shared room — direct conversation created manually via invitation',
+  'dm.globalMarkAria': 'Global DM channel — no shared room',
+  'dm.globalMarkTitle':
+    'No shared room — direct conversation opened by fingerprint through the global channel (opt-in)',
+
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
@@ -1123,8 +1139,9 @@ export const en = {
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, spec §12.2):
-  // sidebar entry points, the DmList marker and the two-role invite/answer
-  // exchange. The «(no room)» marker is spec-frozen (stays literal English).
+  // sidebar entry points and the two-role invite/answer exchange. (The
+  // DmList marker lived here as the spec-frozen '(no room)' literal until
+  // audit I3 moved it to the translated `dm.*Mark*` keys — §10.10.)
   // -------------------------------------------------------------------------
 
   /** Sidebar DM section entry button (visible text and accessible name).
@@ -1137,10 +1154,6 @@ export const en = {
    * Audit I2 — it renders as its own button (not inline in a sentence), so
    * it is capitalized (docs/copy-style.md rule 4). */
   'wizard.bannerShortcut': 'Or connect without relays',
-  /** DmList marker on manual channels (spec §12.2: «(no room)») — stays literal. */
-  'wizard.noRoomMarker': '(no room)',
-  /** Tooltip explaining the DmList marker. */
-  'wizard.noRoomTitle': 'Manually created conversation via invitation, without a room',
 
   /** Wizard dialog accessible name, role-pick intro and role buttons. */
   'wizard.label': 'Manual connection without relays',
@@ -1239,8 +1252,9 @@ export const en = {
   // contact — the global-DM contact flow (issue #105, spec §12.5): the
   // Privacy opt-in toggle, the DmList «+ Contact» entry, the «My contact»
   // share screen (fingerprint + QR via the #100 machinery) and the «Contact
-  // by fingerprint» knock flow, plus the inbound consent card. The «(global)»
-  // marker is spec-frozen (§12.5, stays literal English).
+  // by fingerprint» knock flow, plus the inbound consent card. (The DmList
+  // marker lived here as the spec-frozen '(global)' literal until audit I3
+  // moved it to the translated `dm.*Mark*` keys — §10.10.)
   // -------------------------------------------------------------------------
 
   /** Privacy tab — the global-DM opt-in toggle (Settings → Privacy). */
@@ -1259,13 +1273,6 @@ export const en = {
   /** Tooltip of the sidebar entry button. */
   'contact.entryTitle':
     'Share your fingerprint (‘My contact’) or knock another peer by fingerprint (‘Contact by fingerprint’)',
-
-  /** DmList marker on signal-swarm channels (issue #105, spec §12.5: «(global)»)
-   * — stays literal English. */
-  'contact.globalMarker': '(global)',
-  /** Tooltip explaining the global-DM DmList marker. */
-  'contact.globalMarkerTitle':
-    'Direct conversation opened by fingerprint through the global channel (opt-in)',
 
   /** Contact dialog accessible name (the Modal label) and pick-screen intro
    * (the manual-wizard intro precedent). */

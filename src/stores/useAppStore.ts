@@ -298,16 +298,18 @@ export interface DmChannel {
   /**
    * Issue #97 (spec §12.2) — additive marker, true ONLY on trackerless
    * manual channels (keyed `manual:<fingerprint>` in `manualDms`): DmList
-   * shows the "(no room)" marker for them. Room-backed channels never set
-   * it; the room-DM shapes and behavior are untouched.
+   * shows the manual marker icon for them (audit I3, §10.10 — formerly the
+   * frozen "(no room)" literal). Room-backed channels never set it; the
+   * room-DM shapes and behavior are untouched.
    */
   manual?: boolean
   /**
    * Issue #105 (spec §12.5) — additive marker, true ONLY on signal-swarm
    * channels (keyed by the canonical identity fingerprint in `dms`): DmList
-   * shows the «(global)» marker for them, the sibling of the "(no room)"
-   * manual marker. Room-backed channels never set it (their keys are
-   * Trystero peerIds, a disjoint namespace from 32-hex fingerprints).
+   * shows the global marker icon for them (audit I3, §10.10 — formerly the
+   * frozen «(global)» literal), the sibling of the manual marker.
+   * Room-backed channels never set it (their keys are Trystero peerIds, a
+   * disjoint namespace from 32-hex fingerprints).
    */
   global?: boolean
   /**
@@ -1313,8 +1315,8 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
   // Issue #105 (spec §12.5) — signal-backed channels live in the SAME `dms`
   // slice as room DMs (keyed by the canonical identity fingerprint, a
   // namespace disjoint from Trystero peerIds); only the CREATOR differs: it
-  // stamps the additive `global: true` marker, the «(global)» sibling of the
-  // manual "(no room)" marker. Every other mutation rides the `dms` actions.
+  // stamps the additive `global: true` marker, the marker-icon sibling of
+  // the manual one (§10.10). Every other mutation rides the `dms` actions.
   // ---------------------------------------------------------------------------
 
   ensureGlobalDmChannel: (key, peerNick, peerFingerprint) =>

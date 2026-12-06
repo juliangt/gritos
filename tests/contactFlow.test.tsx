@@ -435,7 +435,7 @@ describe('Contact by fingerprint (knock out)', () => {
     room.receive('knock-ack', { accept: true, fp: ownFingerprint() }, peer.id)
     await flushCrypto()
 
-    // The dialog landed us in the DM view; the «(global)» channel exists.
+    // The dialog landed us in the DM view; the global channel exists.
     await waitFor(() => {
       expect(useAppStore.getState().activeView).toEqual({
         kind: 'dm',
@@ -448,7 +448,11 @@ describe('Contact by fingerprint (knock out)', () => {
     expect(channel?.available).toBe(true)
     expect(screen.getByRole('heading', { name: 'zorro-b' })).toBeInTheDocument()
     const dmSection = within(screen.getByRole('region', { name: 'Direct messages' }))
-    expect(dmSection.getByText('(global)')).toBeInTheDocument()
+    // Audit I3 — the marker is the globe glyph with the translated
+    // accessible name (§10.10), no longer the '(global)' text.
+    expect(
+      dmSection.getByRole('img', { name: 'Global DM channel — no shared room' }),
+    ).toBeInTheDocument()
 
     // One E2EE round trip through the real manager — B's sealed message
     // under the v3 identity-bound derivation (issue #138):

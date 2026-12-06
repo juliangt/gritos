@@ -15,10 +15,9 @@ import { es } from '../src/i18n/es'
  *     loanword, room is always «sala», knock is «solicitud de contacto»,
  *     opt-in is «activación voluntaria»), with a dictionary-wide ban on
  *     the rejected mistranslations,
- *  3. the FROZEN fragments ((no room)/(global), the 'gritos — ' prefix,
- *     the 'zorro-bravo' example) and the per-key `{placeholder}` token
- *     set — Spanish may reflow word order, never lose or retokenize a
- *     placeholder,
+ *  3. the FROZEN fragments (the 'gritos — ' prefix, the 'zorro-bravo'
+ *     example) and the per-key `{placeholder}` token set — Spanish may
+ *     reflow word order, never lose or retokenize a placeholder,
  *  4. register consistency: tuteo everywhere, no vosotros forms.
  *
  * The en↔es key parity and the runtime call-time liveness stay pinned by
@@ -34,9 +33,8 @@ function tokens(template: string): string[] {
 
 /** The en keys whose English copy mentions `room`/`rooms` as a word. */
 const roomKeys = keys.filter((key) => /\brooms?\b/i.test(en[key]))
-/** The spec-frozen literals/tokens that keep the English word in Spanish too. */
+/** The literal tokens that keep the English word in Spanish too. */
 const frozenRoomKeys = new Set<TranslationKey>([
-  'wizard.noRoomMarker', // the spec-frozen '(no room)' DmList marker
   'notifications.mentionTitle', // '#{room}' is a placeholder token, not prose
 ])
 
@@ -163,7 +161,9 @@ describe('glossary invariants (es.ts header, enforced)', () => {
         expect(es[key], `knock glossary miss on ${key}`).toMatch(/[Ss]olicit/)
       }
     }
-    expect(es['contact.globalMarkerTitle']).toContain('activación voluntaria')
+    // Audit I3 — the global marker's tooltip is the `dm.*Mark*` key now
+    // (§10.10); the «activación voluntaria» rendering rides with it.
+    expect(es['dm.globalMarkTitle']).toContain('activación voluntaria')
     expect(es['contact.toggleHint']).toMatch(/^Activación voluntaria:/)
   })
 
@@ -177,11 +177,18 @@ describe('glossary invariants (es.ts header, enforced)', () => {
 })
 
 describe('frozen fragments stay verbatim in Spanish', () => {
-  it('keeps the spec-frozen DmList markers', () => {
-    expect(es['wizard.noRoomMarker']).toBe(en['wizard.noRoomMarker'])
-    expect(es['wizard.noRoomMarker']).toBe('(no room)')
-    expect(es['contact.globalMarker']).toBe(en['contact.globalMarker'])
-    expect(es['contact.globalMarker']).toBe('(global)')
+  it('keeps no trace of the formerly frozen DmList markers (audit I3, §10.10)', () => {
+    // The '(no room)'/'(global)' literals were a spec freeze until audit I3
+    // replaced them with the shared DmChannelMark glyphs + these translated
+    // strings; the inverted pin guards against the English text sneaking
+    // back into either dictionary.
+    for (const key of keys) {
+      expect(es[key], `frozen marker literal on ${key}`).not.toBe('(no room)')
+      expect(es[key], `frozen marker literal on ${key}`).not.toBe('(global)')
+    }
+    // The marker strings are real translations, not the English copy.
+    expect(es['dm.manualMarkTitle']).not.toBe(en['dm.manualMarkTitle'])
+    expect(es['dm.globalMarkTitle']).not.toBe(en['dm.globalMarkTitle'])
   })
 
   it('keeps the gritos — notification prefix and the brand lowercase', () => {

@@ -201,14 +201,14 @@ describe('RoomSwitcher menu (audit E2)', () => {
     expect(within(secretRow).queryByText(/^0$/)).not.toBeInTheDocument()
 
     // DM rows: room-backed, global-marked and manual-marked channels, the
-    // disconnected manual one carrying the sidebar's marker vocabulary.
+    // disconnected manual one carrying the sidebar's marker vocabulary
+    // (audit I3 — the shared DmChannelMark glyphs with translated names).
     const lunaRow = within(menu).getByRole('menuitem', { name: /luna-cauta/ })
     expect(within(lunaRow).getByText('1')).toBeInTheDocument()
-    expect(within(menu).getByRole('menuitem', { name: /vea-global/ })).toHaveTextContent(
-      '(global)',
-    )
+    const globalRow = within(menu).getByRole('menuitem', { name: /vea-global/ })
+    expect(within(globalRow).getByRole('img', { name: 'Global DM channel — no shared room' })).toBeInTheDocument()
     const nixRow = within(menu).getByRole('menuitem', { name: /nix-remota/ })
-    expect(nixRow).toHaveTextContent('(no room)')
+    expect(within(nixRow).getByRole('img', { name: 'Manual DM — no shared room' })).toBeInTheDocument()
     expect(within(nixRow).getByText('4')).toBeInTheDocument()
     expect(within(nixRow).getByRole('img', { name: 'peer disconnected' })).toBeInTheDocument()
   })

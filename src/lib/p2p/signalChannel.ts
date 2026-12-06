@@ -75,7 +75,7 @@ import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFinge
  * Keying (§12.5): signal channels live in the SAME `dms` store slice as room
  * DMs, keyed by the CANONICAL IDENTITY FINGERPRINT (the fp is the product's
  * address; the swarm peerId is ephemeral per session), marked `global: true`
- * — the «(global)» sibling of the manual "(no room)" marker. Room channels
+ * — the marker-icon sibling of the manual one (§10.10). Room channels
  * are keyed by Trystero peerId, a disjoint namespace (46-char ids vs 32-hex
  * fingerprints), so the two DM kinds coexist in `DmList` without colliding.
  *
@@ -731,7 +731,8 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
       const channelKey = theirIdFp
       const channel = useAppStore.getState().dms[channelKey]
       // The receive path MAY open the channel (RF-04: created on open/send/
-      // receive), marked «(global)», pinning the keys-derived identity fp on
+      // receive), carrying the global marker icon, pinning the keys-derived
+      // identity fp on
       // creation (the first-write-wins TOFU anchor for this contact).
       // Issue #153 — the label is created from the sender's ANNOUNCED whoami
       // nickname (presence, keyed by the same derived fp), never from the

@@ -33,7 +33,7 @@ import {
  *   check → `knockPeer` (the manager validates presence and throws the typed
  *   `KnockError`, surfaced as its inline line) → waiting → resolved through
  *   the manager's `onKnockResolved` seam: an accept lands the user in the
- *   DM view (the manager already opened the «(global)» channel) and closes
+ *   DM view (the manager already opened the global channel) and closes
  *   the dialog; a reject shows the inline «rechazado» state.
  *
  * The optional note is capped at the §12.5 140 raw characters AT THE INPUT

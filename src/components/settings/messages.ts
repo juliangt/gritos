@@ -153,10 +153,10 @@ export function reactionChipTooltip(nicknames: readonly string[]): string {
 }
 
 // ---------------------------------------------------------------------------
-// Issue #97 (spec §12.2) — trackerless manual DMs: wizard strings, entry
-// points and the DmList marker. The exact spec texts live in i18n under
-// `wizard.*` (the «(no room)» marker is spec-frozen and stays literal
-// English in every locale).
+// Issue #97 (spec §12.2) — trackerless manual DMs: wizard strings and
+// entry points. The exact spec texts live in i18n under `wizard.*`.
+// (The DmList marker was a spec-frozen literal until audit I3 moved it to
+// the translated `dm.*Mark*` keys — §10.10.)
 // ---------------------------------------------------------------------------
 
 /** Sidebar DM section entry button (visible text and accessible name).
@@ -551,8 +551,9 @@ export const UPDATE_TOAST_DISMISS_LABEL = t('common.updateToastDismiss')
 // share screen (fingerprint + QR via the #100 machinery) and the «Contact
 // by fingerprint» knock flow, plus the inbound consent card. All wording
 // lives in i18n under `contact.*` (plus `qr.*` for the share screen's QR,
-// whose wording is the #100 one verbatim). The «(global)» marker is
-// spec-frozen and stays literal English in every locale.
+// whose wording is the #100 one verbatim). (The DmList marker was a
+// spec-frozen literal until audit I3 moved it to the translated
+// `dm.*Mark*` keys — §10.10.)
 // ---------------------------------------------------------------------------
 
 /** Privacy tab — the global-DM opt-in toggle (Settings → Privacy).

@@ -55,9 +55,11 @@ import type { Translations } from './en'
  * are pinned verbatim by tests/i18nSpanish.test.ts.
  *
  * Frozen fragments stay verbatim in both locales: the `{usage}` grammar
- * ('/nick <name>'), the spec-frozen '(no room)' and '(global)' markers, the
- * 'gritos — ' notification prefix, the 'zorro-bravo' nickname example and
- * the '#name' pieces of /rooms output.
+ * ('/nick <name>'), the 'gritos — ' notification prefix, the 'zorro-bravo'
+ * nickname example and the '#name' pieces of /rooms output. (The DmList
+ * channel markers were on this freeze list as the literals '(no room)' and
+ * '(global)' until audit I3 replaced them with icons + translated tooltips
+ * — §10.10; no other UI text is frozen anymore.)
  */
 export const es: Translations = {
   // -------------------------------------------------------------------------
@@ -547,6 +549,17 @@ export const es: Translations = {
   'dm.fingerprintCopied': 'Huella copiada.',
   'dm.peerDisconnectedHistory': 'El par se ha desconectado — el historial permanece',
 
+  // Auditoría I3 (§10.10) — los marcadores de DmList: los literales fijados
+  // '(no room)' (manual, §12.2) y '(global)' (global, §12.5) pasan a ser
+  // los glifos compartidos de DmChannelMark (eslabón / globo) con estas
+  // cadenas traducidas. La clave Aria nombra la marca para lectores de
+  // pantalla; la clave Title es el tooltip con la frase completa. Se
+  // muestran igual en DmList y en el menú del RoomSwitcher.
+  'dm.manualMarkAria': 'DM manual — sin sala compartida',
+  'dm.manualMarkTitle': 'Sin sala compartida — conversación directa creada manualmente mediante invitación',
+  'dm.globalMarkAria': 'Canal DM global — sin sala compartida',
+  'dm.globalMarkTitle': 'Sin sala compartida — conversación directa abierta por huella a través del canal global (activación voluntaria)',
+
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
@@ -749,8 +762,9 @@ export const es: Translations = {
   'qr.scanNote': 'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona en esta misma instalación.',
 
   // -------------------------------------------------------------------------
-  // wizard — the trackerless manual-DM wizard (issue #97, §12.2). The
-  // «(no room)» marker is spec-frozen (stays literal English in both locales).
+  // wizard — the trackerless manual-DM wizard (issue #97, §12.2). (The
+  // DmList marker lived here as the spec-frozen '(no room)' literal until
+  // audit I3 moved it to the translated `dm.*Mark*` keys — §10.10.)
   // -------------------------------------------------------------------------
 
   // Auditoría I2 — mayúscula inicial, el patrón del hermano «+ Unirse».
@@ -760,8 +774,6 @@ export const es: Translations = {
   // Auditoría I2 — es un botón propio, no fragmento de frase: mayúscula
   // inicial (docs/copy-style.md, regla 4).
   'wizard.bannerShortcut': 'O conéctate sin relays',
-  'wizard.noRoomMarker': '(no room)',
-  'wizard.noRoomTitle': 'Conversación creada manualmente mediante invitación, sin sala',
 
   'wizard.label': 'Conexión manual sin relays',
   'wizard.intro':
@@ -831,9 +843,11 @@ export const es: Translations = {
   'wizard.peerErrorTooLong': 'El mensaje supera el límite de 4000 caracteres.',
 
   // -------------------------------------------------------------------------
-  // contact — the global-DM contact flow (issue #105, §12.5). The «(global)»
-  // marker is spec-frozen; «knock» renders as «solicitud de contacto» and
-  // «opt-in» as «activación voluntaria» (see the glossary above).
+  // contact — the global-DM contact flow (issue #105, §12.5). (The DmList
+  // marker lived here as the spec-frozen '(global)' literal until audit I3
+  // moved it to the translated `dm.*Mark*` keys — §10.10.) «knock» renders
+  // as «solicitud de contacto» and «opt-in» as «activación voluntaria»
+  // (see the glossary above).
   // -------------------------------------------------------------------------
 
   'contact.toggleLabel': 'Canal DM global',
@@ -843,10 +857,6 @@ export const es: Translations = {
   'contact.entry': '+ Contacto',
   'contact.entryTitle':
     'Comparte tu huella («Mi contacto») o solicita el contacto de otro par mediante su huella («Contacto por huella»)',
-
-  'contact.globalMarker': '(global)',
-  'contact.globalMarkerTitle':
-    'Conversación directa abierta por huella a través del canal global (activación voluntaria)',
 
   'contact.dialogLabel': 'Contacto por huella',
   'contact.intro':

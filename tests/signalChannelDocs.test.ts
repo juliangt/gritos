@@ -32,8 +32,8 @@ import { DM_DISCONNECTED_TEXT } from '../src/lib/feed'
  *     knocker's interest),
  *  8. the phase 3 contact flow: `#contact=<fp>` deep link (same
  *     discipline as `#room=`), the exact consent card, rejected senders not
- *     remembered, the mute gate before parsing, and the «(global)» DmList
- *     marker,
+ *     remembered, the mute gate before parsing, and the global DmList
+ *     marker icon (audit I3's §10.10 amendment),
  *  9. mixed-version: the swarm is unreachable for old builds (they never
  *     join); unknown actions resolve per the §12.3 spike,
  * 10. the §8.1 state model: Settings.globalDm, the additive DmChannel
@@ -129,9 +129,17 @@ describe('global signal channel design note (issue #105)', () => {
     expect(spec).toContain('is discarded before parsing')
   })
 
-  it('pins the (global) DmList marker next to the manual (no room) precedent', () => {
-    expect(spec).toContain('"(global)"')
-    expect(spec).toContain('"(no room)"')
+  it('pins the §10.10 amendment: the frozen DmList literals became icon + translated tooltip (audit I3)', () => {
+    expect(spec).toContain(
+      'The DmList channel markers were unfrozen into icon + translated tooltip (audit I3)',
+    )
+    expect(spec).toContain('a chain link (`LinkIcon`) for the invitation-created manual channel')
+    expect(spec).toContain('a globe (`GlobeIcon`) for the global one')
+    expect(spec).toContain('`dm.manualMarkAria`/`dm.manualMarkTitle`')
+    expect(spec).toContain('`dm.globalMarkAria`/`dm.globalMarkTitle`')
+    // The old literals survive ONLY as the documented history of the change.
+    expect(spec).toContain('the literal "(global)" until audit I3')
+    expect(spec).toContain('the literal "(no room)" until audit I3')
   })
 
   it('pins the mixed-version stance: old peers never join; §12.3 spike applies', () => {
@@ -201,7 +209,7 @@ describe('global signal channel design note (issue #105)', () => {
     expect(spec).toContain(
       '3. Global DM channel (a dedicated signaling room) for DMs with no shared room (issue #105; design note in 12.5): **implemented**',
     )
-    expect(spec).toContain('a fingerprint-keyed channel marked "(global)" in DmList')
+    expect(spec).toContain('a fingerprint-keyed channel carrying the global marker icon in DmList')
     expect(spec).toContain(
       'complementary to item 3 (the global signaling channel), also already implemented',
     )
@@ -209,13 +217,13 @@ describe('global signal channel design note (issue #105)', () => {
     expect(spec).toContain('except for two deliberate paths')
   })
 
-  it('adds the features-reference bullet with the disclosed exposure and (global) marker', () => {
+  it('adds the features-reference bullet with the disclosed exposure and the global marker icon', () => {
     expect(features).toContain('Global DMs by fingerprint knock (issue #105, opt-in)')
     expect(features).toContain('"Global DM channel" (Settings → Privacy, **off by default**')
     expect(features).toContain(
       'joining exposes your IP, fingerprint and nickname to every opted-in peer',
     )
-    expect(features).toContain('shows the "(global)" marker in the sidebar')
+    expect(features).toContain('shows the global-DM marker icon in the sidebar')
     expect(features).toContain('never a browsable directory')
   })
 
@@ -260,9 +268,9 @@ describe('global signal channel design note (issue #105)', () => {
     // Toggle off → swarm left + channels disconnected; panic wipes.
     expect(qaChecklist).toContain('A leaves the swarm at once')
     expect(qaChecklist).toContain('the settings reset tears the swarm down')
-    // Room DMs unaffected; the (global) DmList marker.
+    // Room DMs unaffected; the global DmList marker icon (audit I3).
     expect(qaChecklist).toContain('room discovery and room DMs unaffected')
-    expect(qaChecklist).toContain('the global channel shows its "(global)" marker')
+    expect(qaChecklist).toContain('the global channel shows its global marker icon')
   })
 
   it('pins the audit-G7 amendments: the collapsed count pill and the capped card list', () => {

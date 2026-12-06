@@ -9,6 +9,7 @@ import { totalUnread } from '../../hooks/useUnreadCues'
 import { switcherEntries } from '../../lib/rooms'
 import { tPlural, useT } from '../../i18n/index'
 import { Badge } from '../common/Badge'
+import { DmChannelMark } from '../common/DmChannelMark'
 import { LatencyMark } from '../common/LatencyMark'
 import { StatusDot } from '../common/StatusDot'
 import { ACTION_AREA } from '../common/hitArea'
@@ -231,19 +232,12 @@ export function RoomSwitcher() {
                   unread={channel.unread}
                   onSelect={() => openDm(channel.peerId)}
                   // The DmList row markers, so a manual/global/disconnected
-                  // channel reads the same here as in the sidebar.
+                  // channel reads the same here as in the sidebar (audit I3:
+                  // the shared glyphs with translated tooltips, §10.10).
                   markers={
                     <>
-                      {channel.manual === true && (
-                        <span className="shrink-0 text-sm text-muted" title={t('wizard.noRoomTitle')}>
-                          {t('wizard.noRoomMarker')}
-                        </span>
-                      )}
-                      {channel.global === true && (
-                        <span className="shrink-0 text-sm text-muted" title={t('contact.globalMarkerTitle')}>
-                          {t('contact.globalMarker')}
-                        </span>
-                      )}
+                      {channel.manual === true && <DmChannelMark kind="manual" />}
+                      {channel.global === true && <DmChannelMark kind="global" />}
                       {!channel.available && (
                         <LatencyMark
                           latencyMs={null}
