@@ -274,6 +274,8 @@ export const es: Translations = {
   'settings.regenerateDialogBody':
     'Se generará un nuevo par de claves: tu huella cambiará y los canales DM con tus pares dejarán de coincidir. ¿Continuar?',
   'settings.regenerateConfirm': 'Regenerar',
+  // Audit H5 — busy label while regeneration runs (D17 idiom).
+  'settings.regeneratingBusy': 'Regenerando…',
 
   /**
    * Privacy tab — the transport-identity reset (issue #154): clears the
@@ -288,6 +290,8 @@ export const es: Translations = {
   'settings.transportIdentityDialogBody':
     'Se borrará la clave de firma de transporte guardada en este navegador y la app se recargará: las salas y el canal de señalización te verán como un par nuevo. ¿Continuar?',
   'settings.transportIdentityConfirm': 'Restablecer',
+  // Audit H5 — busy label while the record clears, before the reload.
+  'settings.transportResetBusy': 'Restableciendo…',
 
   'settings.autoJoinLobbyLabel': 'Unirse a #lobby automáticamente al iniciar',
   'settings.customTrackersHeading': 'Relays personalizados',
@@ -312,6 +316,8 @@ export const es: Translations = {
 
   'settings.maxActiveRoomsLabel': 'Límite de salas activas',
   'settings.reconnectAll': 'Reconectar todo',
+  // Audit H5 — busy label while the leave→rejoin sweep runs (D17 idiom).
+  'settings.reconnectingBusy': 'Reconectando…',
   // Audit F3 — the reconnect-all confirmation (while any room/DM is
   // connected) and the pending-changes notice for uncommitted draft edits.
   'settings.reconnectConfirm': 'Reconectar',

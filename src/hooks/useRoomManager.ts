@@ -76,7 +76,13 @@ export interface RoomManagerApi {
   /** Issue #95 — lifts a mute from the UI; false when it was not muted. */
   unmuteFromUi: (fingerprint: string) => boolean
   changeNickname: (nickname: string) => void
-  reconnectAll: () => void
+  /**
+   * Audit H5 — resolves when the leave→rejoin sweep finished, so the
+   * Network tab can hold its Reconnect-all button in the shared busy state
+   * for the whole (multi-room, PBKDF2-rederiving) sequence. Fire-and-forget
+   * callers are unaffected.
+   */
+  reconnectAll: () => Promise<void>
   /**
    * M5 (RF-07) — regenerates the cryptographic identity (new fingerprint),
    * persists it and re-announces presence + keys. No-op without a session.
@@ -199,9 +205,9 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     setNickname(nickname)
   }, [])
 
-  const reconnect = useCallback(() => {
-    void reconnectAll()
-  }, [])
+  // Audit H5 — the promise is returned (not swallowed), so callers that
+  // need the whole sweep finished before restoring their UI can await it.
+  const reconnect = useCallback(() => reconnectAll(), [])
 
   const regenerate = useCallback(async () => {
     await regenerateSessionIdentity()

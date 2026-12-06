@@ -394,6 +394,8 @@ export const en = {
   'settings.regenerateDialogBody':
     'A new key pair will be generated: your fingerprint will change and the DM channels with your peers will stop matching. Continue?',
   'settings.regenerateConfirm': 'Regenerate',
+  /** Audit H5 — busy label while regeneration runs (D17 idiom). */
+  'settings.regeneratingBusy': 'Regenerating…',
 
   /**
    * Privacy tab — the transport-identity reset (issue #154): clears the
@@ -408,6 +410,8 @@ export const en = {
   'settings.transportIdentityDialogBody':
     'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signaling channel will see you as a new peer. Continue?',
   'settings.transportIdentityConfirm': 'Reset',
+  /** Audit H5 — busy label while the record clears, before the reload. */
+  'settings.transportResetBusy': 'Resetting…',
 
   /** Network tab — auto-join (RF-02) and the custom-relay list. */
   'settings.autoJoinLobbyLabel': 'Auto-join #lobby on start',
@@ -440,6 +444,8 @@ export const en = {
   /** Network tab — the 1–6 active-room cap and the reconnect-all action. */
   'settings.maxActiveRoomsLabel': 'Active room limit',
   'settings.reconnectAll': 'Reconnect all',
+  /** Audit H5 — busy label while the leave→rejoin sweep runs (D17 idiom). */
+  'settings.reconnectingBusy': 'Reconnecting…',
   /** Audit F3 — the reconnect-all confirmation (shown while any room/DM is
    * connected; the title and confirm button reuse `settings.reconnectAll`/
    * `settings.reconnectConfirm`) and the pending-changes notice for

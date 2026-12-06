@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Modal } from '../common/Modal'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { Spinner } from '../common/Spinner'
 import { ManualBlobError, ManualPeerError, type ManualPeerState } from '../../lib/p2p/manualPeer'
 import { useT, t, type TranslationKey } from '../../i18n/index'
 import { manualBlobErrorText, manualPeerErrorText } from '../settings/messages'
@@ -41,6 +42,9 @@ import { useRoomManager } from '../../hooks/useRoomManager'
  *   textarea selects all on focus.
  * - a11y: the Modal carries the focus trap (useFocusTrap), every control has
  *   an accessible name and the progress line is a polite live region.
+ * - Audit H5 — the two handshake-wait status lines carry the shared G4
+ *   Spinner next to the text (the genuinely long waits); the blob-generation
+ *   wait stays text-only (local crypto, settles fast).
  */
 
 /** How long the «P2P channel established» confirmation stays before closing. */
@@ -414,14 +418,23 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
           </section>
         )}
 
+        {/* Audit H5 — the handshake waits are the wizard's genuinely long
+            operations (the manual WebRTC connect runs until both fake/real
+            peers converge), so the status lines carry the shared G4 Spinner
+            next to the text (the G4 ContactFlow waiting-line idiom; the text
+            carries the state, the spinner is aria-hidden). The blob
+            generation wait above stays text-only: it is local crypto and
+            settles fast. */}
         {screen === 'connecting' && (
-          <p role="status" className="text-xs text-muted">
+          <p role="status" className="flex items-center gap-1.5 text-xs text-muted">
+            <Spinner className="h-3 w-3 shrink-0 border-current" />
             {t('wizard.progressEstablishing')}
           </p>
         )}
 
         {screen === 'answerReady' && (
-          <p role="status" className="text-xs text-muted">
+          <p role="status" className="flex items-center gap-1.5 text-xs text-muted">
+            <Spinner className="h-3 w-3 shrink-0 border-current" />
             {t('wizard.progressEstablishing')}
           </p>
         )}

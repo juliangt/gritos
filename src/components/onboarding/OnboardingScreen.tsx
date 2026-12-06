@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { NicknameInput } from './NicknameInput'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { Spinner } from '../common/Spinner'
 import { StyledSelect } from '../common/StyledSelect'
 import { BrandMark } from '../common/BrandMark'
 import { generateNickname, isValidNickname, normalizeNickname } from '../../lib/nickname'
@@ -38,6 +39,10 @@ import { LANGUAGE_OPTIONS, THEME_OPTIONS } from '../settings/appearanceOptions'
  * - while the identity generates, Enter flips to a disabled 'Entering…'
  *   label and a ref guard backs the `entering` state so a re-entrant
  *   submit in the same batch cannot double-create the identity.
+ * - Audit H5 — the busy label carries the shared G4 Spinner (aria-hidden;
+ *   the label carries the state, the D17 idiom): the enter sequence spans
+ *   keypair generation, the vault write and the auto-join round-trips, so
+ *   the wait is user-noticeable.
  */
 export function OnboardingScreen() {
   const t = useT()
@@ -194,7 +199,16 @@ export function OnboardingScreen() {
             disabled={entering}
             className={buttonStyle('primary', 'ml-auto px-4 py-2 text-sm') + ` ${ACTION_AREA}`}
           >
-            {entering ? t('onboarding.enteringButton') : t('onboarding.enterButton')}
+            {entering ? (
+              // Audit H5 — the D17 busy idiom: shared Spinner (aria-hidden)
+              // + the state label on top of the disabled dim.
+              <span className="flex items-center gap-1.5">
+                <Spinner className="h-3 w-3 shrink-0 border-current" />
+                {t('onboarding.enteringButton')}
+              </span>
+            ) : (
+              t('onboarding.enterButton')
+            )}
           </button>
         </div>
         {autoJoinLobby && (

@@ -12,6 +12,7 @@ import { useRoomManager } from '../../hooks/useRoomManager'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { Spinner } from '../common/Spinner'
 import { showToast } from '../common/toastStore'
 import { Toggle } from './Toggle'
 import { useT, type TranslationKey } from '../../i18n/index'
@@ -32,6 +33,15 @@ import { unmutePeerAction } from './messages'
  * native <details>/<summary> "Read more" (audit F1) — the full text stays
  * in the record, nothing is deleted; the short one-line hints stay visible.
  * Every rendered string resolves through `t` (issue #119 — locale-live).
+ *
+ * Audit H5 — the two danger actions that RUN after their dialog closes
+ * (identity regeneration, the transport-identity reset) swap their resting
+ * label for the shared G4 Spinner + a state label while their await runs
+ * (the D17 idiom): regeneration re-derives the whole keypair (Web Crypto
+ * generateKey + the vault wrap) and the reset clears IndexedDB before the
+ * reload, both user-noticeable. The permission-request button stays
+ * untouched — its wait is owned by the browser's native prompt, not this
+ * UI.
  */
 
 /**
@@ -356,13 +366,23 @@ export function PrivacyTab() {
       <PrivacySection danger headingKey="settings.dangerZoneHeading">
         <div className="flex flex-col gap-1">
           <p className="text-xs text-muted">{t('settings.regenerateHint')}</p>
+          {/* Audit H5 — the D17 busy idiom on the action that runs after the
+              dialog closes: Spinner (aria-hidden) + state label ride the
+              disabled dim until regenerateIdentity resolves. */}
           <button
             type="button"
             onClick={() => setRegenerateDialogOpen(true)}
             disabled={regenerating}
             className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
           >
-            {t('settings.regenerateIdentity')}
+            {regenerating ? (
+              <span className="flex items-center gap-1.5">
+                <Spinner className="h-3 w-3 shrink-0 border-current" />
+                {t('settings.regeneratingBusy')}
+              </span>
+            ) : (
+              t('settings.regenerateIdentity')
+            )}
           </button>
         </div>
 
@@ -373,13 +393,22 @@ export function PrivacyTab() {
             note collapses behind Read more (audit F1). */}
         <div className="flex flex-col gap-1">
           <Disclosure noteKey="settings.transportIdentityNote" />
+          {/* Audit H5 — same D17 busy idiom: the button stays disabled with
+              the state label until the record clears and the reload fires. */}
           <button
             type="button"
             onClick={() => setTransportDialogOpen(true)}
             disabled={resettingTransport}
             className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
           >
-            {t('settings.transportIdentityAction')}
+            {resettingTransport ? (
+              <span className="flex items-center gap-1.5">
+                <Spinner className="h-3 w-3 shrink-0 border-current" />
+                {t('settings.transportResetBusy')}
+              </span>
+            ) : (
+              t('settings.transportIdentityAction')
+            )}
           </button>
         </div>
 

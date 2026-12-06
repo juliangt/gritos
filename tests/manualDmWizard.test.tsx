@@ -291,6 +291,14 @@ describe('manual DM wizard (issue #97, spec §12.2)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
     expect(await screen.findByText(MANUAL_DM_PROGRESS_ESTABLISHING)).toBeInTheDocument()
 
+    // Audit H5 — the handshake wait (a genuinely long, peer-dependent
+    // operation) carries the shared G4 Spinner next to the status text.
+    const establishingLine = screen.getByText(MANUAL_DM_PROGRESS_ESTABLISHING).closest('p')
+    expect(establishingLine).not.toBeNull()
+    const spinner = establishingLine?.querySelector('span[aria-hidden="true"]')
+    expect(spinner).not.toBeNull()
+    expect(spinner).toHaveClass('motion-safe:animate-spin')
+
     connectPair(pair)
 
     // Connection-status vocabulary at connect (§12.2 contract), then the
