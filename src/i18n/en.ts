@@ -1144,6 +1144,41 @@ export const en = {
   /** Retry control after a guard failure (visible error + retry, RNF-07). */
   'wizard.retryButton': 'Start over',
 
+  // Audit G3 (issue #268) — wizard usability: visible title, step indicator,
+  // numbered instructions and field hints. Every pinned string above stays
+  // untouched; this block only ADDS keys.
+
+  /** Step indicator: the two blob exchanges every role walks (badge shown
+   * above the section of the exchange the user is in). */
+  'wizard.stepOf': 'Step {step} of {total}',
+
+  /** Step section headings — what the user is looking at in each exchange. */
+  'wizard.stepInviteTitle': 'Your invitation',
+  'wizard.stepPasteAnswerTitle': 'Your contact’s answer',
+  'wizard.stepPasteInviteTitle': 'The invitation you received',
+  'wizard.stepAnswerTitle': 'Your answer',
+
+  /** Numbered instructions, create role: the invite-blob section (1–2) and
+   * the answer-paste section (3–4), one short sentence per action in order. */
+  'wizard.createStep1':
+    'Copy this invitation and send it to your contact over any channel (email, another messenger…).',
+  'wizard.createStep2': 'Your contact generates their answer and sends it back to you.',
+  'wizard.createStep3': 'Paste the answer you received below.',
+  'wizard.createStep4': 'Press “Connect”: when the channel is ready, the conversation opens.',
+
+  /** Numbered instructions, answer role: the invite-paste screen (1–2) and
+   * the answer-blob screen (3–4). */
+  'wizard.answerPasteStep1': 'Paste the invitation you received below.',
+  'wizard.answerPasteStep2': 'Press “Generate answer”: you will get an answer to send back.',
+  'wizard.answerReadyStep1': 'Copy this answer and send it back to your contact.',
+  'wizard.answerReadyStep2': 'Keep this window open: the channel establishes when your contact connects.',
+
+  /** Field placeholders are short format hints; the visible labels carry the
+   * full text (audit G3: labels visible, placeholders stay hints). */
+  'wizard.pasteInvitePlaceholder': 'Paste the invitation here…',
+  'wizard.pasteAnswerPlaceholder': 'Paste the answer here…',
+  'wizard.expectedFingerprintPlaceholder': 'e.g. 1A2B 3C4D 5E6F 7890 12AB 34CD 56EF 7890',
+
   /**
    * Inline errors for a rejected paste, keyed by the engine's ManualBlobError
    * reason (§12.2 validation order). The wizard stays open: the paste can be

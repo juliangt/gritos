@@ -3,7 +3,7 @@ import { Modal } from '../common/Modal'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { ManualBlobError, ManualPeerError, type ManualPeerState } from '../../lib/p2p/manualPeer'
-import { useT, t } from '../../i18n/index'
+import { useT, t, type TranslationKey } from '../../i18n/index'
 import { manualBlobErrorText, manualPeerErrorText } from '../settings/messages'
 import { useRoomManager } from '../../hooks/useRoomManager'
 
@@ -28,6 +28,17 @@ import { useRoomManager } from '../../hooks/useRoomManager'
  * - Machine-guard failures (`failed`) and post-connect drops surface the
  *   visible error + «Start over» (RNF-07): a new exchange always needs
  *   a fresh engine and fresh blobs (§12.2 reconnection).
+ * - Audit G3 (issue #268) — the flow reads as a wizard: a visible title
+ *   (mirroring the dialog's accessible name, `wizard.label`) sits above
+ *   every screen; each screen labels its exchange with a «Step N of 2»
+ *   badge + heading (the two blob exchanges, exactly what the code does —
+ *   the roles are parallel modes, each walking the same two steps); a
+ *   numbered list per step tells the user what to do with the blob and
+ *   what happens next; the paste/fingerprint fields carry visible labels
+ *   (placeholders stay short format hints); the role actions render as
+ *   `primary` buttons and Cancel goes quiet (`ghost`); every text keeps
+ *   the A10 ≥12px floor (`text-xs` and up only) and the copyable blob
+ *   textarea selects all on focus.
  * - a11y: the Modal carries the focus trap (useFocusTrap), every control has
  *   an accessible name and the progress line is a polite live region.
  */
@@ -53,6 +64,44 @@ function errorTextFor(error: unknown): string {
   if (error instanceof ManualBlobError) return manualBlobErrorText(error.reason)
   if (error instanceof ManualPeerError) return manualPeerErrorText(error.code) ?? error.message
   return error instanceof Error && error.message !== '' ? error.message : t('errors.unknown')
+}
+
+/** Total steps of the flow: the two copy/paste blob exchanges (§12.2). */
+const STEP_TOTAL = 2
+
+/** Audit G3 — the numbered instructions of each step, in display order.
+ * Keys (not strings), so the list renders locale-live. */
+const CREATE_BLOB_STEPS: readonly TranslationKey[] = ['wizard.createStep1', 'wizard.createStep2']
+const CREATE_PASTE_STEPS: readonly TranslationKey[] = ['wizard.createStep3', 'wizard.createStep4']
+const ANSWER_PASTE_STEPS: readonly TranslationKey[] = [
+  'wizard.answerPasteStep1',
+  'wizard.answerPasteStep2',
+]
+const ANSWER_BLOB_STEPS: readonly TranslationKey[] = [
+  'wizard.answerReadyStep1',
+  'wizard.answerReadyStep2',
+]
+
+/** The «Step N of 2» badge anchoring the exchange the user is in. */
+function StepBadge(props: { step: 1 | 2 }) {
+  const t = useT()
+  return (
+    <p className="text-xs font-semibold uppercase tracking-wide text-accent">
+      {t('wizard.stepOf', { step: props.step, total: STEP_TOTAL })}
+    </p>
+  )
+}
+
+/** The numbered «what to do now» list of one step (12px, quiet). */
+function StepInstructions(props: { keys: readonly TranslationKey[] }) {
+  const t = useT()
+  return (
+    <ol className="list-decimal space-y-1 pl-5 text-xs leading-snug text-muted">
+      {props.keys.map((key) => (
+        <li key={key}>{t(key)}</li>
+      ))}
+    </ol>
+  )
 }
 
 export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
@@ -249,28 +298,40 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
   return (
     <Modal open={props.open} onClose={handleCancel} label={t('wizard.label')}>
       <div className="flex flex-col gap-3">
+        {/* Audit G3 — visible title, mirroring the dialog's accessible name. */}
+        <h2 className="text-base font-semibold leading-tight">{t('wizard.label')}</h2>
+
         {screen === 'pick' && (
           <>
             <p className="text-xs text-muted">{t('wizard.intro')}</p>
-            <button
-              type="button"
-              onClick={handleCreateInvite}
-              className={buttonStyle('secondary', 'px-2 py-1.5 text-sm font-medium') + ` ${ACTION_AREA}`}
-            >
-              {t('wizard.roleInviteButton')}
-            </button>
-            <button
-              type="button"
-              onClick={handleStartAnswer}
-              className={buttonStyle('secondary', 'px-2 py-1.5 text-sm font-medium') + ` ${ACTION_AREA}`}
-            >
-              {t('wizard.roleAnswerButton')}
-            </button>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={handleCreateInvite}
+                className={buttonStyle('primary', 'px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+              >
+                {t('wizard.roleInviteButton')}
+              </button>
+              <button
+                type="button"
+                onClick={handleStartAnswer}
+                className={buttonStyle('primary', 'px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+              >
+                {t('wizard.roleAnswerButton')}
+              </button>
+            </div>
           </>
         )}
 
+        {/* The blob section shared by both roles: role A shows the invite
+         * (step 1), role B the answer (step 2). `connecting` is role A's
+         * post-paste wait, still showing the invite. */}
         {(screen === 'inviteReady' || screen === 'answerReady' || screen === 'connecting') && (
-          <>
+          <section className="flex flex-col gap-2">
+            <StepBadge step={screen === 'answerReady' ? 2 : 1} />
+            <h3 className="text-sm font-semibold">
+              {t(screen === 'answerReady' ? 'wizard.stepAnswerTitle' : 'wizard.stepInviteTitle')}
+            </h3>
             {blob !== '' ? (
               <>
                 <p className="text-xs text-accent" role="note">
@@ -280,7 +341,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
                   aria-label={t('wizard.inviteBlobLabel')}
                   readOnly
                   value={blob}
-                  rows={6}
+                  rows={8}
                   onFocus={(event) => event.currentTarget.select()}
                   className="w-full resize-none break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-xs leading-snug focus:border-accent"
                 />
@@ -298,33 +359,46 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
                     </span>
                   )}
                 </div>
+                {/* What to do with the blob, in order. During `connecting`
+                 * the exchanges are done: progress text only. */}
+                {screen === 'inviteReady' && <StepInstructions keys={CREATE_BLOB_STEPS} />}
+                {screen === 'answerReady' && <StepInstructions keys={ANSWER_BLOB_STEPS} />}
               </>
             ) : (
               <p role="status" className="text-xs text-muted">
                 {t('wizard.progressGenerating')}
               </p>
             )}
-          </>
+          </section>
         )}
 
         {screen === 'inviteReady' && (
-          <div className="flex flex-col gap-2">
+          <section className="flex flex-col gap-2">
+            <StepBadge step={2} />
+            <h3 className="text-sm font-semibold">{t('wizard.stepPasteAnswerTitle')}</h3>
+            <StepInstructions keys={CREATE_PASTE_STEPS} />
+            <label htmlFor="manual-dm-paste-answer" className="text-xs font-medium">
+              {t('wizard.pasteAnswerLabel')}
+            </label>
             <textarea
-              aria-label={t('wizard.pasteAnswerLabel')}
+              id="manual-dm-paste-answer"
               value={pasted}
               onChange={(event) => setPasted(event.target.value)}
               rows={4}
-              placeholder={t('wizard.pasteAnswerLabel')}
+              placeholder={t('wizard.pasteAnswerPlaceholder')}
               className="w-full resize-none break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-xs leading-snug focus:border-accent"
             />
             {/* Issue #152 — optional out-of-band anchor: a filled field makes
              * the connect refuse any answer carrying another fingerprint. */}
+            <label htmlFor="manual-dm-expected-fingerprint-answer" className="text-xs font-medium">
+              {t('wizard.expectedFingerprintLabel')}
+            </label>
             <input
+              id="manual-dm-expected-fingerprint-answer"
               type="text"
-              aria-label={t('wizard.expectedFingerprintLabel')}
               value={expectedFingerprint}
               onChange={(event) => setExpectedFingerprint(event.target.value)}
-              placeholder={t('wizard.expectedFingerprintLabel')}
+              placeholder={t('wizard.expectedFingerprintPlaceholder')}
               spellCheck={false}
               autoComplete="off"
               className="w-full break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-xs focus:border-accent"
@@ -337,7 +411,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
             >
               {t('wizard.connectButton')}
             </button>
-          </div>
+          </section>
         )}
 
         {screen === 'connecting' && (
@@ -353,23 +427,32 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
         )}
 
         {screen === 'answerPaste' && (
-          <div className="flex flex-col gap-2">
+          <section className="flex flex-col gap-2">
+            <StepBadge step={1} />
+            <h3 className="text-sm font-semibold">{t('wizard.stepPasteInviteTitle')}</h3>
+            <StepInstructions keys={ANSWER_PASTE_STEPS} />
+            <label htmlFor="manual-dm-paste-invite" className="text-xs font-medium">
+              {t('wizard.pasteInviteLabel')}
+            </label>
             <textarea
-              aria-label={t('wizard.pasteInviteLabel')}
+              id="manual-dm-paste-invite"
               value={pasted}
               onChange={(event) => setPasted(event.target.value)}
               rows={6}
-              placeholder={t('wizard.pasteInviteLabel')}
+              placeholder={t('wizard.pasteInvitePlaceholder')}
               className="w-full resize-none break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-xs leading-snug focus:border-accent"
             />
             {/* Issue #152 — optional out-of-band anchor for the invite too:
              * a filled field makes the answer refuse a foreign fingerprint. */}
+            <label htmlFor="manual-dm-expected-fingerprint-invite" className="text-xs font-medium">
+              {t('wizard.expectedFingerprintLabel')}
+            </label>
             <input
+              id="manual-dm-expected-fingerprint-invite"
               type="text"
-              aria-label={t('wizard.expectedFingerprintLabel')}
               value={expectedFingerprint}
               onChange={(event) => setExpectedFingerprint(event.target.value)}
-              placeholder={t('wizard.expectedFingerprintLabel')}
+              placeholder={t('wizard.expectedFingerprintPlaceholder')}
               spellCheck={false}
               autoComplete="off"
               className="w-full break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-xs focus:border-accent"
@@ -382,7 +465,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
             >
               {t('wizard.generateAnswerButton')}
             </button>
-          </div>
+          </section>
         )}
 
         {screen === 'connected' && (
@@ -412,10 +495,12 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
           </p>
         )}
 
+        {/* Audit G3 — Cancel goes quiet: the step's action is the primary
+         * control, cancelling is the escape hatch (ghost + muted text). */}
         <button
           type="button"
           onClick={handleCancel}
-          className={buttonStyle('secondary', 'px-2 py-1.5 text-sm font-medium') + ` ${ACTION_AREA}`}
+          className={buttonStyle('ghost', 'px-2 py-1.5 text-sm font-medium text-muted') + ` ${ACTION_AREA}`}
         >
           {t('common.cancel')}
         </button>

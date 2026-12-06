@@ -760,6 +760,33 @@ export const es: Translations = {
   'wizard.progressConnected': 'Canal P2P establecido',
   'wizard.retryButton': 'Empezar de nuevo',
 
+  // Audit G3 (issue #268) — wizard usability: visible title, step indicator,
+  // numbered instructions and field hints. The pinned strings above stay
+  // untouched; this block only ADDS keys.
+
+  'wizard.stepOf': 'Paso {step} de {total}',
+
+  'wizard.stepInviteTitle': 'Tu invitación',
+  'wizard.stepPasteAnswerTitle': 'La respuesta de tu contacto',
+  'wizard.stepPasteInviteTitle': 'La invitación que recibiste',
+  'wizard.stepAnswerTitle': 'Tu respuesta',
+
+  'wizard.createStep1':
+    'Copia esta invitación y envíala a tu contacto por cualquier canal (correo, otra mensajería…).',
+  'wizard.createStep2': 'Tu contacto genera su respuesta y te la envía.',
+  'wizard.createStep3': 'Pega abajo la respuesta que hayas recibido.',
+  'wizard.createStep4': 'Pulsa «Conectar»: cuando el canal esté listo, la conversación se abre.',
+
+  'wizard.answerPasteStep1': 'Pega abajo la invitación que hayas recibido.',
+  'wizard.answerPasteStep2': 'Pulsa «Generar respuesta»: obtendrás una respuesta que enviar.',
+  'wizard.answerReadyStep1': 'Copia esta respuesta y envíala de vuelta a tu contacto.',
+  'wizard.answerReadyStep2':
+    'Deja esta ventana abierta: el canal se establece cuando tu contacto se conecta.',
+
+  'wizard.pasteInvitePlaceholder': 'Pega aquí la invitación…',
+  'wizard.pasteAnswerPlaceholder': 'Pega aquí la respuesta…',
+  'wizard.expectedFingerprintPlaceholder': 'p. ej. 1A2B 3C4D 5E6F 7890 12AB 34CD 56EF 7890',
+
   'wizard.blobErrorEncoding': 'El texto pegado no es una invitación válida.',
   'wizard.blobErrorVersion': 'La invitación usa una versión de formato desconocida.',
   'wizard.blobErrorRole': 'El texto pegado no es del tipo esperado (invitación o respuesta).',

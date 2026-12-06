@@ -16,6 +16,7 @@ import { generateEphemeralSession, type EphemeralSession } from '../src/lib/cryp
 import { canonicalFingerprint, clearDmKeyCache } from '../src/lib/crypto/dm'
 import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { t } from '../src/i18n/index'
 import { installFakeTrystero } from './fakeTrystero'
 import {
   connectPair,
@@ -659,5 +660,121 @@ describe('manual DM wizard (issue #97, spec §12.2)', () => {
     await waitFor(() => {
       expect(screen.getByText('zorro-b is typing…')).toBeInTheDocument()
     })
+  })
+})
+
+describe('manual DM wizard usability (audit G3, issue #268)', () => {
+  /** The «Step N of 2» badge as the English runtime renders it. */
+  const stepOf = (step: 1 | 2) => t('wizard.stepOf', { step, total: 2 })
+
+  it('shows a visible title mirroring the dialog name, and no step badge before a role is picked', () => {
+    render(<WizardHarness />)
+    const dialog = screen.getByRole('dialog', { name: MANUAL_DM_WIZARD_LABEL })
+    // A visible <h2> with the same string as the dialog's accessible name.
+    expect(
+      within(dialog).getByRole('heading', { level: 2, name: MANUAL_DM_WIZARD_LABEL }),
+    ).toBeInTheDocument()
+    // The role pick precedes the numbered exchanges: no step badge yet.
+    expect(within(dialog).queryByText(stepOf(1))).toBeNull()
+    expect(within(dialog).queryByText(stepOf(2))).toBeNull()
+  })
+
+  it('ranks the role actions primary and leaves Cancel quiet (hierarchy)', () => {
+    render(<WizardHarness />)
+    const invite = screen.getByRole('button', { name: MANUAL_DM_ROLE_INVITE_BUTTON })
+    const answer = screen.getByRole('button', { name: MANUAL_DM_ROLE_ANSWER_BUTTON })
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    for (const button of [invite, answer]) {
+      expect(button).toHaveClass('bg-accent') // the primary fill (audit C4)
+      expect(button).not.toHaveClass('bg-surface')
+    }
+    // Ghost: no fill at all, muted text.
+    expect(cancel).not.toHaveClass('bg-accent')
+    expect(cancel).not.toHaveClass('bg-surface')
+    expect(cancel).toHaveClass('text-muted')
+  })
+
+  it('labels the answer-paste step: badge, numbered instructions and visible field labels', () => {
+    render(<WizardHarness />)
+    fireEvent.click(screen.getByRole('button', { name: MANUAL_DM_ROLE_ANSWER_BUTTON }))
+    // Role B's first exchange is step 1 of 2.
+    expect(screen.getByText(stepOf(1))).toBeInTheDocument()
+    // One numbered list carrying the step's two instructions.
+    const list = screen.getByRole('list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    // The paste and fingerprint fields carry VISIBLE <label> elements now.
+    const pasteLabel = screen.getByText(MANUAL_DM_PASTE_INVITE_LABEL)
+    expect(pasteLabel.tagName).toBe('LABEL')
+    expect(pasteLabel).toHaveAttribute('for', 'manual-dm-paste-invite')
+    const fingerprintLabel = screen.getByText(MANUAL_DM_EXPECTED_FINGERPRINT_LABEL)
+    expect(fingerprintLabel.tagName).toBe('LABEL')
+    expect(fingerprintLabel).toHaveAttribute('for', 'manual-dm-expected-fingerprint-invite')
+    // Placeholders stay short hints, no longer the label text itself.
+    expect(screen.getByLabelText(MANUAL_DM_PASTE_INVITE_LABEL)).toHaveAttribute(
+      'placeholder',
+      t('wizard.pasteInvitePlaceholder'),
+    )
+    expect(screen.getByLabelText(MANUAL_DM_EXPECTED_FINGERPRINT_LABEL)).toHaveAttribute(
+      'placeholder',
+      t('wizard.expectedFingerprintPlaceholder'),
+    )
+    // The A10 ≥12px floor: labels, instructions and fields stay text-xs+.
+    expect(pasteLabel).toHaveClass('text-xs')
+    expect(list).toHaveClass('text-xs')
+    expect(screen.getByLabelText(MANUAL_DM_PASTE_INVITE_LABEL)).toHaveClass('text-xs')
+  })
+
+  it('role A sees step 1 for the invite blob and step 2 for the answer paste, with select-all on the blob', async () => {
+    const pair = createFakePeerPair()
+    installFakePeerConnectionFactory([pair.pcA, pair.pcB])
+    render(<WizardHarness />)
+    fireEvent.click(screen.getByRole('button', { name: MANUAL_DM_ROLE_INVITE_BUTTON }))
+    await untilParked(() => pair.pcA)
+    pair.pcA.completeGathering()
+    const inviteBlob = await waitForBlob(MANUAL_DM_INVITE_BLOB_LABEL)
+
+    // Both exchanges on screen, each with its badge, heading and list.
+    expect(screen.getByText(stepOf(1))).toBeInTheDocument()
+    expect(screen.getByText(stepOf(2))).toBeInTheDocument()
+    expect(screen.getAllByRole('list')).toHaveLength(2)
+    expect(screen.getByText(t('wizard.stepInviteTitle'))).toBeInTheDocument()
+    expect(screen.getByText(t('wizard.stepPasteAnswerTitle'))).toBeInTheDocument()
+
+    // The blob textarea keeps the 12px floor and selects all on focus.
+    const textarea = screen.getByLabelText(MANUAL_DM_INVITE_BLOB_LABEL) as HTMLTextAreaElement
+    expect(textarea).toHaveClass('text-xs')
+    fireEvent.focus(textarea)
+    expect(textarea.selectionStart).toBe(0)
+    expect(textarea.selectionEnd).toBe(inviteBlob.length)
+  })
+
+  it('role B sees step 2 with send-back instructions once the answer blob is ready', async () => {
+    const pair = createFakePeerPair()
+    installFakePeerConnectionFactory([pair.pcA, pair.pcB])
+    render(<WizardHarness />)
+    fireEvent.click(screen.getByRole('button', { name: MANUAL_DM_ROLE_ANSWER_BUTTON }))
+    const sessionA = await createSessionIdentity('zorro-a')
+    const ephA = await generateEphemeralSession()
+    const engineA = new ManualPeerEngine({ role: 'invite', session: sessionA, ephemeral: ephA })
+    const inviting = engineA.createInvite()
+    await untilParked(() => pair.pcA)
+    pair.pcA.completeGathering()
+    const inviteBlob = await inviting
+
+    fireEvent.change(screen.getByLabelText(MANUAL_DM_PASTE_INVITE_LABEL), {
+      target: { value: inviteBlob },
+    })
+    fireEvent.click(screen.getByRole('button', { name: MANUAL_DM_GENERATE_ANSWER_BUTTON }))
+    await untilParked(() => pair.pcB)
+    pair.pcB.completeGathering()
+    await waitForBlob(MANUAL_DM_INVITE_BLOB_LABEL)
+
+    // Step 2 of 2 now, with the copy/send-back instructions.
+    expect(screen.getByText(stepOf(2))).toBeInTheDocument()
+    expect(screen.queryByText(stepOf(1))).toBeNull()
+    expect(screen.getByText(t('wizard.stepAnswerTitle'))).toBeInTheDocument()
+    const list = screen.getByRole('list')
+    expect(within(list).getByText(t('wizard.answerReadyStep1'))).toBeInTheDocument()
+    expect(within(list).getByText(t('wizard.answerReadyStep2'))).toBeInTheDocument()
   })
 })
