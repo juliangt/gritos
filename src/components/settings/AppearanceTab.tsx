@@ -9,19 +9,22 @@ import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { setLanguagePreference, useT, type LanguageSetting } from '../../i18n/index'
 import { Toggle } from './Toggle'
-import { LANGUAGE_OPTIONS, THEME_OPTIONS } from './appearanceOptions'
+import { LANGUAGE_OPTIONS, TEXT_SIZE_OPTIONS, THEME_OPTIONS } from './appearanceOptions'
 
 /**
  * Appearance tab (RF-07/RF-10): the «Profile» section with the nickname
  * editor (audit F2 — moved here from the strip above the settings tabs,
  * with the exact same behavior), the theme radio group — the settings
  * store is the single source of truth and useTheme applies it live — the
+ * text-size radio group (audit C10, S/M/L: the tab writes the store, and
+ * useTextSize applies the `data-textsize` attribute on <html> live), the
  * UI language picker (issue #119), the initial sidebar collapsed state
  * from `gritos:ui` and, last, the in-app install entry (audit J3) shown
  * only while the browser offers the install prompt. Labels resolve
  * through `t` at render time (issue #119); the persisted ThemeChoice
- * VALUES ('light'/'dark'/'system') and the LanguageSetting VALUES
- * ('auto'/'en'/'es') are data and stay literal.
+ * VALUES ('light'/'dark'/'system'), the TextSizeChoice VALUES
+ * ('s'/'m'/'l') and the LanguageSetting VALUES ('auto'/'en'/'es') are data
+ * and stay literal.
  */
 
 /**
@@ -174,6 +177,31 @@ export function AppearanceTab() {
                 value={option.value}
                 checked={settings.theme === option.value}
                 onChange={() => setSettings({ theme: option.value })}
+                className="size-4 accent-[var(--color-accent)]"
+              />
+              {t(option.labelKey)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {/* Audit C10 (P3, umbrella #166) — the text-size pick, the theme
+          group's exact pattern (radio rows at the 40 px floor): the tab
+          writes the settings store only, and the live application is
+          useTextSize's `data-textsize` attribute on <html>. The spacing
+          classes here (min-h-10 rows, the 40 px hit floor) stay rem-exact
+          under every step — only the `--text-*` variables move. */}
+      <fieldset className="flex flex-col gap-1">
+        <legend className="text-sm font-medium">{t('settings.textSizeLabel')}</legend>
+        <div className="flex flex-col gap-1">
+          {TEXT_SIZE_OPTIONS.map((option) => (
+            <label key={option.value} className="flex min-h-10 items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="textsize"
+                value={option.value}
+                checked={settings.textSize === option.value}
+                onChange={() => setSettings({ textSize: option.value })}
                 className="size-4 accent-[var(--color-accent)]"
               />
               {t(option.labelKey)}

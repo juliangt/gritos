@@ -148,4 +148,26 @@ describe('settings persistence (spec §8.2)', () => {
     const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
     expect(freshStore.getState().settings.language).toBe('es')
   })
+
+  it('persists and rehydrates the UI text size (audit C10)', async () => {
+    // 'm' (the untouched Tailwind scale) rides `gritos:settings` from the
+    // start, like every other field.
+    expect(useSettingsStore.getState().settings.textSize).toBe('m')
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { textSize: string })
+        .textSize,
+    ).toBe('m')
+
+    useSettingsStore.getState().setSettings({ textSize: 'l' })
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { textSize: string })
+        .textSize,
+    ).toBe('l')
+
+    // A reload restores the persisted size — useTextSize then applies the
+    // data-textsize attribute before the first paint (hooks/useTextSize).
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.textSize).toBe('l')
+  })
 })

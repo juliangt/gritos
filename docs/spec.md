@@ -164,6 +164,7 @@ A modal with three tabs. Every change is saved to `localStorage` instantly.
 **Appearance**
 
 - Theme: Light / Dark / System (default System).
+- Text size: Small / Medium / Large (default Medium; audit C10) — re-scales the UI text live through the `data-textsize` attribute on <html> (8.1's `textSize`), without a reload and without moving the touch/text floors.
 - Initial sidebar collapsed state (remembered).
 
 ### RF-08 · Panic button
@@ -346,6 +347,7 @@ interface Settings {
   shareHistory: boolean // issue #102 — opt-in history gossip (the "Share my recent history with late joiners" toggle of Settings → Privacy): only when true may an explicit `hist-req` request (7.1) be answered with at most the last 50 chat messages of that room held in memory (never DMs or system lines, 7.3). Default: false — silence by default. Lives inside gritos:settings (8.2), so the panic button wipes it
   globalDm: boolean // issue #105 — opt-in global DM channel (12.5): joining the well-known signal swarm and admitting fingerprint knocks (the "Global DM channel" toggle of Settings → Privacy). Default: false — off; joining exposes IP, fingerprint and nickname to the swarm (9.5), so turning it on is a visible privacy decision, never a silent one. Lives inside gritos:settings (8.2), so the panic button wipes it; turning it off leaves the swarm ON THE SPOT and destroys its in-memory state and its channels (12.5)
   language: 'en' | 'es' | 'auto' // issue #119 — UI language (10.10). Default: 'auto' follows the browser (Spanish when navigator.language starts with "es", English otherwise); an explicit 'en'/'es' wins over the browser. Validated by normalizeSettings like every other field (any other value falls back to the default) and persisted inside gritos:settings (8.2) — no sixth localStorage key, so the panic button wipes it with the rest
+  textSize: 's' | 'm' | 'l' // audit C10 (polish, #166) — UI text size. Default: 'm' leaves the Tailwind text scale untouched; 's'/'l' re-scale the `--text-*` theme variables through a `data-textsize` attribute on <html> (src/styles/index.css) applied live by useTextSize, so the feed/composer text grows or shrinks while the spacing-derived floors (the ≥40 px hit areas of audit A5 and the 12 px `text-xs` floor pinned at Small, audits A10/C7) stay pixel-exact. Validated by normalizeSettings (any other value falls back to 'm') and persisted inside gritos:settings (8.2), wiped by the panic button with the rest
 }
 
 interface Identity {

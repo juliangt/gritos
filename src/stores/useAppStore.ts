@@ -13,6 +13,9 @@ import { REACT_EMOJIS, type ReactEmoji } from '../lib/p2p/protocol'
 
 export type ThemeChoice = 'light' | 'dark' | 'system'
 
+/** Audit C10 — the UI text-size steps: Small / Medium / Large. */
+export type TextSizeChoice = 's' | 'm' | 'l'
+
 export interface Settings {
   /** Join #lobby automatically on start. Default: true */
   autoJoinLobby: boolean
@@ -74,6 +77,18 @@ export interface Settings {
    * button like the rest of the record. Default: 'auto'.
    */
   language: LanguageSetting
+  /**
+   * Audit C10 (P3, umbrella #166) — UI text size. 'm' (the default) leaves
+   * the Tailwind text scale untouched; 's'/'l' re-scale the `--text-*`
+   * theme variables through the `data-textsize` attribute on <html>
+   * (styles/index.css), so every `text-*` utility grows or shrinks while
+   * the rem-based spacing utilities — the ≥40 px hit-area floors (audit A5)
+   * and the 12 px `text-xs` floor kept at 's' — stay exact. Applied live by
+   * useTextSize (src/hooks/useTextSize.ts). Rides inside `gritos:settings`
+   * (spec §8.2) and is wiped by the panic button like the rest of the
+   * record. Default: 'm'.
+   */
+  textSize: TextSizeChoice
 }
 
 export interface Identity {

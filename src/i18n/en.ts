@@ -439,6 +439,15 @@ export const en = {
   'settings.themeSystem': 'System',
   'settings.collapseSidebarLabel': 'Collapse sidebar on start',
 
+  /** Appearance tab — the text-size radio group (audit C10, umbrella
+   * #166): labels only; the persisted TextSizeChoice VALUES 's'/'m'/'l'
+   * are data, never translated. The steps re-scale the UI text via the
+   * `data-textsize` attribute on <html>; Medium is the default scale. */
+  'settings.textSizeLabel': 'Text size',
+  'settings.textSizeSmall': 'Small',
+  'settings.textSizeMedium': 'Medium',
+  'settings.textSizeLarge': 'Large',
+
   /** Appearance tab — the UI-language picker (issue #119). 'English' and
    * 'Español' are endonyms: they render in their own language under every
    * locale (the standard for language menus) and therefore stay literal in

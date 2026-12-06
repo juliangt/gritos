@@ -36,12 +36,14 @@
  * list (`record.trackers` wins when it is an array, `record.relays`
  * otherwise) so exported or hand-written settings that speak the new
  * vocabulary hydrate correctly; the alias feeds the identical
- * validation + eviction pass.
+ * validation + eviction pass. Audit C10: the UI text size joins the enum
+ * pass like `theme`/`language` — only 's'/'m'/'l' survive verbatim,
+ * anything else falls back to 'm' (the default Tailwind scale).
  */
 
 import { canonicalFingerprint } from './crypto/dm'
 import type { LanguageSetting } from '../i18n/index'
-import type { Settings, ThemeChoice } from '../stores/useAppStore'
+import type { Settings, TextSizeChoice, ThemeChoice } from '../stores/useAppStore'
 
 /** RF-02 active-room cap, enforced by the NetworkTab UI (1–6). */
 export const MIN_ACTIVE_ROOMS = 1
@@ -57,6 +59,9 @@ const THEMES: readonly ThemeChoice[] = ['light', 'dark', 'system']
  * Issue #119 — the only UI-language values the app knows.
  */
 const LANGUAGES: readonly LanguageSetting[] = ['en', 'es', 'auto']
+
+/** Audit C10 — the only text-size values the app knows (Small/Medium/Large). */
+const TEXT_SIZES: readonly TextSizeChoice[] = ['s', 'm', 'l']
 
 /**
  * Issue #132 — the five `wss://` defaults baked into the retired
@@ -295,5 +300,11 @@ export function normalizeSettings(raw: unknown, fallback: Settings): Settings {
     language: LANGUAGES.includes(record.language as LanguageSetting)
       ? (record.language as LanguageSetting)
       : fallback.language,
+    // Audit C10 — same enum pass as `theme`/`language`: only 's'/'m'/'l'
+    // survive verbatim, anything else falls back to 'm' (the untouched
+    // Tailwind scale).
+    textSize: TEXT_SIZES.includes(record.textSize as TextSizeChoice)
+      ? (record.textSize as TextSizeChoice)
+      : fallback.textSize,
   }
 }

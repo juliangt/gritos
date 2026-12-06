@@ -38,6 +38,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // Issue #119: 'auto' follows the browser language (Spanish for es*,
   // English otherwise); the i18n runtime resolves it on boot and on change.
   language: 'auto',
+  // Audit C10: 'm' is the untouched Tailwind text scale; 's'/'l' re-scale
+  // the `--text-*` variables via the data-textsize attribute on <html>.
+  textSize: 'm',
 }
 
 export interface SettingsStore {

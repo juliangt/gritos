@@ -6,6 +6,7 @@ import { UpdateToast } from './components/common/UpdateToast'
 import { FeedbackToast } from './components/common/FeedbackToast'
 import { useAppBootstrap } from './hooks/useAppBootstrap'
 import { useTheme } from './hooks/useTheme'
+import { useTextSize } from './hooks/useTextSize'
 import { useUnreadCues } from './hooks/useUnreadCues'
 import { useAppStore } from './stores/useAppStore'
 
@@ -23,6 +24,9 @@ import { useAppStore } from './stores/useAppStore'
  */
 export default function App() {
   useTheme()
+  // Audit C10 — the persisted S/M/L text size, applied as the data-textsize
+  // attribute on <html> before the first paint (see useTextSize).
+  useTextSize()
   useAppBootstrap()
   // Audit H3 — the unfocused-window attention cues: "(N) " title prefix and
   // the favicon dot while unread is pending outside the focused window.

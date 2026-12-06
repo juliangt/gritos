@@ -143,6 +143,23 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     expect(normalizeSettings({ language: true }, FALLBACK).language).toBe('auto')
   })
 
+  it('accepts only the text-size enum and falls back to medium (audit C10)', () => {
+    // Absent or hostile → the documented default: 'm' (the untouched
+    // Tailwind text scale). Same enum pass as `theme`/`language`.
+    expect(DEFAULT_SETTINGS.textSize).toBe('m')
+    expect(normalizeSettings({}, FALLBACK).textSize).toBe('m')
+    // The three valid values survive verbatim.
+    expect(normalizeSettings({ textSize: 's' }, FALLBACK).textSize).toBe('s')
+    expect(normalizeSettings({ textSize: 'm' }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: 'l' }, FALLBACK).textSize).toBe('l')
+    // Anything else — unknown string, wrong type — falls back.
+    expect(normalizeSettings({ textSize: 'xl' }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: 'SMALL' }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: 42 }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: null }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: true }, FALLBACK).textSize).toBe('m')
+  })
+
   it('keeps only well-formed wss:// trackers', () => {
     expect(
       normalizeSettings(
@@ -252,6 +269,7 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
       shareHistory: true,
       globalDm: true,
       language: 'es',
+      textSize: 's',
     }
     expect(normalizeSettings(valid, FALLBACK)).toEqual(valid)
   })

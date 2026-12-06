@@ -146,6 +146,54 @@
 }
 
 /*
+ * Audit C10 (P3, umbrella #166) — the user text-size preference (S/M/L).
+ *
+ * Mechanism: the persisted choice ('s'/'l'; 'm' is the default and applies
+ * NO attribute) is set as `data-textsize` on <html> by useTextSize
+ * (src/hooks/useTextSize.ts), and these blocks override Tailwind v4's
+ * `--text-*` font-size theme variables in place. The utilities the app
+ * uses (`text-xs`/`text-sm`/`text-base`/`text-2xl`) compile to
+ * `font-size: var(--text-xs)` etc. (verified in the built CSS), and the
+ * paired `--text-*--line-height` variables are unitless ratios — so each
+ * step re-scales the rendered text of the whole UI (feed messages, the
+ * composer, metadata, headings) while line heights track automatically.
+ *
+ * Why NOT `html { font-size }` or `zoom`: every spacing utility here is
+ * rem-based (`--spacing: 0.25rem`), so a root font-size change or a zoom
+ * would scale the whole LAYOUT with the text — at Small (14 px root) the
+ * 40 px hit-area floors (`min-h-10`, audit A5/A10) would collapse to 35 px
+ * and `text-xs` to 10.5 px, below the 12 px text floor (audit A10/C7).
+ * Overriding only the `--text-*` variables keeps every spacing-derived
+ * floor pixel-exact and deliberately pins `text-xs` AT its 0.75rem (12 px)
+ * floor on Small — the floor tokens themselves are untouched, exactly the
+ * constraint of audits A10/C7.
+ *
+ * The rules are unlayered (like `.dark` above), so they beat the defaults
+ * Tailwind emits inside `@layer theme { :root, :host { … } }` regardless of
+ * specificity. Rendered sizes (16 px root): Small — sm 13 px, base 14 px,
+ * xs stays 12 px; Large — sm 16 px, base 18 px, xs 14 px (above the floor;
+ * floors are minimums). Large headings (text-2xl, the onboarding mark
+ * wordmark) step 24 → 30 px; Small steps 24 → 22 px.
+ */
+html[data-textsize='s'] {
+  --text-xs: 0.75rem; /* pinned at the 12 px floor (audit A10/C7) */
+  --text-sm: 0.8125rem; /* 13 px */
+  --text-base: 0.875rem; /* 14 px */
+  --text-lg: 1rem; /* 16 px */
+  --text-xl: 1.125rem; /* 18 px */
+  --text-2xl: 1.375rem; /* 22 px */
+}
+
+html[data-textsize='l'] {
+  --text-xs: 0.875rem; /* 14 px — above the 12 px floor */
+  --text-sm: 1rem; /* 16 px */
+  --text-base: 1.125rem; /* 18 px */
+  --text-lg: 1.3125rem; /* 21 px */
+  --text-xl: 1.5rem; /* 24 px */
+  --text-2xl: 1.875rem; /* 30 px */
+}
+
+/*
  * Border-radius rule (audit C3): Tailwind's rounded utilities ARE the tokens
  * — no CSS vars needed — and every element picks exactly one by family:
  *   rounded-md    controls: buttons, inputs, selects, textareas, list rows

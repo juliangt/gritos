@@ -307,6 +307,15 @@ export const es: Translations = {
   'settings.themeSystem': 'Sistema',
   'settings.collapseSidebarLabel': 'Contraer la barra lateral al iniciar',
 
+  // Audit C10 — the text-size radio group (Settings → Appearance): labels
+  // only; the persisted TextSizeChoice VALUES 's'/'m'/'l' are data, never
+  // translated. The steps re-scale the UI text via the `data-textsize`
+  // attribute on <html>; Medium is the default scale.
+  'settings.textSizeLabel': 'Tamaño del texto',
+  'settings.textSizeSmall': 'Pequeño',
+  'settings.textSizeMedium': 'Mediano',
+  'settings.textSizeLarge': 'Grande',
+
   // Issue #119 — the UI-language picker: only the label and the 'Auto'
   // option translate; 'English'/'Español' are literal endonyms in both
   // locales (they always render in their own language).

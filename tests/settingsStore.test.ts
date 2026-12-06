@@ -41,6 +41,9 @@ describe('settings store defaults (spec §8.1)', () => {
       // Issue #119 — 'auto' follows the browser language (Spanish for es*,
       // English otherwise); 'en'/'es' pin the locale.
       language: 'auto',
+      // Audit C10 — 'm' is the untouched Tailwind text scale; 's'/'l'
+      // re-scale the `--text-*` variables via the data-textsize attribute.
+      textSize: 'm',
     })
   })
 
