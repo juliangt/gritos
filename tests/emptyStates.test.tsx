@@ -2,7 +2,7 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/App'
 import { MessageFeed } from '../src/components/chat/MessageFeed'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
@@ -13,6 +13,9 @@ import {
   EMPTY_RECENTS_TEXT,
   EMPTY_ROOM_FEED_TEXT,
 } from '../src/lib/feed'
+import { t } from '../src/i18n/index'
+import { buildRoomLink } from '../src/lib/shareLinks'
+import { QR_DIALOG_LABEL } from '../src/components/settings/messages'
 import { useAppStore, type Identity, type Message } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { installFakeTrystero } from './fakeTrystero'
@@ -167,5 +170,147 @@ describe('M6 empty states (discrete)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: 'Recent rooms' })).not.toBeInTheDocument()
     })
+  })
+})
+
+/**
+ * Audit D11 (P2) — the empty room had no call to action: the H1 line told
+ * the user to share the room name but made them walk to the header for it.
+ * The empty state is now a small centered block — H1's narrative line
+ * (byte-identical), ONE discovery sentence (serverless: the link IS the
+ * room) and two CTAs («Share link», «Show QR») wired to the SAME
+ * `useRoomShare` seam the header buttons drive (ChatLayout passes the one
+ * instance down to both).
+ */
+describe('Audit D11 — empty room call to action', () => {
+  const DISCOVERY_SENTENCE = t('feed.emptyRoomDiscovery')
+  const SHARE_CTA = t('feed.emptyRoomShareCta')
+  const QR_CTA = t('feed.emptyRoomQrCta')
+
+  function renderFeedWithActions(emptyActions?: { onShare: () => void; onShowQr: () => void }) {
+    return render(
+      <MessageFeed
+        messages={[]}
+        peers={[]}
+        fifoTrimmed={false}
+        expiredCount={0}
+        recoveredCount={0}
+        ariaLabel="Messages"
+        emptyStateText={EMPTY_ROOM_FEED_TEXT}
+        emptyActions={emptyActions}
+      />,
+    )
+  }
+
+  it('renders the discovery sentence and both labeled CTAs firing the shared seam', () => {
+    const onShare = vi.fn()
+    const onShowQr = vi.fn()
+    renderFeedWithActions({ onShare, onShowQr })
+
+    // H1's calm line stays pinned and first; the ONE new sentence follows.
+    expect(screen.getByRole('status')).toHaveTextContent(EMPTY_ROOM_FEED_TEXT)
+    expect(screen.getByText(DISCOVERY_SENTENCE)).toBeInTheDocument()
+
+    // Both CTAs render with accessible names from their labels and call the
+    // seam's handlers (the same objects the header buttons use).
+    const shareCta = screen.getByRole('button', { name: SHARE_CTA })
+    const qrCta = screen.getByRole('button', { name: QR_CTA })
+    expect(shareCta).toBeInTheDocument()
+    expect(qrCta).toBeInTheDocument()
+    fireEvent.click(shareCta)
+    expect(onShare).toHaveBeenCalledTimes(1)
+    expect(onShowQr).not.toHaveBeenCalled()
+    fireEvent.click(qrCta)
+    expect(onShowQr).toHaveBeenCalledTimes(1)
+    expect(onShare).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the plain single line (no CTAs) when the caller passes no actions', () => {
+    renderFeedWithActions(undefined)
+    expect(screen.getByRole('status')).toHaveTextContent(EMPTY_ROOM_FEED_TEXT)
+    expect(screen.queryByText(DISCOVERY_SENTENCE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: SHARE_CTA })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: QR_CTA })).not.toBeInTheDocument()
+  })
+
+  it('the whole block disappears on the first message (existing condition)', () => {
+    const onShare = vi.fn()
+    const onShowQr = vi.fn()
+    const { rerender } = renderFeedWithActions({ onShare, onShowQr })
+
+    rerender(
+      <MessageFeed
+        messages={[userMessage('hola')]}
+        peers={[]}
+        fifoTrimmed={false}
+        expiredCount={0}
+        recoveredCount={0}
+        ariaLabel="Messages"
+        emptyStateText={EMPTY_ROOM_FEED_TEXT}
+        emptyActions={{ onShare, onShowQr }}
+      />,
+    )
+    expect(screen.queryByText(EMPTY_ROOM_FEED_TEXT)).not.toBeInTheDocument()
+    expect(screen.queryByText(DISCOVERY_SENTENCE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: SHARE_CTA })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: QR_CTA })).not.toBeInTheDocument()
+  })
+
+  it('the app room view drives the header-owned seam: Show QR opens the header QR popover, Share link fires navigator.share', async () => {
+    const share = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window.navigator, 'share', { value: share, configurable: true })
+    // jsdom has no 2D context; stub it to null so paintQr no-ops quietly
+    // (the popover's link fallback stays the usable surface).
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(null)
+
+    useAppStore.getState().setIdentity(IDENTITY)
+    render(<App />)
+    // #lobby auto-joins and focuses (default settings).
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).not.toBeNull()
+    })
+
+    expect(screen.getByText(DISCOVERY_SENTENCE)).toBeInTheDocument()
+    const shareCta = screen.getByRole('button', { name: SHARE_CTA })
+    const qrCta = screen.getByRole('button', { name: QR_CTA })
+
+    // «Show QR» opens the SAME popover the header's QR button owns
+    // (ChatLayout's single useRoomShare instance; ChatHeader renders it).
+    fireEvent.click(qrCta)
+    expect(screen.getByRole('dialog', { name: QR_DIALOG_LABEL })).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: QR_DIALOG_LABEL })).not.toBeInTheDocument()
+
+    // «Share link» takes the navigator.share path with the exact payload
+    // the header button produces (buildRoomLink — never a password).
+    fireEvent.click(shareCta)
+    await waitFor(() => {
+      expect(share).toHaveBeenCalledTimes(1)
+    })
+    expect(share).toHaveBeenCalledWith({
+      title: 'Room #lobby on gritos',
+      url: buildRoomLink('lobby'),
+    })
+
+    getContext.mockRestore()
+  })
+
+  it('the DM empty state keeps its single line — no share CTAs', async () => {
+    useAppStore.getState().setIdentity(IDENTITY)
+    render(<App />)
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).not.toBeNull()
+    })
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-1', 'luna-cauta', 'A31F 09BC 77D2 4E5A')
+    store.setDmAvailable('peer-1', true)
+    store.setActiveView({ kind: 'dm', peerId: 'peer-1' })
+
+    expect(await screen.findByText(EMPTY_DM_FEED_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(DISCOVERY_SENTENCE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: SHARE_CTA })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: QR_CTA })).not.toBeInTheDocument()
   })
 })

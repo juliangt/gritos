@@ -1,15 +1,14 @@
 import { useState } from 'react'
 import type { Room } from '../../stores/useAppStore'
 import { roomStatusText } from '../../lib/rooms'
-import { buildRoomLink } from '../../lib/shareLinks'
 import { useT } from '../../i18n/index'
 import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
-import { showToast } from '../common/toastStore'
 import { SettingsModal } from '../settings/SettingsModal'
 import { QrSharePopover } from './QrSharePopover'
+import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
 
 /**
  * Main-area header (spec §10.1/§10.3): '#name' with the 🔒 marker, the
@@ -50,36 +49,27 @@ import { QrSharePopover } from './QrSharePopover'
  * (`order-last basis-full`), where the status text wraps instead of
  * truncating. At ≥640 px (`sm:`) the single §10.1 row comes back with the
  * exact same element order as before.
+ *
+ * Audit D11 — the share action and the QR-open state moved into the
+ * `useRoomShare` hook (the reusable seam the empty room's feed CTAs drive
+ * too). This header stays the QR POPOVER'S OWNER (its suites pin it here):
+ * when the caller supplies a `share` instance (ChatLayout's, shared with
+ * MessageFeed) the header's buttons drive it; standalone renders fall back
+ * to the header's own hook instance — identical behavior either way, the
+ * share/toast logic itself exists only in the hook.
  */
-export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => void }) {
+export function ChatHeader(props: {
+  room: Room | null
+  onToggleSidebar: () => void
+  /** Audit D11 — the shared seam; omitted → the header's own instance. */
+  share?: RoomShare
+}) {
   const t = useT()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [qrOpen, setQrOpen] = useState(false)
-
-  // Issue #41 — share the current room: the Web Share sheet when available,
-  // the clipboard otherwise, with feedback on the shared toast (audit H2).
-  // The URL never carries the password.
-  const shareRoom = () => {
-    const room = props.room
-    if (room === null) return
-    const url = buildRoomLink(room.name)
-    if (typeof navigator.share === 'function') {
-      void navigator.share({ title: t('chat.shareTitle', { name: room.name }), url }).catch(() => {
-        // Share sheet dismissed — nothing to report.
-      })
-      return
-    }
-    void navigator.clipboard
-      ?.writeText(url)
-      .then(() => {
-        showToast({ kind: 'success', message: t('chat.linkCopied') })
-      })
-      .catch(() => {
-        // Audit H2 — clipboard denied is no longer silent: the warning
-        // toast says so honestly; the room name remains visible here.
-        showToast({ kind: 'warning', message: t('common.copyFailed') })
-      })
-  }
+  // Audit D11 — the local instance backs standalone renders (tests); when
+  // the caller passes the shared one, this one simply stays dormant.
+  const localShare = useRoomShare(props.room)
+  const share = props.share ?? localShare
 
   return (
     // Audit B1 — `flex-wrap` lets the status group take its own full-width
@@ -147,7 +137,7 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
           </div>
           <button
             type="button"
-            onClick={shareRoom}
+            onClick={share.shareRoom}
             aria-label={t('chat.shareRoomAria')}
             title={t('chat.shareRoomAria')}
             // Audit E1 — the peer-count span that carried the desktop
@@ -162,7 +152,7 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
           </button>
           <button
             type="button"
-            onClick={() => setQrOpen(true)}
+            onClick={share.openQr}
             aria-label={t('qr.buttonLabel')}
             title={t('qr.buttonLabel')}
             className={buttonStyle('ghost', 'px-1.5 py-1 text-xs font-semibold leading-none') + ` ${MOBILE_HIT_AREA}`}
@@ -185,7 +175,7 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       {props.room !== null && (
-        <QrSharePopover room={props.room} open={qrOpen} onClose={() => setQrOpen(false)} />
+        <QrSharePopover room={props.room} open={share.qrOpen} onClose={share.closeQr} />
       )}
     </header>
   )

@@ -24,7 +24,10 @@ import { useMentionCandidates } from '../../hooks/useMentionCandidates'
  * renders once the 500-message cap has trimmed the history, the TTL
  * separator once the expiry sweep has removed messages (issue #96) and the
  * recovered separator once opt-in history gossip has appended rows (issue
- * #102). An empty feed shows a discrete invitation (M6 empty states) and —
+ * #102). An empty feed shows a discrete invitation (M6 empty states; audit
+ * D11 upgrades the room variant to a centered block with a discovery
+ * sentence and Share link / Show QR CTAs on the header's `useRoomShare`
+ * seam) and —
  * rooms only, via the optional `historyAsk` prop — the one-tap card that
  * offers to ask the room for its recent messages (issue #102 phase 3:
  * nothing automatic, dismissed by either button). `role="log"` + the
@@ -71,6 +74,14 @@ export function MessageFeed(props: {
   unreadAtOpen?: number
   /** Shown when the feed has no messages (M6 empty state). */
   emptyStateText?: string
+  /**
+   * Audit D11 — the room empty state's two calls to action («Share link»,
+   * «Show QR»), wired to the same `useRoomShare` seam the header buttons
+   * drive. Defined → the single-line empty state upgrades to the centered
+   * block (narrative line + discovery sentence + CTAs); undefined (DM
+   * feeds, MessageFeed-only renders) keeps the exact M6 line.
+   */
+  emptyActions?: { onShare: () => void; onShowQr: () => void }
   /**
    * Issue #102 phase 3 — when defined, the inline history-request card
    * renders (rooms only; DM feeds never pass it). Visibility itself is the
@@ -178,11 +189,50 @@ export function MessageFeed(props: {
         {props.recoveredCount > 0 && (
           <p className="my-1 text-center text-xs text-muted">{t('feed.recoveredSeparator')}</p>
         )}
-        {props.messages.length === 0 && props.emptyStateText !== undefined && (
-          <p role="status" className="my-8 text-center text-sm text-muted">
-            {props.emptyStateText}
-          </p>
-        )}
+        {props.messages.length === 0 && props.emptyStateText !== undefined ? (
+          props.emptyActions === undefined ? (
+            <p role="status" className="my-8 text-center text-sm text-muted">
+              {props.emptyStateText}
+            </p>
+          ) : (
+            // Audit D11 — the room's upgraded empty state: a small centered
+            // block (no card chrome — the feed stays minimalist) with H1's
+            // calm narrative line, ONE factual sentence on how discovery
+            // works (serverless: the link IS the room) and the two CTAs,
+            // riding the header's share/QR seam. It vanishes on the first
+            // message like the old line did, and coexists with the D10
+            // history card (rendered right below — the card only offers
+            // when a peer can answer; the CTAs never conflict with it).
+            // Plain content: role="status" keeps the polite announcement
+            // the old line had, nothing else.
+            <div role="status" className="my-8 flex flex-col items-center gap-2 text-center">
+              <p className="max-w-sm text-sm text-muted">{props.emptyStateText}</p>
+              <p className="max-w-sm text-xs text-muted">{t('feed.emptyRoomDiscovery')}</p>
+              {/* Audit A5 — both CTAs grow the ≥40 px hit area; audit C4 —
+                  both from the shared secondary variant. */}
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={props.emptyActions.onShare}
+                  className={
+                    buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+                  }
+                >
+                  {t('feed.emptyRoomShareCta')}
+                </button>
+                <button
+                  type="button"
+                  onClick={props.emptyActions.onShowQr}
+                  className={
+                    buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+                  }
+                >
+                  {t('feed.emptyRoomQrCta')}
+                </button>
+              </div>
+            </div>
+          )
+        ) : null}
         {props.historyAsk !== undefined && (
           <section
             aria-label={t('settings.historyAskLabel')}
