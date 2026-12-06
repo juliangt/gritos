@@ -193,11 +193,23 @@
  *   pl-safe / pr-safe          apply the raw landscape inset (no floor: the
  *                              only consumer, the ChatLayout drawer overlay,
  *                              has no padding of its own).
+ *   top-safe-<n>               position a fixed surface n spacing steps BELOW
+ *                              the top inset — calc(env(...) + n × --spacing),
+ *                              additive on purpose: a position has no previous
+ *                              padding to keep as a floor, and max() would let
+ *                              a tall notch (59 px on recent iPhones) swallow
+ *                              the spacing step and slide the surface back over
+ *                              the content the cutout pushed down. The one
+ *                              consumer (the update toast, audit B10) must sit
+ *                              below the mobile header, which grows by the same
+ *                              inset the toast is offset by — so the inset ADDS
+ *                              to the offset instead of competing with it.
  *
  * Consumers: ChatHeader/DmHeader (top), ChatInput composer (bottom),
- * OnboardingScreen (top), ChatLayout drawer overlay (left/right). Pinned by
- * tests/buildOutput.test.ts (the generated CSS) and class pins in
- * tests/responsive.test.tsx / tests/onboarding.test.tsx.
+ * OnboardingScreen (top), ChatLayout drawer overlay (left/right),
+ * UpdateToast (top, audit B10). Pinned by tests/buildOutput.test.ts (the
+ * generated CSS) and class pins in tests/responsive.test.tsx /
+ * tests/onboarding.test.tsx / tests/updateToast.test.tsx.
  */
 @utility pt-safe-* {
   padding-top: max(env(safe-area-inset-top), --spacing(--value(integer)));
@@ -205,6 +217,26 @@
 
 @utility pb-safe-* {
   padding-bottom: max(env(safe-area-inset-bottom), --spacing(--value(integer)));
+}
+
+@utility top-safe-* {
+  top: calc(env(safe-area-inset-top) + --spacing(--value(integer)));
+}
+
+/**
+ * Audit B10 follow-up — the same compact-shell conditions as ChatLayout's
+ * MOBILE_QUERY (audit B8): drawer-mode viewports, i.e. narrow windows
+ * (≤960 px) OR short ones (≤500 px, landscape phones). Surfaces that must
+ * dodge mobile-only collisions (the update toast vs the composer) key off
+ * this variant instead of `max-sm:` so a landscape phone — wide but a phone
+ * layout — is covered too. Keep the query in sync with MOBILE_QUERY.
+ * (Block form with an explicit @media: the shorthand `(…)` form does not
+ * parse a comma-separated condition list.)
+ */
+@custom-variant compact-shell {
+  @media (max-width: 960px), (max-height: 500px) {
+    @slot;
+  }
 }
 
 @utility pl-safe {
