@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
+import { FeedbackToast } from '../src/components/common/FeedbackToast'
+import { useToastStore } from '../src/components/common/toastStore'
 import * as manager from '../src/lib/p2p/roomManager'
 import {
   ICE_ERROR_TEXT,
@@ -572,6 +574,103 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     renderModal()
     openTab('Privacy')
     expect(screen.queryByText(en['settings.identityPlaintextNotice'])).not.toBeInTheDocument()
+  })
+})
+
+describe('Privacy tab — Your identity (audit E5)', () => {
+  // 128-bit fingerprint in the spaced 8×4 display form, as the session
+  // identity stores it (computeFingerprint's §9.1 format).
+  const OWN_FP = 'A31F 09BC 77D2 4E5A 51C0 FFEE 1234 5678'
+
+  beforeEach(() => {
+    useToastStore.getState().dismiss()
+  })
+
+  afterEach(() => {
+    useToastStore.getState().dismiss()
+    Reflect.deleteProperty(window.navigator, 'clipboard')
+  })
+
+  function seedIdentity(): void {
+    useAppStore.getState().setIdentity({
+      nickname: 'zorro-bravo',
+      fingerprint: OWN_FP,
+      createdAt: 1_700_000_000_000,
+    })
+  }
+
+  function stubClipboard(writeText: ReturnType<typeof vi.fn>): void {
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+  }
+
+  it('renders the section with the spaced fingerprint while Global DM is OFF (no opt-in gate)', () => {
+    // The whole point of E5: the own fingerprint is reachable without the
+    // Global-DM opt-in, so the section renders with the setting at its
+    // default OFF (set explicitly to pin the contract).
+    useSettingsStore.getState().setSettings({ globalDm: false })
+    seedIdentity()
+    renderModal()
+    openTab('Privacy')
+
+    expect(screen.getByRole('heading', { name: 'Your identity' })).toBeInTheDocument()
+    expect(screen.getByText('Share it so others can verify your messages.')).toBeInTheDocument()
+    expect(screen.getByText(OWN_FP)).toHaveClass('font-mono')
+    expect(screen.getByRole('button', { name: 'Copy fingerprint' })).toBeEnabled()
+    // The Global-DM toggle stays OFF and the section is still there.
+    expect(screen.getByRole('checkbox', { name: 'Global DM channel' })).not.toBeChecked()
+  })
+
+  it('renders nothing without an identity (identity-less renders stay unchanged)', () => {
+    renderModal()
+    openTab('Privacy')
+    expect(screen.queryByRole('heading', { name: 'Your identity' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Copy fingerprint' })).not.toBeInTheDocument()
+  })
+
+  it('Copy writes the spaced own fingerprint to the clipboard and confirms on the success toast', async () => {
+    seedIdentity()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    render(
+      <>
+        <SettingsModal open onClose={() => {}} />
+        <FeedbackToast />
+      </>,
+    )
+    openTab('Privacy')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy fingerprint' }))
+
+    // The H2 contract, same as DmHeader/PeerList/E4 footer: the exact
+    // displayed spaced 8×4 form goes to the clipboard and the pinned
+    // `dm.fingerprintCopied` wording confirms on a success toast.
+    const toast = await screen.findByText('Fingerprint copied.')
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith(OWN_FP)
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'success')
+  })
+
+  it('a denied clipboard shows the honest warning toast (no crash, no success)', async () => {
+    seedIdentity()
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    stubClipboard(writeText)
+    render(
+      <>
+        <SettingsModal open onClose={() => {}} />
+        <FeedbackToast />
+      </>,
+    )
+    openTab('Privacy')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy fingerprint' }))
+
+    const toast = await screen.findByText('Copy failed — the browser blocked clipboard access.')
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'warning')
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Fingerprint copied.')).not.toBeInTheDocument()
   })
 })
 

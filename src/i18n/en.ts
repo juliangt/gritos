@@ -225,6 +225,18 @@ export const en = {
     'Connections are P2P by design: whoever shares a room with you can see your IP address, and configuring TURN does not hide it from peers (the browser keeps announcing your public address). Tracker operators see connection metadata in less detail: your IP, opaque ids and join instants.',
 
   /**
+   * Audit E5 — the Privacy-tab "Your identity" section: the user's own
+   * fingerprint in the spaced 8×4 display form with a Copy button. It is
+   * NOT gated behind the Global-DM opt-in (or any other setting) — the
+   * identity belongs to the user, so it renders unconditionally and can be
+   * shared for verification without first enabling the global-DM channel.
+   */
+  /** The section heading. */
+  'settings.identityHeading': 'Your identity',
+  /** The one-line helper under the heading: why the fingerprint matters. */
+  'settings.identityShareHint': 'Share it so others can verify your messages.',
+
+  /**
    * Issue #95 — local moderation: peer mute controls. The dialog discloses
    * (before acting) that muting a peer with an open DM channel also ignores
    * their future DMs (phase 2 receive-path enforcement).

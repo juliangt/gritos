@@ -148,6 +148,18 @@ export const es: Translations = {
   'settings.p2pIpExposureNote':
     'Las conexiones son P2P por diseño: quien comparta una sala contigo puede ver tu dirección IP, y configurar TURN no la oculta a los pares (el navegador sigue anunciando tu dirección pública). Los operadores de trackers ven metadatos de conexión con menos detalle: tu IP, identificadores opacos e instantes de conexión.',
 
+  /**
+   * Audit E5 — the Privacy-tab "Your identity" section: the user's own
+   * fingerprint in the spaced 8×4 display form with a Copy button. It is
+   * NOT gated behind the Global-DM opt-in (or any other setting) — the
+   * identity belongs to the user, so it renders unconditionally and can be
+   * shared for verification without first enabling the global-DM channel.
+   */
+  /** The section heading. */
+  'settings.identityHeading': 'Tu identidad',
+  /** The one-line helper under the heading: why the fingerprint matters. */
+  'settings.identityShareHint': 'Compártela para que otras personas puedan verificar tus mensajes.',
+
   'settings.muteAuthorAction': 'Silenciar a @{nickname}',
   'settings.muteDmDialogTitle': 'Silenciar al par',
   'settings.muteDmDialogBody':
