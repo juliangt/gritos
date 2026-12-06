@@ -705,9 +705,10 @@ export const en = {
   'feed.emptyRoomQrCta': 'Show QR',
   /** Empty DM feed (RF-04): the conversation exists but has no messages yet. */
   'feed.emptyDm': 'No messages yet. Write the first one.',
-  /** Empty *Direct messages* section (RF-04): no open DM channels. */
-  'feed.emptyDmList':
-    'No direct messages yet. Open a peer’s menu to start an encrypted conversation.',
+  /** Empty *Direct messages* section (RF-04): no open DM channels. Audit
+   * C7 — short helper sentence, so it wraps to two lines in the 256px
+   * sidebar instead of three. */
+  'feed.emptyDmList': 'No direct messages yet. Open a peer’s menu to start one.',
   /** Empty *Recents* section (RF-02): nothing remembered yet. */
   'feed.emptyRecents': 'No recent rooms yet.',
 

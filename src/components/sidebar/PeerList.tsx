@@ -227,7 +227,9 @@ export function PeerList({ room }: { room: Room | null }) {
         {tPlural('sidebar.peerCount', room.peers.length)}
       </h2>
       {room.peers.length === 0 && (
-        <p className="text-xs text-muted">{t('sidebar.emptyPeers')}</p>
+        // Audit C7 — the same 14px helper tier as the other sidebar
+        // empty-state helpers.
+        <p className="text-sm text-muted">{t('sidebar.emptyPeers')}</p>
       )}
       <ul className="flex flex-col">
         {room.peers.map((peer) => {

@@ -88,7 +88,11 @@ export function RoomList(props: {
           {t('sidebar.activeHeading')}
         </h2>
         {props.rooms.length === 0 && (
-          <p className="text-xs text-muted">{t('sidebar.emptyActive')}</p>
+          // Audit C7 — empty-state helpers share the sidebar's 14px body
+          // tier (the DM section's helper is the C7 flag; all four stay one
+          // coherent tier), while the 12px labels remain the section
+          // headings' job.
+          <p className="text-sm text-muted">{t('sidebar.emptyActive')}</p>
         )}
         <ul className="flex flex-col">
           {props.rooms.map((room) => (
@@ -154,7 +158,8 @@ export function RoomList(props: {
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
             {t('sidebar.recentHeading')}
           </h2>
-          <p className="text-xs text-muted">{t('feed.emptyRecents')}</p>
+          {/* Audit C7 — the same 14px helper tier as the other empty states. */}
+          <p className="text-sm text-muted">{t('feed.emptyRecents')}</p>
         </section>
       )}
 

@@ -82,7 +82,10 @@ export function DmList(props: {
         </span>
       </div>
       {props.channels.length === 0 ? (
-        <p className="text-xs text-muted">{t('feed.emptyDmList')}</p>
+        // Audit C7 — the empty-state helper rides the sidebar's 14px body
+        // tier (not the 12px label tier): the short copy wraps to two
+        // readable lines in the 256px column.
+        <p className="text-sm text-muted">{t('feed.emptyDmList')}</p>
       ) : (
         <ul className="flex flex-col">
           {props.channels.map((channel) => (

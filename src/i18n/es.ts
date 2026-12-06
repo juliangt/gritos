@@ -482,8 +482,7 @@ export const es: Translations = {
   'feed.emptyRoomShareCta': 'Compartir enlace',
   'feed.emptyRoomQrCta': 'Ver código QR',
   'feed.emptyDm': 'Aún no hay mensajes. Escribe el primero.',
-  'feed.emptyDmList':
-    'Aún no hay mensajes directos. Abre el menú de un par para iniciar una conversación cifrada.',
+  'feed.emptyDmList': 'Aún no hay mensajes directos. Abre el menú de un par para iniciar una.',
   'feed.emptyRecents': 'Aún no hay salas recientes.',
 
   'feed.joinLine': '— {nickname} se ha unido —',
