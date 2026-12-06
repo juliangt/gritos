@@ -322,13 +322,65 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('peer menu closes on Escape (§10.1)', () => {
+  it('peer menu closes on Escape and returns the focus to the trigger (§10.1, audit A7)', () => {
     seedStore()
     render(<Sidebar />)
-    fireEvent.click(screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement)
+    const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
+    fireEvent.click(trigger)
     expect(screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    // Audit A7 — the dismissal hands the focus back to the trigger instead
+    // of letting it fall to <body>.
+    expect(trigger).toHaveFocus()
+  })
+
+  it('peer menu closes on a pointer-down outside the section (§10.1)', () => {
+    seedStore()
+    render(<Sidebar />)
+    const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
+    fireEvent.click(trigger)
+    expect(screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })).toBeInTheDocument()
+
+    fireEvent.mouseDown(document.body)
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('peer menu opens with the focus on its first item and cycles it with the arrow keys (audit A7)', () => {
+    seedStore()
+    // The peer under test gets a fingerprint so every one of its menu items
+    // is enabled (the copy and mute entries disable without one) and the
+    // cycle visits three actionable items: Direct message, Copy
+    // fingerprint, Mute.
+    const store = useAppStore.getState()
+    store.updatePeer('room-lobby', 'peer-aaaa3f1', { fingerprint: 'A31F 09BC 77D2 4E5A' })
+    render(<Sidebar />)
+    const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
+    // Audit A7 — the trigger announces the popover it owns, like the
+    // account menu and the room switcher.
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    fireEvent.click(trigger)
+
+    const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'))
+    expect(items).toHaveLength(3)
+    // Opening moves the focus into the menu, to the first item.
+    expect(document.activeElement).toBe(items[0])
+    expect(items[0]).toHaveTextContent('Direct message')
+
+    // ArrowDown walks forward, wrapping at the end; ArrowUp walks back,
+    // wrapping at the start.
+    fireEvent.keyDown(items[0], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[1])
+    fireEvent.keyDown(items[1], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[2])
+    fireEvent.keyDown(items[2], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[0])
+    fireEvent.keyDown(items[0], { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items[2])
+    fireEvent.keyDown(items[2], { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items[1])
   })
 
   it('marks peers with a changed key and displays the pinned fingerprint (issue #22)', () => {
@@ -343,10 +395,13 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
 
     // Visible ⚠ marker on the peer entry.
     expect(screen.getByLabelText('fingerprint changed')).toBeInTheDocument()
-    // The tooltip carries the pinned fingerprint, not the rotated one.
+    // Audit A7 — the row tooltip reveals what truncates: the FULL nickname,
+    // never the fingerprint. The pinned fingerprint keeps its own surfaces:
+    // the DM header display (dmHeaderFingerprint/tofu suites) and the
+    // menu's copy action.
     expect(screen.getByText('luna-cauta·a3f1').closest('button')).toHaveAttribute(
       'title',
-      'A31F 09BC 77D2 4E5A',
+      'luna-cauta·a3f1',
     )
 
     // The menu shows the rotation warning.

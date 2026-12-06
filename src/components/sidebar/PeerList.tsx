@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { type Peer, type Room, useAppStore } from '../../stores/useAppStore'
 import { canonicalFingerprint } from '../../lib/crypto/dm'
 import { displayFingerprint } from '../../lib/crypto/identity'
@@ -42,7 +42,16 @@ const SELECTED_ROW_CLASSES =
  * denied clipboard — previously swallowed silently — shows the honest
  * warning toast instead (`common.copyFailed`). Issue #22 (TOFU): peers
  * whose DM channel is flagged `keyChanged` show the pinned first-seen
- * fingerprint (tooltip and copy) plus a visible rotation warning.
+ * fingerprint (copy) plus a visible rotation warning.
+ *
+ * Audit A7 (P2) — the menu gets the full keyboard model: opening moves the
+ * focus to its first item, ArrowDown/ArrowUp cycle the items (wrapping at
+ * both ends, the RoomSwitcher convention) and Esc closes AND returns the
+ * focus to the trigger button, so keyboard users do not fall to <body>
+ * (outside clicks close without stealing the focus from wherever the user
+ * clicked). The row tooltip shows the FULL nickname — the nickname is the
+ * content that truncates, and the fingerprint keeps its own surfaces (the
+ * DM header's verifiable display and the menu's copy action).
  */
 export function PeerList({ room }: { room: Room | null }) {
   const t = useT()
@@ -50,15 +59,26 @@ export function PeerList({ room }: { room: Room | null }) {
   // Issue #95 — peer waiting for the mute confirmation (open DM channel).
   const [confirmMutePeer, setConfirmMutePeer] = useState<Peer | null>(null)
   const sectionRef = useRef<HTMLElement>(null)
+  // Audit A7 — the open menu's own element (item focus + arrow cycling) and
+  // the trigger that opened it (Esc hands the focus back to it).
+  const menuRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
   const { openDm, muteFromUi, unmuteFromUi } = useRoomManager()
   const dms = useAppStore((state) => state.dms)
   const mutedFingerprints = useSettingsStore((state) => state.settings.mutedFingerprints)
 
-  // Menu closes on Esc and on any click outside the section (§10.1).
+  // Menu closes on Esc and on any click outside the section (§10.1). Audit
+  // A7 — Esc ALSO returns the focus to the trigger (the standard menu
+  // dismissal contract: keyboard users get their place back instead of
+  // falling to <body>); an outside click leaves the focus alone, the user
+  // has already moved it to whatever they clicked.
   useEffect(() => {
     if (menuPeerId === null) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuPeerId(null)
+      if (event.key === 'Escape') {
+        setMenuPeerId(null)
+        triggerRef.current?.focus()
+      }
     }
     const onPointerDown = (event: MouseEvent) => {
       if (sectionRef.current !== null && !sectionRef.current.contains(event.target as Node)) {
@@ -72,6 +92,39 @@ export function PeerList({ room }: { room: Room | null }) {
       document.removeEventListener('mousedown', onPointerDown)
     }
   }, [menuPeerId])
+
+  // Audit A7 — opening the menu moves the focus into it, to the first item
+  // (the keyChanged alert above the items is a status paragraph, never a
+  // tab stop). Content re-renders while open (a mute flip, a keyChanged
+  // flag) do not re-run this — only a menuPeerId change does (open, or
+  // trigger → trigger while another menu is up), and each of those SHOULD
+  // land on the new menu's first item.
+  useEffect(() => {
+    if (menuPeerId === null) return
+    menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]')?.focus()
+  }, [menuPeerId])
+
+  // Audit A7 — menu arrows, the RoomSwitcher convention: focus walks the
+  // items cyclically, wrapping at both ends. The menu div receives the
+  // event bubbled from whichever item holds the focus.
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ?? [],
+    )
+    if (items.length === 0) return
+    event.preventDefault()
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
+    const nextIndex =
+      currentIndex === -1
+        ? event.key === 'ArrowDown'
+          ? 0
+          : items.length - 1
+        : event.key === 'ArrowDown'
+          ? (currentIndex + 1) % items.length
+          : (currentIndex - 1 + items.length) % items.length
+    items[nextIndex]?.focus()
+  }
 
   if (room === null) return null
 
@@ -185,12 +238,24 @@ export function PeerList({ room }: { room: Room | null }) {
             <li key={peer.id} className="relative flex flex-col">
               <button
                 type="button"
-                onClick={() => setMenuPeerId((current) => (current === peer.id ? null : peer.id))}
+                onClick={(event) => {
+                  // Audit A7 — remembered so Esc can hand the focus back to
+                  // this exact trigger (deterministic even where a click
+                  // leaves the button unfocused, e.g. Safari).
+                  triggerRef.current = event.currentTarget
+                  setMenuPeerId((current) => (current === peer.id ? null : peer.id))
+                }}
                 aria-expanded={menuPeerId === peer.id}
+                aria-haspopup="menu"
                 className={`relative flex items-center gap-1.5 truncate rounded-md px-1.5 py-1 text-left hover:bg-bg ${
                   menuPeerId === peer.id ? SELECTED_ROW_CLASSES : ''
                 }`}
-                title={fingerprint ?? undefined}
+                // Audit A7 — the tooltip reveals what truncates: the FULL
+                // nickname (the old fingerprint tooltip answered a question
+                // the row never asked). The fingerprint keeps its own
+                // surfaces: the DM header's verifiable display and the
+                // menu's copy action below.
+                title={displayName}
               >
                 {/* Audit A8 — shape-coded mark, focusable so the state + ms
                     in its accessible name/title are keyboard-reachable. */}
@@ -212,8 +277,10 @@ export function PeerList({ room }: { room: Room | null }) {
               </button>
               {menuPeerId === peer.id && (
                 <div
+                  ref={menuRef}
                   role="menu"
                   aria-label={t('sidebar.peerActionsLabel', { nickname: displayName })}
+                  onKeyDown={onMenuKeyDown}
                   className="absolute left-2 top-7 z-10 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md"
                 >
                   {keyChanged && (
