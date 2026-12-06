@@ -97,9 +97,11 @@ export interface DmComposerContext {
  * Shift+Enter breaks the line, 4000-character limit with a counter visible
  * from 3800 (sending blocked above the limit). Typing signals are
  * throttled to 1/s while composing and stop on send, blur or 2 s of idle.
- * Rooms queue locally while `searching`/`error` ('Queued until connected…');
- * a disconnected DM is hard-blocked with the exact RF-04 text and a legacy
- * (v1-build) peer with the issue #93 hint. A memory-only TTL selector (issue
+ * Rooms queue locally while `searching`/`error` — audit D12 dropped the
+ * composer's queue note (the state already lives in the header status line
+ * and in the per-row queued markers); a disconnected DM is hard-blocked with
+ * the exact RF-04 text and a legacy (v1-build) peer with the issue #93 hint.
+ * A memory-only TTL selector (issue
  * #96) rides every send in both modes: it defaults to 'No expiry' and stays
  * on the picked value across consecutive sends until changed — never
  * persisted, so a reload resets it. Audit D7 (P1) — that armed pick used to
@@ -174,10 +176,10 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
 
   const room = props.room
   const dm = props.dm
-  // Room: not ready → local queue (§10.3). DM: not available or a legacy
+  // Room: not ready → the manager queues the send locally (§10.3). Audit
+  // D12 — no composer note for it: the state lives in the header status
+  // line and in the per-row queued markers. DM: not available or a legacy
   // peer (issue #93) → blocked.
-  const ready = room !== undefined ? room.status === 'connected' : (dm?.available ?? false)
-  const queued = room !== undefined && !ready
   const disconnected = dm !== undefined && !dm.available
   const legacyPeer = dm?.legacyPeer ?? false
   const blocked = disconnected || legacyPeer
@@ -554,16 +556,19 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               {t('dm.legacyPeer')}
             </span>
           )}
-          {/* Audit H1 — the queue note reads NEUTRAL (text-muted): a room
-              still searching is the default first-run state, not a problem,
-              so it must not glow accent-orange next to the composer (the
-              wording itself is audit D12's to reword). The DM states above
-              keep the accent: a disconnected/legacy peer IS a problem. */}
-          {queued && (
-            <span className="text-muted" role="status">
-              {t('chat.queuedHint')}
-            </span>
-          )}
+          {/* Audit D12 (P2) — the room queue note ('Queued until connected…')
+              is REMOVED, not reworded: it rendered for every not-yet-connected
+              room, and one static line cannot be accurate across the three
+              states that land here — a healthy empty room (the default
+              first-run state; the feed's D11 narrative owns it), the
+              transient 'Connecting (N peers found)…' handshake (the peer is
+              NOT alone, so an 'you're alone' reword would lie) and a real
+              network `error` (the E1 header label + NetworkErrorBanner own
+              it). Each state already has its owner, and once a message
+              actually queues the D9 per-row 'Queued — not sent yet' marker
+              says so at the point of relevance. Sends still queue locally —
+              only the note is gone. The DM states above keep the accent: a
+              disconnected/legacy peer IS a problem. */}
           {/* Issue #99 — the rejected-submit hint (unknown verb, parse-level
             error): same static role="status" region pattern as the DM
             states above; transient by content, cleared on edit/send/Esc.

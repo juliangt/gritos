@@ -306,11 +306,14 @@ export const es: Translations = {
   // tooltip/accessible name carries the full sentence instead.
   'chat.statusErrorShort': 'Problema de conexión',
 
+  // Audit D12 — `chat.queuedHint` ('En cola hasta conectarse…') removed with
+  // its render (see the en dictionary for the full rationale): the room's
+  // connection state lives in the header status line, the feed's empty state
+  // and the per-row queued markers; the DM hints stay untouched.
   'chat.composerLabel': 'Mensaje',
   'chat.messageAria': 'Escribe un mensaje',
   'chat.messagePlaceholder': 'Mensaje (Markdown)…',
   'chat.markdownHint': '**negrita** · *cursiva* · `código`',
-  'chat.queuedHint': 'En cola hasta conectarse…',
 
   'chat.joinWithPasswordLabel': 'Unirse con contraseña',
   'chat.passwordJoinPrompt': 'Si la sala tiene contraseña, únete con ella:',

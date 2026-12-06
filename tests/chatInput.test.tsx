@@ -162,12 +162,17 @@ describe('ChatInput (RF-03)', () => {
     expect(stops).toHaveLength(2)
   })
 
-  it('shows the queue hint while the room is searching/error (§10.3)', () => {
+  it('renders no queue note in the composer across room statuses (audit D12, §10.3)', () => {
+    // Audit D12 — the old 'Queued until connected…' note is gone: one static
+    // line read as a permanent error in a healthy empty room and could not
+    // cover the connecting-with-peers handshake or a real network error. The
+    // header status line, the feed's empty state and the per-row queued
+    // markers own the state; sends still queue locally (next test pins that).
     const { rerender } = render(<ChatInput room={makeRoom({ status: 'searching' })} />)
-    expect(screen.getByText('Queued until connected…')).toBeInTheDocument()
+    expect(screen.queryByText('Queued until connected…')).not.toBeInTheDocument()
 
     rerender(<ChatInput room={makeRoom({ status: 'error' })} />)
-    expect(screen.getByText('Queued until connected…')).toBeInTheDocument()
+    expect(screen.queryByText('Queued until connected…')).not.toBeInTheDocument()
 
     rerender(<ChatInput room={makeRoom({ status: 'connected' })} />)
     expect(screen.queryByText('Queued until connected…')).not.toBeInTheDocument()
