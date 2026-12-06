@@ -166,3 +166,102 @@ body {
     cursor: pointer;
   }
 }
+
+/*
+ * Audit C6 (P1) — the only motion the UI ships, kept deliberately minimal
+ * for a chat app: the §10.6 theme switch (audit K1's promised 150 ms), a
+ * modal entrance (fade + 0.98→1 scale) and the mobile drawer slide-in.
+ * The feed, reactions and the typing indicator never move.
+ *
+ * The guard is structural: the keyframes are declared unconditionally
+ * (declaring them is inert — nothing outside the block below references
+ * them), and every rule that APPLIES motion lives inside the single
+ * `prefers-reduced-motion: no-preference` media query at the end of this
+ * file. Under `reduce` that block never matches, so the stylesheet ships
+ * zero transition or animation declarations and the UI is exactly as
+ * static as before audit C6. tests/motion.test.ts pins this contract.
+ */
+@keyframes gritos-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes gritos-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* The drawer enters from the left edge; it only slides IN (the close path
+ * unmounts immediately — see ChatLayout). */
+@keyframes gritos-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@layer base {
+  @media (prefers-reduced-motion: no-preference) {
+    /*
+     * §10.6 (closes audit K1): themed colors fade over 150 ms instead of
+     * snapping. Selector scope = every surface that consumes a theme token:
+     * <body> (page background plus every INHERITED text color, which tracks
+     * the body rule as it animates) and each token utility an element can
+     * set explicitly — these properties do not inherit, so without the
+     * class selectors a surface inside a fading container would still snap.
+     * The rule lives in the base layer on purpose: utilities keep winning,
+     * so an explicit Tailwind `transition-*` class on any element still
+     * overrides it. Only color channels move — never layout — and only on
+     * a theme flip or an ordinary hover color change.
+     */
+    body,
+    .bg-bg,
+    .bg-surface,
+    .bg-fill-subtle,
+    .border-border,
+    .border-border-strong,
+    .text-text,
+    .text-muted,
+    .text-accent,
+    .text-accent-text,
+    .text-danger,
+    .bg-accent,
+    .bg-danger,
+    .bg-warning,
+    .bg-success {
+      transition-property: background-color, border-color, color;
+      transition-duration: 150ms;
+      transition-timing-function: ease;
+    }
+
+    /*
+     * Entrance classes applied by the components (Modal.tsx, ChatLayout's
+     * drawer). Defined ONLY here, so under `reduce` the classes resolve to
+     * nothing and both surfaces render statically. Plain classes, not
+     * Tailwind utilities: no `--animate-*` theme entries, no new deps.
+     */
+    .gritos-fade-in {
+      animation: gritos-fade-in 150ms ease-out;
+    }
+
+    .gritos-modal-in {
+      animation: gritos-modal-in 150ms ease-out;
+    }
+
+    .gritos-drawer-in {
+      animation: gritos-drawer-in 150ms ease-out;
+    }
+  }
+}
