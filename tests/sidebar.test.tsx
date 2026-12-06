@@ -265,6 +265,10 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     fireEvent.click(screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement)
     const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
     expect(menu).toBeInTheDocument()
+    // Audit C2 — the menu floats over the sidebar (absolute, z-10), so it
+    // carries the md elevation token and the strong border token; the old
+    // hairline sat at ≈1.15:1 against the surface it overlays.
+    expect(menu).toHaveClass('shadow-elevated-md', 'border-border-strong')
     const directMessage = screen.getByRole('menuitem', { name: 'Direct message' })
     expect(directMessage).toBeEnabled()
     // Without a received fingerprint there is nothing to copy yet.

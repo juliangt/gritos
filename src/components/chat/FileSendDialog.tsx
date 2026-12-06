@@ -87,7 +87,9 @@ export function FileSendDialog(props: {
       open={props.open}
       onClose={resetAndClose}
       label={t('files.dialogLabel')}
-      className="w-full max-w-md rounded-lg border border-border bg-surface p-4 outline-none"
+      // Audit C2 — the panel boundary uses the strong border token; the
+      // elevation shadow comes from the base Modal class prefix.
+      className="w-full max-w-md rounded-lg border border-border-strong bg-surface p-4 outline-none"
     >
       <h2 className="text-base font-semibold">{t('files.dialogLabel')}</h2>
 

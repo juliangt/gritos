@@ -353,6 +353,9 @@ describe('ChatInput slash popup (issue #99 Phase 3)', () => {
     fireEvent.change(textarea(), { target: { value: '/' } })
 
     const listbox = slashListbox()
+    // Audit C2 — the popup floats above the composer (absolute, z-20), so
+    // it carries the md elevation token and the strong border token.
+    expect(listbox).toHaveClass('shadow-elevated-md', 'border-border-strong')
     expect(textarea()).toHaveAttribute('aria-expanded', 'true')
     expect(textarea()).toHaveAttribute('aria-controls', listbox.id)
     const options = within(listbox).getAllByRole('option')

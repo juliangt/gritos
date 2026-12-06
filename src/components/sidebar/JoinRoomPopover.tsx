@@ -86,7 +86,10 @@ export function JoinRoomPopover(props: {
     <form
       aria-label={t('sidebar.joinByNameLabel')}
       onSubmit={(event) => void submit(event)}
-      className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2"
+      // Audit C2 — floating-panel elevation: shadow-elevated-md token and
+      // the strong border token, so the popover edge stays findable in
+      // dark theme (the old hairline measured ≈ 1.15:1 against surface).
+      className="flex flex-col gap-2 rounded-md border border-border-strong bg-surface p-2 shadow-elevated-md"
     >
       <input
         aria-label={t('sidebar.roomNameAria')}

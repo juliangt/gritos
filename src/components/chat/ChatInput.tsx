@@ -364,7 +364,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
             id={SLASH_LISTBOX_ID}
             role="listbox"
             aria-label={t('slash.popupLabel')}
-            className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-md border border-border bg-surface py-1 shadow-lg"
+            className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-md border border-border-strong bg-surface py-1 shadow-elevated-md"
           >
             {slashCandidates.map((def, index) => (
               <li

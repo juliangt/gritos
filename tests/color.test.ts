@@ -358,6 +358,154 @@ describe('semantic status tokens (src/styles/index.css, audit C8)', () => {
   })
 })
 
+describe('elevation shadow tokens (src/styles/index.css, audit C2)', () => {
+  /* Audit C2 evidence: the modal panel shipped `box-shadow: none` behind a
+   * 1.26:1 hairline — no elevation in light theme, and in dark theme the
+   * panel edges were unfindable against the near-black backdrop. The fix
+   * ships three full box-shadow tokens per theme (sm/md/lg), exposed as
+   * shadow-elevated-sm/md/lg utilities through the --shadow-* theme
+   * namespace. The dark set runs deeper and stronger ON PURPOSE: black
+   * shadows read far worse on dark surfaces, so there the border-strong
+   * boundary (audit A2) carries the edge and the shadow adds the depth
+   * cue on top. */
+
+  /**
+   * Collects the `--gritos-shadow-*` declarations of one top-level rule
+   * block. The values are full box-shadow lists (comma-separated rgb()
+   * layers), not hex — so unlike tokenBlock above, the capture runs to the
+   * semicolon.
+   */
+  function shadowTokens(selector: RegExp): Map<string, string> {
+    const body = selector.exec(stylesCss)?.[1] ?? ''
+    const tokens = new Map<string, string>()
+    for (const [, name, value] of body.matchAll(/--gritos-(shadow-[\w-]+):\s*([^;]+);/g)) {
+      tokens.set(name, value.trim())
+    }
+    return tokens
+  }
+
+  /** The `rgb(0 0 0 / a)` alphas of a box-shadow value, in layer order. */
+  function shadowAlphas(value: string): number[] {
+    return [...value.matchAll(/rgb\(0 0 0 \/ ([\d.]+)\)/g)].map((match) => Number(match[1]))
+  }
+
+  /** Blur radius of one shadow layer (`0 <offset> <blur> rgb(...)`). */
+  function shadowBlur(layer: string): number {
+    return Number(layer.split(' ')[2]?.replace('px', ''))
+  }
+
+  const LEVELS = ['sm', 'md', 'lg'] as const
+  const LIGHT_SHADOWS = shadowTokens(/^:root \{([^}]*)\}/m)
+  const DARK_SHADOWS = shadowTokens(/^\.dark \{([^}]*)\}/m)
+
+  it('ships the three elevation levels in both themes', () => {
+    for (const level of LEVELS) {
+      expect(LIGHT_SHADOWS.get(`shadow-${level}`), `light --gritos-shadow-${level}`).toBeDefined()
+      expect(DARK_SHADOWS.get(`shadow-${level}`), `dark --gritos-shadow-${level}`).toBeDefined()
+      // Per-theme values like every other audited token: the dark set is
+      // not the light set transplanted (see the deepening pin below).
+      expect(DARK_SHADOWS.get(`shadow-${level}`)).not.toBe(LIGHT_SHADOWS.get(`shadow-${level}`))
+    }
+  })
+
+  it('every value layers a tight contact shadow with a wider ambient one', () => {
+    // The lift cue is the layering: a vertical-only contact layer plus a
+    // wider, fainter ambient spread, both pure black. Exactly two layers
+    // per value — no runaway lists.
+    for (const [theme, tokens] of [
+      [':root', LIGHT_SHADOWS],
+      ['.dark', DARK_SHADOWS],
+    ] as const) {
+      for (const level of LEVELS) {
+        const value = tokens.get(`shadow-${level}`) ?? ''
+        const layers = value.split(',').map((layer) => layer.trim())
+        expect(layers, `${theme} shadow-${level} layer count`).toHaveLength(2)
+        const [contact, ambient] = layers
+        expect(contact).toMatch(/^0 [\d.]+px [\d.]+px rgb\(0 0 0 \/ [\d.]+\)$/)
+        expect(ambient).toMatch(/^0 [\d.]+px [\d.]+px rgb\(0 0 0 \/ [\d.]+\)$/)
+        const alphas = shadowAlphas(value)
+        for (const alpha of alphas) {
+          expect(alpha, `${theme} shadow-${level} alpha range`).toBeGreaterThan(0)
+          expect(alpha, `${theme} shadow-${level} alpha range`).toBeLessThan(1)
+        }
+        // The ambient layer reaches further than the contact layer.
+        expect(shadowBlur(ambient), `${theme} shadow-${level} ambient blur`).toBeGreaterThan(
+          shadowBlur(contact),
+        )
+      }
+    }
+  })
+
+  it('dark shadows run deeper and stronger than the light ones', () => {
+    // Shadows read worse on dark surfaces, so every dark layer must beat
+    // its light counterpart's alpha, layer by layer (contact, ambient).
+    for (const level of LEVELS) {
+      const light = shadowAlphas(LIGHT_SHADOWS.get(`shadow-${level}`) ?? '')
+      const dark = shadowAlphas(DARK_SHADOWS.get(`shadow-${level}`) ?? '')
+      expect(dark, `dark shadow-${level} layer count`).toHaveLength(light.length)
+      for (const [index, lightAlpha] of light.entries()) {
+        expect(dark[index], `dark shadow-${level} layer ${index} alpha`).toBeGreaterThan(
+          lightAlpha,
+        )
+      }
+    }
+  })
+
+  it('maps the three tokens into the Tailwind shadow namespace', () => {
+    // The @theme inline wiring behind shadow-elevated-sm/md/lg: without it
+    // the utilities never generate and the class strings in the components
+    // go dead. `inline` keeps the utilities pointing at the theme-scoped
+    // --gritos-shadow-* vars, so the shadow flips with .dark like every
+    // other token utility.
+    expect(stylesCss).toMatch(/--shadow-elevated-sm:\s*var\(--gritos-shadow-sm\)/)
+    expect(stylesCss).toMatch(/--shadow-elevated-md:\s*var\(--gritos-shadow-md\)/)
+    expect(stylesCss).toMatch(/--shadow-elevated-lg:\s*var\(--gritos-shadow-lg\)/)
+  })
+
+  it('the components reference every level and no raw shadow default survives', async () => {
+    // The applied-class half of the contract: each of the three utilities
+    // is actually used in src (lg = modal panels and the mobile drawer,
+    // md = popovers and menus, sm = small floating bits), and no ad-hoc
+    // Tailwind shadow default remains anywhere in src — the token system
+    // is the only shadow supply (the C8 raw-shade walk pattern).
+    const srcPath = decodeURIComponent(new URL('../src/', import.meta.url).pathname).replace(
+      /\/$/,
+      '',
+    )
+    const files = (await readdir(srcPath, { recursive: true, withFileTypes: true })).filter(
+      (entry) => entry.isFile() && /\.(ts|tsx)$/.test(entry.name),
+    )
+    expect(files.length, 'the audit must have walked the real source tree').toBeGreaterThan(20)
+    expect(
+      files.some((entry) => entry.name === 'Modal.tsx'),
+      'the modal — the headline carrier of this audit — must be part of the walk',
+    ).toBe(true)
+
+    const used = new Set<string>()
+    // shadow-elevated-* utilities are fine (their names never match the
+    // bare level list); `drop-shadow-*` filters are excluded by the
+    // leading lookbehind (`-` may not precede the name).
+    const forbidden = /(?<![\w-])shadow-(?:2xs|xs|sm|md|lg|xl|2xl|inner|none)(?![\w-])/
+    for (const entry of files) {
+      const parent = entry.parentPath.slice(srcPath.length + 1)
+      const relative = parent === '' ? entry.name : `${parent}/${entry.name}`
+      const source = await readFile(`${srcPath}/${relative}`, 'utf8')
+      for (const [, level] of source.matchAll(/shadow-elevated-(sm|md|lg)/g)) {
+        used.add(level)
+      }
+      expect(
+        source,
+        `raw Tailwind shadow default in src/${relative} — use the shadow-elevated-* tokens (audit C2)`,
+      ).not.toMatch(forbidden)
+    }
+    expect([...used].sort(), 'every elevation level must be applied in src').toEqual([
+      'lg',
+      'md',
+      'sm',
+    ])
+  })
+})
+
 describe('authorColor (spec §10.4, audit A1)', () => {
   it('is deterministic: same nick ⇒ same color, every call', () => {
     for (const nick of ['alice', 'bob', 'luna-cauta', 'mallory', 'x', '0', 'ñandú']) {

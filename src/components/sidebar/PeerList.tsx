@@ -187,7 +187,7 @@ export function PeerList({ room }: { room: Room | null }) {
                 <div
                   role="menu"
                   aria-label={t('sidebar.peerActionsLabel', { nickname: displayName })}
-                  className="absolute left-2 top-7 z-10 flex flex-col rounded-md border border-border bg-surface p-1 text-xs shadow-lg"
+                  className="absolute left-2 top-7 z-10 flex flex-col rounded-md border border-border-strong bg-surface p-1 text-xs shadow-elevated-md"
                 >
                   {keyChanged && (
                     // Audit C8 — security alert speaks in danger, not accent.

@@ -24,7 +24,7 @@ export function NewMessagesButton(props: { count: number; onClick: () => void })
     <button
       type="button"
       onClick={props.onClick}
-      className={`absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text shadow-lg ${ACTION_AREA} gap-1`}
+      className={`absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text shadow-elevated-sm ${ACTION_AREA} gap-1`}
     >
       <ArrowDownIcon size={12} />
       {text}

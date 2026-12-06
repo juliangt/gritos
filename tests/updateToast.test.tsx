@@ -150,3 +150,17 @@ describe('UpdateToast hit areas (audit A5)', () => {
     expect(dismiss).not.toHaveClass('text-base')
   })
 })
+
+describe('UpdateToast elevation (audit C2)', () => {
+  it('floats on the sm elevation token (a small floating bit, fixed z-50)', async () => {
+    primeWaitingWorker()
+    render(<UpdateToast />)
+    registerServiceWorker({ PROD: true })
+
+    // The toast is one of the few fixed, z-indexed surfaces in the app; the
+    // shadow comes from the shadow-elevated-sm token, not a Tailwind
+    // default (pinned for the whole tree by tests/color.test.ts).
+    const toast = await screen.findByRole('status', { name: 'New app version' })
+    expect(toast).toHaveClass('fixed', 'shadow-elevated-sm')
+  })
+})
