@@ -673,3 +673,201 @@ describe('MessageItem own-row structure (audit D4)', () => {
     expect(screen.queryByLabelText('delivered')).not.toBeInTheDocument()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Audit D5 (P2) — consecutive messages of the same author group: MessageFeed
+// computes lib/feed's belongsToGroup (same authorId within five minutes,
+// same local day, no system line in between) per row and passes `grouped`
+// down. A continuation row of another author drops the repeated nickname but
+// keeps the VISIBLE HH:MM (the audit's "time on hover" stays optional —
+// always-visible times are the simpler, more accessible reading), pulls
+// itself 2px up against the feed's 4px gap, and own rows keep the exact D4
+// shape. First-of-group rows render exactly as before.
+// ---------------------------------------------------------------------------
+
+describe('MessageFeed author grouping (audit D5)', () => {
+  const BASE_TS = 1_760_000_000_000
+
+  function feedProps() {
+    return {
+      peers: [],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  function row(overrides: Partial<Message> = {}): Message {
+    return { ...makeMessages(1)[0]!, ...overrides }
+  }
+
+  /** The feed's message rows (div children of the log; separators are `<p>`). */
+  function feedRows(): HTMLElement[] {
+    const log = screen.getByRole('log')
+    return [...log.children].filter((child) => child.tagName === 'DIV') as HTMLElement[]
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    useAppStore.setState({
+      identity: { nickname: 'yo-propio', fingerprint: 'A31F 09BC', createdAt: 0 },
+    })
+  })
+
+  afterEach(cleanup)
+
+  it('a group start renders exactly as before: nick + time, full spacing', () => {
+    render(<MessageFeed {...feedProps()} messages={[row()]} />)
+
+    const rowEl = screen.getByText('hola 0').closest('.group') as HTMLElement
+    expect(within(rowEl).getByText('luna-cauta')).toBeInTheDocument()
+    expect(rowEl.querySelector('time')).not.toBeNull()
+    expect(rowEl.className).not.toContain('-mt-0.5')
+  })
+
+  it('a continuation row drops the nick, keeps the visible time and tightens spacing', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[row({ ts: BASE_TS }), row({ id: 'm2', text: 'hola 1', ts: BASE_TS + 60_000 })]}
+      />,
+    )
+
+    const rows = feedRows()
+    expect(rows).toHaveLength(2)
+    // The nick renders ONCE for the whole two-row group — on the first row.
+    const nicks = screen.getAllByText('luna-cauta')
+    expect(nicks).toHaveLength(1)
+    expect(rows[0]).toContainElement(nicks[0] as HTMLElement)
+    expect(rows[1]).not.toHaveTextContent('luna-cauta')
+    // The visible HH:MM stays on the continuation row (kept visible rather
+    // than hover-only — the simpler accessible reading of the audit).
+    const continuationTime = rows[1]!.querySelector('time')
+    expect(continuationTime).not.toBeNull()
+    expect(continuationTime).toHaveTextContent(/^\d{2}:\d{2}$/)
+    // Continuation rows pull up 2px against the feed's uniform 4px gap.
+    expect(rows[0]!.className).not.toContain('-mt-0.5')
+    expect(rows[1]!.className).toContain('-mt-0.5')
+  })
+
+  it('a different author mid-group breaks it: the new row shows its nick again', () => {
+    const alice = { authorId: 'peer-a', authorNick: 'alice' }
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ...alice, ts: BASE_TS }),
+          row({ ...alice, id: 'm2', text: 'segunda', ts: BASE_TS + 60_000 }),
+          row({
+            authorId: 'peer-b',
+            authorNick: 'bob',
+            id: 'm3',
+            text: 'tercera',
+            ts: BASE_TS + 120_000,
+          }),
+        ]}
+      />,
+    )
+
+    const rows = feedRows()
+    expect(rows).toHaveLength(3)
+    expect(rows[1]).not.toHaveTextContent('alice')
+    expect(within(rows[2] as HTMLElement).getByText('bob')).toBeInTheDocument()
+    expect(rows[2]!.className).not.toContain('-mt-0.5')
+  })
+
+  it('the same nickname from two different authors never groups (authorId is the key)', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ authorId: 'peer-a', authorNick: 'alice', ts: BASE_TS }),
+          row({
+            authorId: 'peer-b',
+            authorNick: 'alice',
+            id: 'm2',
+            text: 'spoof',
+            ts: BASE_TS + 30_000,
+          }),
+        ]}
+      />,
+    )
+
+    // Different transport identities (different fingerprints) with the same
+    // display nick: both rows keep their nick and full spacing.
+    expect(screen.getAllByText('alice')).toHaveLength(2)
+    const rows = feedRows()
+    expect(rows[0]!.className).not.toContain('-mt-0.5')
+    expect(rows[1]!.className).not.toContain('-mt-0.5')
+  })
+
+  it('a gap beyond five minutes breaks the group', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ts: BASE_TS }),
+          row({ id: 'm2', text: 'hola 1', ts: BASE_TS + 6 * 60 * 1000 }),
+        ]}
+      />,
+    )
+
+    expect(screen.getAllByText('luna-cauta')).toHaveLength(2)
+    expect(feedRows()[1]!.className).not.toContain('-mt-0.5')
+  })
+
+  it('a system line between two rows of one author breaks the group', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ts: BASE_TS }),
+          row({
+            kind: 'system',
+            authorId: 'system',
+            authorNick: '',
+            id: 'sys',
+            text: '— luna-cauta joined —',
+            ts: BASE_TS + 1_000,
+          }),
+          row({ id: 'm2', text: 'hola 1', ts: BASE_TS + 2_000 }),
+        ]}
+      />,
+    )
+
+    expect(screen.getByText('— luna-cauta joined —')).toBeInTheDocument()
+    // Both regular rows are group starts of the same author: both show the nick.
+    expect(screen.getAllByText('luna-cauta')).toHaveLength(2)
+    const rows = feedRows()
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.className).not.toContain('-mt-0.5')
+    expect(rows[1]!.className).not.toContain('-mt-0.5')
+  })
+
+  it('grouped own rows keep the exact D4 shape: no nick, inline trailing meta', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ authorId: 'self', ts: BASE_TS }),
+          row({ authorId: 'self', id: 'm2', text: 'hola 1', ts: BASE_TS + 30_000 }),
+        ]}
+      />,
+    )
+
+    // Own rows never render a nick (D4), grouped or not.
+    expect(screen.queryByText('yo-propio')).not.toBeInTheDocument()
+    const rows = feedRows()
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.className).not.toContain('-mt-0.5')
+    expect(rows[1]!.className).toContain('-mt-0.5')
+    // The continuation keeps the D4 structure: body block first (no author
+    // line), with the time+receipt meta cluster inside it.
+    const body = rows[1]!.firstElementChild as HTMLElement
+    expect(within(body).getByText('hola 1')).toBeInTheDocument()
+    expect(body.querySelector('time')).not.toBeNull()
+    expect(within(body).getByLabelText('delivered')).toBeInTheDocument()
+  })
+})

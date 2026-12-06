@@ -149,8 +149,23 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * time from the receipt — thanks to `whitespace-nowrap`). The D1 row
  * actions (⋯ trigger + 🙂 opener) and the recovered badge ride the same
  * cluster on own rows with their exact classes and labels, and the
- * reaction bar keeps its row-root `top-full right-0` anchor. Other-author
- * rows are untouched (grouping is D5).
+ * reaction bar keeps its row-root `top-full right-0` anchor.
+ *
+ * Audit D5 (P2) — consecutive rows of the same author group: MessageFeed
+ * computes the pure rule (`lib/feed.ts` `belongsToGroup`: same authorId
+ * within five minutes, same local day, no system line in between) and this
+ * row receives it as the `grouped` prop. A continuation row of ANOTHER
+ * author drops the repeated nickname but KEEPS the visible HH:MM (the
+ * simpler reading of the audit's "author shown once, time on hover"
+ * proposal — always-visible times stay scannable and need no hover or
+ * `title` fallback to remain accessible); the D1 actions, the badge and
+ * the bar all keep their spots on the now shorter author line. Grouped OWN
+ * rows render EXACTLY the D4 shape (body + trailing meta — there was never
+ * a nick to drop), so `grouped` only tightens their spacing. First-of-group
+ * rows are untouched, and spacing tightens subtly: a continuation row pulls
+ * itself up 2 px against the feed's uniform 4 px gap (`-mt-0.5`) — half the
+ * group-start spacing, no cramming. Reactions, mute, TTL, receipts stay
+ * per-message and are untouched by grouping.
  *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
@@ -178,6 +193,8 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  */
 export const MessageItem = memo(function MessageItem(props: {
   message: Message
+  /** Audit D5 — true when this row continues the previous row's group. */
+  grouped: boolean
   peers: readonly Peer[]
   mentionCandidates: readonly string[]
   ownNickname: string
@@ -431,7 +448,7 @@ export const MessageItem = memo(function MessageItem(props: {
       ref={rowRef}
       className={`group relative flex flex-col ${own ? 'items-end' : 'items-start'}${
         props.message.recovered === true ? ' opacity-70' : ''
-      }`}
+      }${props.grouped ? ' -mt-0.5' : ''}`}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onKeyDown={(event) => {
@@ -457,12 +474,18 @@ export const MessageItem = memo(function MessageItem(props: {
           not rendered at all (an emptied flex line would still take
           vertical space). Audit A1 — every other author wears a fixed
           AA-checked palette entry (a CSS var() reference; the theme flips
-          the token underneath). */}
+          the token underneath). Audit D5 — a group-continuation row drops
+          the repeated nickname (flex `gap` applies only between existing
+          children, so the line collapses to a clean leading HH:MM) but
+          keeps the visible time, the badge and every D1 affordance in
+          place; the first row of a group renders exactly as before. */}
       {!own && (
         <div className="flex items-baseline gap-2 text-xs">
-          <span className="font-semibold" style={{ color: authorColor(props.message.authorId) }}>
-            {displayName}
-          </span>
+          {!props.grouped && (
+            <span className="font-semibold" style={{ color: authorColor(props.message.authorId) }}>
+              {displayName}
+            </span>
+          )}
           {timeEl}
           {recoveredBadge}
           {touchTrigger}

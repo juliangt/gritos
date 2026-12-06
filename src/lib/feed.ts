@@ -13,6 +13,7 @@
  */
 
 import { t, tPlural } from '../i18n/index'
+import type { Message } from '../stores/useAppStore'
 
 /** RF-03 — separator shown when the 500-message cap has trimmed history.
  * Legacy shim (module-load resolution; see the module docblock). */
@@ -79,6 +80,69 @@ export function formatTimeHHMM(ts: number): string {
   const hours = String(date.getHours()).padStart(2, '0')
   const minutes = String(date.getMinutes()).padStart(2, '0')
   return `${hours}:${minutes}`
+}
+
+// ---------------------------------------------------------------------------
+// Audit D5 (P2) — grouping of consecutive messages by the same author. The
+// feed repeats `nick HH:MM` on every row; rows that continue the previous
+// row's group drop the repeated nick (the visible HH:MM stays — the simpler,
+// explicitly allowed reading of the audit's "author shown once, time on
+// hover" proposal). The rule itself is pure and unit-testable here, next to
+// the feed's other presentation helpers.
+// ---------------------------------------------------------------------------
+
+/** Audit D5 — maximum gap (ms) between two consecutive rows of one group. */
+export const GROUP_WINDOW_MS = 5 * 60 * 1000
+
+/**
+ * The feed's system lines (join/leave, FIFO/TTL/recovered separators) are
+ * `kind: 'system'`; a missing `kind` is a regular message (the store's
+ * documented convention — "absent kind is treated as 'user'"). A system line
+ * on either side breaks a group.
+ */
+function isRegularMessage(message: Message): boolean {
+  return message.kind !== 'system'
+}
+
+/**
+ * Local calendar day of a timestamp, as a comparable integer (YYYYMMDD in
+ * local time — the same local rendering `formatTimeHHMM` shows). The day
+ * boundary breaks groups even within the 5-minute window: this is the seam
+ * audit D6 (day separators / unread divider) builds on.
+ */
+function localDayKey(ts: number): number {
+  const date = new Date(ts)
+  return date.getFullYear() * 10_000 + (date.getMonth() + 1) * 100 + date.getDate()
+}
+
+/**
+ * Audit D5 — the pure grouping rule: `curr` continues `prev`'s group iff
+ * (1) BOTH rows are regular messages (a system line breaks the group),
+ * (2) the author is the same, (3) the rows sit within GROUP_WINDOW_MS of
+ * each other, and (4) they fall on the same local calendar day.
+ *
+ * Author key: `authorId` — the transport peer identity. The Message shape
+ * carries no fingerprint field (the fingerprint lives on the presence
+ * entry, `Peer.fingerprint`), and the per-envelope `authorNick` is
+ * display-only and spoofable (issue #153), so it never keys grouping:
+ * two different peers announcing the same nickname have different
+ * `authorId`s (different transport identities, hence different
+ * fingerprints) and NEVER group, while one peer keeps its group across a
+ * nickname change.
+ *
+ * Timestamps: a missing/unknown (non-finite) `ts` on either side never
+ * groups (the shape types `ts` as a number, but a corrupted or future
+ * envelope can still carry NaN). The window check is symmetric
+ * (`Math.abs`) so a small receiver-clock skew between arrivals — the store
+ * already tolerates ±90 s — cannot split a same-author burst, while any
+ * gap beyond five minutes does.
+ */
+export function belongsToGroup(prev: Message, curr: Message): boolean {
+  if (!isRegularMessage(prev) || !isRegularMessage(curr)) return false
+  if (prev.authorId !== curr.authorId) return false
+  if (!Number.isFinite(prev.ts) || !Number.isFinite(curr.ts)) return false
+  if (Math.abs(curr.ts - prev.ts) > GROUP_WINDOW_MS) return false
+  return localDayKey(prev.ts) === localDayKey(curr.ts)
 }
 
 /** RF-06 — system feed lines for peer joins/leaves. Locale-live. */
