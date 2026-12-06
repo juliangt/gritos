@@ -3,6 +3,7 @@ import type { DmChannel } from '../../stores/useAppStore'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { tPlural, useT } from '../../i18n/index'
 import { HIT_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { GearIcon, MenuIcon } from '../common/icons'
 import { SettingsModal } from '../settings/SettingsModal'
 
@@ -59,12 +60,14 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
 
   return (
     <header className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2">
+      {/* Audit C4 — the header's quiet icon controls are the ghost variant,
+          composed with the shared hit area. */}
       <button
         type="button"
         onClick={props.onToggleSidebar}
         aria-label={t('chat.toggleSidebarAria')}
         title={t('chat.toggleSidebarTitle')}
-        className={`${HIT_AREA} rounded-md hover:bg-bg`}
+        className={buttonStyle('ghost') + ` ${HIT_AREA}`}
       >
         <MenuIcon />
       </button>
@@ -132,7 +135,7 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
         onClick={() => setSettingsOpen(true)}
         aria-label={t('common.settings')}
         title={t('common.settings')}
-        className={`${HIT_AREA} ml-auto rounded-md hover:bg-bg`}
+        className={buttonStyle('ghost', 'ml-auto') + ` ${HIT_AREA}`}
       >
         <GearIcon />
       </button>

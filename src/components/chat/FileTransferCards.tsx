@@ -1,5 +1,6 @@
 import { useT } from '../../i18n/index'
 import { ACTION_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { fileCardLabel, fileFailureText, fileOfferText } from '../settings/messages'
 import { formatFileSize } from '../../lib/fileSize'
 import type { FileTransferRecord } from '../../lib/p2p/fileTransfer'
@@ -17,8 +18,10 @@ import type { FileTransferRecord } from '../../lib/p2p/fileTransfer'
 
 // Audit A5 — the card buttons (accept/decline/cancel/dismiss/download) were
 // ~28 px tall; ACTION_AREA raises every one of them to a ≥40 px hit area.
-const cardActionButtonClass = `rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`
-const cardSecondaryButtonClass = `rounded-md border border-border-strong px-3 py-1.5 text-xs hover:border-accent ${ACTION_AREA}`
+// Audit C4 — both classes come from the shared variants (the download anchor
+// reuses the primary string; its disabled rules are inert on <a>).
+const cardActionButtonClass = buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+const cardSecondaryButtonClass = buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
 
 function MetaLine({ record }: { record: FileTransferRecord }) {
   const t = useT()

@@ -12,6 +12,7 @@ import {
 import { REACT_EMOJIS, type ReactEmoji } from '../../lib/p2p/protocol'
 import { useT } from '../../i18n/index'
 import { HIT_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import {
   CheckIcon,
   DoubleCheckIcon,
@@ -257,7 +258,10 @@ export const MessageItem = memo(function MessageItem(props: {
             // click on mouse activation, so a toggle would close instantly).
             onClick={() => setPinned(true)}
             onFocus={() => setPinned(true)}
-            className={`rounded-md px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
+            // Audit C4 — ghost (transparent; the feed sits on bg-bg, so the
+            // variant's hover fill is a no-op here and the hover:text-text
+            // cue stays the visible feedback), with A5's inline hit area.
+            className={buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') + ` ${INLINE_HIT_AREA}`}
           >
             {/* Audit C1 — the opener glyph becomes the SmileIcon; the emojis
                 INSIDE the bar/chips are reaction values (content) and stay. */}
@@ -270,7 +274,7 @@ export const MessageItem = memo(function MessageItem(props: {
             aria-label={muteAuthorAction(displayName)}
             title={muteAuthorAction(displayName)}
             onClick={muteAuthor}
-            className={`rounded-md px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
+            className={buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') + ` ${INLINE_HIT_AREA}`}
           >
             <MutedSpeakerIcon size={14} />
           </button>
@@ -298,7 +302,9 @@ export const MessageItem = memo(function MessageItem(props: {
               aria-label={reactQuickPickLabel(emo)}
               title={reactQuickPickLabel(emo)}
               onClick={() => react(emo)}
-              className={`rounded-md border border-border-strong bg-surface text-sm hover:bg-bg ${HIT_AREA}`}
+              // Audit C4 — the quick-pick buttons were already the secondary
+              // recipe by hand; the variant composes with A5's HIT_AREA.
+              className={buttonStyle('secondary', 'text-sm') + ` ${HIT_AREA}`}
             >
               {emo}
             </button>

@@ -1,5 +1,6 @@
 import { newMessagesButtonText } from '../../lib/feed'
 import { ACTION_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { ArrowDownIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 
@@ -20,11 +21,19 @@ export function NewMessagesButton(props: { count: number; onClick: () => void })
   useT()
   const label = newMessagesButtonText(props.count)
   const text = label.replace(/^↓\s*/, '')
+  // Audit C4 — the primary variant with the pill radius override (the one
+  // pill-shaped button; a radius in `extra` replaces the base `rounded-md`,
+  // see buttonStyles.ts), plus its floating-anchor layout classes.
   return (
     <button
       type="button"
       onClick={props.onClick}
-      className={`absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text shadow-elevated-sm ${ACTION_AREA} gap-1`}
+      className={
+        buttonStyle(
+          'primary',
+          'absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs shadow-elevated-sm gap-1',
+        ) + ` ${ACTION_AREA}`
+      }
     >
       <ArrowDownIcon size={12} />
       {text}

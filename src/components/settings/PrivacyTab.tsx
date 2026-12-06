@@ -10,6 +10,7 @@ import { getMutedNickname, useSettingsStore } from '../../stores/useSettingsStor
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { Toggle } from './Toggle'
 import { useT, type TranslationKey } from '../../i18n/index'
 import { unmutePeerAction } from './messages'
@@ -114,7 +115,7 @@ export function PrivacyTab() {
           type="button"
           onClick={() => void askPermission()}
           disabled={permission !== 'default'}
-          className={`self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50 ${ACTION_AREA}`}
+          className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
         >
           {t('settings.allowNotifications')}
         </button>
@@ -172,7 +173,7 @@ export function PrivacyTab() {
                       type="button"
                       aria-label={unmutePeerAction(nickname !== null ? `@${nickname}` : shortFp)}
                       onClick={() => unmuteFromUi(fingerprint)}
-                      className={`shrink-0 rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent ${ACTION_AREA}`}
+                      className={buttonStyle('secondary', 'shrink-0 px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
                     >
                       {t('common.unmute')}
                     </button>
@@ -211,7 +212,7 @@ export function PrivacyTab() {
           type="button"
           onClick={() => setRegenerateDialogOpen(true)}
           disabled={regenerating}
-          className={`self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50 ${ACTION_AREA}`}
+          className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
         >
           {t('settings.regenerateIdentity')}
         </button>
@@ -227,7 +228,7 @@ export function PrivacyTab() {
           type="button"
           onClick={() => setTransportDialogOpen(true)}
           disabled={resettingTransport}
-          className={`self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50 ${ACTION_AREA}`}
+          className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
         >
           {t('settings.transportIdentityAction')}
         </button>
@@ -235,12 +236,13 @@ export function PrivacyTab() {
 
       <div className="flex flex-col gap-2 border-t border-border pt-3">
         <p className="text-xs text-muted">{t('panic.lastResortNote')}</p>
+        {/* Audit C4 — the panic action is the `danger` variant (audit C8's
+            token fill; text-accent-text keeps the pair ≥ 4.5:1 in both
+            themes) and gains the press/disabled states with it. */}
         <button
           type="button"
           onClick={() => setPanicDialogOpen(true)}
-          // Audit C8 — token-driven destructive fill; text-accent-text (not
-          // white) keeps the pair ≥ 4.5:1 in both themes (see ConfirmDialog).
-          className={`self-start rounded-md bg-danger px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`}
+          className={buttonStyle('danger', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
         >
           {t('panic.buttonLabel')}
         </button>

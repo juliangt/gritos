@@ -1,5 +1,6 @@
 import { Modal } from './Modal'
 import { ACTION_AREA } from './hitArea'
+import { buttonStyle } from './buttonStyles'
 import { useT } from '../../i18n/index'
 
 /**
@@ -26,12 +27,15 @@ export function ConfirmDialog(props: {
       <h2 className="text-base font-semibold">{props.title}</h2>
       <p className="mt-2 text-sm text-text">{props.body}</p>
       {/* Audit A5 — both dialog buttons carry a ≥40 px hit area
-          (ACTION_AREA); the labels keep their text-sm size. */}
+          (ACTION_AREA); the labels keep their text-sm size. Audit C4 — both
+          come from the shared variants (danger keeps the C8 tokens: the
+          variant carries text-accent-text, not white, so the pair stays
+          ≥ 4.5:1 in BOTH themes). */}
       <div className="mt-4 flex items-center justify-end gap-2">
         <button
           type="button"
           onClick={props.onCancel}
-          className={`rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent ${ACTION_AREA}`}
+          className={buttonStyle('secondary', 'px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
         >
           {props.cancelLabel ?? t('common.cancel')}
         </button>
@@ -41,12 +45,8 @@ export function ConfirmDialog(props: {
           onClick={props.onConfirm}
           className={
             props.danger === true
-              ? // Audit C8 — token-driven destructive fill. text-accent-text
-                // (not white) keeps the pair ≥ 4.5:1 in BOTH themes: 4.66:1
-                // on light, 4.65:1 on dark — white on the dark shade is
-                // only 3.76:1.
-                `rounded-md bg-danger px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`
-              : `rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`
+              ? buttonStyle('danger', 'px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`
+              : buttonStyle('primary', 'px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`
           }
         >
           {props.confirmLabel}
