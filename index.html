@@ -72,9 +72,18 @@
          depend on the viewport shrinking). Firefox/Android already resizes
          the layout viewport; iOS ignores the key (visual-viewport panning,
          unchanged). -->
+    <!-- Audit B5 — viewport-fit=cover lets the layout extend under the
+         display cutout / home indicator of notched phones. Only meaningful
+         in standalone/PWA mode: in a browser tab the browser chrome
+         occupies that space and every env(safe-area-inset-*) stays 0, so
+         browser and desktop layouts are unchanged. It is also what makes
+         the env() insets of the safe-area utilities (src/styles/index.css)
+         resolve to non-zero at all — without this key they are always 0.
+         Ignored where unsupported (desktop, Android), like the B4 key
+         above. -->
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content"
+      content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content, viewport-fit=cover"
     />
     <meta
       name="description"

@@ -112,4 +112,26 @@ describe('Responsive ≤768 px (mobile drawer layout)', () => {
     expect(shell, 'the ChatLayout root keeps the h-dvh shell sizing').toBeInTheDocument()
     expect(shell).toHaveClass('overflow-hidden')
   })
+
+  it('keeps the header, composer and drawer clear of display cutouts (audit B5)', async () => {
+    await renderMobileApp()
+
+    // env(safe-area-inset-*) stays 0 in a normal browser tab and on
+    // desktop, so these classes are no-ops there; in standalone mode
+    // (viewport-fit=cover, index.html) the max() floor of each safe-area
+    // utility (index.css) grows to the notch / home-indicator inset.
+    // Pinned as classes — jsdom cannot resolve env(). (Class names kept
+    // out of this comment: see the B4 note above.)
+    expect(screen.getByRole('banner'), 'room header clears the notch').toHaveClass('pt-safe-2')
+    expect(
+      screen.getByRole('form', { name: 'Message' }),
+      'composer clears the home indicator',
+    ).toHaveClass('pb-safe-2')
+
+    const drawer = openDrawer()
+    expect(drawer, 'the drawer overlay pads for a landscape notch').toHaveClass(
+      'pl-safe',
+      'pr-safe',
+    )
+  })
 })

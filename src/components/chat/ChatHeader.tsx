@@ -63,8 +63,11 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
 
   return (
     // Audit B1 — `flex-wrap` lets the status group take its own full-width
-    // row under 640 px; row-gap keeps the two rows separated.
-    <header className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2">
+    // row under 640 px; row-gap keeps the two rows separated. Audit B5 —
+    // the old `py-2` splits so the top keeps its 0.5rem floor but grows to
+    // the notch inset in standalone mode (`pt-safe-*`, index.css; 0
+    // elsewhere, so browser/desktop layouts are unchanged).
+    <header className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 pt-safe-2 pb-2">
       {/* Audit C4 — the header's quiet icon controls are the ghost variant,
           composed with the B1/B2 phone hit area (the compact desktop control
           is unchanged). */}

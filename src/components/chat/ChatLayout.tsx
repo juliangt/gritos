@@ -277,8 +277,12 @@ export function ChatLayout() {
       {desktopAsideVisible && <aside className="shrink-0">{sidebar}</aside>}
 
       {drawerVisible && (
+        // Audit B5 — the drawer clears a landscape notch: the raw
+        // left/right insets (pl-safe/pr-safe, index.css) pad the overlay's
+        // in-flow drawer panel while the absolute backdrop still covers the
+        // full screen. Both insets are 0 outside standalone/notched mode.
         <div
-          className="fixed inset-0 z-30 flex"
+          className="fixed inset-0 z-30 flex pl-safe pr-safe"
           role="dialog"
           aria-modal="true"
           aria-label={t('chat.sidebarDrawerLabel')}
