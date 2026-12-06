@@ -112,7 +112,7 @@ export function KnockConsentCards() {
                 rejectKnock(knock.fp)
                 resolve(knock.fp)
               }}
-              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:border-accent"
+              className="rounded-md border border-border-strong px-3 py-1.5 text-sm font-medium hover:border-accent"
             >
               {t('common.decline')}
             </button>
@@ -131,7 +131,7 @@ export function KnockConsentCards() {
                 useSettingsStore.getState().muteFingerprint(knock.identityFp, knock.nick)
                 resolve(knock.fp)
               }}
-              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:border-accent"
+              className="rounded-md border border-border-strong px-3 py-1.5 text-sm font-medium hover:border-accent"
             >
               {t('common.mute')}
             </button>

@@ -278,7 +278,7 @@ export const MessageItem = memo(function MessageItem(props: {
               aria-label={reactQuickPickLabel(emo)}
               title={reactQuickPickLabel(emo)}
               onClick={() => react(emo)}
-              className="rounded border border-border bg-surface px-1 text-sm hover:bg-bg"
+              className="rounded border border-border-strong bg-surface px-1 text-sm hover:bg-bg"
             >
               {emo}
             </button>
@@ -303,7 +303,7 @@ export const MessageItem = memo(function MessageItem(props: {
                 className={`rounded-full border px-1.5 text-xs ${
                   mine
                     ? 'border-accent bg-surface text-text'
-                    : 'border-border text-muted hover:text-text'
+                    : 'border-border-strong text-muted hover:text-text'
                 }`}
               >
                 {emo} {peerIds.length}

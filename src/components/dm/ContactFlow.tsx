@@ -195,14 +195,14 @@ export function ContactFlow(props: {
             <button
               type="button"
               onClick={() => setScreen('share')}
-              className="rounded-md border border-border px-2 py-1.5 text-sm font-medium hover:border-accent"
+              className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
             >
               {t('contact.shareButton')}
             </button>
             <button
               type="button"
               onClick={() => setScreen('knock')}
-              className="rounded-md border border-border px-2 py-1.5 text-sm font-medium hover:border-accent"
+              className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
             >
               {t('contact.knockEntryButton')}
             </button>
@@ -223,13 +223,13 @@ export function ContactFlow(props: {
                   value={identity.fingerprint}
                   rows={2}
                   onFocus={(event) => event.currentTarget.select()}
-                  className="w-full resize-none break-all rounded-md border border-border bg-bg p-2 font-mono text-xs leading-snug focus:border-accent"
+                  className="w-full resize-none break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-xs leading-snug focus:border-accent"
                 />
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:border-accent"
+                    className="rounded-md border border-border-strong px-2 py-1 text-xs font-medium hover:border-accent"
                   >
                     {t('common.copy')}
                   </button>
@@ -272,7 +272,7 @@ export function ContactFlow(props: {
               onChange={(event) => setPasted(event.target.value)}
               rows={2}
               placeholder={t('contact.knockPasteLabel')}
-              className="w-full resize-none break-all rounded-md border border-border bg-bg p-2 font-mono text-xs leading-snug focus:border-accent disabled:opacity-50"
+              className="w-full resize-none break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-xs leading-snug focus:border-accent disabled:opacity-50"
             />
             <textarea
               aria-label={t('contact.knockNoteLabel')}
@@ -282,7 +282,7 @@ export function ContactFlow(props: {
               onChange={(event) => setNote(event.target.value.slice(0, NOTE_MAX_LENGTH))}
               rows={2}
               placeholder={t('contact.knockNoteLabel')}
-              className="w-full resize-none rounded-md border border-border bg-bg p-2 text-sm focus:border-accent disabled:opacity-50"
+              className="w-full resize-none rounded-md border border-border-strong bg-bg p-2 text-sm focus:border-accent disabled:opacity-50"
             />
             <span aria-live="polite" className="self-end text-[10px] tabular-nums text-muted">
               {contactNoteCounter(note.length)}
@@ -320,7 +320,7 @@ export function ContactFlow(props: {
               resetFlow()
               setScreen('pick')
             }}
-            className="rounded-md border border-border px-2 py-1.5 text-sm font-medium hover:border-accent"
+            className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
           >
             {t('contact.backButton')}
           </button>
@@ -329,7 +329,7 @@ export function ContactFlow(props: {
         <button
           type="button"
           onClick={handleClose}
-          className="rounded-md border border-border px-2 py-1.5 text-sm font-medium hover:border-accent"
+          className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
         >
           {t('common.cancel')}
         </button>

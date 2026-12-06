@@ -17,7 +17,7 @@ import type { FileTransferRecord } from '../../lib/p2p/fileTransfer'
 const cardActionButtonClass =
   'rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90'
 const cardSecondaryButtonClass =
-  'rounded border border-border px-3 py-1.5 text-xs hover:border-accent'
+  'rounded border border-border-strong px-3 py-1.5 text-xs hover:border-accent'
 
 function MetaLine({ record }: { record: FileTransferRecord }) {
   const t = useT()

@@ -134,6 +134,62 @@ describe('author palette tokens (src/styles/index.css, audit A1)', () => {
   })
 })
 
+describe('border tokens (src/styles/index.css, audit A2)', () => {
+  it('keeps the subtle hairline and ships a distinct strong token per theme', () => {
+    // Audit A2 split: the old single border token (1.26:1 on white) now
+    // serves only decorative separations; control boundaries get a stronger
+    // shade. Both themes pin their audited value.
+    expect(tokenOf(LIGHT, 'border', ':root')).toBe('#e7e5e4')
+    expect(tokenOf(DARK, 'border', '.dark')).toBe('#292524')
+    expect(tokenOf(LIGHT, 'border-strong', ':root')).toBe('#78716c')
+    expect(tokenOf(DARK, 'border-strong', '.dark')).toBe('#716b65')
+    expect(tokenOf(DARK, 'border-strong', '.dark')).not.toBe(tokenOf(LIGHT, 'border-strong', ':root'))
+  })
+
+  it('strong border clears WCAG 1.4.11 (≥ 3:1) on every surface it borders', () => {
+    // The heart of audit A2: input/select/button boundaries render against
+    // the surface panels AND directly on the feed background in both themes
+    // (e.g. settings inputs are bg-bg inside bg-surface panels; feed rows sit
+    // on bg) — every shipped pair must clear the non-text contrast minimum.
+    for (const [theme, tokens] of [
+      [':root', LIGHT],
+      ['.dark', DARK],
+    ] as const) {
+      const strong = tokenOf(tokens, 'border-strong', theme)
+      for (const surfaceName of ['bg', 'surface'] as const) {
+        expect(
+          contrast(strong, tokenOf(tokens, surfaceName, theme)),
+          `${theme} border-strong vs --gritos-${surfaceName}`,
+        ).toBeGreaterThanOrEqual(3)
+      }
+    }
+  })
+
+  it('ships headroom: strong border is ≥ 3.2:1 on its weakest surface', () => {
+    // Same rationale as the A1 headroom pin: a regression must not land
+    // right on the 3:1 line where any background nudge would break it.
+    for (const [theme, tokens] of [
+      [':root', LIGHT],
+      ['.dark', DARK],
+    ] as const) {
+      const strong = tokenOf(tokens, 'border-strong', theme)
+      for (const surfaceName of ['bg', 'surface'] as const) {
+        expect(
+          contrast(strong, tokenOf(tokens, surfaceName, theme)),
+          `${theme} border-strong vs --gritos-${surfaceName}`,
+        ).toBeGreaterThanOrEqual(3.2)
+      }
+    }
+  })
+
+  it('maps the strong token into the Tailwind color namespace', () => {
+    // The @theme inline block must expose --gritos-border-strong exactly
+    // like --gritos-border, or the border-border-strong utility never
+    // generates and the class strings in the components go dead.
+    expect(stylesCss).toMatch(/--color-border-strong:\s*var\(--gritos-border-strong\)/)
+  })
+})
+
 describe('authorColor (spec §10.4, audit A1)', () => {
   it('is deterministic: same nick ⇒ same color, every call', () => {
     for (const nick of ['alice', 'bob', 'luna-cauta', 'mallory', 'x', '0', 'ñandú']) {

@@ -129,7 +129,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className={`shrink-0 rounded border border-border px-2 py-1 font-medium hover:border-accent ${MOBILE_ACTION_AREA}`}
+            className={`shrink-0 rounded border border-border-strong px-2 py-1 font-medium hover:border-accent ${MOBILE_ACTION_AREA}`}
           >
             {t('chat.openSettings')}
           </button>
@@ -138,7 +138,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
               type="button"
               onClick={props.onOpenManualDm}
               title={t('wizard.inviteEntryTitle')}
-              className={`shrink-0 rounded border border-border px-2 py-1 font-medium hover:border-accent ${MOBILE_ACTION_AREA}`}
+              className={`shrink-0 rounded border border-border-strong px-2 py-1 font-medium hover:border-accent ${MOBILE_ACTION_AREA}`}
             >
               {t('wizard.bannerShortcut')}
             </button>

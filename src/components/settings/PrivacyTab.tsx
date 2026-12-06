@@ -113,7 +113,7 @@ export function PrivacyTab() {
           type="button"
           onClick={() => void askPermission()}
           disabled={permission !== 'default'}
-          className="self-start rounded-md border border-border px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
+          className="self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
         >
           {t('settings.allowNotifications')}
         </button>
@@ -171,7 +171,7 @@ export function PrivacyTab() {
                       type="button"
                       aria-label={unmutePeerAction(nickname !== null ? `@${nickname}` : shortFp)}
                       onClick={() => unmuteFromUi(fingerprint)}
-                      className="shrink-0 rounded-md border border-border px-2 py-1 text-xs hover:border-accent"
+                      className="shrink-0 rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent"
                     >
                       {t('common.unmute')}
                     </button>
@@ -210,7 +210,7 @@ export function PrivacyTab() {
           type="button"
           onClick={() => setRegenerateDialogOpen(true)}
           disabled={regenerating}
-          className="self-start rounded-md border border-border px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
+          className="self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
         >
           {t('settings.regenerateIdentity')}
         </button>
@@ -226,7 +226,7 @@ export function PrivacyTab() {
           type="button"
           onClick={() => setTransportDialogOpen(true)}
           disabled={resettingTransport}
-          className="self-start rounded-md border border-border px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
+          className="self-start rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
         >
           {t('settings.transportIdentityAction')}
         </button>

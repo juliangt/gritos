@@ -17,7 +17,12 @@
 
   --gritos-bg: #fafaf9;
   --gritos-surface: #ffffff;
+  /* Decorative hairline (dividers, card outlines). NOT for control
+   * boundaries — see --gritos-border-strong (audit A2). */
   --gritos-border: #e7e5e4;
+  /* Input/select/button boundaries: ≥ 3:1 (WCAG 1.4.11) on surface and bg
+   * — 4.80:1 on #ffffff, 4.59:1 on #fafaf9. Pinned by tests/color.test.ts. */
+  --gritos-border-strong: #78716c;
   --gritos-text: #1c1917;
   /* #6f6a65 ≥ 5.1:1 on bg and surface — AA with headroom (RNF-05 audit). */
   --gritos-text-muted: #6f6a65;
@@ -52,7 +57,12 @@
 
   --gritos-bg: #0c0a09;
   --gritos-surface: #1c1917;
+  /* Decorative hairline (dividers, card outlines) — see --gritos-border-strong. */
   --gritos-border: #292524;
+  /* Control boundaries: ≥ 3:1 (WCAG 1.4.11) on surface and bg — 3.33:1 on
+   * #1c1917, 3.76:1 on #0c0a09; a hair under stone-500 so it reads without
+   * glowing. Pinned by tests/color.test.ts. */
+  --gritos-border-strong: #716b65;
   --gritos-text: #fafaf9;
   --gritos-text-muted: #a8a29e;
   --gritos-accent: #fb923c;
@@ -74,11 +84,12 @@
 }
 
 /* Expose the tokens as Tailwind utilities: bg-bg, bg-surface, border-border,
-   text-text, text-muted, bg-accent, text-accent… */
+   border-border-strong, text-text, text-muted, bg-accent, text-accent… */
 @theme inline {
   --color-bg: var(--gritos-bg);
   --color-surface: var(--gritos-surface);
   --color-border: var(--gritos-border);
+  --color-border-strong: var(--gritos-border-strong);
   --color-text: var(--gritos-text);
   --color-muted: var(--gritos-text-muted);
   --color-accent: var(--gritos-accent);

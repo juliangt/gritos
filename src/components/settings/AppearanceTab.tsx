@@ -76,7 +76,7 @@ export function AppearanceTab() {
           // the locale (store-only writes would need a reload to show).
           onChange={(event) => setLanguagePreference(event.target.value as LanguageSetting)}
           aria-label={t('settings.languageLabel')}
-          className="rounded-md border border-border bg-surface px-2 py-1.5 text-sm focus:border-accent"
+          className="rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
         >
           {LANGUAGE_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>

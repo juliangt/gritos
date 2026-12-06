@@ -93,7 +93,7 @@ export function FileSendDialog(props: {
       {/* The picker rides first (the meta below appears once a file is
           chosen); the input is sr-only and the styled label is the
           affordance — keyboard users reach the real input directly. */}
-      <label className="mt-3 flex cursor-pointer items-center justify-center rounded-md border border-dashed border-border px-3 py-3 text-sm hover:border-accent">
+      <label className="mt-3 flex cursor-pointer items-center justify-center rounded-md border border-dashed border-border-strong px-3 py-3 text-sm hover:border-accent">
         <input
           type="file"
           aria-label={t('files.pickLabel')}
@@ -133,7 +133,7 @@ export function FileSendDialog(props: {
           aria-label={t('files.recipientLabel')}
           value={peerId ?? ''}
           onChange={(event) => setPeerId(event.target.value)}
-          className="mt-2 w-full rounded-md border border-border bg-surface px-2 py-1.5 text-sm focus:border-accent"
+          className="mt-2 w-full rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
         >
           {props.peers?.map((peer) => (
             <option key={peer.id} value={peer.id}>
@@ -153,7 +153,7 @@ export function FileSendDialog(props: {
         <button
           type="button"
           onClick={resetAndClose}
-          className="rounded-md border border-border px-3 py-1.5 text-sm hover:border-accent"
+          className="rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent"
         >
           {t('common.cancel')}
         </button>
