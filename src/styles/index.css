@@ -152,4 +152,17 @@ body {
     outline: 2px solid var(--gritos-accent);
     outline-offset: 2px;
   }
+
+  /*
+   * Audit C5 (P1): the UA stylesheet ships `cursor: default` on buttons
+   * (Tailwind v4 preflight no longer overrides it), so every button read
+   * as inert. ONE base rule gives every enabled button the pointer;
+   * disabled buttons keep the default arrow — the affordance disappears
+   * with the action. Base loses to utilities, so an explicit
+   * `cursor-pointer` class (e.g. on the file-picker <label>) still wins.
+   * Pinned by tests/buttonCursor.test.ts.
+   */
+  button:not(:disabled) {
+    cursor: pointer;
+  }
 }
