@@ -83,7 +83,10 @@ export function OnboardingScreen() {
     // so the centered form could sit partially off-screen; `min-h-dvh`
     // tracks the real visible height. No 100vh fallback — same rationale
     // as ChatLayout (dvh is Baseline; B9's `max-h-[90dvh]` precedent).
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-8 px-6 py-12">
+    // Audit B5 — the old `py-12` splits so the top keeps its 3rem floor
+    // but grows to the notch inset in standalone mode (`pt-safe-*`,
+    // index.css; 0 elsewhere, so browser/desktop layouts are unchanged).
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-8 px-6 pt-safe-12 pb-12">
       <div className="flex flex-col items-center gap-3">
         <h1 className="text-5xl font-bold tracking-tight">gritos</h1>
         <p className="max-w-md text-center text-sm text-muted">{t('onboarding.tagline')}</p>

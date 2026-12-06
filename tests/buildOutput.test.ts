@@ -420,10 +420,42 @@ describe('production build output (issues #37, #40, #27, #49, #26, #32)', () => 
     // content shrinks it — and with it 100dvh — so the h-dvh chat shell
     // keeps its composer above the keyboard. Ignored where unsupported
     // (Firefox/Android already resizes; iOS keeps visual-viewport
-    // panning), so the pin is safe to carry everywhere.
+    // panning), so the pin is safe to carry everywhere. Audit B5 appended
+    // the viewport-fit=cover key to the same meta: it is what makes the
+    // env(safe-area-inset-*) values of the safe-area utilities
+    // (src/styles/index.css) resolve at all under a display cutout.
     expect(metaByName(html, 'viewport')).toMatch(
-      /content="width=device-width, initial-scale=1\.0, interactive-widget=resizes-content"/,
+      /content="width=device-width, initial-scale=1\.0, interactive-widget=resizes-content, viewport-fit=cover"/,
     )
+  })
+
+  it('reserves the display cutouts with safe-area insets (audit B5)', () => {
+    const css = inMemoryCss
+    // The four env() insets are the whole mechanism (src/styles/index.css):
+    // max() keeps the surface's previous padding as the floor and grows to
+    // the notch/home-indicator inset where one exists (standalone mode with
+    // viewport-fit=cover); everywhere else env() is 0 and the floor wins.
+    expect(css).toContain('env(safe-area-inset-top)')
+    expect(css).toContain('env(safe-area-inset-bottom)')
+    expect(css).toContain('env(safe-area-inset-left)')
+    expect(css).toContain('env(safe-area-inset-right)')
+    // ...and they must be reachable through the utility classes the
+    // components actually render (the split py-2 / py-12 paddings of the
+    // chat headers, the composer and the onboarding main, plus the drawer
+    // overlay's landscape insets). The needles are assembled like the
+    // legacy one above so the candidate scanner (which reads THIS file
+    // too) cannot register them as live class strings and defeat the
+    // assertion.
+    const utilities = [
+      ['.pt-safe', '-2'].join(''),
+      ['.pt-safe', '-12'].join(''),
+      ['.pb-safe', '-2'].join(''),
+      ['.pl', '-safe'].join(''),
+      ['.pr', '-safe'].join(''),
+    ]
+    for (const utility of utilities) {
+      expect(css, `${utility} must ship in the generated stylesheet`).toContain(utility)
+    }
   })
 
   it('declares a theme-color for each color scheme (issue #49)', () => {

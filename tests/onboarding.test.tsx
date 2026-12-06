@@ -54,6 +54,17 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     expect(screen.getByRole('main')).toHaveClass('min-h-dvh')
   })
 
+  it('grows its top padding to the notch inset in standalone mode (audit B5)', () => {
+    render(<OnboardingScreen />)
+    // The centered content must stay clear of the display cutout when the
+    // PWA runs standalone with viewport-fit=cover (index.html): the top
+    // padding keeps its previous floor and grows to env(safe-area-inset-
+    // top) — a no-op on desktop and in a browser tab, where env() is 0
+    // (index.css). Pinned as a class; jsdom cannot resolve env(). (Class
+    // names kept out of this comment: see the B4 note above.)
+    expect(screen.getByRole('main')).toHaveClass('pt-safe-12')
+  })
+
   it('discloses the P2P IP exposure to room peers (issue #35)', () => {
     render(<OnboardingScreen />)
     // Issue #119 phase 3 — the screen renders the live t() value now; pin

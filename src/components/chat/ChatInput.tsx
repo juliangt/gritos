@@ -355,10 +355,15 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
 
   return (
     <>
+      {/* Audit B5 — the composer is the bottom-most surface, where the home
+          indicator floats over content in standalone mode (viewport-
+          fit=cover, index.html): the old `py-2` splits so the bottom keeps
+          its 0.5rem floor but grows to the inset (`pb-safe-*`, index.css; 0
+          elsewhere, so browser/desktop layouts are unchanged). */}
       <form
         aria-label={t('chat.composerLabel')}
         onSubmit={handleSubmit}
-        className="relative flex flex-col gap-1 border-t border-border bg-surface px-3 py-2"
+        className="relative flex flex-col gap-1 border-t border-border bg-surface px-3 pt-2 pb-safe-2"
       >
         {slashOpen && (
           <ul
