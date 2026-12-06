@@ -300,6 +300,16 @@ export const es: Translations = {
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',
   'chat.toggleSidebarTitle': 'Mostrar u ocultar la barra lateral (Ctrl/Cmd+B)',
 
+  // Auditoría E2 — el cambiador compacto de salas de la cabecera, visible
+  // solo con la barra lateral colapsada en escritorio: el nombre accesible
+  // y el tooltip del disparador (el total sin leer se añade al renderizar
+  // mediante el par de plural compartido `common.unreadCount`), la etiqueta
+  // accesible del menú y su estado vacío.
+  'chat.switcherTriggerAria': 'Cambiar de sala o de mensaje directo',
+  'chat.switcherMenuLabel': 'Salas y mensajes directos',
+  'chat.switcherEmpty':
+    'Todavía no hay salas ni mensajes directos abiertos: únete a uno desde la barra lateral (Ctrl/Cmd+B).',
+
   'chat.shareRoomAria': 'Compartir la sala',
   'chat.shareTitle': 'Sala #{name} en gritos',
   'chat.linkCopied': 'Enlace copiado',

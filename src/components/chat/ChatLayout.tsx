@@ -429,6 +429,11 @@ export function ChatLayout() {
               else toggleSidebar()
             }}
             share={roomShare}
+            // Audit E2 — the compact room switcher closes the collapsed-
+            // sidebar awareness gap: only when the persistent aside is
+            // hidden on DESKTOP (on mobile the ☰ opens the drawer, so the
+            // B1 header rows stay untouched and the trigger never renders).
+            showSwitcher={!isMobile && sidebarCollapsed}
           />
         )}
         {activeDm !== null ? (

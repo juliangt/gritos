@@ -10,6 +10,7 @@ import {
   DoubleCheckIcon,
   EllipsisIcon,
   GearIcon,
+  HashIcon,
   LockIcon,
   MenuIcon,
   MutedSpeakerIcon,
@@ -41,6 +42,7 @@ const ICONS = [
   EllipsisIcon,
   ArrowDownIcon,
   TimerIcon,
+  HashIcon,
 ] as const
 
 describe('icon set (audit C1)', () => {
