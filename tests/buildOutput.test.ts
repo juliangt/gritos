@@ -458,6 +458,23 @@ describe('production build output (issues #37, #40, #27, #49, #26, #32)', () => 
     }
   })
 
+  it('positions the update toast below the top cutout on phones (audit B10)', () => {
+    const css = inMemoryCss
+    // UpdateToast renders `max-sm:top-safe-24` (src/components/common/
+    // UpdateToast.tsx): the toast must sit below the wrapped header's
+    // interactive row on phones, offset by the SAME top inset the header
+    // grows by. The needle is assembled like the B5 ones above so the
+    // candidate scanner (which reads THIS file too) cannot register it as
+    // a live class string, and the selector is the escaped one Tailwind
+    // emits under the max-sm media query.
+    const selector = ['.max-sm\\:top', '-safe-24'].join('')
+    expect(css, `${selector} must ship in the generated stylesheet`).toContain(selector)
+    // And the rule must be the ADDITIVE form (calc(env + spacing), not the
+    // B5 max() floor) — max() would let a tall notch swallow the 96 px
+    // offset and slide the toast back over the header controls.
+    expect(css).toContain('calc(env(safe-area-inset-top)')
+  })
+
   it('declares a theme-color for each color scheme (issue #49)', () => {
     const html = emittedHtml(result)
     expect(

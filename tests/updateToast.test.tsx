@@ -164,3 +164,54 @@ describe('UpdateToast elevation (audit C2)', () => {
     expect(toast).toHaveClass('fixed', 'shadow-elevated-sm')
   })
 })
+
+describe('UpdateToast placement (audit B10)', () => {
+  it('keeps the desktop bottom-right corner (the audit moves only the phone branch)', async () => {
+    primeWaitingWorker()
+    render(<UpdateToast />)
+    registerServiceWorker({ PROD: true })
+
+    const toast = await screen.findByRole('status', { name: 'New app version' })
+    expect(toast).toHaveClass('fixed', 'bottom-4', 'right-4')
+  })
+
+  it('moves top-center on phones, below the header, clear of the composer Send', async () => {
+    primeWaitingWorker()
+    render(<UpdateToast />)
+    registerServiceWorker({ PROD: true })
+
+    // jsdom has no viewport, so the ≤640 px branch is asserted through the
+    // Tailwind classes that implement it (the chatHeaderMobile max-sm: pin
+    // style): the desktop corner offsets are cleared, `w-fit` +
+    // `left-1/2` + `-translate-x-1/2` center the box at its content width,
+    // and the top-safe offset (step 24) sits it 96 px below the display
+    // cutout — below the wrapped header's interactive row (the inset the
+    // header grows by is
+    // the same one the offset adds, so header controls stay clear in
+    // browser-tab and notched-standalone mode alike).
+    const toast = await screen.findByRole('status', { name: 'New app version' })
+    expect(toast).toHaveClass(
+      'max-sm:top-safe-24',
+      'max-sm:bottom-auto',
+      'max-sm:left-1/2',
+      'max-sm:right-auto',
+      'max-sm:w-fit',
+      'max-sm:-translate-x-1/2',
+    )
+  })
+
+  it('takes the C3 surface radius; the controls inside keep their own', async () => {
+    primeWaitingWorker()
+    render(<UpdateToast />)
+    registerServiceWorker({ PROD: true })
+
+    // Floating surface → rounded-lg (audit C3's surface family); the
+    // reload/dismiss buttons stay controls at rounded-md.
+    const toast = await screen.findByRole('status', { name: 'New app version' })
+    expect(toast).toHaveClass('rounded-lg')
+    const reload = screen.getByRole('button', { name: UPDATE_RELOAD_BUTTON })
+    expect(reload).toHaveClass('rounded-md')
+    const dismiss = screen.getByRole('button', { name: UPDATE_TOAST_DISMISS_LABEL })
+    expect(dismiss).toHaveClass('rounded-md')
+  })
+})

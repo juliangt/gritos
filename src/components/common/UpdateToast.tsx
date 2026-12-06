@@ -18,7 +18,9 @@ import { useT } from '../../i18n/index'
  * per-occurrence dismissal rule as the NetworkErrorBanner. role="status"
  * like every other inline-status surface of the app (§10.3's vocabulary):
  * polite, non-blocking, never modal — the chat keeps flowing while the
- * toast waits in the corner.
+ * toast waits in its corner. Audit B10: on phones that corner IS the
+ * composer's Send button, so under 640 px the toast moves to top-center,
+ * below the wrapped header (see the className comment).
  */
 export function UpdateToast() {
   const t = useT()
@@ -36,7 +38,26 @@ export function UpdateToast() {
       aria-label={t('common.updateToastLabel')}
       // Audit C2 — the toast floats over the feed, so it carries the sm
       // elevation token instead of an ad-hoc Tailwind shadow default.
-      className="fixed bottom-4 right-4 z-50 flex items-center gap-3 border border-border bg-surface px-3 py-2 text-xs shadow-elevated-sm"
+      // Audit C3 — a floating surface takes the surface radius (rounded-lg);
+      // the reload/dismiss controls inside keep their own rounded-md.
+      // Audit B10 — fixed bottom-4 right-4 is exactly where the composer's
+      // Send button sits on a phone, so under 640 px the toast moves to
+      // top-center: `w-fit` keeps the box at its content width (left-1/2
+      // alone would shrink-to-fit against a half viewport), `left-1/2` +
+      // `-translate-x-1/2` center it, and `bottom-auto`/`right-auto` clear
+      // the desktop corner offsets. The top-safe utility at step 24
+      // (index.css) puts it 96 px
+      // below the display cutout — below the wrapped header's interactive
+      // row, which measures max(env-top, 8) + 40 controls + 8 gap + 16
+      // status + 8 pad and grows by the SAME env-top the offset adds, so
+      // the toast never covers the header's buttons in either browser-tab
+      // or notched-standalone mode. A multi-line error status (or the
+      // transient in-flow strips above the header: network-error banner,
+      // knock-consent cards) can still run under the toast while both are
+      // up — non-interactive, dismissible text, which the audit accepts;
+      // interactive controls stay clear. ≥640 px keeps the bottom-right
+      // corner: the audit scopes the move to phones.
+      className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-xs shadow-elevated-sm max-sm:top-safe-24 max-sm:bottom-auto max-sm:left-1/2 max-sm:right-auto max-sm:w-fit max-sm:-translate-x-1/2"
     >
       <p className="min-w-0 flex-1 text-muted">{t('common.updateAvailable')}</p>
       <button
