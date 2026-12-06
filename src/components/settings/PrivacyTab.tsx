@@ -227,7 +227,10 @@ export function PrivacyTab() {
 
       {/* Audit F1 — Notifications: the desktop-notifications toggle with its
           permission-request flow. The permission state is a short one-liner
-          and stays visible on the toggle. */}
+          and stays visible on the toggle; in the denied state that one-liner
+          is the actionable cross-browser guidance (audit F6 — the padlock /
+          site-settings icon in the address bar, no external link: no
+          canonical stable settings URL exists and support deep links rot). */}
       <PrivacySection headingKey="settings.notificationsHeading">
         <div className="flex flex-col gap-1">
           <Toggle

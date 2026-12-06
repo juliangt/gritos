@@ -245,7 +245,14 @@ export const es: Translations = {
   'settings.allowNotifications': 'Permitir notificaciones',
   'settings.permissionGranted': 'Permiso concedido.',
   'settings.permissionDefault': 'Permiso no solicitado.',
-  'settings.permissionDenied': 'Permiso denegado. Actívalo en la configuración del navegador.',
+  /** Audit F6 — tuteo: el aviso sigue siendo honesto y ahora dice DÓNDE
+   * mirar (el candado o el icono de configuración del sitio en la barra de
+   * direcciones, la vía que todos los navegadores exponen para los permisos
+   * por sitio). Sin enlace externo a propósito: las URLs `chrome://`/
+   * `about:` no se pueden abrir desde una página y los enlaces profundos a
+   * las páginas de soporte caducan y dependen del idioma. */
+  'settings.permissionDenied':
+    'Permiso denegado. Abre el candado o el icono de configuración del sitio en la barra de direcciones y permite allí las notificaciones.',
   'settings.permissionUnsupported': 'Tu navegador no admite notificaciones.',
   'settings.rememberRoomsLabel': 'Recordar las salas recientes',
 

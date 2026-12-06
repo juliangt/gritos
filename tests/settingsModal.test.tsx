@@ -655,12 +655,17 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     expect(toggle).toBeEnabled()
     unmount()
 
-    // Denied: the explanatory line, toggle disabled, button disabled.
+    // Denied (audit F6): not a dead end — the hint is the honest line PLUS
+    // the actionable cross-browser guidance (WHERE to look: the address-bar
+    // padlock / site-settings icon; no external link, since no canonical
+    // stable settings URL exists). Toggle and request button stay disabled.
     stubNotification('denied')
     render(<SettingsModal open onClose={() => {}} />)
     openTab('Privacy')
     expect(
-      screen.getByText('Permission denied. Enable it from the browser settings.'),
+      screen.getByText(
+        'Permission denied. Open the padlock or site-settings icon in the address bar and allow notifications there.',
+      ),
     ).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Desktop notifications' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Allow notifications' })).toBeDisabled()

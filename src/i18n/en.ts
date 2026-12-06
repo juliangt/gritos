@@ -358,7 +358,15 @@ export const en = {
   'settings.allowNotifications': 'Allow notifications',
   'settings.permissionGranted': 'Permission granted.',
   'settings.permissionDefault': 'Permission not requested.',
-  'settings.permissionDenied': 'Permission denied. Enable it from the browser settings.',
+  /** Audit F6 — the denied hint stays honest AND becomes actionable: it
+   * names WHERE to look (the address-bar padlock or site-settings icon,
+   * which every major browser uses for per-site permissions — Chrome's is
+   * the tune icon since v117). Deliberately no external link: `chrome://`/
+   * `about:` settings URLs cannot be opened from a page, vendor support
+   * deep links rot and are per-locale, and the repo ships no served help
+   * surface (`docs/` is in-repo only). */
+  'settings.permissionDenied':
+    'Permission denied. Open the padlock or site-settings icon in the address bar and allow notifications there.',
   'settings.permissionUnsupported': 'Your browser does not support notifications.',
   /** Privacy tab — remember-recents toggle. */
   'settings.rememberRoomsLabel': 'Remember recent rooms',
