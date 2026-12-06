@@ -1,7 +1,7 @@
 import type { Identity } from '../../stores/useAppStore'
 import { canonicalFingerprint } from './dm'
 import { sha256Hex } from './hashes'
-import { unwrapPrivateKey, wrapPrivateKey } from './keyVault'
+import { isPassthroughEnvelope, unwrapPrivateKey, wrapPrivateKey } from './keyVault'
 
 /**
  * Local identity — spec.md §9.1 + §8.2: ECDH P-256 keypair generated on the
@@ -15,6 +15,11 @@ import { unwrapPrivateKey, wrapPrivateKey } from './keyVault'
  * unavailable). Identities persisted by M2 (profile only, no keypair) and
  * by pre-#24 builds (plaintext `privJwk`) are migrated in place preserving
  * the nickname — the latter immediately re-persisted in the wrapped format.
+ * Issue #155: a v0 passthrough envelope — what a transient vault failure
+ * writes — is migrated the same way: the first restore (and every record
+ * rewrite) with a usable vault re-wraps it, so the plaintext fallback can
+ * never outlive the vault failure that caused it, and
+ * `identityKeyStoredPlaintext` lets the UI say while it applies.
  */
 
 export const IDENTITY_STORAGE_KEY = 'gritos:identity'
@@ -239,12 +244,25 @@ async function attachRawKey(params: {
  * a keyVault envelope (passthrough where IndexedDB is missing) and a legacy
  * plaintext carrier is never written back. The legacy carrier is accepted
  * so a nickname change on a pre-#24 record wraps it in the same stroke.
+ * Issue #155: a v0 passthrough envelope handed back in (a nickname change
+ * re-persisting the record verbatim) is re-wrapped the same way when the
+ * vault is usable — a verbatim re-persist can never pin a transient
+ * failure's plaintext into the record. Where the vault is still broken the
+ * write degrades to v0 again and the upgrade is simply retried on the next
+ * write or restore.
  */
 async function serializeIdentity(input: PersistedIdentityInput): Promise<PersistedIdentity> {
   let priv = input.priv
   if (priv === undefined && input.privJwk !== undefined) {
     // wrapPrivateKey never rejects (it degrades to a v0 passthrough).
     priv = await wrapPrivateKey(JSON.stringify(input.privJwk))
+  } else if (priv !== undefined && isPassthroughEnvelope(priv)) {
+    try {
+      priv = await wrapPrivateKey(await unwrapPrivateKey(priv))
+    } catch {
+      // Malformed v0 envelope: nothing wrap-worthy inside. Stored verbatim —
+      // the restore path re-keys (fresh keypair) instead of wrapping garbage.
+    }
   }
   return {
     nickname: input.nickname,
@@ -262,7 +280,9 @@ async function serializeIdentity(input: PersistedIdentityInput): Promise<Persist
  * localStorage a microtask (or more, with a live vault) after the call —
  * even when an envelope is merely passed through. No caller reads the
  * record back in the same tick; fire-and-forget (`void`) is safe because
- * the function itself never rejects.
+ * the function itself never rejects. A v1 envelope is stored verbatim; a
+ * v0 passthrough envelope (issue #155) is re-wrapped in the same stroke
+ * when the vault is usable — see `serializeIdentity`.
  */
 export async function persistIdentity(identity: PersistedIdentityInput): Promise<void> {
   if (typeof localStorage === 'undefined') return
@@ -317,6 +337,25 @@ export function loadIdentity(): PersistedIdentity | null {
 }
 
 /**
+ * Issue #155 — true while the STORED identity record holds the private key
+ * unencrypted: a v0 passthrough envelope (what a transient vault failure
+ * writes) or a legacy pre-#24 plaintext field. The source of truth is the
+ * persisted envelope itself — pure shape inspection, no vault round-trip —
+ * so the answer survives reloads and flips back to false exactly when the
+ * record is wrapped again (the auto re-wrap on restore, or any rewrite).
+ * False when there is no record, no key material, a wrapped (v1) envelope
+ * or an unreadable one (the latter re-keys on restore rather than sitting
+ * in the clear). Sync and cheap: the Privacy tab calls it at render time.
+ */
+export function identityKeyStoredPlaintext(): boolean {
+  const persisted = loadIdentity()
+  if (persisted === null) return false
+  if (persisted.legacyPrivJwk !== undefined) return true
+  if (persisted.priv === undefined) return false
+  return isPassthroughEnvelope(persisted.priv)
+}
+
+/**
  * Resolves the private JWK from either carrier: the legacy plaintext field
  * or the keyVault envelope. Null when there is no key material or the
  * envelope cannot be opened (vault gone, tampered record) — the caller
@@ -336,11 +375,18 @@ async function resolvePrivateJwk(persisted: PersistedIdentity): Promise<JsonWebK
  * Restores a session identity from the persisted record (§8.2 → §9.1).
  * With key material present the exact keypair is re-imported (the private
  * JWK is unwrapped from the key vault first, issue #24), so reloads keep
- * the same fingerprint and ECDH material. Pre-M3 records (profile only)
- * and pre-#24 records (plaintext private JWK) are migrated: the former get
- * a fresh keypair, the latter keep their keys but are immediately
- * re-persisted in the wrapped format — nickname/createdAt always preserved.
- * The returned `migrated` flag reports which path ran.
+ * the same fingerprint and ECDH material. Pre-M3 records (profile only),
+ * pre-#24 records (plaintext private JWK) and v0 passthrough envelopes
+ * (issue #155: what a transient vault failure writes) are migrated: the
+ * first get a fresh keypair, the other two keep their keys but are
+ * immediately re-persisted in the wrapped format — nickname/createdAt
+ * always preserved. A v0 record whose vault is STILL broken restores
+ * normally and simply stays v0 (the write degrades again): the session is
+ * never broken by the upgrade attempt, which is retried on the next
+ * restore. The returned `migrated` flag reports that a storage-upgrade
+ * path ran (true also when the write degraded again — the restore itself
+ * succeeded either way; the Privacy-tab notice keys on the stored envelope
+ * shape, not on this flag).
  */
 export async function restoreSessionIdentity(
   persisted: PersistedIdentity,
@@ -361,9 +407,12 @@ export async function restoreSessionIdentity(
       keypair,
       rawPublicKey,
     }
-    if (persisted.priv === undefined) {
-      // Pre-#24 record (plaintext `privJwk` in storage): raise the bar
-      // immediately by re-persisting the same keys in the wrapped format.
+    // Storage upgrade path: a pre-#24 record (plaintext `privJwk`, no
+    // envelope at all) or a v0 passthrough envelope (issue #155) raise the
+    // bar immediately by re-persisting the same keys in the wrapped format.
+    const needsStorageUpgrade =
+      persisted.priv === undefined || isPassthroughEnvelope(persisted.priv)
+    if (needsStorageUpgrade) {
       await persistIdentity({
         nickname: persisted.nickname,
         fingerprint,
@@ -372,7 +421,7 @@ export async function restoreSessionIdentity(
         privJwk,
       })
     }
-    return { session, migrated: persisted.priv === undefined }
+    return { session, migrated: needsStorageUpgrade }
   }
 
   // Migration from the M2 profile-only shape (or an unreadable envelope):

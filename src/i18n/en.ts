@@ -285,6 +285,16 @@ export const en = {
    */
   'settings.identityKeyAtRestNote':
     'Your private key is stored encrypted in this browser: the key that decrypts it lives in IndexedDB and nothing travels over the network. Even so, if something fully compromises this origin (a malicious extension, malware on your computer) it could use that key to impersonate you.',
+  /**
+   * Privacy tab — the degraded-storage notice (issue #155): shown only
+   * while the persisted identity record holds the private key UNENCRYPTED
+   * (a transient IndexedDB failure fell back to plaintext storage and the
+   * record has not been re-wrapped yet). The recovery is automatic on the
+   * next start with working browser storage; the notice clears once the
+   * record is wrapped again.
+   */
+  'settings.identityPlaintextNotice':
+    'Right now your private key is stored UNENCRYPTED in this browser: encrypted storage (IndexedDB) was unavailable the last time it was saved, so a full compromise of this origin could read it. The app will encrypt it again automatically the next time it starts with working browser storage.',
   'settings.regenerateHint': 'Generate a new ECDH key pair: your fingerprint will change for all your peers.',
   'settings.regenerateIdentity': 'Regenerate identity',
   'settings.regenerateDialogBody':

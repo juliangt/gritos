@@ -914,9 +914,12 @@ function generateEphemeralNick(): string {
 
 /**
  * Re-persists the §8.2 identity record with a new nickname, keeping the
- * keypair material untouched (M5: nickname changes survive reloads). The
- * wrapped envelope is stored verbatim (no re-wrapping, sync write); a
- * pre-#24 plaintext record is wrapped in the same stroke. The write is
+ * keypair material untouched (M5: nickname changes survive reloads). A v1
+ * (wrapped) envelope is stored verbatim (no re-wrapping, sync write); a
+ * pre-#24 plaintext record is wrapped in the same stroke, and since
+ * issue #155 a v0 passthrough envelope (a transient vault failure's
+ * plaintext) is re-wrapped too when the vault is usable — the verbatim
+ * re-persist can never keep a degraded record v0. The write is
  * fire-and-forget: nothing reads the record back in this call path.
  */
 function repersistNickname(nickname: string): void {

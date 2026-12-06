@@ -5,6 +5,7 @@ import {
   type NotificationPermissionState,
 } from '../../lib/notifications'
 import { panicWipe } from '../../lib/panic'
+import { identityKeyStoredPlaintext } from '../../lib/crypto/identity'
 import { getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { ConfirmDialog } from '../common/ConfirmDialog'
@@ -19,7 +20,10 @@ import { unmutePeerAction } from './messages'
  * §9.5 exposure disclosure (issue #105), the local mute list with per-row
  * unmute (issue #95), the P2P exposure disclosure (issue #35), an at-rest
  * storage note for the wrapped identity key (issue #24) and for the TURN
- * credentials (issue #30), identity regeneration behind a confirming
+ * credentials (issue #30), the visible degraded-storage notice while the
+ * identity key sits unencrypted (issue #155 — derived from the persisted
+ * envelope itself, so it survives reloads and clears once the vault has
+ * re-wrapped the record), identity regeneration behind a confirming
  * dialog, the transport-identity reset behind a confirming dialog
  * (issue #154) and the panic button behind a double confirmation. Every
  * rendered string resolves through `t` (issue #119 — locale-live).
@@ -190,6 +194,17 @@ export function PrivacyTab() {
 
       <div className="flex flex-col gap-2 border-t border-border pt-3">
         <p className="text-xs text-muted">{t('settings.identityKeyAtRestNote')}</p>
+        {/* Issue #155 — the degraded-storage notice: rendered only while the
+            persisted record actually holds the private key unencrypted (a
+            transient vault failure wrote it, and the vault has not managed
+            to re-wrap it yet). Derived from the envelope shape at render
+            time, so it never shows for a wrapped record and disappears once
+            the automatic re-wrap lands. */}
+        {identityKeyStoredPlaintext() && (
+          <p className="text-xs text-accent" role="alert">
+            {t('settings.identityPlaintextNotice')}
+          </p>
+        )}
         <p className="text-xs text-muted">{t('settings.regenerateHint')}</p>
         <button
           type="button"
