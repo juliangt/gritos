@@ -1101,3 +1101,49 @@ describe('ChatInput Enter-mode preference (audit D15)', () => {
     expect(placeholder).not.toContain('Markdown')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Audit I5 — the DM status spans in the composer bar own a full-width row
+// on phones. The bar wraps only under the 640 px edge (`max-sm:flex-wrap`)
+// and the accent status spans carry `max-sm:order-last max-sm:basis-full`
+// (the B1 status-row / B2 banner idiom): their Spanish copy — the
+// ~150-character disconnected hint and the 62-character legacy notice —
+// used to squeeze into a ~140 px column between Attach and Send at
+// 375 px, clipping the TTL select down to its bare chevron. The classes
+// are `max-sm:`-scoped, so the ≥640 px single row is untouched (en/es
+// desktop parity preserved; layout-only, no copy rewrites).
+// ---------------------------------------------------------------------------
+
+describe('ChatInput DM status spans on phones (audit I5)', () => {
+  it('the disconnected hint takes a full-width phone row and the bar wraps', () => {
+    render(<ChatInput dm={{ peerId: 'peer-9', available: false }} onOpenContact={vi.fn()} />)
+
+    const hint = screen.getByText(
+      'You share no room with this peer right now. Reopen this conversation when you are both in a shared room again, or start a manual DM.',
+    )
+    expect(hint).toHaveClass('max-sm:order-last', 'max-sm:basis-full')
+    // The bar lets the full-width span wrap onto its own row on phones;
+    // at ≥640 px it stays the untouched single row.
+    expect(hint.closest('div')).toHaveClass('max-sm:flex-wrap')
+    // G2's actionable way out still rides inside the span.
+    expect(screen.getByRole('button', { name: 'Start a manual DM' })).toBeInTheDocument()
+  })
+
+  it('the manual-channel disconnect notice takes the same full-width phone row', () => {
+    render(<ChatInput dm={{ peerId: 'manual:abc', available: false, manual: true }} />)
+
+    expect(screen.getByText(DM_DISCONNECTED_TEXT)).toHaveClass(
+      'max-sm:order-last',
+      'max-sm:basis-full',
+    )
+  })
+
+  it('the legacy-peer notice takes the same full-width phone row', () => {
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, legacyPeer: true }} />)
+
+    expect(screen.getByText(DM_LEGACY_PEER_TEXT)).toHaveClass(
+      'max-sm:order-last',
+      'max-sm:basis-full',
+    )
+  })
+})

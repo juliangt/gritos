@@ -752,7 +752,14 @@ export function ChatInput(props: {
             Send button at 28 px and the TTL select / Attach at 26 px. The
             fonts stay as they are — only the clickable box grows, and the
             bar keeps its single row (items-center). */}
-        <div className="flex items-center gap-3 text-xs text-muted">
+        {/* Audit I5 — on phones the bar may wrap: the DM status spans below
+            take their own full-width last row (`max-sm:order-last
+            max-sm:basis-full`, the B1/B2 idiom) because their Spanish copy
+            (the ~150-char disconnected hint, the 62-char legacy notice)
+            squeezed into a ~140 px column between Attach and Send, clipping
+            the TTL select down to its bare chevron. At ≥640 px the bar is
+            the untouched single row. */}
+        <div className="flex items-center gap-3 text-xs text-muted max-sm:flex-wrap">
           {/* Audit D15 — the helper line swaps its copy with the Enter-mode
               pick: 'send' keeps the Markdown tips; 'newline' names the send
               paths (Ctrl/Cmd+Enter, and the always-visible Send button)
@@ -837,11 +844,14 @@ export function ChatInput(props: {
               and their reconnect path is the blob wizard, not this seam. */}
           {disconnected &&
             (dm?.manual === true ? (
-              <span className="text-accent" role="status">
+              <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
                 {t('dm.peerDisconnected')}
               </span>
             ) : (
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-accent" role="status">
+              <span
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 text-accent max-sm:order-last max-sm:basis-full"
+                role="status"
+              >
                 {t('dm.disconnectedHint')}
                 {onOpenContact !== undefined && (
                   <button
@@ -855,7 +865,7 @@ export function ChatInput(props: {
               </span>
             ))}
           {legacyPeer && (
-            <span className="text-accent" role="status">
+            <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
               {t('dm.legacyPeer')}
             </span>
           )}

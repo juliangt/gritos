@@ -538,3 +538,52 @@ blocks) and tests/passwordRoomsUi.test.tsx (toggle block).
 | QA-G8-3   | With the popover open: scroll any list, resize the window, press Esc, pointer-down outside / inside     | Any scroll or resize closes it (the fixed anchor is stale); Esc closes it and puts the focus back on + Join; a pointer-down beyond the trigger and the popover closes it; a pointer-down inside the popover (or on the trigger itself) never closes it — the trigger's own click still toggles |           |         |
 | QA-G8-4   | At the cap, submit a new name so the Leave & join offer appears, put a message in an active room and tap its Leave & join | The B7 confirm dialog opens over the popover; pointer-downs inside the dialog (or its backdrop) never close the popover underneath — the backdrop press still cancels just the dialog (QA-E7-3 unchanged: Cancel keeps the popover with its notice and offer list) |           |         |
 | QA-G8-5   | Run `/room <name>` with the popover closed (issue #99)                                                  | The popover still opens prefilled, anchored to + Join without any click; Esc clears the ui-store seam with it and restores the focus; the two inline ChatLayout mounts (password recovery, empty-state CTA) behave exactly as before |           |         |
+
+## Audit I5 — Spanish re-tested at 375 px (final polish validation, umbrella #166 / #286)
+
+Validation point, not a redesign: the audit's desktop-width pass (1280 px)
+had checked the English copy only, and the Spanish strings are noticeably
+longer — once B1–B3 landed, `es` had to be re-tested at 375 px (and
+spot-checked at 320 px and at the L text size, audit C10) with long
+nicknames. Executed against the dev build (Vite, `localhost:5173`) in the
+ZCode in-app Chromium at 375×667 and 320×568, light AND dark themes, with
+`es` persisted through `gritos:settings`. Room content was real: a second
+peer on a separate origin (`Rodrigo-de-montemayor-x`, 23 chars) joined
+`#lobby` over the public Nostr relays, exchanged room messages and DMs and
+raised a DM unread badge; the local identity carried a 24/24-char nickname
+(`Marta-de-los-campos-larg`). The tracker-error state was forced through
+the real app path (M6-10): an unreachable custom relay (`wss://…invalid`)
+plus "Reconnect all", waiting past the 15 s heuristic. Every state was
+also swept with a per-element horizontal-overflow scan
+(`getBoundingClientRect` vs the viewport): zero offenders in every
+checked state, before and after the fix.
+
+| #        | Surface at 375 px (`es`, long nicks)                                                                                                   | Result                                                                                                                                                                                                                     | Pass/Fail    | Browser              |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------ | -------------------- |
+| QA-I5-1  | Room header two-row layout (B1): `Buscando personas…`, `Conectado · 1 persona contigo`, peerless dot hint, `Problema de conexión` + banner | Row 1 keeps ☰ + title + actions; the status row wraps full-width; the peerless hint rides the dot's tooltip (H1) and the error state shows the short label while the banner owns the sentence (E1). No truncation mid-glyph, no clipping | **Pass**     | Chromium (dev build) |
+| QA-I5-2  | NetworkErrorBanner (B2) with es copy and buttons                                                                                        | Message wraps full-width over 3 lines; `Abrir los ajustes` / `O conéctate sin relays` / ✕ sit on their own row, each ≥40 px tall; at 320 px the two buttons wrap onto two rows inside the B2 `whitespace-normal` contract    | **Pass**     | Chromium (dev build) |
+| QA-I5-3  | DM header (B3) es notice: `Compárala con tu contacto para verificar su identidad`, fingerprint, `Marcar como verificada`                | Fingerprint breaks at the 8×4 group spaces (2 lines at 375 px, 3 at 320 px, with `Rodrigo…` truncating sanely when the disconnected state adds the accent label); the notice wraps on its own full-width row              | **Pass**     | Chromium (dev build) |
+| QA-I5-4  | Composer: placeholder, TTL select, Attach, Send, per-row `En cola` marker                                                              | Narrow placeholder `Mensaje…` (D14); the queued row's long es message wraps cleanly with the `En cola` marker; the bar fits at 375/320 px in M and L                                                                      | **Pass**     | Chromium (dev build) |
+| QA-I5-5  | Composer DM status spans (disconnected hint + `Iniciar un DM manual`, legacy notice)                                                    | **Fail → fixed.** The long es disconnected hint squeezed into a ~140 px column between Attach and Send, wrapping over 8 lines and clipping the TTL select to its bare chevron (42 px). The en copy (also long) shares the defect; it is a phone-width squeeze in both locales, surfaced by the es re-test. Fix: the bar wraps only under 640 px (`max-sm:flex-wrap`) and the status spans take their own full-width last row (`max-sm:order-last max-sm:basis-full`, the B1/B2 idiom) — the controls row keeps its sizes, ≥640 px is untouched. Pinned by the new `chatInput.test.tsx` audit-I5 block | **Fail → fixed** | Chromium (dev build) |
+| QA-I5-6  | Sidebar drawer: es sections/rows/badges with 23–24-char nicknames                                                                       | Room/peer/DM rows, the `1` unread badge with the E6 bold emphasis, the footer nickname and the collapsed-`…` truncation all fit; at L the `Mensajes directos` heading wraps to two lines sanely                                            | **Pass**     | Chromium (dev build) |
+| QA-I5-7  | Settings modal es: tabs `Red / Privacidad / Apariencia`, segmented controls, hints                                                      | Tabs fit; every hint wraps (`Los cambios de red se aplican cuando las salas reconectan.`, the denied-permission sentence, the identity fingerprint + `Copiar`); the `Insertar un salto de línea` segment wraps to two lines inside its 40 px segment | **Pass**     | Chromium (dev build) |
+| QA-I5-8  | Modals: QR (`Escanea para entrar en #lobby`), wizard entry (`Conexión manual sin relays`), reconnect confirm                            | All fit at 375 px with wrapping hint copy; nothing clipped                                                                                                                                                                  | **Pass**     | Chromium (dev build) |
+| QA-I5-9  | Spot-check 320×568 (`es`, dark, DM + room + banner)                                                                                    | No hard overflows (scan clean); the B3 fingerprint breaks into 3 lines; the composer controls row fits                                                                                                                      | **Pass**     | Chromium (dev build) |
+| QA-I5-10 | Spot-check L text size (C10) with `es` at 375 px (room, drawer, DM header, banner, settings)                                            | Only the text scale moves; no overflow in any checked state after the QA-I5-5 fix (the pre-fix squeeze was worst at L: select clipped, 8-line hint column)                                                                  | **Pass**     | Chromium (dev build) |
+
+Execution notes (honesty):
+- The `gritos:settings` seeds carried only `language`/`theme`; every other
+  setting stayed at its default. The second peer ran on `127.0.0.1:5173`
+  (separate origin → separate identity), so discovery/DMs ran over the real
+  public relays; its own UI language was left English, which does not affect
+  the audited tab's rendering (nicknames propagate as announced).
+- The pre-fix squeeze (QA-I5-5) is visible in both locales and at every
+  phone width, worst at L/320 px; the fix is layout-only, `max-sm:`-scoped,
+  no copy rewrites, en/es parity preserved. Re-verified in the browser at
+  375 px (M and L) and 320 px in dark, plus the overflow scan: the TTL
+  select keeps its label and the hint wraps full-width above its action
+  button.
+- Pre-existing, out-of-scope observations (not es-specific, no overflow):
+  the drawer's ✕ can visually overlap the header ⚙ behind the drawer's
+  backdrop edge, and the disconnected-DM guidance column is tall by design
+  (G2's two-path wording). No action taken.
