@@ -7,7 +7,7 @@ import {
   appendMessageCapped,
   appendRecoveredCapped,
   connectionStatusText,
-  latencyDot,
+  latencyMarkKind,
   partitionExpired,
   toggleMessageReaction,
   useAppStore,
@@ -458,15 +458,22 @@ describe('connection status texts (spec §10.3 exact)', () => {
   })
 })
 
-describe('latency dot (RF-06)', () => {
-  it('follows the 🟢🟡🔴⚪ scale', () => {
-    expect(latencyDot(null, false)).toBe('⚪')
-    expect(latencyDot(200, true)).toBe('⚪')
-    expect(latencyDot(20, false)).toBe('🟢')
-    expect(latencyDot(149, false)).toBe('🟢')
-    expect(latencyDot(150, false)).toBe('🟡')
-    expect(latencyDot(400, false)).toBe('🟡')
-    expect(latencyDot(401, false)).toBe('🔴')
+describe('latency mark kind (RF-06, audit A8)', () => {
+  it('maps all four bands deterministically (good/mid/poor/none)', () => {
+    expect(latencyMarkKind(null, false)).toBe('none')
+    expect(latencyMarkKind(200, true)).toBe('none')
+    expect(latencyMarkKind(0, false)).toBe('good')
+    expect(latencyMarkKind(20, false)).toBe('good')
+    expect(latencyMarkKind(5_000, false)).toBe('poor')
+  })
+
+  it('keeps the exact emoji-scale thresholds at every boundary', () => {
+    // The 🟢🟡🔴⚪ thresholds survive verbatim: <150 good, 150–400 mid,
+    // >400 poor — same mapping, shape-coded rendering instead of emoji.
+    expect(latencyMarkKind(149, false)).toBe('good')
+    expect(latencyMarkKind(150, false)).toBe('mid')
+    expect(latencyMarkKind(400, false)).toBe('mid')
+    expect(latencyMarkKind(401, false)).toBe('poor')
   })
 })
 

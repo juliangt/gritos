@@ -140,14 +140,16 @@ describe('motion consumers (Modal.tsx, ChatLayout.tsx)', () => {
     expect(chatLayoutTsx).toContain('gritos-drawer-in relative h-full')
   })
 
-  it('keeps the only animation utility, the status dot pulse, behind motion-safe (audit A9)', () => {
-    // Tailwind's `motion-safe:` variant wraps the utility in the same
-    // `no-preference` media query as the CSS guard above, so reduced-motion
-    // users get a static dot. This is the last animation utility in src/
-    // that lived outside the C6 guard — pin both the guard and the absence
-    // of any unguarded `animate-pulse` (a bare occurrence must not return).
-    expect(statusDotTsx).toContain('motion-safe:animate-pulse')
-    expect(statusDotTsx).not.toMatch(/(?<!motion-safe:)animate-pulse/)
+  it('keeps the only animation utility, the status-dot spinner, behind motion-safe (audit A9)', () => {
+    // Audit A8 reshaped the searching dot into the spinner ring; the motion
+    // contract is unchanged. Tailwind's `motion-safe:` variant wraps the
+    // utility in the same `no-preference` media query as the CSS guard
+    // above, so reduced-motion users get a static ring — still
+    // shape-distinct from the solid dot and the error triangle. Pin both
+    // the guard and the absence of any unguarded `animate-*` utility (a
+    // bare occurrence must not return).
+    expect(statusDotTsx).toContain('motion-safe:animate-spin')
+    expect(statusDotTsx).not.toMatch(/(?<!motion-safe:)animate-/)
   })
 })
 

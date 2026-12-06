@@ -1,5 +1,6 @@
 import { Badge } from '../common/Badge'
 import { ACTION_AREA } from '../common/hitArea'
+import { LatencyMark } from '../common/LatencyMark'
 import { useT } from '../../i18n/index'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import type { DmChannel } from '../../stores/useAppStore'
@@ -116,13 +117,15 @@ export function DmList(props: {
                   </span>
                 )}
                 {!channel.available && (
-                  <span
-                    role="img"
-                    aria-label={t('sidebar.peerDisconnectedAria')}
+                  // Audit A8 — the disconnected marker joins the mark
+                  // vocabulary: the old ⚪ was a hollow circle only the color
+                  // of absence; the hollow LatencyMark pairs that shape with
+                  // the textual state (same aria-label/title as before).
+                  <LatencyMark
+                    latencyMs={null}
+                    label={t('sidebar.peerDisconnectedAria')}
                     title={t('dm.peerDisconnected')}
-                  >
-                    ⚪
-                  </span>
+                  />
                 )}
                 <Badge count={channel.unread} />
               </button>

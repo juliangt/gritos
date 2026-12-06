@@ -15,7 +15,7 @@ import { installFakeTrystero, type FakeTrysteroRoom } from './fakeTrystero'
  * RF-06 regression (validation audit): the ping/pong loop measures latency
  * — per peer and room: must run its own 5 s loop, not just
  * the focused one, so background rooms keep fresh latency data and the
- * degraded ⚪ marking works there too.
+ * degraded (no-data) marking works there too.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>

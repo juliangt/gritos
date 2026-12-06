@@ -7,7 +7,8 @@ import { onPong, sendPing } from '../lib/p2p/roomManager'
  * peer of the active room receives a directed `ping {t}` (§7.1); the peer
  * echoes `pong {t}` and the RTT lands in `peer.latencyMs`. A ping that gets
  * no pong before the next tick counts as a miss; 3 consecutive misses mark
- * the peer `degraded` (⚪, latencyMs cleared) — never disconnected. The next
+ * the peer `degraded` (the hollow no-data latency mark, latencyMs cleared)
+ * — never disconnected. The next
  * pong recovers it.
  *
  * The engine is a plain object (createLatencyEngine) so tests drive it with

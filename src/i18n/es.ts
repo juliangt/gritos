@@ -447,7 +447,12 @@ export const es: Translations = {
   'sidebar.peerCountOne': 'Par ({count})',
   'sidebar.peerCountOther': 'Pares ({count})',
   'sidebar.emptyPeers': 'Aún no hay pares. Comparte el nombre de la sala para que otros se unan.',
-  'sidebar.latencyAria': 'latencia',
+  // Audit A8 — per-peer latency band names (LatencyMark): the textual state
+  // paired with the shape/color mark in the accessible name.
+  'sidebar.latencyGood': 'buena latencia',
+  'sidebar.latencyMid': 'latencia regular',
+  'sidebar.latencyPoor': 'latencia mala',
+  'sidebar.latencyNone': 'sin datos de latencia',
   'sidebar.fingerprintChangedAria': 'huella cambiada',
   'sidebar.peerActionsLabel': 'Acciones para {nickname}',
   'sidebar.peerDisconnectedAria': 'par desconectado',

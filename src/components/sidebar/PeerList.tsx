@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { latencyDot, type Peer, type Room, useAppStore } from '../../stores/useAppStore'
+import { type Peer, type Room, useAppStore } from '../../stores/useAppStore'
 import { canonicalFingerprint } from '../../lib/crypto/dm'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { disambiguatedNickname } from '../../lib/nickname'
@@ -7,6 +7,7 @@ import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
+import { LatencyMark } from '../common/LatencyMark'
 import { WarningIcon } from '../common/icons'
 import { showToast, showUndoToast } from '../common/toastStore'
 import { tPlural, useT } from '../../i18n/index'
@@ -25,7 +26,9 @@ const SELECTED_ROW_CLASSES =
 
 /**
  * *Pares* section (RF-06): peers of the active view with nickname and
- * latency dot (🟢 <150 ms, 🟡 150–400, 🔴 >400, ⚪ degraded/no data).
+ * latency mark (audit A8 LatencyMark: solid dot good/mid/poor, hollow ring
+ * no-data — the textual band + ms ride the mark's accessible name, and the
+ * mark is a tab stop so keyboard users reach it too).
  * Duplicate nicknames get a short peerId suffix ('nick·a3f1'). Clicking a
  * peer opens the menu (§10.1): 'Direct message' (M3, RF-04) opens the
  * E2EE DM view; 'Copy fingerprint' uses the clipboard; issue #95 adds
@@ -189,9 +192,9 @@ export function PeerList({ room }: { room: Room | null }) {
                 }`}
                 title={fingerprint ?? undefined}
               >
-                <span role="img" aria-label={t('sidebar.latencyAria')}>
-                  {latencyDot(peer.latencyMs, peer.degraded)}
-                </span>
+                {/* Audit A8 — shape-coded mark, focusable so the state + ms
+                    in its accessible name/title are keyboard-reachable. */}
+                <LatencyMark latencyMs={peer.latencyMs} degraded={peer.degraded} focusable />
                 <span className="truncate">{displayName}</span>
                 {keyChanged && (
                   // Audit C8 — same keyChanged state as the menu alert:

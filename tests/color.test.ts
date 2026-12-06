@@ -239,12 +239,14 @@ describe('semantic status tokens (src/styles/index.css, audit C8)', () => {
    *   ConfirmDialog/panic buttons paired with accent-text, the error
    *   StatusDot) → text minimum 4.5:1 vs every backdrop (bg, surface) in
    *   both themes; the button text-on-fill pair is pinned too.
-   * - warning — FILL only (the pulsing `searching` StatusDot) → non-text
-   *   minimum 3:1 (WCAG 1.4.11) vs bg and surface in both themes.
-   * - success — FILL only (the `connected` StatusDot) → non-text 3:1.
-   * (latencyDot() renders emoji, not classes, so warning/success have no
-   * text usage to pin today; danger clears 4.5:1 anyway, so a future text
-   * migration cannot regress by adopting it.) */
+   * - warning — FILL only (the `searching` StatusDot ring, the `mid`
+   *   LatencyMark dot) → non-text minimum 3:1 (WCAG 1.4.11) vs bg and
+   *   surface in both themes.
+   * - success — FILL only (the `connected` StatusDot, the `good`
+   *   LatencyMark dot) → non-text 3:1.
+   * (Neither token renders as text, so only the 3:1 non-text minimum
+   * applies; danger clears 4.5:1 anyway, so a future text migration cannot
+   * regress by adopting it.) */
   it('ships the three audited values per theme', () => {
     expect(tokenOf(LIGHT, 'danger', ':root')).toBe('#dc2626')
     expect(tokenOf(LIGHT, 'warning', ':root')).toBe('#a16207')

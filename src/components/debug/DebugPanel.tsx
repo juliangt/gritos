@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { connectionStatusText, latencyDot, useAppStore } from '../../stores/useAppStore'
+import { connectionStatusText, useAppStore } from '../../stores/useAppStore'
 import { getSelfPeerId, sendTestChat } from '../../lib/p2p/roomManager'
 import { en } from '../../i18n/en'
 import { ACTION_AREA } from '../common/hitArea'
+import { LatencyMark } from '../common/LatencyMark'
 import { buttonStyle } from '../common/buttonStyles'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useLatency } from '../../hooks/useLatency'
@@ -197,7 +198,9 @@ function DebugRoom(props: {
         <ul>
           {room.peers.map((peer) => (
             <li key={peer.id} className="font-mono text-xs">
-              {latencyDot(peer.latencyMs, peer.degraded)} {peer.nickname}
+              {/* Audit A8 — the emoji scale is the shape-coded mark now. */}
+              <LatencyMark latencyMs={peer.latencyMs} degraded={peer.degraded} />{' '}
+              {peer.nickname}
               <span className="text-muted"> · {peer.fingerprint ?? 'no fp'}</span>
               <span className="text-muted">
                 {' '}
