@@ -15,7 +15,7 @@ import { SlashHelpModal } from './SlashHelpModal'
 import { QuickSwitcher } from './QuickSwitcher'
 import { SettingsModal } from '../settings/SettingsModal'
 import { ConfirmDialog } from '../common/ConfirmDialog'
-import { HIT_AREA } from '../common/hitArea'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { CloseIcon } from '../common/icons'
 import { useAppStore } from '../../stores/useAppStore'
@@ -24,6 +24,7 @@ import { useUiStore } from '../../stores/useUiStore'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { useLatency } from '../../hooks/useLatency'
+import { useRoomManager } from '../../hooks/useRoomManager'
 import { useExpirySweep } from '../../hooks/useExpirySweep'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
 import { useRoomShare } from '../../hooks/useRoomShare'
@@ -32,7 +33,7 @@ import { useT } from '../../i18n/index'
 import { clearRoomHash, parseContactHash, parseRoomHash } from '../../lib/shareLinks'
 import { joinRoom, requestHistory } from '../../lib/p2p/roomManager'
 import { dmFeedLabel } from '../../lib/feed'
-import { switcherEntries } from '../../lib/rooms'
+import { SUGGESTED_ROOMS, switcherEntries } from '../../lib/rooms'
 
 /**
  * Spec §10.1 — when this matches, the sidebar becomes an overlay drawer.
@@ -52,6 +53,91 @@ const MOBILE_QUERY = '(max-width: 960px), (max-height: 500px)'
 function RoomLatencyLoop(props: { roomId: string }) {
   useLatency(props.roomId)
   return null
+}
+
+/**
+ * Audit E9 — the no-active-room state had no action: a bare hint pointed at
+ * the sidebar and mentioned the Ctrl/Cmd+B shortcut, meaningless on touch.
+ * It is now a small centered D11-style block — one muted line, ONE primary
+ * «Join a room» CTA and the sidebar's suggested rooms (the SAME
+ * SUGGESTED_ROOMS constant RoomList renders, minus already-active rooms)
+ * as secondary buttons that join directly through the manager seam the
+ * sidebar's suggestion rows fire (`joinRoomFocused`, which also focuses the
+ * room — the first success unmounts this whole block).
+ *
+ * The join affordance is an INLINE `JoinRoomPopover` mount, not a pointer
+ * at the sidebar's instance: the popover is self-contained (own local
+ * state, own `joinRoomFocused` call), so a second instance cannot fight
+ * the sidebar's, and it works whatever the sidebar is doing — collapsed on
+ * desktop or drawer closed on mobile. A rejected suggested join reuses the
+ * sidebar's issue-#87 pattern: the popover opens showing the manager
+ * message on its alert line.
+ */
+function NoRoomEmptyState() {
+  const t = useT()
+  const rooms = useAppStore((state) => state.rooms)
+  const { joinRoomFocused } = useRoomManager()
+  const [joinOpen, setJoinOpen] = useState(false)
+  const [joinError, setJoinError] = useState<string | null>(null)
+  // RoomList's filter: already-active suggestions don't render.
+  const activeNames = new Set(Object.values(rooms).map((room) => room.name))
+  const suggested = SUGGESTED_ROOMS.filter((name) => !activeNames.has(name))
+
+  const joinByName = async (name: string) => {
+    const { error } = await joinRoomFocused(name)
+    if (error !== null) {
+      setJoinError(error)
+      setJoinOpen(true)
+      return
+    }
+    setJoinError(null)
+    setJoinOpen(false)
+  }
+
+  return (
+    <main className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+      <p className="max-w-sm text-sm text-muted">{t('chat.noActiveRoomHint')}</p>
+      {/* The D11 CTA row's exact vocabulary: shared variants + the ≥40 px
+          ACTION_AREA hit floor (audits A5/C4), wrapping on narrow screens. */}
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <button
+          type="button"
+          onClick={() => setJoinOpen((open) => !open)}
+          aria-expanded={joinOpen}
+          className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+        >
+          {t('chat.noActiveRoomJoinCta')}
+        </button>
+        {suggested.map((name) => (
+          <button
+            key={name}
+            type="button"
+            onClick={() => void joinByName(name)}
+            className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+          >
+            #{name}
+          </button>
+        ))}
+      </div>
+      {joinOpen && (
+        // Same width cap as the issue-#41 password-recovery mount: the
+        // popover keeps one size everywhere it renders.
+        <div className="w-full max-w-xs">
+          <JoinRoomPopover
+            managerError={joinError}
+            onJoined={() => {
+              setJoinOpen(false)
+              setJoinError(null)
+            }}
+            onDismiss={() => {
+              setJoinOpen(false)
+              setJoinError(null)
+            }}
+          />
+        </div>
+      )}
+    </main>
+  )
 }
 
 /**
@@ -560,9 +646,10 @@ export function ChatLayout() {
             />
           </>
         ) : activeRoom === null ? (
-          <main className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-            <p className="text-sm text-muted">{t('chat.noActiveRoomHint')}</p>
-          </main>
+          // Audit E9 — the actionable no-active-room state (see the
+          // component docblock): it unmounts the moment a join or a switch
+          // focuses a room.
+          <NoRoomEmptyState />
         ) : (
           <>
             <MessageFeed
