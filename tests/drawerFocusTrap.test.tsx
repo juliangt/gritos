@@ -2,7 +2,7 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
 import { resetManagerForTests } from '../src/lib/p2p/roomManager'
 import { useAppStore, type Identity } from '../src/stores/useAppStore'
@@ -149,5 +149,49 @@ describe('Mobile drawer focus trap (issue #48, RNF-05)', () => {
     fireEvent.click(toggle)
     await expectDrawerClosed()
     expect(document.activeElement).toBe(toggle)
+  })
+})
+
+describe('Drawer close affordance (audit B6)', () => {
+  const CLOSE_NAME = 'Close sidebar'
+
+  it('renders a named ✕ button inside the drawer panel', async () => {
+    await renderMobileApp()
+    const { drawer } = openDrawerFromToggle()
+
+    // Audit B6's core gap: the panel itself must carry a close control —
+    // the backdrop tap and the room pick are no longer the only ways out.
+    const close = within(drawer).getByRole('button', { name: CLOSE_NAME })
+    expect(drawer.contains(close)).toBe(true)
+  })
+
+  it('closes the drawer when the ✕ is clicked and refocuses the toggle', async () => {
+    await renderMobileApp()
+    const { toggle, drawer } = openDrawerFromToggle()
+
+    // Same close handler contract as the backdrop: the drawer unmounts and
+    // the opener gets the focus back.
+    fireEvent.click(within(drawer).getByRole('button', { name: CLOSE_NAME }))
+    await expectDrawerClosed()
+    expect(document.activeElement).toBe(toggle)
+  })
+
+  it('keeps the trap holding with the header: the ✕ is the first focusable and stays in the cycle', async () => {
+    await renderMobileApp()
+    const { drawer } = openDrawerFromToggle()
+
+    const close = within(drawer).getByRole('button', { name: CLOSE_NAME })
+    // The header row sits first in the panel, so the trap's initial focus
+    // lands on the ✕.
+    expect(document.activeElement).toBe(close)
+
+    const focusables = drawerFocusables(drawer)
+    expect(focusables[0]).toBe(close)
+    // Shift+Tab from the first focusable wraps to the last...
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(focusables[focusables.length - 1])
+    // ...and Tab from the last wraps back into the header row.
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(document.activeElement).toBe(close)
   })
 })

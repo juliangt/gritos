@@ -446,6 +446,9 @@ export const en = {
     'No active room. Join one from the sidebar (press Ctrl/Cmd+B to show it).',
   'chat.sidebarDrawerLabel': 'Sidebar',
 
+  /** Audit B6 — the drawer header ✕: the panel's first in-drawer close control. */
+  'chat.sidebarDrawerClose': 'Close sidebar',
+
   /** RNF-07 banner chrome: the region label and the settings shortcut. */
   'chat.networkStatusAria': 'Network status',
   'chat.openSettings': 'Open settings',
