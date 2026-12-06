@@ -10,7 +10,12 @@
 /*
  * Theme tokens (RF-10) — semantic colors defined as CSS variables that flip
  * between :root and .dark, so both Tailwind utilities and plain CSS share
- * the same source of truth. AA contrast pairs, minimal palette.
+ * the same source of truth. Contrast duties are per token (audits A1–A3, C8;
+ * pinned by tests/color.test.ts): the author palette, accent and danger
+ * clear WCAG AA 4.5:1 on both themes' feed backgrounds; border-strong and
+ * the warning/success dots clear the 1.4.11 non-text 3:1; the plain border
+ * and fill-subtle are decorative — no contrast duty. Text and muted also
+ * measure AA in both themes, but no test pins them yet.
  */
 :root {
   color-scheme: light;

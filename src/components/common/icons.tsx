@@ -212,3 +212,35 @@ export function TimerIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Manual DM channel marker (audit I3): a chain-link glyph for the
+ * trackerless channels created by exchanging invitations (§12.2) — the
+ * link says "connected by hand", replacing the frozen English text marker
+ * «(no room)». Decoration only: the DmChannelMark badge that renders it
+ * carries the translated accessible name and tooltip.
+ */
+export function LinkIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M8.33 10.83a4.17 4.17 0 0 0 6.28.45l2.5-2.5a4.17 4.17 0 0 0-5.89-5.89L9.79 4.6" />
+      <path d="M11.67 9.17a4.17 4.17 0 0 0-6.28-.45l-2.5 2.5a4.17 4.17 0 0 0 5.89 5.89l1.43-1.43" />
+    </IconBase>
+  )
+}
+
+/**
+ * Global DM channel marker (audit I3): a globe glyph for the channels
+ * backed by the opt-in signal swarm (§12.5), replacing the frozen English
+ * text marker «(global)». Decoration only: the DmChannelMark badge that
+ * renders it carries the translated accessible name and tooltip.
+ */
+export function GlobeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <ellipse cx="10" cy="10" rx="3.25" ry="7.25" />
+      <path d="M2.75 10h14.5" />
+    </IconBase>
+  )
+}

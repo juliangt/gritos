@@ -345,7 +345,10 @@ describe('receiver consent flow (real engine, issue #103 phase 4)', () => {
     expect(within(card).getByText(fileOfferText(NICK))).toBeInTheDocument()
     expect(within(card).getByText('500 B')).toBeInTheDocument()
     expect(within(card).getByText('image/png')).toBeInTheDocument()
-    expect(within(card).getByText('No E2E encryption — DTLS only.')).toBeInTheDocument()
+    // Audit I4 — the plain-language card state (DTLS as the parenthetical).
+    expect(
+      within(card).getByText('Not end-to-end encrypted — standard connection encryption (DTLS) only.'),
+    ).toBeInTheDocument()
     // Not even a byte of control flows for an offer (§12.4).
     expect(acksOf(room)).toHaveLength(0)
     expect(room.action('file-chunk').sends).toHaveLength(0)

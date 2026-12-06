@@ -89,7 +89,7 @@ describe('migrated builders resolve the exact legacy strings (en)', () => {
 
   it('keeps the RNF-07 banner wording identical through the rooms shim and the key', () => {
     expect(NETWORK_ERROR_BANNER_TEXT).toBe(
-      "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
     )
     expect(NETWORK_ERROR_BANNER_TEXT).toBe(t('chat.networkErrorBanner'))
   })

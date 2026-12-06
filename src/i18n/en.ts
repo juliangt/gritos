@@ -46,9 +46,11 @@
  *
  * Grammar/protocol fragments that stay English inside every locale (the
  * migration audit's freeze list): slash `usage` strings (`{usage}` content,
- * e.g. '/nick <name>'), the '(no room)'/'(global)' DmList markers and the
- * '#room-name' pieces of /rooms output — they are protocol-shaped tokens,
- * not prose.
+ * e.g. '/nick <name>') and the '#room-name' pieces of /rooms output — they
+ * are protocol-shaped tokens, not prose. (The DmList channel markers were
+ * on this freeze list as the literals '(no room)'/'(global)' until audit
+ * I3 replaced them with icons + translated tooltips — §10.10; no other
+ * UI text is frozen anymore.)
  */
 
 /**
@@ -93,8 +95,9 @@ export const en = {
   /** The ✕ dismiss control of the network banners (aria + title, ×2 spots). */
   'common.dismissNotice': 'Dismiss the notice',
   /** The 🔒 marker on a password room (RoomList row, ChatHeader title,
-   * JoinRoomPopover toggle): accessible name and tooltip. */
-  'common.encryptedRoomAria': 'encrypted room',
+   * JoinRoomPopover toggle): accessible name and tooltip. Audit I2 —
+   * sentence case (docs/copy-style.md rule 1). */
+  'common.encryptedRoomAria': 'Encrypted room',
   'common.encryptedRoomTitle': 'Password-protected room',
   /** Onboarding + settings nickname fields: the label and the field's
    * accessible name are the same wording (one key). */
@@ -186,7 +189,7 @@ export const en = {
   // -------------------------------------------------------------------------
 
   /** Network tab — inline validation (RF-07). */
-  'settings.trackerError': 'Tracker URLs must start with wss://',
+  'settings.trackerError': 'Relay URLs must start with wss://',
   'settings.iceError': 'ICE servers must start with stun: or turn:',
   'settings.maxRoomsError': 'The active-room limit must be between 1 and 6.',
 
@@ -216,13 +219,13 @@ export const en = {
   /**
    * Issue #35 — P2P exposure disclosures (onboarding line and Privacy-tab
    * note): direct WebRTC connections reveal the IP to room peers (and, in
-   * less detail, to tracker operators); a configured TURN does not hide it
+   * less detail, to relay operators); a configured TURN does not hide it
    * (the browser still announces the public address among the ICE candidates).
    */
   'settings.p2pDisclosure':
     'Connections are P2P: whoever shares a room with you can see your IP address.',
   'settings.p2pIpExposureNote':
-    'Connections are P2P by design: whoever shares a room with you can see your IP address, and configuring TURN does not hide it from peers (the browser keeps announcing your public address). Tracker operators see connection metadata in less detail: your IP, opaque ids and join instants.',
+    'Connections are P2P by design: whoever shares a room with you can see your IP address, and configuring TURN does not hide it from peers (the browser keeps announcing your public address). Relay operators see connection metadata in less detail: your IP, opaque ids and join instants.',
 
   /**
    * Audit E5 — the Privacy-tab "Your identity" section: the user's own
@@ -283,10 +286,13 @@ export const en = {
   'settings.historyAskLabel': 'Request recent messages',
   /** The offer text (exact issue string). */
   'settings.historyAskText': 'Ask the room for the latest messages?',
-  /** Confirm button: dispatches one hist-req (n = 50). */
+  /** Confirm button: dispatches one hist-req (n = 50). Verb-first, it names
+   * the action being confirmed. */
   'settings.historyAskConfirm': 'Ask',
-  /** Dismiss button: declines the offer for this join (memory-only). */
-  'settings.historyAskDismiss': 'No',
+  /** Dismiss button: declines the offer for this join (memory-only).
+   * Audit I2 — the shared consent verb `common.decline`, not a bare "No"
+   * (docs/copy-style.md rule 2). */
+  'settings.historyAskDismiss': 'Decline',
 
   /** Join form (RF-02/RF-05): inline validation, the encrypted-room hint
    * (issue #31: a password room's name is never saved in this browser) and
@@ -379,20 +385,20 @@ export const en = {
    * from the panic button (everything).
    */
   'settings.transportIdentityNote':
-    'The P2P layer keeps a transport signing key in this browser that may persist between visits. Resetting it deletes that key and reloads the app: rooms and the signal swarm will see you as a new peer. Your nickname and fingerprint are not affected.',
+    'The P2P layer keeps a transport signing key in this browser that may persist between visits. Resetting it deletes that key and reloads the app: rooms and the signaling channel will see you as a new peer. Your nickname and fingerprint are not affected.',
   'settings.transportIdentityAction': 'Reset transport identity',
   'settings.transportIdentityDialogBody':
-    'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signal swarm will see you as a new peer. Continue?',
+    'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signaling channel will see you as a new peer. Continue?',
   'settings.transportIdentityConfirm': 'Reset',
 
-  /** Network tab — auto-join (RF-02) and the custom-tracker list. */
+  /** Network tab — auto-join (RF-02) and the custom-relay list. */
   'settings.autoJoinLobbyLabel': 'Auto-join #lobby on start',
-  'settings.customTrackersHeading': 'Custom trackers',
-  'settings.addTracker': 'Add tracker',
+  'settings.customTrackersHeading': 'Custom relays',
+  'settings.addTracker': 'Add relay',
   /** Per-row accessible names; `{index}` is the 1-based row number. */
-  'settings.trackerRowLabel': 'Tracker {index}',
-  'settings.removeTrackerRowLabel': 'Remove tracker {index}',
-  'settings.removeTrackerTitle': 'Remove tracker',
+  'settings.trackerRowLabel': 'Relay {index}',
+  'settings.removeTrackerRowLabel': 'Remove relay {index}',
+  'settings.removeTrackerTitle': 'Remove relay',
 
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
@@ -441,6 +447,16 @@ export const en = {
   'settings.languageLabel': 'Language',
   'settings.languageAuto': 'Auto',
 
+  /** Appearance tab — the in-app install entry (audit J3, umbrella #166):
+   * rendered only while a captured `beforeinstallprompt` exists
+   * (hooks/useInstallPrompt), the button triggers the native install
+   * dialog; the hint names what installing buys — own window and icon —
+   * and nothing more (no offline promises: the shell boots offline, but
+   * P2P still needs connectivity). The browser's own UI stays the fallback
+   * when the event never fires. */
+  'settings.installApp': 'Install app',
+  'settings.installAppHint': 'It opens in its own window with its own icon, like a native app.',
+
   // -------------------------------------------------------------------------
   // chat — the chat header/composer: the §10.3 connection-status templates,
   // the network banners (RNF-07, issue #43, issue #125) and the password-room
@@ -469,13 +485,13 @@ export const en = {
    * RNF-07 — text of the non-blocking banner shown at the top of the chat
    * area while any active room sits in the `error` state (§10.3 wording).
    * Audit H4 — the jargon-free first clause names what failed in human
-   * terms; the second keeps the honest, actionable disclosure. "trackers"
-   * stays the noun DELIBERATELY: it is the word the Settings Network tab
-   * labels actually use ("Custom trackers" / "Add tracker"), so the
-   * instruction stays followable until the tracker→relay unification (I1).
+   * terms; the second keeps the honest, actionable disclosure. Audit I1 —
+   * "relays" is the ONE user-facing discovery term: it matches the status
+   * line's "Nostr relays" wording and the Settings Network tab labels
+   * ("Custom relays" / "Add relay"), so the instruction stays followable.
    */
   'chat.networkErrorBanner':
-    "Can't reach the network that helps people find this room — check your connection, or configure alternative trackers in Settings.",
+    "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
 
   /**
    * Issue #125 — subtle hint riding the header status dot while a room
@@ -823,13 +839,29 @@ export const en = {
    * wording plus the history-retention clause. */
   'dm.peerDisconnectedHistory': 'The peer has disconnected — the history remains',
 
+  /**
+   * Audit I3 (spec §10.10) — the DmList channel-kind markers: the frozen
+   * English literals '(no room)' (manual, §12.2) and '(global)' (global,
+   * §12.5) became the shared DmChannelMark glyphs (chain link / globe) and
+   * these translated strings. The aria key names the mark for screen
+   * readers; the title key is the pointer tooltip with the fuller clause.
+   * Rendered by DmList and the collapsed-header RoomSwitcher alike.
+   */
+  'dm.manualMarkAria': 'Manual DM — no shared room',
+  'dm.manualMarkTitle': 'No shared room — direct conversation created manually via invitation',
+  'dm.globalMarkAria': 'Global DM channel — no shared room',
+  'dm.globalMarkTitle':
+    'No shared room — direct conversation opened by fingerprint through the global channel (opt-in)',
+
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------
 
-  /** '[+ Join]' entry button (brackets are UI chrome, kept verbatim). */
-  'sidebar.joinEntry': '[+ Join]',
+  /** '+ Join' entry button. Audit I2 — the '[+ Join]' bracket chrome is
+   * gone: the plain '+ ' affordance, sentence case after it, matching the
+   * '+ Invite' / '+ Contact' siblings (docs/copy-style.md rule 3). */
+  'sidebar.joinEntry': '+ Join',
 
   /** Room sections: accessible names, headings and the empty state. */
   'sidebar.activeRoomsLabel': 'Active rooms',
@@ -887,7 +919,9 @@ export const en = {
   'sidebar.roomNameAria': 'Room name',
   'sidebar.roomNamePlaceholder': 'room-name',
   'sidebar.joinPreview': 'You will join',
-  'sidebar.encryptedRoomText': '🔒 encrypted room',
+  /** Visible checkbox text (the accessible name is `common.encryptedRoomAria`).
+   * Audit I2 — sentence case. */
+  'sidebar.encryptedRoomText': '🔒 Encrypted room',
   'sidebar.roomPasswordAria': 'Room password',
   'sidebar.roomPasswordPlaceholder': 'Room password',
 
@@ -1001,22 +1035,24 @@ export const en = {
   'files.recipientDm': 'Recipient: {peerNick}',
 
   /** Pre-send encryption notices: room key (§9.3), DM key v2 (§9.2, always
-   * sealed) and the §12.4 DTLS-only warning for public rooms (the exact
-   * disclosure). */
+   * sealed) and the §12.4 DTLS-only warning for public rooms (the disclosure,
+   * plain-language since audit I4: the honest "not protected end-to-end"
+   * leads, DTLS survives as the technical parenthetical). */
   'files.encNoticeRoom':
     'It will be encrypted with the room key: only someone with the password will be able to read it.',
   'files.encNoticeDm': 'It will be encrypted end-to-end with this conversation’s DM key.',
   'files.encWarningPublic':
-    'Public room: no E2E encryption — DTLS only. The content does not travel end-to-end encrypted.',
+    'Public room: this file will not be protected end-to-end. It only travels with the connection’s standard encryption (DTLS).',
 
   /**
    * Card encryption lines. The wire cannot say whether the key is the room's
    * or the DM's (§12.4's one ambiguity — GCM resolves it per chunk), so
    * incoming cards stay honest with the generic sealed line; the clear line
-   * is the public-room DTLS-only state.
+   * is the public-room DTLS-only state (audit I4: spelled out, DTLS as the
+   * parenthetical).
    */
   'files.encStateSealed': 'End-to-end encrypted.',
-  'files.encStateClear': 'No E2E encryption — DTLS only.',
+  'files.encStateClear': 'Not end-to-end encrypted — standard connection encryption (DTLS) only.',
 
   /** Dialog buttons. */
   'files.sendButton': 'Send file',
@@ -1102,39 +1138,46 @@ export const en = {
   'qr.canvasLabel': 'QR code with the link of room {roomName}',
   /** Button that downloads the QR as a PNG file (also the contact QR). */
   'qr.downloadButton': 'Download PNG',
-  /** Same-deployment disclosure (issue #100 Risks): a QR from another install joins nothing. */
-  'qr.sameInstallNote': 'The QR links to this same installation.',
+  /**
+   * Same-deployment disclosure (issue #100 Risks): a QR from another install
+   * joins nothing. Audit I4 — plain contact-link first clause, the scope
+   * disclosure second ("app", not "installation" — the same term both QR
+   * notes use now).
+   */
+  'qr.sameInstallNote': 'This code carries your contact link: it only works within this same app.',
   /** Audit G5 — visible modal title: the room being joined, `#`-prefixed. */
   'qr.title': 'Scan to join #{roomName}',
   /** Audit G5 — the ✕ close control's accessible name (the modal also
    * closes on Esc and backdrop clicks). */
   'qr.closeAria': 'Close the QR code',
   /** Audit G5 — plain scan instruction replacing the old link-topology
-   * wording for the room QR, keeping the same-install disclosure. */
-  'qr.scanNote': 'Point another phone\'s camera at this code to open the room. It only works on this same installation.',
+   * wording for the room QR, keeping the same-install disclosure. Audit I4 —
+   * the disclosure clause says "app" instead of "installation" (pinned in
+   * spec §10.8 / QA-100-7, updated in the same commit). */
+  'qr.scanNote': 'Point another phone\'s camera at this code to open the room. It only works within this same app.',
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, spec §12.2):
-  // sidebar entry points, the DmList marker and the two-role invite/answer
-  // exchange. The «(no room)» marker is spec-frozen (stays literal English).
+  // sidebar entry points and the two-role invite/answer exchange. (The
+  // DmList marker lived here as the spec-frozen '(no room)' literal until
+  // audit I3 moved it to the translated `dm.*Mark*` keys — §10.10.)
   // -------------------------------------------------------------------------
 
-  /** Sidebar DM section entry button (visible text and accessible name). */
-  'wizard.inviteEntry': '+ invite',
+  /** Sidebar DM section entry button (visible text and accessible name).
+   * Audit I2 — sentence case, the '+ Join' sibling pattern (rule 3). */
+  'wizard.inviteEntry': '+ Invite',
   /** Tooltip of the sidebar entry button. */
   'wizard.inviteEntryTitle':
-    'Start a direct conversation without trackers by exchanging invitations',
-  /** Tracker-error banner shortcut (visible text and accessible name). */
-  'wizard.bannerShortcut': 'or connect without trackers',
-  /** DmList marker on manual channels (spec §12.2: «(no room)») — stays literal. */
-  'wizard.noRoomMarker': '(no room)',
-  /** Tooltip explaining the DmList marker. */
-  'wizard.noRoomTitle': 'Manually created conversation via invitation, without a room',
+    'Start a direct conversation without relays by exchanging invitations',
+  /** Relay-error banner shortcut (visible text and accessible name).
+   * Audit I2 — it renders as its own button (not inline in a sentence), so
+   * it is capitalized (docs/copy-style.md rule 4). */
+  'wizard.bannerShortcut': 'Or connect without relays',
 
   /** Wizard dialog accessible name, role-pick intro and role buttons. */
-  'wizard.label': 'Manual connection without trackers',
+  'wizard.label': 'Manual connection without relays',
   'wizard.intro':
-    'Create a direct conversation without trackers: you exchange two invitations over any channel (email, another messenger) and the connection is direct between you.',
+    'Create a direct conversation without relays: you exchange two invitations over any channel (email, another messenger) and the connection is direct between you.',
   'wizard.roleInviteButton': 'Create invitation',
   'wizard.roleAnswerButton': 'Answer invitation',
 
@@ -1226,10 +1269,11 @@ export const en = {
 
   // -------------------------------------------------------------------------
   // contact — the global-DM contact flow (issue #105, spec §12.5): the
-  // Privacy opt-in toggle, the DmList «+ contact» entry, the «My contact»
+  // Privacy opt-in toggle, the DmList «+ Contact» entry, the «My contact»
   // share screen (fingerprint + QR via the #100 machinery) and the «Contact
-  // by fingerprint» knock flow, plus the inbound consent card. The «(global)»
-  // marker is spec-frozen (§12.5, stays literal English).
+  // by fingerprint» knock flow, plus the inbound consent card. (The DmList
+  // marker lived here as the spec-frozen '(global)' literal until audit I3
+  // moved it to the translated `dm.*Mark*` keys — §10.10.)
   // -------------------------------------------------------------------------
 
   /** Privacy tab — the global-DM opt-in toggle (Settings → Privacy). */
@@ -1237,24 +1281,21 @@ export const en = {
   /**
    * Privacy tab — the honest §9.5 disclosure under the toggle: what joining
    * exposes, what the off-by-default mitigation means, and that leaving is
-   * instant. Also the hint that explains where the «+ contact» entries come
-   * from while the setting is off.
+   * instant. Also the hint that explains where the «+ Contact» entries come
+   * from while the setting is off. Audit I4 — plain language: the off-by-
+   * default opener replaces the "Opt-in:" label and the "well-known swarm"
+   * becomes the public channel everyone with the setting shares; every
+   * disclosure (IP/fingerprint/nickname exposure, knocks, instant leave,
+   * the '+ Contact' gating) survives.
    */
   'contact.toggleHint':
-    'Opt-in: turning it on puts you in a public, well-known swarm where every peer with the setting active can see your IP, your fingerprint and your nickname, and knock you by fingerprint to open a DM with you. Off by default; turning it off leaves the swarm instantly and closes its channels. The sidebar’s ‘+ contact’ entries only appear while the channel is active.',
+    'This channel is off by default. Turning it on puts you in a public channel shared with everyone who has it on: they can see your IP address, your fingerprint and your nickname, and knock you by fingerprint to open a DM with you. Turning it off leaves the channel instantly and closes the direct conversations it carries. The sidebar’s ‘+ Contact’ entries only appear while the channel is active.',
 
-  /** Sidebar DM section entry (visible text and accessible name), sibling of «+ invite». */
-  'contact.entry': '+ contact',
+  /** Sidebar DM section entry (visible text and accessible name), sibling of «+ Invite». */
+  'contact.entry': '+ Contact',
   /** Tooltip of the sidebar entry button. */
   'contact.entryTitle':
     'Share your fingerprint (‘My contact’) or knock another peer by fingerprint (‘Contact by fingerprint’)',
-
-  /** DmList marker on signal-swarm channels (issue #105, spec §12.5: «(global)»)
-   * — stays literal English. */
-  'contact.globalMarker': '(global)',
-  /** Tooltip explaining the global-DM DmList marker. */
-  'contact.globalMarkerTitle':
-    'Direct conversation opened by fingerprint through the global channel (opt-in)',
 
   /** Contact dialog accessible name (the Modal label) and pick-screen intro
    * (the manual-wizard intro precedent). */
@@ -1360,8 +1401,9 @@ export const en = {
   /** The pitch under the typographic logo. */
   'onboarding.tagline':
     'No server, no accounts: your messages travel directly between browsers and disappear on reload.',
-  /** The form's accessible name (historically lowercase — kept verbatim). */
-  'onboarding.formAria': 'enter',
+  /** The form's accessible name. Audit I2 — a real label, not the old
+   * lowercase 'enter' (docs/copy-style.md rules 1–2). */
+  'onboarding.formAria': 'Enter the room',
   /** The nickname field: label (shared `common.yourNickname` for the visible
    * label) and the example placeholder. */
   'onboarding.nicknamePlaceholder': 'e.g. zorro-bravo',

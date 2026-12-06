@@ -69,7 +69,7 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     expect(backdrop).toHaveAttribute('aria-hidden', 'true')
     // Sidebar content is reachable inside the drawer.
     expect(within(drawer).getByRole('region', { name: 'Active rooms' })).toBeInTheDocument()
-    expect(within(drawer).getByRole('button', { name: '[+ Join]' })).toBeInTheDocument()
+    expect(within(drawer).getByRole('button', { name: '+ Join' })).toBeInTheDocument()
   })
 
   it('uses the drawer when only the height clause matches (audit B8)', async () => {

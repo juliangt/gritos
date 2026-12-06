@@ -11,14 +11,13 @@ import { es } from '../src/i18n/es'
  *     key-change warning, the file-encryption warnings) — a mistranslated
  *     disclosure is a privacy problem, so these are exact-text pins, not
  *     prose checks,
- *  2. the GLOSSARY invariants from the es.ts header (tracker stays the
+ *  2. the GLOSSARY invariants from the es.ts header (relay stays the
  *     loanword, room is always «sala», knock is «solicitud de contacto»,
  *     opt-in is «activación voluntaria»), with a dictionary-wide ban on
  *     the rejected mistranslations,
- *  3. the FROZEN fragments ((no room)/(global), the 'gritos — ' prefix,
- *     the 'zorro-bravo' example) and the per-key `{placeholder}` token
- *     set — Spanish may reflow word order, never lose or retokenize a
- *     placeholder,
+ *  3. the FROZEN fragments (the 'gritos — ' prefix, the 'zorro-bravo'
+ *     example) and the per-key `{placeholder}` token set — Spanish may
+ *     reflow word order, never lose or retokenize a placeholder,
  *  4. register consistency: tuteo everywhere, no vosotros forms.
  *
  * The en↔es key parity and the runtime call-time liveness stay pinned by
@@ -34,9 +33,8 @@ function tokens(template: string): string[] {
 
 /** The en keys whose English copy mentions `room`/`rooms` as a word. */
 const roomKeys = keys.filter((key) => /\brooms?\b/i.test(en[key]))
-/** The spec-frozen literals/tokens that keep the English word in Spanish too. */
+/** The literal tokens that keep the English word in Spanish too. */
 const frozenRoomKeys = new Set<TranslationKey>([
-  'wizard.noRoomMarker', // the spec-frozen '(no room)' DmList marker
   'notifications.mentionTitle', // '#{room}' is a placeholder token, not prose
 ])
 
@@ -54,7 +52,7 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
       'Las conexiones son P2P: quien comparta una sala contigo puede ver tu dirección IP.',
     )
     expect(es['settings.p2pIpExposureNote']).toBe(
-      'Las conexiones son P2P por diseño: quien comparta una sala contigo puede ver tu dirección IP, y configurar TURN no la oculta a los pares (el navegador sigue anunciando tu dirección pública). Los operadores de trackers ven metadatos de conexión con menos detalle: tu IP, identificadores opacos e instantes de conexión.',
+      'Las conexiones son P2P por diseño: quien comparta una sala contigo puede ver tu dirección IP, y configurar TURN no la oculta a los pares (el navegador sigue anunciando tu dirección pública). Los operadores de relays ven metadatos de conexión con menos detalle: tu IP, identificadores opacos e instantes de conexión.',
     )
   })
 
@@ -102,19 +100,21 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     expect(es['dm.manualDmAction']).toBe('Iniciar un DM manual')
   })
 
-  it('pins the file-encryption honesty lines (#103, §12.4)', () => {
+  it('pins the file-encryption honesty lines (#103, §12.4; plain-language since audit I4)', () => {
     expect(es['files.encWarningPublic']).toBe(
-      'Sala pública: sin cifrado E2E — solo DTLS. El contenido no viaja cifrado de extremo a extremo.',
+      'Sala pública: este archivo no viajará protegido de extremo a extremo. Solo viaja con el cifrado estándar de la conexión (DTLS).',
     )
-    expect(es['files.encStateClear']).toBe('Sin cifrado E2E — solo DTLS.')
+    expect(es['files.encStateClear']).toBe(
+      'Sin cifrado de extremo a extremo: solo el cifrado estándar de la conexión (DTLS).',
+    )
     expect(es['files.refusalDmKeyUnavailable']).toBe(
       'Sin clave DM disponible: el archivo nunca viaja sin cifrar.',
     )
   })
 
-  it('pins the global-swarm exposure disclosure (#105, §12.5)', () => {
+  it('pins the global-channel exposure disclosure (#105, §12.5; plain-language since audit I4)', () => {
     expect(es['contact.toggleHint']).toBe(
-      'Activación voluntaria: al activarlo entras en un enjambre público y bien conocido donde cada par con la opción activada puede ver tu IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Desactivado por defecto; desactivarlo abandona el enjambre al instante y cierra sus canales. Las entradas «+ contacto» de la barra lateral solo aparecen mientras el canal está activo.',
+      'Este canal está desactivado por defecto. Al activarlo entras en un canal público compartido con todas las personas que tienen esta opción activada: podrán ver tu dirección IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Al desactivarlo sales del canal al instante y se cierran las conversaciones directas que transporta. Las entradas «+ Contacto» de la barra lateral solo aparecen mientras el canal está activo.',
     )
   })
 
@@ -126,15 +126,23 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
 })
 
 describe('glossary invariants (es.ts header, enforced)', () => {
-  it('never translates tracker: the loanword stays, «rastreador» is banned', () => {
-    const trackerKeys = keys.filter((key) => en[key].toLowerCase().includes('tracker'))
-    expect(trackerKeys.length).toBeGreaterThanOrEqual(10)
-    for (const key of trackerKeys) {
-      expect(es[key].toLowerCase()).toContain('tracker')
+  it('never translates relay (audit I1): the loanword stays, «rastreador»/«repetidor»/«tracker» are banned', () => {
+    // Audit I1 unified the user-facing discovery term to "relays" in BOTH
+    // dictionaries (the old pin froze «tracker»; the en side no longer
+    // carries it, so the invariant follows the new term).
+    const relayKeys = keys.filter((key) => en[key].toLowerCase().includes('relay'))
+    expect(relayKeys.length).toBeGreaterThanOrEqual(10)
+    for (const key of relayKeys) {
+      expect(es[key].toLowerCase(), `relay glossary miss on ${key}`).toContain('relay')
     }
     for (const key of keys) {
       expect(es[key].toLowerCase()).not.toContain('rastreador')
       expect(es[key].toLowerCase()).not.toContain('seguidor')
+      expect(es[key].toLowerCase()).not.toContain('repetidor')
+      // No "tracker" survives anywhere in either dictionary's copy: the
+      // unification is total (dev-facing identifiers are not copy).
+      expect(en[key].toLowerCase()).not.toContain('tracker')
+      expect(es[key].toLowerCase()).not.toContain('tracker')
     }
   })
 
@@ -155,8 +163,12 @@ describe('glossary invariants (es.ts header, enforced)', () => {
         expect(es[key], `knock glossary miss on ${key}`).toMatch(/[Ss]olicit/)
       }
     }
-    expect(es['contact.globalMarkerTitle']).toContain('activación voluntaria')
-    expect(es['contact.toggleHint']).toMatch(/^Activación voluntaria:/)
+    // Audit I3 — the global marker's tooltip is the `dm.*Mark*` key now
+    // (§10.10); the «activación voluntaria» rendering rides with it.
+    // (Audit I4 — `contact.toggleHint` dropped the label for the plain
+    // off-by-default opener; the honest default stays pinned instead.)
+    expect(es['dm.globalMarkTitle']).toContain('activación voluntaria')
+    expect(es['contact.toggleHint']).toMatch(/^Este canal está desactivado por defecto\./)
   })
 
   it('keeps the app Settings modal as «Ajustes» (with the settings-path arrows intact)', () => {
@@ -169,11 +181,18 @@ describe('glossary invariants (es.ts header, enforced)', () => {
 })
 
 describe('frozen fragments stay verbatim in Spanish', () => {
-  it('keeps the spec-frozen DmList markers', () => {
-    expect(es['wizard.noRoomMarker']).toBe(en['wizard.noRoomMarker'])
-    expect(es['wizard.noRoomMarker']).toBe('(no room)')
-    expect(es['contact.globalMarker']).toBe(en['contact.globalMarker'])
-    expect(es['contact.globalMarker']).toBe('(global)')
+  it('keeps no trace of the formerly frozen DmList markers (audit I3, §10.10)', () => {
+    // The '(no room)'/'(global)' literals were a spec freeze until audit I3
+    // replaced them with the shared DmChannelMark glyphs + these translated
+    // strings; the inverted pin guards against the English text sneaking
+    // back into either dictionary.
+    for (const key of keys) {
+      expect(es[key], `frozen marker literal on ${key}`).not.toBe('(no room)')
+      expect(es[key], `frozen marker literal on ${key}`).not.toBe('(global)')
+    }
+    // The marker strings are real translations, not the English copy.
+    expect(es['dm.manualMarkTitle']).not.toBe(en['dm.manualMarkTitle'])
+    expect(es['dm.globalMarkTitle']).not.toBe(en['dm.globalMarkTitle'])
   })
 
   it('keeps the gritos — notification prefix and the brand lowercase', () => {

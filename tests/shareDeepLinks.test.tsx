@@ -105,7 +105,7 @@ describe('deep links — chat shell (existing identity)', () => {
     expect(useAppStore.getState().activeView).toBeNull()
     expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '[+ Join]' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Join' })).toBeInTheDocument()
     expect(window.location.hash).toBe('')
   })
 })
@@ -122,7 +122,7 @@ describe('deep links — onboarding carry-through', () => {
     fireEvent.change(screen.getByLabelText('Your nickname'), {
       target: { value: 'zorro-bravo' },
     })
-    fireEvent.submit(screen.getByRole('form', { name: 'enter' }))
+    fireEvent.submit(screen.getByRole('form', { name: 'Enter the room' }))
 
     await waitFor(() => {
       expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
@@ -142,7 +142,7 @@ describe('deep links — onboarding carry-through', () => {
     fireEvent.change(screen.getByLabelText('Your nickname'), {
       target: { value: 'zorro-bravo' },
     })
-    fireEvent.submit(screen.getByRole('form', { name: 'enter' }))
+    fireEvent.submit(screen.getByRole('form', { name: 'Enter the room' }))
 
     const linkedRoomId = await deriveRoomId('duo')
     await waitFor(() => {
@@ -175,7 +175,7 @@ describe('deep links — password rooms (RF-05)', () => {
     const recovery = await screen.findByRole('region', { name: 'Join with password' })
     expect(within(recovery).getByLabelText('Room name')).toHaveValue('secreta')
 
-    fireEvent.click(within(recovery).getByLabelText('encrypted room'))
+    fireEvent.click(within(recovery).getByLabelText('Encrypted room'))
     fireEvent.change(within(recovery).getByLabelText('Room password'), {
       target: { value: 'clave-secreta' },
     })

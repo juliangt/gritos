@@ -41,6 +41,11 @@ describe('PWA shell documentation (issue #104)', () => {
     expect(features).toContain('the new worker waits')
     // Subpath installs stay part of the promise.
     expect(features).toContain('GitHub Pages project sites and any subpath')
+    // Audit J3 — the in-app install entry is part of the install story:
+    // only while the browser offers the prompt, native dialog from inside
+    // the app, session-only visibility, iOS exempt (no install prompt).
+    expect(features).toContain('in-app "Install app" entry (audit J3)')
+    expect(features).toContain('hiding again once the choice resolves or the app installs')
   })
 
   it('documents the service worker in the deployment guide', () => {
@@ -93,7 +98,8 @@ describe('PWA shell documentation (issue #104)', () => {
 
   it('ships the install/offline/update manual matrix in docs/qa-checklist.md', () => {
     expect(qaChecklist).toContain('## Issue #104 — PWA install / offline / update matrix')
-    for (let n = 1; n <= 8; n += 1) {
+    // QA-104-9 (audit J3) covers the in-app "Install app" entry.
+    for (let n = 1; n <= 9; n += 1) {
       expect(qaChecklist).toContain(`QA-104-${n}`)
     }
     // The CI note mirrors the issue: manual-only CI, the matrix runs locally.

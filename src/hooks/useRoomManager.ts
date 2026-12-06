@@ -105,7 +105,7 @@ export interface RoomManagerApi {
   /**
    * Issue #105 (spec §12.5) — the signal-channel surface, one thin wrapper
    * per manager function like the manual-DM surface above: the composer
-   * sends and signals typing over a «(global)» channel keyed by the peer's
+   * sends and signals typing over a global-swarm channel keyed by the peer's
    * canonical fingerprint. Errors never throw (the manager's own contract).
    */
   sendGlobalDm: typeof sendSignalDm

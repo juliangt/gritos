@@ -14,7 +14,8 @@ import type { Translations } from './en'
  * for the same idea; the load-bearing rows are enforced by
  * tests/i18nSpanish.test.ts):
  *
- *   tracker        «tracker»        loanword, standard in this domain — never «rastreador»
+ *   relay          «relay(s)»       loanword, standard Nostr vocabulary — plural as in
+ *                                   English («relays»), never «rastreador»/«repetidor»
  *   peer           «par»            masculine; plural «pares»
  *   room           «sala»           never «habitación»/«canal»
  *   DM             «DM»             masculine loanword in tight/technical copy («abrir un
@@ -33,10 +34,14 @@ import type { Translations } from './en'
  *   share          «compartir»
  *   join           «unirse»
  *   reload         «recargar»
- *   swarm          «enjambre»
+ *   swarm          «enjambre»       no visible string uses it since audit I4
+ *                                   (the exposure copy says «canal público»);
+ *                                   keep the pairing if the term ever returns
  *   expiry/TTL     «caducidad»      expired: «caducado»
- *   E2E            «E2E»            terse card states (mirroring en); prose notices spell
- *                                   «de extremo a extremo» — the same mix as en
+ *   E2E            «de extremo a extremo»   spelled out in every visible string
+ *                                   since audit I4 (the old terse «E2E» card
+ *                                   states are gone); «DTLS» survives only as a
+ *                                   technical parenthetical
  *   transfer       «transferencia»  feminine — the card status participles agree with it
  *                                   («Completada», «Rechazada», «Cancelada»)
  *
@@ -54,9 +59,11 @@ import type { Translations } from './en'
  * are pinned verbatim by tests/i18nSpanish.test.ts.
  *
  * Frozen fragments stay verbatim in both locales: the `{usage}` grammar
- * ('/nick <name>'), the spec-frozen '(no room)' and '(global)' markers, the
- * 'gritos — ' notification prefix, the 'zorro-bravo' nickname example and
- * the '#name' pieces of /rooms output.
+ * ('/nick <name>'), the 'gritos — ' notification prefix, the 'zorro-bravo'
+ * nickname example and the '#name' pieces of /rooms output. (The DmList
+ * channel markers were on this freeze list as the literals '(no room)' and
+ * '(global)' until audit I3 replaced them with icons + translated tooltips
+ * — §10.10; no other UI text is frozen anymore.)
  */
 export const es: Translations = {
   // -------------------------------------------------------------------------
@@ -80,7 +87,8 @@ export const es: Translations = {
   'common.send': 'Enviar',
   'common.settings': 'Ajustes',
   'common.dismissNotice': 'Descartar el aviso',
-  'common.encryptedRoomAria': 'sala cifrada',
+  // Auditoría I2 — mayúscula inicial (docs/copy-style.md, regla 1).
+  'common.encryptedRoomAria': 'Sala cifrada',
   'common.encryptedRoomTitle': 'Sala protegida con contraseña',
   'common.yourNickname': 'Tu apodo',
 
@@ -128,7 +136,7 @@ export const es: Translations = {
   // the history-gossip consent (#102) and the join-form texts (RF-02/RF-05).
   // -------------------------------------------------------------------------
 
-  'settings.trackerError': 'Las URLs de los trackers deben empezar por wss://',
+  'settings.trackerError': 'Las URLs de los relays deben empezar por wss://',
   'settings.iceError': 'Los servidores ICE deben empezar por stun: o turn:',
   'settings.maxRoomsError': 'El límite de salas activas debe estar entre 1 y 6.',
 
@@ -146,7 +154,7 @@ export const es: Translations = {
   'settings.p2pDisclosure':
     'Las conexiones son P2P: quien comparta una sala contigo puede ver tu dirección IP.',
   'settings.p2pIpExposureNote':
-    'Las conexiones son P2P por diseño: quien comparta una sala contigo puede ver tu dirección IP, y configurar TURN no la oculta a los pares (el navegador sigue anunciando tu dirección pública). Los operadores de trackers ven metadatos de conexión con menos detalle: tu IP, identificadores opacos e instantes de conexión.',
+    'Las conexiones son P2P por diseño: quien comparta una sala contigo puede ver tu dirección IP, y configurar TURN no la oculta a los pares (el navegador sigue anunciando tu dirección pública). Los operadores de relays ven metadatos de conexión con menos detalle: tu IP, identificadores opacos e instantes de conexión.',
 
   /**
    * Audit E5 — the Privacy-tab "Your identity" section: the user's own
@@ -177,8 +185,10 @@ export const es: Translations = {
 
   'settings.historyAskLabel': 'Pedir mensajes recientes',
   'settings.historyAskText': '¿Pedir a la sala los últimos mensajes?',
+  // Auditoría I2 — el rechazo usa el verbo compartido `common.decline`
+  // («Rechazar»), no un «No» pelado (docs/copy-style.md, regla 2).
   'settings.historyAskConfirm': 'Pedir',
-  'settings.historyAskDismiss': 'No',
+  'settings.historyAskDismiss': 'Rechazar',
 
   'settings.invalidRoomName':
     'Solo letras minúsculas, números, guiones y guiones bajos (1–32 caracteres)',
@@ -262,11 +272,11 @@ export const es: Translations = {
   'settings.transportIdentityConfirm': 'Restablecer',
 
   'settings.autoJoinLobbyLabel': 'Unirse a #lobby automáticamente al iniciar',
-  'settings.customTrackersHeading': 'Trackers personalizados',
-  'settings.addTracker': 'Añadir tracker',
-  'settings.trackerRowLabel': 'Tracker {index}',
-  'settings.removeTrackerRowLabel': 'Quitar el tracker {index}',
-  'settings.removeTrackerTitle': 'Quitar el tracker',
+  'settings.customTrackersHeading': 'Relays personalizados',
+  'settings.addTracker': 'Añadir relay',
+  'settings.trackerRowLabel': 'Relay {index}',
+  'settings.removeTrackerRowLabel': 'Quitar el relay {index}',
+  'settings.removeTrackerTitle': 'Quitar el relay',
 
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
@@ -303,6 +313,16 @@ export const es: Translations = {
   'settings.languageLabel': 'Idioma',
   'settings.languageAuto': 'Automático',
 
+  // Auditoría J3 — la entrada de instalación dentro de la app (Ajustes →
+  // Apariencia), visible solo mientras existe un `beforeinstallprompt`
+  // capturado (hooks/useInstallPrompt): el botón lanza el diálogo nativo de
+  // instalación; la pista nombra lo que aporta instalar — ventana e icono
+  // propios — y nada más (sin promesas de sin conexión). La interfaz del
+  // propio navegador sigue siendo el recurso cuando el evento no llega.
+  'settings.installApp': 'Instalar la app',
+  'settings.installAppHint':
+    'Se abre en su propia ventana y con su propio icono, como una app nativa.',
+
   // -------------------------------------------------------------------------
   // chat — the chat header/composer: the §10.3 connection-status templates,
   // the network banners (RNF-07, #43, #125) and the password-room not-found
@@ -320,11 +340,12 @@ export const es: Translations = {
   'chat.connectedStatusOne': 'Conectado · {count} persona contigo',
   'chat.connectedStatusOther': 'Conectado · {count} personas contigo',
 
-  // «trackers» se mantiene a propósito: es la palabra que usan las etiquetas
-  // de la pestaña Red de Ajustes («Trackers personalizados»), para que la
-  // instrucción siga siendo seguible hasta la unificación tracker→relay (I1).
+  // Auditoría I1 — «relays» es el ÚNICO término de descubrimiento visible:
+  // coincide con la línea de estado («relays Nostr») y con las etiquetas de
+  // la pestaña Red de Ajustes («Relays personalizados» / «Añadir relay»),
+  // para que la instrucción siga siendo seguible.
   'chat.networkErrorBanner':
-    'No se alcanza la red que ayuda a la gente a encontrar esta sala — revisa tu conexión o configura trackers alternativos en Ajustes.',
+    'No se alcanza la red que ayuda a la gente a encontrar esta sala — revisa tu conexión o configura relays alternativos en Ajustes.',
 
   'chat.peerlessHint': 'Todavía no hay nadie — la sala puede estar vacía',
 
@@ -542,12 +563,25 @@ export const es: Translations = {
   'dm.fingerprintCopied': 'Huella copiada.',
   'dm.peerDisconnectedHistory': 'El par se ha desconectado — el historial permanece',
 
+  // Auditoría I3 (§10.10) — los marcadores de DmList: los literales fijados
+  // '(no room)' (manual, §12.2) y '(global)' (global, §12.5) pasan a ser
+  // los glifos compartidos de DmChannelMark (eslabón / globo) con estas
+  // cadenas traducidas. La clave Aria nombra la marca para lectores de
+  // pantalla; la clave Title es el tooltip con la frase completa. Se
+  // muestran igual en DmList y en el menú del RoomSwitcher.
+  'dm.manualMarkAria': 'DM manual — sin sala compartida',
+  'dm.manualMarkTitle': 'Sin sala compartida — conversación directa creada manualmente mediante invitación',
+  'dm.globalMarkAria': 'Canal DM global — sin sala compartida',
+  'dm.globalMarkTitle': 'Sin sala compartida — conversación directa abierta por huella a través del canal global (activación voluntaria)',
+
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------
 
-  'sidebar.joinEntry': '[+ Unirse]',
+  // Auditoría I2 — sin corchetes; prefijo «+ » y mayúscula inicial, como los
+  // hermanos «+ Invitación» / «+ Contacto» (docs/copy-style.md, regla 3).
+  'sidebar.joinEntry': '+ Unirse',
 
   'sidebar.activeRoomsLabel': 'Salas activas',
   'sidebar.activeHeading': 'Activas',
@@ -586,7 +620,7 @@ export const es: Translations = {
   'sidebar.roomNameAria': 'Nombre de la sala',
   'sidebar.roomNamePlaceholder': 'nombre-sala',
   'sidebar.joinPreview': 'Te unirás a',
-  'sidebar.encryptedRoomText': '🔒 sala cifrada',
+  'sidebar.encryptedRoomText': '🔒 Sala cifrada',
   'sidebar.roomPasswordAria': 'Contraseña de la sala',
   'sidebar.roomPasswordPlaceholder': 'Contraseña de la sala',
 
@@ -664,14 +698,16 @@ export const es: Translations = {
   'files.recipientLabel': 'Destinatario',
   'files.recipientDm': 'Destinatario: {peerNick}',
 
+  // Auditoría I4 — el aviso honesto va primero en llano («no viajará
+  // protegido de extremo a extremo»); DTLS queda como paréntesis técnico.
   'files.encNoticeRoom':
     'Se cifrará con la clave de la sala: solo alguien con la contraseña podrá leerlo.',
   'files.encNoticeDm': 'Se cifrará de extremo a extremo con la clave DM de esta conversación.',
   'files.encWarningPublic':
-    'Sala pública: sin cifrado E2E — solo DTLS. El contenido no viaja cifrado de extremo a extremo.',
+    'Sala pública: este archivo no viajará protegido de extremo a extremo. Solo viaja con el cifrado estándar de la conexión (DTLS).',
 
   'files.encStateSealed': 'Cifrado de extremo a extremo.',
-  'files.encStateClear': 'Sin cifrado E2E — solo DTLS.',
+  'files.encStateClear': 'Sin cifrado de extremo a extremo: solo el cifrado estándar de la conexión (DTLS).',
 
   'files.sendButton': 'Enviar archivo',
 
@@ -736,26 +772,30 @@ export const es: Translations = {
   'qr.dialogLabel': 'Código QR de la sala',
   'qr.canvasLabel': 'Código QR con el enlace de la sala {roomName}',
   'qr.downloadButton': 'Descargar PNG',
-  'qr.sameInstallNote': 'El QR enlaza a esta misma instalación.',
+  // Auditoría I4 — lenguaje llano en las dos notas QR: el alcance honesto
+  // («esta misma app») sustituye a «instalación», en paralelo con en.
+  'qr.sameInstallNote': 'Este código lleva tu enlace de contacto: solo funciona dentro de esta misma app.',
   'qr.title': 'Escanea para entrar en #{roomName}',
   'qr.closeAria': 'Cerrar el código QR',
-  'qr.scanNote': 'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona en esta misma instalación.',
+  'qr.scanNote': 'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona dentro de esta misma app.',
 
   // -------------------------------------------------------------------------
-  // wizard — the trackerless manual-DM wizard (issue #97, §12.2). The
-  // «(no room)» marker is spec-frozen (stays literal English in both locales).
+  // wizard — the trackerless manual-DM wizard (issue #97, §12.2). (The
+  // DmList marker lived here as the spec-frozen '(no room)' literal until
+  // audit I3 moved it to the translated `dm.*Mark*` keys — §10.10.)
   // -------------------------------------------------------------------------
 
-  'wizard.inviteEntry': '+ invitación',
+  // Auditoría I2 — mayúscula inicial, el patrón del hermano «+ Unirse».
+  'wizard.inviteEntry': '+ Invitación',
   'wizard.inviteEntryTitle':
-    'Inicia una conversación directa sin trackers intercambiando invitaciones',
-  'wizard.bannerShortcut': 'o conéctate sin trackers',
-  'wizard.noRoomMarker': '(no room)',
-  'wizard.noRoomTitle': 'Conversación creada manualmente mediante invitación, sin sala',
+    'Inicia una conversación directa sin relays intercambiando invitaciones',
+  // Auditoría I2 — es un botón propio, no fragmento de frase: mayúscula
+  // inicial (docs/copy-style.md, regla 4).
+  'wizard.bannerShortcut': 'O conéctate sin relays',
 
-  'wizard.label': 'Conexión manual sin trackers',
+  'wizard.label': 'Conexión manual sin relays',
   'wizard.intro':
-    'Crea una conversación directa sin trackers: intercambias dos invitaciones por cualquier canal (correo, otra mensajería) y la conexión es directa entre los dos.',
+    'Crea una conversación directa sin relays: intercambias dos invitaciones por cualquier canal (correo, otra mensajería) y la conexión es directa entre los dos.',
   'wizard.roleInviteButton': 'Crear invitación',
   'wizard.roleAnswerButton': 'Responder invitación',
 
@@ -821,22 +861,25 @@ export const es: Translations = {
   'wizard.peerErrorTooLong': 'El mensaje supera el límite de 4000 caracteres.',
 
   // -------------------------------------------------------------------------
-  // contact — the global-DM contact flow (issue #105, §12.5). The «(global)»
-  // marker is spec-frozen; «knock» renders as «solicitud de contacto» and
-  // «opt-in» as «activación voluntaria» (see the glossary above).
+  // contact — the global-DM contact flow (issue #105, §12.5). (The DmList
+  // marker lived here as the spec-frozen '(global)' literal until audit I3
+  // moved it to the translated `dm.*Mark*` keys — §10.10.) «knock» renders
+  // as «solicitud de contacto» and «opt-in» as «activación voluntaria»
+  // (see the glossary above).
   // -------------------------------------------------------------------------
 
   'contact.toggleLabel': 'Canal DM global',
+  // Auditoría I4 — lenguaje llano: abre el estado por defecto («desactivado
+  // por defecto») en lugar de la etiqueta «Activación voluntaria», y el
+  // «enjambre bien conocido» pasa a «canal público compartido». Toda la
+  // exposición honesta del §9.5 sigue ahí (IP, huella, apodo, solicitudes,
+  // salida instantánea, compuerta de «+ Contacto»).
   'contact.toggleHint':
-    'Activación voluntaria: al activarlo entras en un enjambre público y bien conocido donde cada par con la opción activada puede ver tu IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Desactivado por defecto; desactivarlo abandona el enjambre al instante y cierra sus canales. Las entradas «+ contacto» de la barra lateral solo aparecen mientras el canal está activo.',
+    'Este canal está desactivado por defecto. Al activarlo entras en un canal público compartido con todas las personas que tienen esta opción activada: podrán ver tu dirección IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Al desactivarlo sales del canal al instante y se cierran las conversaciones directas que transporta. Las entradas «+ Contacto» de la barra lateral solo aparecen mientras el canal está activo.',
 
-  'contact.entry': '+ contacto',
+  'contact.entry': '+ Contacto',
   'contact.entryTitle':
     'Comparte tu huella («Mi contacto») o solicita el contacto de otro par mediante su huella («Contacto por huella»)',
-
-  'contact.globalMarker': '(global)',
-  'contact.globalMarkerTitle':
-    'Conversación directa abierta por huella a través del canal global (activación voluntaria)',
 
   'contact.dialogLabel': 'Contacto por huella',
   'contact.intro':
@@ -910,7 +953,9 @@ export const es: Translations = {
 
   'onboarding.tagline':
     'Sin servidores ni cuentas: tus mensajes viajan directamente entre navegadores y desaparecen al recargar.',
-  'onboarding.formAria': 'entrar',
+  // Auditoría I2 — nombre accesible real, no el antiguo «entrar» en
+  // minúsculas (docs/copy-style.md, reglas 1–2).
+  'onboarding.formAria': 'Entrar en la sala',
   'onboarding.nicknamePlaceholder': 'p. ej. zorro-bravo',
   // Auditoría G1 — la ayuda bajo el campo: un envío vacío genera un apodo
   // aleatorio (aceptación RF-01).

@@ -1,10 +1,18 @@
 {
-  "name": "Gritos",
-  "short_name": "Gritos",
+  "name": "gritos",
+  "short_name": "gritos",
   "description": "gritos — serverless P2P chat: no accounts, end-to-end encryption, ephemeral. Messages travel directly between browsers.",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
+  "lang": "en",
+  "dir": "ltr",
   "display": "standalone",
+  "orientation": "any",
+  "categories": [
+    "social",
+    "communication"
+  ],
   "background_color": "#fafaf9",
   "theme_color": "#fafaf9",
   "icons": [

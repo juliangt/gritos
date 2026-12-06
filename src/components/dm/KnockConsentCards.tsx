@@ -47,7 +47,7 @@ const MAX_VISIBLE_CARDS = 5
  * every card.
  *
  * Actions: [Accept] answers knock-ack(true) and opens the DM view (the
- * manager opens the «(global)» channel on both sides' convention); [Decline]
+ * manager opens the global channel on both sides' convention); [Decline]
  * answers knock-ack(false) and forgets the sender (per-session state, no
  * contact store); [Mute] rejects AND persists a fingerprint into the
  * issue #95 mute list, whose gate drops every future knock from that sender

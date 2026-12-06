@@ -33,7 +33,7 @@ afterEach(() => {
 })
 
 const input = () => screen.getByLabelText('Your nickname') as HTMLInputElement
-const submitForm = () => fireEvent.submit(screen.getByRole('form', { name: 'enter' }))
+const submitForm = () => fireEvent.submit(screen.getByRole('form', { name: 'Enter the room' }))
 
 describe('OnboardingScreen (RF-01, spec §10.2)', () => {
   it('renders the spec layout: mark, logo, field, Surprise me, Enter →', () => {

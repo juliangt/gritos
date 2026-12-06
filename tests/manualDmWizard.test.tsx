@@ -50,7 +50,8 @@ import {
  * entry points (sidebar «+ invite», tracker-error banner shortcut), both
  * roles over the REAL engine and the fake PC pair (integration style), bad
  * paste retry, cancellation with dispose, the focus trap, and the connected
- * channel rendered by the standard DM view (DmHeader, «(no room)»).
+ * channel rendered by the standard DM view (DmHeader, the manual marker
+ * icon — audit I3, §10.10).
  */
 
 let sessionB: SessionIdentity
@@ -539,7 +540,7 @@ describe('manual DM wizard (issue #97, spec §12.2)', () => {
     })
   })
 
-  it('a connected manual channel renders the standard DM view with (no room)', () => {
+  it('a connected manual channel renders the standard DM view with the manual marker', () => {
     stubClipboard()
     useAppStore.getState().setIdentity({
       nickname: 'luna-cauta',
@@ -559,10 +560,11 @@ describe('manual DM wizard (issue #97, spec §12.2)', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('1 peer')).toBeInTheDocument()
 
-    // The DmList entry carries the manual marker.
+    // The DmList entry carries the manual marker (audit I3: the chain-link
+    // glyph with the translated accessible name, §10.10).
     const section = screen.getByRole('region', { name: 'Direct messages' })
     expect(section.textContent).toContain('zorro-b')
-    expect(within(section).getByText('(no room)')).toBeInTheDocument()
+    expect(within(section).getByRole('img', { name: 'Manual DM — no shared room' })).toBeInTheDocument()
 
     // The composer is live for a connected manual channel.
     expect(screen.getByLabelText('Write a message')).toBeEnabled()
@@ -582,10 +584,12 @@ describe('manual DM wizard (issue #97, spec §12.2)', () => {
     // Exact RF-04 wording in the header and the composer, disabled input.
     expect(screen.getAllByText('The peer has disconnected')).toHaveLength(2)
     expect(screen.getByLabelText('Write a message')).toBeDisabled()
-    // The sidebar entry keeps the disconnected marker next to «(no room)».
+    // The sidebar entry keeps the disconnected marker next to the manual one.
     expect(screen.getByLabelText('peer disconnected')).toBeInTheDocument()
     expect(
-      within(screen.getByRole('region', { name: 'Direct messages' })).getByText('(no room)'),
+      within(screen.getByRole('region', { name: 'Direct messages' })).getByRole('img', {
+        name: 'Manual DM — no shared room',
+      }),
     ).toBeInTheDocument()
   })
 

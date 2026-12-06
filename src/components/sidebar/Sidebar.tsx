@@ -164,7 +164,7 @@ export function Sidebar(props: {
 
   const roomList = Object.values(rooms)
   // Issue #97 — room-backed and manual channels render as one list; manual
-  // channels are marked "(no room)" inside DmList.
+  // channels carry the manual marker icon inside DmList (§10.10).
   const dmList = [...Object.values(dms), ...Object.values(manualDms)]
   const activeRoomId =
     activeView?.kind === 'room' && rooms[activeView.id] !== undefined ? activeView.id : null
