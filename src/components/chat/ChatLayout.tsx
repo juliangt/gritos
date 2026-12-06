@@ -29,6 +29,7 @@ import { useExpirySweep } from '../../hooks/useExpirySweep'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
 import { useRoomShare } from '../../hooks/useRoomShare'
 import { useNotifications } from '../../hooks/useNotifications'
+import { useFileTransferUnread } from '../../hooks/useFileTransferUnread'
 import { useT } from '../../i18n/index'
 import { clearRoomHash, parseContactHash, parseRoomHash } from '../../lib/shareLinks'
 import { joinRoom, requestHistory } from '../../lib/p2p/roomManager'
@@ -218,6 +219,10 @@ export function ChatLayout() {
   const [linkedRoomName, setLinkedRoomName] = useState<string | null>(null)
 
   useNotifications()
+  // Audit G6 (issue #271) — offers landing in a non-active conversation
+  // raise that conversation's unread badge (one seam subscription at this
+  // level; the per-view cards hook instances must not multiply it).
+  useFileTransferUnread()
 
   // Issue #96 — one session-wide 1 s tick expires TTL messages from every
   // room and DM feed (DM channels outlive rooms, so this is app-scoped).

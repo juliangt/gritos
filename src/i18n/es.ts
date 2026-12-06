@@ -700,6 +700,10 @@ export const es: Translations = {
   'files.progressSending': 'Enviando…',
   'files.progressReceiving': 'Recibiendo…',
   'files.progressLabel': 'Progreso de la transferencia',
+  // Auditoría G6 — unidades legibles en la línea de progreso: porcentaje y
+  // bytes transferidos/total (el recuento de chunks queda en los valores
+  // aria de la barra, donde pertenece la unidad honesta de la §12.4).
+  'files.progressDetail': '{percent} % · {transferred} de {total}',
 
   // The terminal states agree with «transferencia» (the card's subject).
   'files.done': 'Completada',
@@ -717,6 +721,11 @@ export const es: Translations = {
 
   'files.downloadButton': 'Descargar',
   'files.dismissButton': 'Descartar',
+
+  // Auditoría G6 — control de ampliación de la imagen completada y cierre ✕
+  // del visor (el visor es el Modal base con el nombre del archivo de título).
+  'files.enlargeImage': 'Ampliar imagen',
+  'files.viewerCloseAria': 'Cerrar el visor de imagen',
 
   // -------------------------------------------------------------------------
   // qr — the QR invite (issue #100). The QR encodes exactly buildRoomLink's

@@ -22,6 +22,7 @@ import {
   FILE_ENC_NOTICE_DM,
   FILE_ENC_NOTICE_ROOM,
   FILE_ENC_WARNING_PUBLIC,
+  FILE_ENLARGE_IMAGE,
   FILE_NO_PEERS_TEXT,
   FILE_OFFER_PENDING_TEXT,
   FILE_PICK_LABEL,
@@ -29,12 +30,14 @@ import {
   FILE_RECIPIENT_LABEL,
   FILE_SEND_BUTTON,
   FILE_UNKNOWN_MIME_TEXT,
+  FILE_VIEWER_CLOSE_ARIA,
   fileCardLabel,
   fileFailureText,
   fileOfferText,
   fileRecipientDmText,
   fileRefusalText,
 } from '../src/components/settings/messages'
+import { formatFileSize } from '../src/lib/fileSize'
 import {
   fakePeerJoins,
   installFakeTrystero,
@@ -52,6 +55,12 @@ import {
  * Full consent flows run end to end — pre-send dialog, offer → accept →
  * progress → done card, decline, cancels both ways, dismissal revocation —
  * plus the memory-only invariant: nothing ever reaches localStorage.
+ *
+ * Audit G6 (issue #271) — readability + awareness: the transferring line
+ * reads percent + transferred/total bytes (the chunk count stays on the
+ * progressbar's aria values), a done image enlarges into the base-Modal
+ * titled viewer, and an offer landing in a NON-active conversation raises
+ * that conversation's unread badge (cleared on open by setActiveView).
  */
 
 const NICK = 'zorro-bravo'
@@ -372,6 +381,51 @@ describe('receiver consent flow (real engine, issue #103 phase 4)', () => {
     expect(files.getFileTransferRecord(`${A.id}:${meta.id}`)).toBeUndefined()
   })
 
+  it('a done image enlarges into the titled viewer modal (audit G6)', async () => {
+    const { room } = await joinRoomWithA(PUBLIC_ROOM)
+    render(<ChatLayout />)
+
+    const bytes = patternBytes(500)
+    const meta = offerFromA(room, { name: 'captura.png', mime: 'image/png', size: bytes.length })
+    const card = cardOf('captura.png')
+    fireEvent.click(within(card).getByRole('button', { name: FILE_ACCEPT_BUTTON }))
+    await waitFor(() => expect(acksOf(room)).toHaveLength(1))
+    const fileId = await fileIdOf(meta.id)
+    act(() => {
+      room.receive('file-chunk', makeFrame(fileId, 1, bytes), A.id)
+    })
+    await waitFor(() =>
+      expect(within(cardOf('captura.png')).getByText(FILE_DONE_TEXT)).toBeInTheDocument(),
+    )
+
+    // The inline preview is the opener: clicking it opens THE base Modal as
+    // a titled viewer — the filename is the visible title AND the dialog's
+    // accessible name, and the image renders from the same revocable URL.
+    // (Focused first: fireEvent.click does not move focus in jsdom, and the
+    // trap's opener restore is keyed on the active element at open time.)
+    const opener = within(cardOf('captura.png')).getByRole('button', { name: FILE_ENLARGE_IMAGE })
+    opener.focus()
+    fireEvent.click(opener)
+    const viewer = screen.getByRole('dialog', { name: 'captura.png' })
+    expect(within(viewer).getByText('captura.png')).toBeInTheDocument()
+    const big = within(viewer).getByRole('img')
+    expect(big).toHaveAttribute('alt', 'captura.png')
+    expect(big.getAttribute('src')).toMatch(/^blob:/)
+
+    // The ✕ control closes it and focus returns to the opener.
+    fireEvent.click(within(viewer).getByRole('button', { name: FILE_VIEWER_CLOSE_ARIA }))
+    expect(screen.queryByRole('dialog', { name: 'captura.png' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(opener)
+
+    // Esc closes it too (the base Modal's focus-trap behavior).
+    opener.focus()
+    fireEvent.click(opener)
+    expect(screen.getByRole('dialog', { name: 'captura.png' })).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'captura.png' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('a done non-image offers the download anchor with the sanitized name', async () => {
     const { room } = await joinRoomWithA(PUBLIC_ROOM)
     render(<ChatLayout />)
@@ -453,7 +507,15 @@ describe('receiver consent flow (real engine, issue #103 phase 4)', () => {
       expect(bar).toHaveAttribute('aria-valuemax', String(chunks))
       expect(bar).toHaveAttribute('aria-valuenow', '1')
     })
-    expect(within(cardOf('grande.bin')).getByText('Receiving… 1/3')).toBeInTheDocument()
+    // Audit G6 — the line reads percent + transferred/total bytes (1 of 3
+    // contiguous chunks = exactly one payload of bytes so far).
+    expect(
+      within(cardOf('grande.bin')).getByText(
+        `Receiving… 33% · ${formatFileSize(files.FILE_CHUNK_PAYLOAD_BYTES)} of ${formatFileSize(
+          bytes.length,
+        )}`,
+      ),
+    ).toBeInTheDocument()
 
     // Receiver cancel mid-transfer: file-abort to the sender, honest card.
     fireEvent.click(within(cardOf('grande.bin')).getByRole('button', { name: FILE_CANCEL_BUTTON }))
@@ -462,6 +524,77 @@ describe('receiver consent flow (real engine, issue #103 phase 4)', () => {
     const cancelled = cardOf('grande.bin')
     expect(within(cancelled).getByText('Cancelled')).toBeInTheDocument()
     expect(within(cancelled).queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Incoming-offer awareness (audit G6, issue #271) — an offer landing in a
+// NON-active conversation raises that conversation's unread badge; where
+// the card is visible (the active view) no badge fires.
+// ---------------------------------------------------------------------------
+
+describe('incoming-offer awareness (audit G6)', () => {
+  it('an offer in a background room raises that room badge, cleared on open', async () => {
+    const lobby = await joinRoomWithA(PUBLIC_ROOM)
+    // A second room holds the active view: the lobby offer lands off-screen.
+    const dev = await manager.joinRoom('dev')
+    act(() => {
+      useAppStore.getState().setActiveView({ kind: 'room', id: dev.roomId })
+    })
+    render(<ChatLayout />)
+
+    offerFromA(lobby.room)
+    expect(useAppStore.getState().rooms[lobby.roomId]?.unread).toBe(1)
+    expect(screen.queryByLabelText(fileCardLabel('captura.png', NICK))).not.toBeInTheDocument()
+
+    // Opening the room clears the badge (RF-04 semantics) and the card is
+    // right there — the badge never points at an empty conversation.
+    act(() => {
+      useAppStore.getState().setActiveView({ kind: 'room', id: lobby.roomId })
+    })
+    expect(useAppStore.getState().rooms[lobby.roomId]?.unread).toBe(0)
+    expect(screen.getByLabelText(fileCardLabel('captura.png', NICK))).toBeInTheDocument()
+  })
+
+  it('an offer for a peer with a DM channel badges the DM, not the room', async () => {
+    const lobby = await joinRoomWithA(PUBLIC_ROOM)
+    const dev = await manager.joinRoom('dev')
+    act(() => {
+      useAppStore.getState().ensureDmChannel(A.id, NICK, A.fingerprint)
+    })
+    act(() => {
+      useAppStore.getState().setActiveView({ kind: 'room', id: dev.roomId })
+    })
+    render(<ChatLayout />)
+
+    offerFromA(lobby.room)
+    // The offer is a directed 1:1 interaction: the sender's DM channel is
+    // the badge target when one exists (opening it shows the card too).
+    expect(useAppStore.getState().dms[A.id]?.unread).toBe(1)
+    expect(useAppStore.getState().rooms[lobby.roomId]?.unread).toBe(0)
+    expect(screen.queryByLabelText(fileCardLabel('captura.png', NICK))).not.toBeInTheDocument()
+  })
+
+  it('an offer in the active view fires no badge (the card is the notice)', async () => {
+    const lobby = await joinRoomWithA(PUBLIC_ROOM)
+    render(<ChatLayout />)
+
+    offerFromA(lobby.room)
+    expect(useAppStore.getState().rooms[lobby.roomId]?.unread).toBe(0)
+    expect(screen.getByLabelText(fileCardLabel('captura.png', NICK))).toBeInTheDocument()
+
+    // Same from the sender's DM view: the DM shows every record with that
+    // peer, so an offer arriving while it is active stays badge-silent.
+    act(() => {
+      useAppStore.getState().ensureDmChannel(A.id, NICK, A.fingerprint)
+    })
+    act(() => {
+      useAppStore.getState().setActiveView({ kind: 'dm', peerId: A.id })
+    })
+    offerFromA(lobby.room, { name: 'segunda.png' })
+    expect(useAppStore.getState().dms[A.id]?.unread).toBe(0)
+    expect(useAppStore.getState().rooms[lobby.roomId]?.unread).toBe(0)
+    expect(screen.getByLabelText(fileCardLabel('segunda.png', NICK))).toBeInTheDocument()
   })
 })
 
@@ -498,12 +631,19 @@ describe('sender flow (real engine, issue #103 phase 4)', () => {
       expect(bar).toHaveAttribute('aria-valuemax', String(chunks))
     })
 
-    // A data ack advances the contiguous mark: 8/20 on the card.
+    // A data ack advances the contiguous mark: 8/20 on the card — audit G6
+    // renders the same mark as percent + acked/total bytes.
     act(() => {
       room.receive('file-ack', { id: meta.id, nextSeq: 9, grant: 8 }, A.id)
     })
     await waitFor(() => {
-      expect(within(cardOf('grande.bin')).getByText('Sending… 8/20')).toBeInTheDocument()
+      expect(
+        within(cardOf('grande.bin')).getByText(
+          `Sending… 40% · ${formatFileSize(files.FILE_CHUNK_PAYLOAD_BYTES * 8)} of ${formatFileSize(
+            files.FILE_CHUNK_PAYLOAD_BYTES * chunks,
+          )}`,
+        ),
+      ).toBeInTheDocument()
     })
 
     fireEvent.click(within(cardOf('grande.bin')).getByRole('button', { name: FILE_CANCEL_BUTTON }))

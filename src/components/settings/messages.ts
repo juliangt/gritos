@@ -470,6 +470,15 @@ export const FILE_DOWNLOAD_BUTTON = t('files.downloadButton')
  * Legacy shim (module-load resolution; see the module docblock). */
 export const FILE_DISMISS_BUTTON = t('files.dismissButton')
 
+/** Audit G6 — the done image's enlarge control (the opener's accessible
+ * name). Legacy shim (module-load resolution; see the module docblock). */
+export const FILE_ENLARGE_IMAGE = t('files.enlargeImage')
+
+/** Audit G6 — the image viewer's ✕ close control (the viewer is the base
+ * Modal with the filename as its title). Legacy shim (module-load
+ * resolution; see the module docblock). */
+export const FILE_VIEWER_CLOSE_ARIA = t('files.viewerCloseAria')
+
 // ---------------------------------------------------------------------------
 // Issue #100 — QR invite (ChatHeader 'QR' button → popover over the share
 // affordance). The QR encodes exactly buildRoomLink's output (room name

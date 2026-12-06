@@ -1057,6 +1057,10 @@ export const en = {
   'files.progressSending': 'Sending…',
   'files.progressReceiving': 'Receiving…',
   'files.progressLabel': 'Transfer progress',
+  /** Audit G6 — the transferring line's human units: the percent and the
+   * transferred/total bytes. The engine's chunk count stays on the
+   * progressbar's aria values, where the honest §12.4 unit belongs. */
+  'files.progressDetail': '{percent}% · {transferred} of {total}',
 
   /** Done card text, and the terminal declined/cancelled states. */
   'files.done': 'Completed',
@@ -1077,6 +1081,12 @@ export const en = {
   'files.downloadButton': 'Download',
   /** Dismiss control of a terminal card; revokes the object URL (§12.4). */
   'files.dismissButton': 'Dismiss',
+
+  /** Audit G6 — the done image's enlarge control (the opener's accessible
+   * name) and the image viewer's ✕ close control (the viewer is the base
+   * Modal with the filename as its title). */
+  'files.enlargeImage': 'Enlarge image',
+  'files.viewerCloseAria': 'Close the image viewer',
 
   // -------------------------------------------------------------------------
   // qr — the QR invite (issue #100, ChatHeader 'QR' button → popover over

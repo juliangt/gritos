@@ -646,6 +646,18 @@ export interface AppActions {
   ensureDmChannel: (peerId: string, peerNick: string, peerFingerprint: string | null) => void
   /** M3 — appends to `dms[peerId]` with the 500-message cap (RF-04). */
   appendDmMessage: (peerId: string, message: Message) => void
+  /**
+   * Audit G6 (issue #271) — raises the unread badge of the conversation an
+   * incoming file-transfer offer belongs to, WHEN that conversation is not
+   * the active view (the offer's card is the in-view notice: where the
+   * cards strip would render it, no badge fires). The target conversation
+   * follows the directed-1:1 shape of a transfer (§12.4): the sender's DM
+   * channel when one exists, the swarm room otherwise (manual channels host
+   * no file actions — no host there — so `manualDms` is out of scope). One
+   * badge per offer; cleared on open by the ordinary setActiveView
+   * semantics. Unknown room/channel ids no-op.
+   */
+  incrementFileOfferUnread: (roomId: string, peerId: string) => void
   /** M3 — flips own DM messages to 'delivered' on the peer's receipt. */
   markDmMessagesDelivered: (peerId: string, ids: string[]) => void
   /**
@@ -1064,6 +1076,33 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
             unread: countsAsUnread ? channel.unread + 1 : channel.unread,
           },
         },
+      }
+    }),
+
+  // Audit G6 (issue #271) — one badge per incoming offer whose conversation
+  // is not on screen. Visibility mirrors the cards hook's scoping: a record
+  // renders in the swarm room's view (`visibleInRoom`) or the sender's DM
+  // view (`visibleWithPeer`), so an ACTIVE view of either sees the card and
+  // the offer needs no badge (the card IS the notice, §12.4). Otherwise the
+  // badge follows the transfer's directed-1:1 shape: the sender's DM channel
+  // when one exists (opening it shows the card), the swarm room otherwise.
+  // Manual channels host no file actions (no file host there), so manualDms
+  // is out of scope. Cleared on open by setActiveView like any unread.
+  incrementFileOfferUnread: (roomId, peerId) =>
+    set((state) => {
+      const view = state.activeView
+      if (view?.kind === 'room' && view.id === roomId) return state
+      if (view?.kind === 'dm' && view.peerId === peerId) return state
+      const channel = state.dms[peerId]
+      if (channel !== undefined) {
+        return {
+          dms: { ...state.dms, [peerId]: { ...channel, unread: channel.unread + 1 } },
+        }
+      }
+      const room = state.rooms[roomId]
+      if (room === undefined) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, unread: room.unread + 1 } },
       }
     }),
 
