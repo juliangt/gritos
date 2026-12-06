@@ -17,7 +17,11 @@
       static classes) and ErrorBoundary's fallback UI carries its own inline
       styles; narrowing to style-src 'self' plus style-src-attr
       'unsafe-inline' would break Safari, which lacks style-src-attr and
-      would fall back to the blocking style-src 'self'.
+      would fall back to the blocking style-src 'self'. Audit J2 (issue
+      #166) adds one more inline consumer: the pre-bundle boot screen inside
+      #root styles itself with a small <style> block (element style
+      attributes cannot key off the html.dark anti-flash class), so dropping
+      'unsafe-inline' would strip its theme too.
       frame-ancestors is NOT set here: browsers ignore it in <meta>
       delivery (verified in Chromium), so serve it as an HTTP header at the
       host for defense in depth — hosts that cannot set headers (GitHub
@@ -175,7 +179,104 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!--
+        Audit J2 (issue #166): paint something before the bundle runs. Until
+        the entry module executes, this document is otherwise blank — a slow
+        connection leaves the user staring at the browser's canvas. The boot
+        screen below is plain HTML + one tiny inline <style> block (allowed
+        by style-src 'unsafe-inline' — see the CSP comment above; no new
+        script anywhere, so the hash-pinned script-src and the two-script
+        pins in tests/buildOutput.test.ts are untouched). It mirrors the
+        brand: the favicon's bubble mark inline (no extra request, renders
+        offline too), the lowercase wordmark, and the exact --gritos-bg /
+        --gritos-text tokens — keyed off the html.dark class the anti-flash
+        bootstrap already applied, NOT prefers-color-scheme, so a user-forced
+        theme (set in-app against the OS) gets its own scheme on first paint.
+        No animation: a static mark is the subtle indicator, and the screen
+        typically lives for a few hundred milliseconds. With scripting
+        disabled the <noscript> note replaces the "starting…" hint (a tiny
+        <style> inside <noscript> hides the hint — with JS enabled its
+        content is inert raw text, with JS off it is a real stylesheet), so
+        a no-JS visitor sees why nothing boots. React 19 removes the whole
+        block — markup and style — in the createRoot() initial-mount commit
+        (ContentReset wipes the container: container.textContent = "",
+        verified against react-dom 19.3.1 and in jsdom), so the app's first
+        paint replaces the boot screen atomically, with no flash between
+        identical bg tokens and no console warning; main.tsx needs no
+        removal code. dvh without a vh fallback per audit B4's convention.
+      -->
+      <style>
+        #root .gritos-boot {
+          min-height: 100dvh;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 0.625rem;
+          background: #fafaf9;
+          color: #1c1917;
+          font-family: system-ui, sans-serif;
+          text-align: center;
+          padding: 1.5rem;
+        }
+        html.dark #root .gritos-boot {
+          background: #0c0a09;
+          color: #fafaf9;
+        }
+        #root .gritos-boot-brand {
+          font-size: 1rem;
+          font-weight: 600;
+        }
+        #root .gritos-boot-note,
+        #root .gritos-boot-hint {
+          margin: 0;
+          font-size: 0.8125rem;
+          line-height: 1.5;
+          color: #6f6a65;
+          max-width: 28rem;
+        }
+        html.dark #root .gritos-boot-note,
+        html.dark #root .gritos-boot-hint {
+          color: #a8a29e;
+        }
+      </style>
+      <div class="gritos-boot">
+        <!-- The favicon mark, inline: the dark tile gives contrast on both
+             themes, exactly like favicon.svg. -->
+        <svg
+          width="48"
+          height="48"
+          viewBox="0 0 32 32"
+          aria-hidden="true"
+          focusable="false"
+          style="display: block"
+        >
+          <rect width="32" height="32" rx="7" fill="#1c1917" />
+          <path
+            d="M8 7h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8.6l-4.7 4.3A1 1 0 0 1 9 24.6V21H8a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"
+            fill="#fafaf9"
+          />
+          <path
+            d="M16 9.6c.9 0 1.63.77 1.53 1.68l-.5 4.35a1.04 1.04 0 0 1-2.06 0l-.5-4.35c-.1-.91.63-1.68 1.53-1.68Z"
+            fill="#1c1917"
+          />
+          <circle cx="16" cy="17.9" r="1.35" fill="#1c1917" />
+        </svg>
+        <div class="gritos-boot-brand">gritos</div>
+        <noscript>
+          <style>
+            #root .gritos-boot-hint {
+              display: none;
+            }
+          </style>
+          <p class="gritos-boot-note">
+            gritos needs JavaScript — it is a P2P chat app that runs entirely in your browser.
+          </p>
+        </noscript>
+        <div class="gritos-boot-hint">starting…</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

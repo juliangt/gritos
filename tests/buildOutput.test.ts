@@ -372,6 +372,87 @@ describe('production build output (issues #37, #40, #27, #49, #26, #32)', () => 
     expect(meta).toContain(hash)
   })
 
+  // --- Audit J2 (issue #166): pre-bundle boot screen + noscript fallback ---
+
+  /** The source markup inside <div id="root">, up to the entry script tag. */
+  function rootMarkup(source: string): string {
+    const markup = source.match(/<div id="root">([\s\S]*?)<script type="module"/)?.[1]
+    expect(markup, 'the #root element must ship the boot screen markup').toBeDefined()
+    return markup as string
+  }
+
+  /** The no-JS note of the boot screen, verbatim in source and built HTML. */
+  const NOSCRIPT_NOTE =
+    'gritos needs JavaScript — it is a P2P chat app that runs entirely in your browser.'
+
+  it('paints a boot screen inside #root before the bundle runs, adding no JavaScript (audit J2)', () => {
+    // Nothing was painted until the JS bundle executed: a slow connection
+    // left a blank canvas. The container now ships a static boot screen,
+    // and the whole #root subtree stays free of any script or inline
+    // handler: the document keeps exactly its original two script tags
+    // (the hash-pinned head bootstrap + the module entry), so the CSP
+    // story of issues #26/#27/#104 needs no new allow-listing.
+    const root = rootMarkup(indexHtmlSource)
+    expect(root).toContain('<div class="gritos-boot">')
+    // Brand: the favicon bubble mark inline (no extra request, renders
+    // offline too) plus the lowercase wordmark, matching the title and
+    // og:site_name casing pinned by audit J1.
+    expect(root).toContain('<svg')
+    expect(root).toContain('<div class="gritos-boot-brand">gritos</div>')
+    expect(root, 'the boot screen must stay script-free').not.toMatch(/<script/i)
+    expect(root, 'inline handlers would trip the hash-pinned script-src').not.toMatch(
+      /\son[a-z]+\s*=/i,
+    )
+    expect(indexHtmlSource.match(/<script\b/g)).toHaveLength(2)
+  })
+
+  it('themes the boot screen with the exact tokens, keyed off the anti-flash dark class (audit J2)', () => {
+    // prefers-color-scheme would flash the wrong scheme for a user-forced
+    // theme (set in-app against the OS); the html.dark class the head
+    // bootstrap applied before parse is the source of truth. The colors
+    // are the exact --gritos-bg/--gritos-text tokens of both schemes
+    // (src/styles/index.css), so the app's first paint replaces the boot
+    // screen with no background flash. dvh without a vh fallback per the
+    // audit B4 convention.
+    const root = rootMarkup(indexHtmlSource)
+    expect(root, 'light bg is the light --gritos-bg token').toContain('background: #fafaf9;')
+    expect(root, 'dark bg is the dark --gritos-bg token').toContain('background: #0c0a09;')
+    expect(root, 'light text is the light --gritos-text token').toContain('color: #1c1917;')
+    expect(root, 'dark text is the dark --gritos-text token').toContain('color: #fafaf9;')
+    expect(root, 'the dark override keys off the bootstrap class, not the media query').toContain(
+      'html.dark #root .gritos-boot {',
+    )
+    expect(root, 'the boot screen fills the dynamic viewport (audit B4)').toContain(
+      'min-height: 100dvh;',
+    )
+    expect(root, 'no vh fallback may creep back in (audit B4)').not.toContain('100vh')
+  })
+
+  it('answers a no-JS visit inside #root: noscript note replaces the starting hint (audit J2)', () => {
+    // With scripting disabled the note explains why nothing boots while the
+    // now-false "starting…" hint hides itself: a <style> inside <noscript>
+    // only becomes a real stylesheet when scripting is off — with JS
+    // enabled its content is inert raw text (pinned by the built-HTML test
+    // below shipping it verbatim inside the noscript element).
+    const root = rootMarkup(indexHtmlSource)
+    expect(root).toMatch(/<noscript>/)
+    expect(root, 'the note must say what the app is and why it needs JS').toContain(NOSCRIPT_NOTE)
+    expect(root).toMatch(/#root \.gritos-boot-hint\s*\{\s*display:\s*none/)
+  })
+
+  it('keeps the boot screen and the noscript note in the built index.html (audit J2)', () => {
+    const html = emittedHtml(result)
+    expect(html).toContain('<div class="gritos-boot">')
+    expect(html).toContain(NOSCRIPT_NOTE)
+    // Minified but intact: the dark override selector and both bg tokens.
+    expect(html).toContain('html.dark #root .gritos-boot{')
+    expect(html).toContain('background:#0c0a09')
+    expect(html).toContain('background:#fafaf9')
+    // Still exactly one inline script (the head bootstrap): the boot block
+    // added no JavaScript to the built document either.
+    expect(emittedInlineScripts(html), 'the bootstrap stays the only inline script').toHaveLength(1)
+  })
+
   it('ships the hardened CSP and referrer policy (issue #26)', () => {
     const html = emittedHtml(result)
     const policy = cspPolicy(html)
