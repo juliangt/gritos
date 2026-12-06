@@ -513,7 +513,7 @@ describe('production build output (issues #37, #40, #27, #49, #26, #32)', () => 
   it('eliminates the ?debug panel from the emitted JS (issue #32)', () => {
     const js = emittedJs(result)
     // Sanity first: the chunks are the real app code, not an empty shell.
-    expect(js).toContain('Share the room name so others can join.')
+    expect(js).toContain("You're the first one here — share the room name so people can join.")
     // Unique DebugPanel strings: App.tsx gates the panel behind
     // `import.meta.env.DEV`, so tree-shaking must drop the module entirely
     // (absent code cannot render, which is stronger than a hidden flag).
