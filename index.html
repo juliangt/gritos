@@ -61,7 +61,21 @@
          meta above — the phase-3 split (issue #104), pinned in
          tests/buildOutput.test.ts. -->
     <link rel="manifest" href="./manifest.webmanifest" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Audit B4 — interactive-widget=resizes-content (Chromium/Android only,
+         ignored elsewhere): Chrome's default keyboard behavior
+         (resizes-visual) keeps the layout viewport at full height while the
+         on-screen keyboard overlays it, so the h-dvh chat shell — and the
+         in-flow composer at its bottom — would sit under the keyboard.
+         Opting in resizes the layout viewport with the keyboard, shrinking
+         100dvh with it, so the feed scrolls and the composer stays above
+         the keyboard (the documented opt-in for app-like layouts that
+         depend on the viewport shrinking). Firefox/Android already resizes
+         the layout viewport; iOS ignores the key (visual-viewport panning,
+         unchanged). -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content"
+    />
     <meta
       name="description"
       content="gritos — serverless P2P chat: no accounts, end-to-end encryption, ephemeral. Messages travel directly between browsers."

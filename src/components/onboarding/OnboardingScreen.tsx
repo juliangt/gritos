@@ -78,7 +78,12 @@ export function OnboardingScreen() {
   }
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-8 px-6 py-12">
+    // Audit B4 — dynamic viewport like the chat shell: a fixed 100vh floor
+    // is taller than the visible height under collapsing mobile toolbars,
+    // so the centered form could sit partially off-screen; `min-h-dvh`
+    // tracks the real visible height. No 100vh fallback — same rationale
+    // as ChatLayout (dvh is Baseline; B9's `max-h-[90dvh]` precedent).
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-8 px-6 py-12">
       <div className="flex flex-col items-center gap-3">
         <h1 className="text-5xl font-bold tracking-tight">gritos</h1>
         <p className="max-w-md text-center text-sm text-muted">{t('onboarding.tagline')}</p>

@@ -44,6 +44,16 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     ).toBeInTheDocument()
   })
 
+  it('fills the dynamic viewport, not a fixed 100vh (audit B4)', () => {
+    render(<OnboardingScreen />)
+    // min-h-dvh, not a fixed 100vh floor: under collapsing mobile toolbars
+    // 100vh is taller than the visible height, so the centered form could
+    // sit partially under the browser chrome. (Class names kept out of
+    // this comment: Tailwind's candidate scanner reads comments too, and
+    // the buildOutput suite pins the old utility's absence.)
+    expect(screen.getByRole('main')).toHaveClass('min-h-dvh')
+  })
+
   it('discloses the P2P IP exposure to room peers (issue #35)', () => {
     render(<OnboardingScreen />)
     // Issue #119 phase 3 — the screen renders the live t() value now; pin
