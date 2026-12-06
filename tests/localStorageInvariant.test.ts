@@ -132,13 +132,15 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
     expect(identityRaw).not.toContain('"privJwk"')
     expect(identityRaw).not.toContain(privJwk.d as string)
     expect(JSON.parse(identity.priv as string)).toMatchObject({ v: 1 })
-    // TOFU: a flat {peerId: fingerprint} map — fingerprints are public.
+    // TOFU: a flat {peerId: pin} map — fingerprints are public (audit G2:
+    // the pin is a `{fingerprint, verified?}` record, still only public
+    // values, still under the same single key).
     const tofu = JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) as string) as Record<
       string,
       unknown
     >
     expect(Object.keys(tofu)).toEqual(['peer-1'])
-    expect(typeof tofu['peer-1']).toBe('string')
+    expect(tofu['peer-1']).toEqual({ fingerprint: expect.any(String) })
   })
 
   it('even panic leaves no gritos:* keys behind (and nothing else appears)', async () => {

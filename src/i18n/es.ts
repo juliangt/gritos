@@ -520,6 +520,15 @@ export const es: Translations = {
   'dm.peerDisconnected': 'El par se ha desconectado',
   'dm.legacyPeer': 'Este par usa una versión anterior sin DMs cifrados por sesión',
   'dm.verifyNotice': 'Compárala con tu contacto para verificar su identidad',
+
+  // Auditoría G2 (#267) — la huella verificada: la marca sustituye al
+  // aviso de comparación; el aviso de clave cambiada siempre gana.
+  'dm.verifiedNotice': 'Marcaste esta huella como verificada',
+  'dm.markVerified': 'Marcar como verificada',
+  'dm.verifiedAria': 'Huella verificada',
+  'dm.disconnectedHint':
+    'Ahora mismo no compartes ninguna sala con este par. Reabre esta conversación cuando los dos estéis otra vez en una sala compartida, o inicia un DM manual.',
+  'dm.manualDmAction': 'Iniciar un DM manual',
   'dm.keyChangedWarning': '⚠ La huella cambió desde tu última verificación',
   'dm.keyChangedHint':
     'El par puede haber reinstalado la aplicación o podría tratarse de una suplantación: verifica su identidad por otro canal antes de volver a confiar en él.',

@@ -302,8 +302,11 @@ describe('manual DM wizard (issue #97, spec §12.2)', () => {
     expect(channel?.available).toBe(true)
     expect(channel?.peerNick).toBe('zorro-b')
     // The TOFU pin is written on first connect.
-    const pins = JSON.parse(localStorage.getItem('gritos:tofu') ?? '{}') as Record<string, string>
-    expect(pins[key]).toBe(sessionB.identity.fingerprint)
+    const pins = JSON.parse(localStorage.getItem('gritos:tofu') ?? '{}') as Record<
+      string,
+      { fingerprint: string }
+    >
+    expect(pins[key]?.fingerprint).toBe(sessionB.identity.fingerprint)
     // …and the wizard is gone.
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: MANUAL_DM_WIZARD_LABEL })).not.toBeInTheDocument()

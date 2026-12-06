@@ -778,6 +778,29 @@ export const en = {
   'dm.verifyNotice': 'Compare it with your contact to verify their identity',
 
   /**
+   * Audit G2 (issue #267) — the verified state of a fingerprint: the check
+   * mark rides the fingerprint row and this notice replaces the compare
+   * nudge above for that peer. The `dm.keyChangedWarning` ALWAYS outranks
+   * it (a verified pin whose live key rotated still shows only the
+   * warning).
+   */
+  'dm.verifiedNotice': 'You marked this fingerprint as verified',
+  /** Audit G2 — the "Mark as verified" control (DM header, under the notice). */
+  'dm.markVerified': 'Mark as verified',
+  /** Audit G2 — accessible name of the ✓ mark on the fingerprint row. */
+  'dm.verifiedAria': 'Fingerprint verified',
+  /**
+   * Audit G2 — the disconnected composer status is no longer a dead end:
+   * it names BOTH ways back (a shared room again, or a manual DM) instead
+   * of restating the block. The manual-DM path is wired by the companion
+   * button below.
+   */
+  'dm.disconnectedHint':
+    'You share no room with this peer right now. Reopen this conversation when you are both in a shared room again, or start a manual DM.',
+  /** Audit G2 — the composer action next to the hint: opens the contact flow. */
+  'dm.manualDmAction': 'Start a manual DM',
+
+  /**
    * Issue #22 — TOFU divergence warning: the peer's live fingerprint differs
    * from the pinned first-seen one. Advisory only (messages keep flowing);
    * the hint tells the user what to do about it.

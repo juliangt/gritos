@@ -614,6 +614,7 @@ describe('DM file dialog (issue #103 phase 4)', () => {
           available: true,
           typing: {},
           keyChanged: false,
+          verified: false,
           legacyPeer: false,
           manual: true,
         },

@@ -282,6 +282,13 @@ export interface DmChannel {
    */
   keyChanged: boolean
   /**
+   * Audit G2 (issue #267) — the peer's pinned fingerprint carries the
+   * user's out-of-band verified mark (`gritos:tofu`, same record). Mirrors
+   * `isTofuVerified(peerId)` so the header renders from store state; the
+   * `keyChanged` warning always outranks it.
+   */
+  verified: boolean
+  /**
    * Issue #93 (spec §12.1): true while the peer is connected but has never
    * announced a session-ephemeral key (`ephkeys`) — a legacy build that can
    * neither open our v2 dms nor send one. The composer blocks with an
@@ -673,6 +680,12 @@ export interface AppActions {
    */
   setDmKeyChanged: (peerId: string, keyChanged: boolean) => void
   /**
+   * Audit G2 (issue #267) — mirrors the peer's TOFU verification mark into
+   * the channel (room- and global-backed alike): the reconciliation keeps
+   * it in sync with `gritos:tofu` and the DM header renders from this flag.
+   */
+  setDmVerified: (peerId: string, verified: boolean) => void
+  /**
    * Issue #93 (spec §12.1) — flips the channel's legacy-peer flag (a
    * connected peer without a session-ephemeral announce). Recomputed by the
    * room manager on every peer/room/`ephkeys` change.
@@ -690,6 +703,8 @@ export interface AppActions {
   /** ts = null clears the peer's typing entry. */
   setManualDmTyping: (key: string, ts: number | null) => void
   setManualDmKeyChanged: (key: string, keyChanged: boolean) => void
+  /** Audit G2 — the manual-channel mirror of `setDmVerified`. */
+  setManualDmVerified: (key: string, verified: boolean) => void
   /**
    * Issue #105 (spec §12.5) — creates the signal-backed DM channel for
    * `key` (the canonical identity fingerprint) when missing, marked
@@ -1001,6 +1016,7 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
               available: false,
               typing: {},
               keyChanged: false,
+              verified: false,
               legacyPeer: false,
             },
           },
@@ -1115,6 +1131,16 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       return { dms: { ...state.dms, [peerId]: { ...channel, keyChanged } } }
     }),
 
+  // Audit G2 (issue #267) — same guarded-write discipline as the flag above:
+  // the header renders the verification mark from this mirror, the
+  // persistent authority stays the `gritos:tofu` record.
+  setDmVerified: (peerId, verified) =>
+    set((state) => {
+      const channel = state.dms[peerId]
+      if (channel === undefined || channel.verified === verified) return state
+      return { dms: { ...state.dms, [peerId]: { ...channel, verified } } }
+    }),
+
   // Issue #93 (spec §12.1) — same guarded write discipline as
   // `setDmAvailable`: the store is only touched when the value changes.
   setDmLegacyPeer: (peerId, legacyPeer) =>
@@ -1146,6 +1172,7 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
               available: false,
               typing: {},
               keyChanged: false,
+              verified: false,
               legacyPeer: false,
               manual: true,
             },
@@ -1235,6 +1262,14 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       return { manualDms: { ...state.manualDms, [key]: { ...channel, keyChanged } } }
     }),
 
+  // Audit G2 — manual mirror of `setDmVerified` (same guarded write).
+  setManualDmVerified: (key, verified) =>
+    set((state) => {
+      const channel = state.manualDms[key]
+      if (channel === undefined || channel.verified === verified) return state
+      return { manualDms: { ...state.manualDms, [key]: { ...channel, verified } } }
+    }),
+
   // ---------------------------------------------------------------------------
   // Issue #105 (spec §12.5) — signal-backed channels live in the SAME `dms`
   // slice as room DMs (keyed by the canonical identity fingerprint, a
@@ -1260,6 +1295,7 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
               available: false,
               typing: {},
               keyChanged: false,
+              verified: false,
               legacyPeer: false,
               global: true,
             },

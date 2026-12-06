@@ -12,7 +12,7 @@ import type { SessionIdentity } from '../crypto/identity'
 import { sanitizeRemoteNick } from '../nickname'
 import { useAppStore } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
-import { getTofuFingerprint, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
+import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
 
 /**
  * UI-facing manager for trackerless manual DMs — spec.md §12.2, issue #97
@@ -149,6 +149,9 @@ function reconcileManualChannel(engine: ManualPeerEngine): string {
     pinStale ? pinned : remoteFingerprint,
   )
   state.setManualDmKeyChanged(key, pinStale)
+  // Audit G2 (issue #267) — the verification mark mirrors `gritos:tofu`
+  // like the divergence flag above (the warning keeps outranking it).
+  state.setManualDmVerified(key, isTofuVerified(key))
   state.setManualDmAvailable(key, true)
   return key
 }
