@@ -196,6 +196,10 @@ export const es: Translations = {
   'settings.tabNetwork': 'Red',
   'settings.tabPrivacy': 'Privacidad',
   'settings.tabAppearance': 'Apariencia',
+  /** Auditoría F2 — el encabezado de la sección «Perfil» de la pestaña
+   * Apariencia, sobre el editor de apodo que se trasladó aquí desde la
+   * tira superior de los ajustes. */
+  'settings.profileHeading': 'Perfil',
 
   /**
    * Audit F1 — Privacy-tab section headings: the tab groups into titled

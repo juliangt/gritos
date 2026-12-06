@@ -302,7 +302,10 @@ export const en = {
    * The modal label/heading render the shared `common.settings` wording.
    */
 
-  /** Modal chrome: the ✕ control, the nickname form (RF-01) and the tabs. */
+  /** Modal chrome: the ✕ control and the tabs. The nickname editor moved
+   * into the Appearance tab's Profile section (audit F2) but keeps these
+   * RF-01 keys (`settings.changeNicknameLabel` form label, `settings.saveNickname`
+   * submit button, `common.yourNickname` field label). */
   'settings.closeAria': 'Close settings',
   'settings.changeNicknameLabel': 'Change nickname',
   'settings.saveNickname': 'Save nickname',
@@ -310,6 +313,9 @@ export const en = {
   'settings.tabNetwork': 'Network',
   'settings.tabPrivacy': 'Privacy',
   'settings.tabAppearance': 'Appearance',
+  /** Audit F2 — the Appearance-tab «Profile» section heading over the
+   * nickname editor that moved here from the above-tabs strip. */
+  'settings.profileHeading': 'Profile',
 
   /**
    * Audit F1 — Privacy-tab section headings: the tab groups into titled
