@@ -246,17 +246,27 @@ export function ChatLayout() {
 
   // Issue #102 phase 3 — the history-request card policy for the ACTIVE
   // room: offered only while the feed holds no chat rows yet (system join/
-  // leave lines don't count) and not already dismissed this join. Either
-  // button dismisses (memory-only, per join); [Pedir] routes through the
-  // manager's requestHistory, whose per-room ask budget rate-limits repeat
-  // joins — the card never asks automatically and disappears on tap.
-  // Audit H1 — the card still renders in the default 0-peer empty room
-  // (deliberately NOT gated on peers here: a tap with zero peers PARKS the
-  // ask and the first peer join flushes it — pinned integration behavior).
-  // The peers gate is audit D10's item.
+  // leave lines don't count), at least one peer is connected (audit D10 —
+  // "Ask the room for the latest messages?" is pointless in a 0-peer room:
+  // nobody can answer) and not already dismissed this join. Either button
+  // dismisses (memory-only, per join); [Pedir] routes through the manager's
+  // requestHistory, whose per-room ask budget rate-limits repeat joins —
+  // the card never asks automatically and disappears on tap.
+  // Audit D10 (supersedes H1's deliberate 0-peer compromise): the peer list
+  // is store state this component already subscribes to, so this derived
+  // condition re-evaluates on every 0→n/n→0 transition — the card is
+  // hidden while the room is peerless and (re)offers on the first peer
+  // join of an empty feed. The one-off latch (`historyAskDismissed`) is
+  // untouched. Consequence, accepted: a tap can only happen with a peer
+  // present, so the manager's parked-`hist-req` path (a request accepted
+  // while the room is still searching, flushed by the first peer join) is
+  // no longer reachable through this UI — the transport keeps it as the
+  // race guard for a peer joining and leaving mid-flight (pinned at the
+  // manager level in roomManager.test.ts).
   const offerHistoryAsk =
     activeRoom !== null &&
     !activeRoom.historyAskDismissed &&
+    activeRoom.peers.length > 0 &&
     !activeRoom.messages.some((message) => message.kind !== 'system')
   const historyAsk = offerHistoryAsk
     ? {
