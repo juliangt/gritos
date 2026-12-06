@@ -15,6 +15,7 @@ import {
   CLEAR_FEED_DIALOG_TITLE,
 } from '../src/components/settings/messages'
 import { SLASH_COMMANDS } from '../src/lib/slashCommands'
+import { t } from '../src/i18n/index'
 import { useAppStore, type Message, type Peer, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { useUiStore } from '../src/stores/useUiStore'
@@ -96,6 +97,21 @@ describe('SlashHelpModal (/help overlay)', () => {
       expect(within(dialog).getByText(command.help)).toBeInTheDocument()
     }
     expect(within(dialog).getByText(SLASH_HELP_ESCAPE_HINT)).toBeInTheDocument()
+  })
+
+  it('shows the Keyboard shortcuts block (audit E3): sidebar, quick switcher, room cycling', () => {
+    render(<SlashHelpModal open onClose={vi.fn()} />)
+
+    const dialog = screen.getByRole('dialog', { name: SLASH_HELP_LABEL })
+    // The section heading, then one row per navigation shortcut: the key
+    // combo (literal chrome in both locales) above the translated one-liner.
+    expect(within(dialog).getByText(t('slash.helpShortcutsTitle'))).toBeInTheDocument()
+    expect(within(dialog).getByText(t('slash.shortcutSidebarKey'))).toBeInTheDocument()
+    expect(within(dialog).getByText(t('slash.shortcutSidebarDesc'))).toBeInTheDocument()
+    expect(within(dialog).getByText(t('slash.shortcutSwitcherKey'))).toBeInTheDocument()
+    expect(within(dialog).getByText(t('slash.shortcutSwitcherDesc'))).toBeInTheDocument()
+    expect(within(dialog).getByText(t('slash.shortcutCycleKey'))).toBeInTheDocument()
+    expect(within(dialog).getByText(t('slash.shortcutCycleDesc'))).toBeInTheDocument()
   })
 
   it('renders nothing while closed', () => {
