@@ -299,6 +299,12 @@ export const es: Translations = {
   'chat.statusSearchingPeerless': 'buscando pares — la sala puede estar vacía',
   'chat.statusConnected': 'conectado',
   'chat.statusError': 'sin acceso a trackers',
+  // Audit E1 — the visible header status line while a public room sits in
+  // the `error` state: a SHORT label, because the §10.3 sentence
+  // (`chat.networkErrorBanner`) would repeat the NetworkErrorBanner below
+  // verbatim. The banner keeps owning the detail; the header dot's
+  // tooltip/accessible name carries the full sentence instead.
+  'chat.statusErrorShort': 'Problema de conexión',
 
   'chat.composerLabel': 'Mensaje',
   'chat.messageAria': 'Escribe un mensaje',

@@ -114,11 +114,12 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     // Compact header: room name plus the settings entry stay available.
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
     // Audit B1 — the room header on a phone: the status group owns a
-    // full-width row under the title row and the duplicate peer count stays
-    // hidden (the §10.3 status text already carries the count).
+    // full-width row under the title row. Audit E1 — there is no separate
+    // peer-count element in any viewport anymore (the §10.3 status text
+    // carries the count when connected; a searching room states none).
     const statusGroup = screen.getByText('Searching for peers on Nostr relays…').closest('div')
     expect(statusGroup).toHaveClass('order-last', 'basis-full')
-    expect(screen.getByText('0 peers')).toHaveClass('hidden')
+    expect(screen.queryByText('0 peers')).not.toBeInTheDocument()
   })
 
   it('sizes the app root and the chat shell to the dynamic viewport (audit B4)', async () => {

@@ -466,6 +466,14 @@ export const en = {
   'chat.statusSearchingPeerless': 'searching for peers — the room may be empty',
   'chat.statusConnected': 'connected',
   'chat.statusError': 'no tracker access',
+  /**
+   * Audit E1 — the visible header status line while a public room sits in
+   * the `error` state: a SHORT label, because the §10.3 sentence
+   * (`chat.networkErrorBanner`) would repeat the NetworkErrorBanner below
+   * verbatim. The banner keeps owning the detail; the header dot's
+   * tooltip/accessible name carries the full sentence instead.
+   */
+  'chat.statusErrorShort': 'Connection problem',
 
   /** Composer (RF-03): form/textarea accessible names, the visible hint and
    * the queue note; the counter (`{length}/{cap}`) stays literal data. */

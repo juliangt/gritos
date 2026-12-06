@@ -83,7 +83,7 @@ The user can be connected to **several rooms at once**. Joining a room does not 
 - Join by free name: normalization `trim + lowercase + whitespace→'-'`, only `[a-z0-9_-]`, length 1–32. Invalid name → inline error message, no error modal.
 - Simultaneous active-room limit: configurable (1–6, default 4). An attempt above the limit → the "Active room limit reached (N)" notice.
 - At the limit, the UI offers to leave an active room to join the new one.
-- Each active room shows its own connection state (section 10.3) and peer count.
+- Each active room shows its own connection state (section 10.3), peer count included (audit E1: once, inside the status text).
 - "Leave room" closes its connection (frees the mesh) and removes it from the list; optionally it is recorded under Recents.
 - Recent-rooms list (names only, never content) when `rememberRooms` is on; a click rejoins the room. Password-room names are never recorded and an earlier entry is purged when joining with a password (issue #31).
 - Switching the active room does not interrupt the other connections; messages arriving in non-active rooms raise their unread badge.
@@ -537,7 +537,7 @@ Aesthetic: minimalist, fast, clean. Moderate information density, system sans ty
   - The _Suggested_ and _Recent_ sections (when `rememberRooms`).
   - The **[+ Join]** button: a popover with name (and optional password).
   - The _Peers_ section of the active view: nickname, latency dot, click → menu (Direct message / Copy fingerprint / Mute).
-- **Main area**: header (name with `#`, 🔒 when applicable, status, peer count, share and QR invite (section 10.8), settings), feed, input bar.
+- **Main area**: header (name with `#`, 🔒 when applicable, connection status — the peer count renders once, inside the status text (10.3, audit E1) — share and QR invite (section 10.8), settings), feed, input bar.
 - **Settings modal** with the Network / Privacy / Appearance tabs (RF-07).
 
 ### 10.2 Onboarding (first visit)
@@ -556,6 +556,8 @@ A centered screen over the theme background: the "gritos" typographic logo, the 
 Discovery on public relays typically takes 2–6 s; the UI must communicate it subtly (an animated indicator, without blocking text input — sending queues locally until connected). Issue #125 — an empty room is not a broken network: when the expiry finds the relay sockets still open, the peerless state surfaces in the header status dot — tooltip and accessible name "Still waiting for peers — the room may be empty" (audit H1: the hint rides the dot, the header keeps the single status line) — never as the `error` above (peer activity disarms the check; a later real outage flips the room to `error` within one window).
 
 Issue #119 — the templates are count-aware: at exactly one peer the header renders the singular ("P2P channel established · 1 peer", "Connecting (1 peer found)…"); the plural renderings in the table above stay authoritative for N>1 (and the table remains the exact-text contract).
+
+Audit E1 — the status area states each fact once. The peer count is not a separate header element: it lives inside the status text itself ("P2P channel established · N peers"), so a connected room shows it exactly once, in the header text the table pins. In the `error` state the RNF-07 banner owns the detailed sentence — the header keeps a short label, "Connection problem" — and the status dot's tooltip and accessible name carry the `error` row's full sentence, so the detail survives even with the banner dismissed (a password room keeps its single not-found message instead, RF-05).
 
 ### 10.4 Feed and input
 

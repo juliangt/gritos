@@ -67,11 +67,16 @@ export const PEERLESS_ROOM_HINT_TEXT = t('chat.peerlessHint')
 export const INSECURE_CONTEXT_BANNER_TEXT = t('chat.insecureContextBanner')
 
 /**
- * §10.3/RF-05 — header status text. A password room that exhausted the
- * error heuristic without finding any peer shows the single not-found
- * message (wrong password and nonexistent room are indistinguishable by
- * design, so one wording covers both — `errors.roomNotFound`). Every other
- * state keeps the exact §10.3 templates (see connectionStatusText).
+ * §10.3/RF-05 — the visible header status line. A password room that
+ * exhausted the error heuristic without finding any peer shows the single
+ * not-found message (wrong password and nonexistent room are
+ * indistinguishable by design, so one wording covers both —
+ * `errors.roomNotFound`). Every other state keeps the exact §10.3 templates
+ * (see connectionStatusText) — EXCEPT the tracker error of a public room
+ * (audit E1): the §10.3 sentence there is the NetworkErrorBanner's own
+ * wording, so the header renders the short `chat.statusErrorShort` label
+ * instead and the banner keeps owning the detail (the header dot's
+ * tooltip/accessible name carries the full sentence — see ChatHeader).
  * Locale-live: resolves on every call.
  */
 export function roomStatusText(
@@ -79,6 +84,9 @@ export function roomStatusText(
 ): string {
   if (room.hasPassword && room.status === 'error') {
     return t('errors.roomNotFound', { name: room.name })
+  }
+  if (room.status === 'error') {
+    return t('chat.statusErrorShort')
   }
   return connectionStatusText(room.status, room.peers.length)
 }
