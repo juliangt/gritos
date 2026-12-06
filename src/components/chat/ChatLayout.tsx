@@ -13,6 +13,9 @@ import { ContactFlow } from '../dm/ContactFlow'
 import { KnockConsentCards } from '../dm/KnockConsentCards'
 import { SlashHelpModal } from './SlashHelpModal'
 import { ConfirmDialog } from '../common/ConfirmDialog'
+import { HIT_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
+import { CloseIcon } from '../common/icons'
 import { useAppStore } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useUiStore } from '../../stores/useUiStore'
@@ -305,9 +308,33 @@ export function ChatLayout() {
             // Audit C2 — the drawer is a floating panel like a modal, so it
             // rides the lg elevation token instead of an ad-hoc Tailwind
             // shadow default.
-            className="gritos-drawer-in relative h-full shadow-elevated-lg focus:outline-none"
+            className="gritos-drawer-in relative h-full flex flex-col shadow-elevated-lg focus:outline-none"
           >
-            {sidebar}
+            {/* Audit B6 — the drawer had zero close controls inside the
+                panel: only the backdrop or picking a room closed it. The ✕
+                rides the shared ghost style and hit-area constant, calls the
+                same setState the backdrop does and, as the panel's first
+                focusable, takes the focus trap's initial focus. The row sits
+                above the scrolling sidebar so the control never scrolls
+                away. Swipe-to-close is deliberately deferred (optional per
+                the audit); this button, the backdrop, Esc and picking a
+                room close the drawer today. */}
+            <div className="flex shrink-0 items-center justify-end px-2 pt-2">
+              <button
+                type="button"
+                aria-label={t('chat.sidebarDrawerClose')}
+                onClick={() => setDrawerOpen(false)}
+                className={
+                  buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`
+                }
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
+            {/* The wrapper bends the panel's height around the header row so
+                the sidebar keeps its full-height overflow layout (B5's
+                safe-area padding on the overlay above is untouched). */}
+            <div className="min-h-0 flex-1">{sidebar}</div>
           </div>
         </div>
       )}

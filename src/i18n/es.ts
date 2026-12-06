@@ -290,6 +290,8 @@ export const es: Translations = {
     'No hay ninguna sala activa. Únete a una desde la barra lateral (pulsa Ctrl/Cmd+B para mostrarla).',
   'chat.sidebarDrawerLabel': 'Barra lateral',
 
+  'chat.sidebarDrawerClose': 'Cerrar la barra lateral',
+
   'chat.networkStatusAria': 'Estado de la red',
   'chat.openSettings': 'Abrir los ajustes',
 
