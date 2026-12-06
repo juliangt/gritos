@@ -2,9 +2,10 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
+import { NetworkErrorBanner } from '../src/components/chat/NetworkErrorBanner'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import { useToastStore } from '../src/components/common/toastStore'
 import * as manager from '../src/lib/p2p/roomManager'
@@ -28,7 +29,7 @@ import {
 import { resetKeyVaultForTests } from '../src/lib/crypto/keyVault'
 import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
 import { useUiStore } from '../src/stores/useUiStore'
-import { useAppStore, INITIAL_APP_STATE } from '../src/stores/useAppStore'
+import { useAppStore, type Room, INITIAL_APP_STATE } from '../src/stores/useAppStore'
 import { installFakeTrystero } from './fakeTrystero'
 import { installFakeIndexedDB } from './fakeIndexedDB'
 
@@ -140,6 +141,132 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
 
     openTab('Network')
     expect(screen.getByText('Auto-join #lobby on start')).toBeInTheDocument()
+  })
+})
+
+describe('Tabs pattern — APG (audit A6)', () => {
+  const NETWORK_ID = 'settings-tab-network'
+  const PRIVACY_ID = 'settings-tab-privacy'
+  const APPEARANCE_ID = 'settings-tab-appearance'
+  const PANEL_ID = 'settings-tabpanel'
+
+  function tab(name: string): HTMLElement {
+    return screen.getByRole('tab', { name })
+  }
+
+  it('tabs carry ids, aria-controls, aria-selected and the roving tabindex', () => {
+    renderModal()
+
+    const network = tab('Network')
+    const privacy = tab('Privacy')
+    const appearance = tab('Appearance')
+
+    // Stable per-tab ids, every tab wired to the single panel.
+    expect(network).toHaveAttribute('id', NETWORK_ID)
+    expect(privacy).toHaveAttribute('id', PRIVACY_ID)
+    expect(appearance).toHaveAttribute('id', APPEARANCE_ID)
+    for (const element of [network, privacy, appearance]) {
+      expect(element).toHaveAttribute('aria-controls', PANEL_ID)
+    }
+
+    // Roving tabindex: the selected tab joins the Tab order, the rest −1.
+    expect(network).toHaveAttribute('aria-selected', 'true')
+    expect(network).toHaveAttribute('tabindex', '0')
+    expect(privacy).toHaveAttribute('aria-selected', 'false')
+    expect(privacy).toHaveAttribute('tabindex', '-1')
+    expect(appearance).toHaveAttribute('aria-selected', 'false')
+    expect(appearance).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('the panel is the controlled tabpanel: id, active-tab label, focusable', () => {
+    renderModal()
+
+    const panel = screen.getByRole('tabpanel')
+    expect(panel).toHaveAttribute('id', PANEL_ID)
+    expect(panel).toHaveAttribute('aria-labelledby', NETWORK_ID)
+    expect(panel).toHaveAttribute('tabindex', '0')
+
+    // The label follows the selection (aria-labelledby → the active tab id).
+    openTab('Privacy')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', PRIVACY_ID)
+  })
+
+  it('ArrowRight/ArrowLeft move selection AND focus together, with wrap-around', () => {
+    renderModal()
+    const network = tab('Network')
+    network.focus()
+
+    fireEvent.keyDown(network, { key: 'ArrowRight' })
+    expect(tab('Privacy')).toHaveFocus()
+    expect(tab('Privacy')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('Privacy')).toHaveAttribute('tabindex', '0')
+    expect(network).toHaveAttribute('tabindex', '-1')
+    // Automatic activation: the panel content swaps in the same keystroke.
+    expect(screen.getByText('Desktop notifications')).toBeInTheDocument()
+
+    fireEvent.keyDown(tab('Privacy'), { key: 'ArrowRight' })
+    expect(tab('Appearance')).toHaveFocus()
+    expect(tab('Appearance')).toHaveAttribute('aria-selected', 'true')
+
+    // Wraps: Right on the last tab returns to the first.
+    fireEvent.keyDown(tab('Appearance'), { key: 'ArrowRight' })
+    expect(tab('Network')).toHaveFocus()
+    expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
+
+    // And Left on the first tab wraps to the last.
+    fireEvent.keyDown(tab('Network'), { key: 'ArrowLeft' })
+    expect(tab('Appearance')).toHaveFocus()
+    expect(tab('Appearance')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('arrows never scroll (preventDefault) and Home/End jump to the ends', () => {
+    renderModal()
+    const network = tab('Network')
+    network.focus()
+
+    // The arrows must not scroll the modal's inner overflow panel.
+    const right = createEvent.keyDown(network, { key: 'ArrowRight' })
+    fireEvent(network, right)
+    expect(right.defaultPrevented).toBe(true)
+
+    fireEvent.keyDown(tab('Privacy'), { key: 'End' })
+    expect(tab('Appearance')).toHaveFocus()
+    expect(tab('Appearance')).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.keyDown(tab('Appearance'), { key: 'Home' })
+    expect(tab('Network')).toHaveFocus()
+    expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('the NetworkErrorBanner deep link still lands on the Network tab', () => {
+    // The banner's "Open settings" shortcut (RF-07) mounts its own
+    // SettingsModal with initialTab="network" — the A6 pattern must not
+    // disturb which tab it opens nor leave the roving tabindex inconsistent.
+    const errorRoom: Room = {
+      id: 'r1',
+      name: 'lobby',
+      hasPassword: false,
+      status: 'error',
+      peers: [],
+      messages: [],
+      typing: {},
+      unread: 0,
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      historyAskDismissed: false,
+    }
+    act(() => {
+      useAppStore.setState({ rooms: { r1: errorRoom } })
+    })
+    render(<NetworkErrorBanner />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open settings' }))
+
+    expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('Network')).toHaveAttribute('tabindex', '0')
+    expect(tab('Privacy')).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', NETWORK_ID)
   })
 })
 
