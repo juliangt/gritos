@@ -41,6 +41,10 @@ export const DEFAULT_SETTINGS: Settings = {
   // Audit C10: 'm' is the untouched Tailwind text scale; 's'/'l' re-scale
   // the `--text-*` variables via the data-textsize attribute on <html>.
   textSize: 'm',
+  // Audit D15: 'send' is the untouched RF-03 behavior (Enter sends,
+  // Shift+Enter breaks the line); 'newline' swaps plain Enter to a line
+  // break, with Ctrl/Cmd+Enter and the Send button as the send paths.
+  composerEnter: 'send',
 }
 
 export interface SettingsStore {

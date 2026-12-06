@@ -3,7 +3,7 @@ import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react'
 import { ChatInput } from '../src/components/chat/ChatInput'
 import {
   DM_DISCONNECTED_TEXT,
@@ -23,6 +23,7 @@ import {
   TTL_SELECT_LABEL,
 } from '../src/components/settings/messages'
 import { useUiStore } from '../src/stores/useUiStore'
+import { useSettingsStore } from '../src/stores/useSettingsStore'
 import type { Peer, Room } from '../src/stores/useAppStore'
 
 const { sendChat, sendTyping, sendDm, sendDmTyping } = vi.hoisted(() => ({
@@ -951,5 +952,150 @@ describe('ChatInput honest placeholder (audit D14)', () => {
   it('the hint span itself stays scoped to ≥640 px (hidden sm:inline)', () => {
     render(<ChatInput room={makeRoom()} />)
     expect(screen.getByText('**bold** · *italic* · `code`')).toHaveClass('hidden', 'sm:inline')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit D15 — the composer's persisted Enter-mode preference
+// (`composerEnter`, Settings → Appearance). 'send' (the default) is the
+// untouched behavior: plain Enter sends. 'newline' serves the Shift-less
+// touch keyboards: a plain Enter falls through to the textarea's native
+// line break (never prevented, never sent) and sending happens via
+// Ctrl/Cmd+Enter or the Send button. Every other binding is
+// mode-invariant: Shift+Enter breaks the line in both modes and an open
+// slash/mention popup keeps picking on Enter (the D13/A12 gating wins over
+// the mode). The helper line swaps its copy with the pick (the Markdown
+// tips for the send paths), and the placeholder keys its «(Markdown)»
+// advertising on the Markdown tips being the content actually rendered.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput Enter-mode preference (audit D15)', () => {
+  beforeEach(() => {
+    useSettingsStore.getState().resetSettings()
+  })
+
+  afterEach(() => {
+    useSettingsStore.getState().resetSettings()
+    vi.unstubAllGlobals()
+  })
+
+  it("the default 'send' mode keeps the pre-D15 behavior: plain Enter sends (and prevents the native break)", () => {
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: 'modo clásico' } })
+    const enter = createEvent.keyDown(textarea(), { key: 'Enter' })
+    fireEvent(textarea(), enter)
+    expect(enter.defaultPrevented).toBe(true)
+    expect(sendChat).toHaveBeenCalledWith('room-1', 'modo clásico')
+    expect(textarea().value).toBe('')
+  })
+
+  it("the 'newline' mode lets plain Enter through (the native line break) without sending or preventing", () => {
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: 'línea 1' } })
+    const enter = createEvent.keyDown(textarea(), { key: 'Enter' })
+    fireEvent(textarea(), enter)
+    // No preventDefault → the textarea's native line break proceeds (jsdom
+    // does not perform it, so the unsuppressed event plus the intact value
+    // and the silent send path are the observable contract).
+    expect(enter.defaultPrevented).toBe(false)
+    expect(sendChat).not.toHaveBeenCalled()
+    expect(textarea().value).toBe('línea 1')
+  })
+
+  it("the 'newline' mode sends via Ctrl+Enter and Cmd+Enter", () => {
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: 'con control' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter', ctrlKey: true })
+    expect(sendChat).toHaveBeenCalledWith('room-1', 'con control')
+    expect(textarea().value).toBe('')
+
+    fireEvent.change(textarea(), { target: { value: 'con comando' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter', metaKey: true })
+    expect(sendChat).toHaveBeenCalledWith('room-1', 'con comando')
+  })
+
+  it("the Send button keeps sending in 'newline' mode", () => {
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: 'por el botón' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(sendChat).toHaveBeenCalledWith('room-1', 'por el botón')
+  })
+
+  it('Shift+Enter never sends in either mode (the line break stays)', () => {
+    const sendView = render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: 'línea' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter', shiftKey: true })
+    expect(sendChat).not.toHaveBeenCalled()
+    sendView.unmount()
+
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: 'línea' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter', shiftKey: true })
+    expect(sendChat).not.toHaveBeenCalled()
+  })
+
+  it("an open slash popup keeps picking on Enter in 'newline' mode (D13/A12 precedence)", () => {
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    render(<ChatInput room={makeRoom()} />)
+    textarea().focus()
+    fireEvent.change(textarea(), { target: { value: '/ni' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    // The pick wins over the mode: '/nick ' fills, no native break, no send.
+    expect(textarea()).toHaveValue('/nick ')
+    expect(sendChat).not.toHaveBeenCalled()
+  })
+
+  it("an open mention popup keeps inserting on Enter in 'newline' mode (D13/A12 precedence)", () => {
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    textarea().focus()
+    fireEvent.change(textarea(), { target: { value: 'hola @lu' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(textarea()).toHaveValue('hola @luna-cauta ')
+    expect(sendChat).not.toHaveBeenCalled()
+  })
+
+  it("the helper line swaps its copy with the pick, same span and scoping", () => {
+    const sendView = render(<ChatInput room={makeRoom()} />)
+    const markdownHint = screen.getByText('**bold** · *italic* · `code`')
+    expect(markdownHint).toHaveClass('hidden', 'sm:inline')
+    sendView.unmount()
+
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    render(<ChatInput room={makeRoom()} />)
+    // The newline-mode hint names the send paths; the Markdown tips are gone.
+    const newlineHint = screen.getByText(
+      'Ctrl/Cmd+Enter sends · Shift+Enter adds a line break',
+    )
+    expect(newlineHint).toHaveClass('hidden', 'sm:inline')
+    expect(screen.queryByText('**bold** · *italic* · `code`')).not.toBeInTheDocument()
+  })
+
+  it("the placeholder drops the Markdown advertising in 'newline' mode even where the hint span is visible", () => {
+    const realMatchMedia = window.matchMedia.bind(window)
+    vi.stubGlobal('matchMedia', (query: string) => {
+      return { ...realMatchMedia(query), matches: query === '(min-width: 640px)' }
+    })
+
+    // ≥640 px + 'send': the Markdown hint is the content shown, the
+    // placeholder advertises (D14's contract).
+    const sendView = render(<ChatInput room={makeRoom()} />)
+    expect(textarea()).toHaveAttribute('placeholder', 'Message (Markdown)…')
+    sendView.unmount()
+
+    // ≥640 px + 'newline': the span now shows the send hint, so the
+    // placeholder must not advertise Markdown — it never advertises what
+    // the screen does not show.
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    render(<ChatInput room={makeRoom()} />)
+    const placeholder = textarea().getAttribute('placeholder')
+    expect(placeholder).toBe('Message…')
+    expect(placeholder).not.toContain('Markdown')
   })
 })

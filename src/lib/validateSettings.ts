@@ -38,12 +38,20 @@
  * vocabulary hydrate correctly; the alias feeds the identical
  * validation + eviction pass. Audit C10: the UI text size joins the enum
  * pass like `theme`/`language` — only 's'/'m'/'l' survive verbatim,
- * anything else falls back to 'm' (the default Tailwind scale).
+ * anything else falls back to 'm' (the default Tailwind scale). Audit D15:
+ * the composer's Enter mode joins the same enum pass — only 'send'/'newline'
+ * survive verbatim, anything else falls back to 'send' (the untouched
+ * Enter-sends behavior).
  */
 
 import { canonicalFingerprint } from './crypto/dm'
 import type { LanguageSetting } from '../i18n/index'
-import type { Settings, TextSizeChoice, ThemeChoice } from '../stores/useAppStore'
+import type {
+  ComposerEnterChoice,
+  Settings,
+  TextSizeChoice,
+  ThemeChoice,
+} from '../stores/useAppStore'
 
 /** RF-02 active-room cap, enforced by the NetworkTab UI (1–6). */
 export const MIN_ACTIVE_ROOMS = 1
@@ -62,6 +70,13 @@ const LANGUAGES: readonly LanguageSetting[] = ['en', 'es', 'auto']
 
 /** Audit C10 — the only text-size values the app knows (Small/Medium/Large). */
 const TEXT_SIZES: readonly TextSizeChoice[] = ['s', 'm', 'l']
+
+/**
+ * Audit D15 — the only composer Enter-mode values the app knows: 'send'
+ * (Enter sends, the untouched default) and 'newline' (Enter breaks the
+ * line; Ctrl/Cmd+Enter or the Send button send).
+ */
+const COMPOSER_ENTER_MODES: readonly ComposerEnterChoice[] = ['send', 'newline']
 
 /**
  * Issue #132 — the five `wss://` defaults baked into the retired
@@ -306,5 +321,11 @@ export function normalizeSettings(raw: unknown, fallback: Settings): Settings {
     textSize: TEXT_SIZES.includes(record.textSize as TextSizeChoice)
       ? (record.textSize as TextSizeChoice)
       : fallback.textSize,
+    // Audit D15 — same enum pass: only 'send'/'newline' survive verbatim,
+    // anything else falls back to 'send' (the untouched Enter-sends
+    // behavior — an upgrade never silently rewrites the composer).
+    composerEnter: COMPOSER_ENTER_MODES.includes(record.composerEnter as ComposerEnterChoice)
+      ? (record.composerEnter as ComposerEnterChoice)
+      : fallback.composerEnter,
   }
 }

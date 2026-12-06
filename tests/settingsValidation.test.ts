@@ -160,6 +160,23 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     expect(normalizeSettings({ textSize: true }, FALLBACK).textSize).toBe('m')
   })
 
+  it('accepts only the composer-Enter enum and falls back to send (audit D15)', () => {
+    // Absent or hostile → the documented default: 'send' (the untouched
+    // Enter-sends behavior — an upgrade never silently rewrites the
+    // composer). Same enum pass as `theme`/`language`/`textSize`.
+    expect(DEFAULT_SETTINGS.composerEnter).toBe('send')
+    expect(normalizeSettings({}, FALLBACK).composerEnter).toBe('send')
+    // The two valid values survive verbatim.
+    expect(normalizeSettings({ composerEnter: 'send' }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: 'newline' }, FALLBACK).composerEnter).toBe('newline')
+    // Anything else — unknown string, wrong type — falls back.
+    expect(normalizeSettings({ composerEnter: 'break' }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: 'NEWLINE' }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: 42 }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: null }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: true }, FALLBACK).composerEnter).toBe('send')
+  })
+
   it('keeps only well-formed wss:// trackers', () => {
     expect(
       normalizeSettings(
@@ -270,6 +287,7 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
       globalDm: true,
       language: 'es',
       textSize: 's',
+      composerEnter: 'newline',
     }
     expect(normalizeSettings(valid, FALLBACK)).toEqual(valid)
   })

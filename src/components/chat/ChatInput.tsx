@@ -11,6 +11,7 @@ import { CHAR_COUNTER_FROM, TYPING_IDLE_STOP_MS, TYPING_SIGNAL_THROTTLE_MS } fro
 import { MAX_MESSAGE_TTL_S, MAX_PLAINTEXT_LENGTH, MIN_MESSAGE_TTL_S } from '../../lib/p2p/protocol'
 import { t, useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
+import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
@@ -134,6 +135,11 @@ export interface DmComposerContext {
  * Shift+Enter breaks the line, 4000-character limit with a counter visible
  * from 3800 (sending blocked above the limit). Typing signals are
  * throttled to 1/s while composing and stop on send, blur or 2 s of idle.
+ * Audit D15 — the persisted `composerEnter` preference (Settings →
+ * Appearance) can swap the plain Enter: in 'newline' mode Enter breaks the
+ * line and sending happens via Ctrl/Cmd+Enter or the Send button (the
+ * helper line names them; Shift+Enter keeps breaking the line in both
+ * modes and the slash/mention popups keep picking on Enter in both).
  * Rooms queue locally while `searching`/`error` — audit D12 dropped the
  * composer's queue note (the state already lives in the header status line
  * and in the per-row queued markers); a disconnected DM is hard-blocked
@@ -199,6 +205,12 @@ export function ChatInput(props: {
   // Issue #119 — locale subscription: rendered strings (TTL labels, the
   // slash popup chrome, hints) resolve through `t` (live snapshot).
   const t = useT()
+  // Audit D15 — the persisted Enter-mode pick (Settings → Appearance):
+  // 'send' keeps the untouched Enter-sends behavior; 'newline' turns a
+  // plain Enter into the line break, leaving Ctrl/Cmd+Enter and the Send
+  // button as the send paths. Read live: flipping the preference applies
+  // to the very next keystroke, no reload.
+  const composerEnter = useSettingsStore((state) => state.settings.composerEnter)
   // Audit D14 — placeholder truthfulness: the Markdown hint below the input
   // is `hidden sm:inline`, so on viewports under the 640 px `sm` edge it is
   // invisible and the placeholder must not advertise Markdown either — it
@@ -206,8 +218,11 @@ export function ChatInput(props: {
   // for the sync contract). `useMediaQuery`'s jsdom/SSR fallback (false)
   // lands on the honest plain copy. Markdown itself still renders on
   // phones — only the hint is gone — so the wide placeholder keeps the
-  // advertising.
+  // advertising. Audit D15 — the same span is the one that swaps to the
+  // newline-mode send hint, so the advertising keys on the Markdown hint
+  // being the content actually rendered, not merely on the viewport.
   const markdownHintVisible = useMediaQuery(MARKDOWN_HINT_QUERY)
+  const markdownHintShown = markdownHintVisible && composerEnter === 'send'
   const [value, setValue] = useState('')
   // Issue #96 — the TTL pick is component state on purpose: it persists
   // across consecutive sends (one decision covers a burst of expiring
@@ -598,11 +613,11 @@ export function ChatInput(props: {
           rows={1}
           aria-label={t('chat.messageAria')}
           // Audit D14 — the placeholder matches what the device shows: the
-          // «(Markdown)» advertising only while the hint span is visible
-          // (≥640 px); the plain copy under it.
-          placeholder={t(
-            markdownHintVisible ? 'chat.messagePlaceholder' : 'chat.messagePlaceholderPlain',
-          )}
+          // «(Markdown)» advertising only while the Markdown hint span is
+          // visible (≥640 px) AND is the content actually rendered (audit
+          // D15: in newline mode the span swaps to the send hint, so the
+          // plain copy runs there too); the plain copy under it.
+          placeholder={t(markdownHintShown ? 'chat.messagePlaceholder' : 'chat.messagePlaceholderPlain')}
           value={value}
           disabled={blocked}
           // Issue #99 — ARIA combobox pattern for the slash popup: the
@@ -647,6 +662,23 @@ export function ChatInput(props: {
           onBlur={stopTypingSignal}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              // Audit D15 — the composerEnter preference gates the plain
+              // Enter. In 'newline' mode a bare Enter (no Ctrl/Cmd, no
+              // Shift, no open popup) falls through to the textarea's
+              // native line break: sending waits for Ctrl/Cmd+Enter, the
+              // Send button or a popup pick. Everything else keeps the
+              // exact pre-D15 bindings: the default 'send' mode sends,
+              // Shift+Enter breaks the line in BOTH modes (it never enters
+              // this branch), Ctrl/Cmd+Enter sends in both modes, and an
+              // open slash/mention popup keeps picking on Enter in both
+              // modes (the D13/A12 popup precedence wins over the mode).
+              const newlineThrough =
+                composerEnter === 'newline' &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                activeCandidate === undefined &&
+                activeMention === undefined
+              if (newlineThrough) return
               event.preventDefault()
               // Popup open: Enter picks the active candidate, never sends
               // (the slash popup wins if both states were somehow live —
@@ -720,7 +752,18 @@ export function ChatInput(props: {
             fonts stay as they are — only the clickable box grows, and the
             bar keeps its single row (items-center). */}
         <div className="flex items-center gap-3 text-xs text-muted">
-          <span className="hidden sm:inline">{t('chat.markdownHint')}</span>
+          {/* Audit D15 — the helper line swaps its copy with the Enter-mode
+              pick: 'send' keeps the Markdown tips; 'newline' names the send
+              paths (Ctrl/Cmd+Enter, and the always-visible Send button)
+              instead — without it a newline-mode composer would give no
+              visible clue of how to send. The span keeps its `hidden
+              sm:inline` scoping (phones keep the Send button as the always
+              visible affordance), so the placeholder's D14 advertising keys
+              on the CONTENT rendered (markdownHintShown), not the viewport
+              alone. */}
+          <span className="hidden sm:inline">
+            {composerEnter === 'send' ? t('chat.markdownHint') : t('chat.enterNewlineHint')}
+          </span>
           {/* Issue #96 — native select (keyboard-operable by construction);
             hard-blocked together with the composer on a disconnected or
             legacy DM peer, still usable while a room is queueing. */}

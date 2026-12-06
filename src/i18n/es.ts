@@ -322,6 +322,16 @@ export const es: Translations = {
   'settings.textSizeMedium': 'Mediano',
   'settings.textSizeLarge': 'Grande',
 
+  // Auditoría D15 — el grupo de radios de la tecla Intro del compositor
+  // (Ajustes → Apariencia): solo etiquetas; los valores persistidos
+  // ComposerEnterChoice ('send'/'newline') son datos, nunca se traducen.
+  // 'send' es el comportamiento intacto (Intro envía); 'newline' da un
+  // salto de línea plano a los teclados táctiles sin Mayús, con
+  // Ctrl/Cmd+Intro o el botón Enviar como vías de envío.
+  'settings.composerEnterLabel': 'Tecla Intro',
+  'settings.composerEnterSend': 'Enviar el mensaje',
+  'settings.composerEnterNewline': 'Insertar un salto de línea',
+
   // Issue #119 — the UI-language picker: only the label and the 'Auto'
   // option translate; 'English'/'Español' are literal endonyms in both
   // locales (they always render in their own language).
@@ -435,6 +445,12 @@ export const es: Translations = {
   // breakpoint-matched useMediaQuery hook.
   'chat.messagePlaceholderPlain': 'Mensaje…',
   'chat.markdownHint': '**negrita** · *cursiva* · `código`',
+  // Auditoría D15 — la línea de ayuda del compositor en el modo Intro
+  // «salto de línea»: nombra las vías de envío (Ctrl/Cmd+Intro y el botón
+  // Enviar, siempre visible) que sustituyen a Intro plano. Se renderiza en
+  // el mismo span `hidden sm:inline` que normalmente muestra
+  // `chat.markdownHint`.
+  'chat.enterNewlineHint': 'Ctrl/Cmd+Intro envía · Mayús+Intro añade un salto de línea',
 
   // Auditoría D13 — nombre accesible del popup de menciones del compositor
   // (el segundo listbox en línea: el patrón del popup de comandos sobre el

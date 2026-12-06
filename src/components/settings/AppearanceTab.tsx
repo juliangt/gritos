@@ -9,7 +9,12 @@ import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { setLanguagePreference, useT, type LanguageSetting } from '../../i18n/index'
 import { Toggle } from './Toggle'
-import { LANGUAGE_OPTIONS, TEXT_SIZE_OPTIONS, THEME_OPTIONS } from './appearanceOptions'
+import {
+  COMPOSER_ENTER_OPTIONS,
+  LANGUAGE_OPTIONS,
+  TEXT_SIZE_OPTIONS,
+  THEME_OPTIONS,
+} from './appearanceOptions'
 
 /**
  * Appearance tab (RF-07/RF-10): the «Profile» section with the nickname
@@ -18,13 +23,15 @@ import { LANGUAGE_OPTIONS, TEXT_SIZE_OPTIONS, THEME_OPTIONS } from './appearance
  * store is the single source of truth and useTheme applies it live — the
  * text-size radio group (audit C10, S/M/L: the tab writes the store, and
  * useTextSize applies the `data-textsize` attribute on <html> live), the
- * UI language picker (issue #119), the initial sidebar collapsed state
+ * composer Enter-key radio group (audit D15, 'send'/'newline': the tab
+ * writes the store, and ChatInput applies the pick to its next keystroke),
+ * the UI language picker (issue #119), the initial sidebar collapsed state
  * from `gritos:ui` and, last, the in-app install entry (audit J3) shown
  * only while the browser offers the install prompt. Labels resolve
  * through `t` at render time (issue #119); the persisted ThemeChoice
  * VALUES ('light'/'dark'/'system'), the TextSizeChoice VALUES
- * ('s'/'m'/'l') and the LanguageSetting VALUES ('auto'/'en'/'es') are data
- * and stay literal.
+ * ('s'/'m'/'l'), the ComposerEnterChoice VALUES ('send'/'newline') and the
+ * LanguageSetting VALUES ('auto'/'en'/'es') are data and stay literal.
  */
 
 /**
@@ -202,6 +209,34 @@ export function AppearanceTab() {
                 value={option.value}
                 checked={settings.textSize === option.value}
                 onChange={() => setSettings({ textSize: option.value })}
+                className="size-4 accent-[var(--color-accent)]"
+              />
+              {t(option.labelKey)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {/* Audit D15 (P3, umbrella #166) — the composer Enter-key pick, the
+          theme/text-size groups' exact pattern (radio rows at the 40 px
+          floor): the tab writes the settings store only, and ChatInput
+          applies the pick live to its very next keystroke (no reload). The
+          two modes: 'send' (the untouched default — Enter sends,
+          Shift+Enter breaks the line) and 'newline' (plain Enter breaks
+          the line for Shift-less touch keyboards; Ctrl/Cmd+Enter or the
+          Send button send). The slash/mention popups keep picking on Enter
+          in both modes. */}
+      <fieldset className="flex flex-col gap-1">
+        <legend className="text-sm font-medium">{t('settings.composerEnterLabel')}</legend>
+        <div className="flex flex-col gap-1">
+          {COMPOSER_ENTER_OPTIONS.map((option) => (
+            <label key={option.value} className="flex min-h-10 items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="composerenter"
+                value={option.value}
+                checked={settings.composerEnter === option.value}
+                onChange={() => setSettings({ composerEnter: option.value })}
                 className="size-4 accent-[var(--color-accent)]"
               />
               {t(option.labelKey)}

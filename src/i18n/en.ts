@@ -454,6 +454,16 @@ export const en = {
   'settings.textSizeMedium': 'Medium',
   'settings.textSizeLarge': 'Large',
 
+  /** Appearance tab — the composer Enter-key radio group (audit D15,
+   * umbrella #166): labels only; the persisted ComposerEnterChoice VALUES
+   * 'send'/'newline' are data, never translated. 'send' is the untouched
+   * Enter-sends behavior; 'newline' gives Shift-less touch keyboards a
+   * plain line break, with Ctrl/Cmd+Enter or the Send button as the send
+   * paths. */
+  'settings.composerEnterLabel': 'Enter key',
+  'settings.composerEnterSend': 'Send message',
+  'settings.composerEnterNewline': 'Insert a line break',
+
   /** Appearance tab — the UI-language picker (issue #119). 'English' and
    * 'Español' are endonyms: they render in their own language under every
    * locale (the standard for language menus) and therefore stay literal in
@@ -620,6 +630,13 @@ export const en = {
    */
   'chat.messagePlaceholderPlain': 'Message…',
   'chat.markdownHint': '**bold** · *italic* · `code`',
+  /**
+   * Audit D15 — the composer's helper line in the 'newline' Enter mode:
+   * names the send paths (Ctrl/Cmd+Enter, plus the always-visible Send
+   * button) that replace plain Enter. Rendered in the same `hidden
+   * sm:inline` span that normally shows `chat.markdownHint`.
+   */
+  'chat.enterNewlineHint': 'Ctrl/Cmd+Enter sends · Shift+Enter adds a line break',
 
   /**
    * Audit D13 — accessible name of the composer's @-mention popup (the

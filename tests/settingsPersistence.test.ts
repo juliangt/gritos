@@ -170,4 +170,32 @@ describe('settings persistence (spec §8.2)', () => {
     const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
     expect(freshStore.getState().settings.textSize).toBe('l')
   })
+
+  it('persists and rehydrates the composer Enter mode (audit D15)', async () => {
+    // 'send' (the untouched Enter-sends behavior) rides `gritos:settings`
+    // from the start, like every other field.
+    expect(useSettingsStore.getState().settings.composerEnter).toBe('send')
+    expect(
+      (
+        JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+          composerEnter: string
+        }
+      ).composerEnter,
+    ).toBe('send')
+
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    expect(
+      (
+        JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+          composerEnter: string
+        }
+      ).composerEnter,
+    ).toBe('newline')
+
+    // A reload restores the persisted pick — ChatInput then applies it to
+    // the very next keystroke, no reload needed.
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.composerEnter).toBe('newline')
+  })
 })
