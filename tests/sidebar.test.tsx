@@ -284,7 +284,10 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(state.activeView).toEqual({ kind: 'room', id: joined?.id })
   })
 
-  it('offers leaving an active room (RF-02)', async () => {
+  // RF-02's at-cap OFFER to leave an active room and join the new one is
+  // planned (audit E7) and does not exist yet — what ships today is the
+  // manual Leave button pinned here, plus the cap rejection pinned above.
+  it('leaves an active room via its own Leave button (RF-02)', async () => {
     const connection = await joinRoom('dev')
     render(<Sidebar />)
     fireEvent.click(screen.getByRole('button', { name: 'Leave dev' }))

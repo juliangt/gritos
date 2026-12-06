@@ -81,8 +81,8 @@ The user can be connected to **several rooms at once**. Joining a room does not 
 
 - Suggested rooms visible: `#lobby`, `#general`, `#dev`, `#random`; a click joins (if there is room).
 - Join by free name: normalization `trim + lowercase + whitespace→'-'`, only `[a-z0-9_-]`, length 1–32. Invalid name → inline error message, no error modal.
-- Simultaneous active-room limit: configurable (1–6, default 4). An attempt above the limit → the "Active room limit reached (N)" notice.
-- At the limit, the UI offers to leave an active room to join the new one.
+- Simultaneous active-room limit: configurable (1–6, default 4). An attempt above the limit → the join is refused with the "Active room limit reached (N)" notice, surfaced verbatim in the join popover, the deep-link recovery form and the `/room` local lines; no room opens, and freeing a slot is manual (a room's own "Leave" control, then retry).
+- At the limit, the UI offering to leave an active room to join the new one in a single step is **planned, not shipped** (audit E7): today a capped join only shows the notice above (roadmap 12.9).
 - Each active room shows its own connection state (section 10.3), peer count included (audit E1: once, inside the status text).
 - "Leave room" closes its connection (frees the mesh) and removes it from the list; optionally it is recorded under Recents.
 - Recent-rooms list (names only, never content) when `rememberRooms` is on; a click rejoins the room. Password-room names are never recorded and an earlier entry is purged when joining with a password (issue #31).
@@ -651,6 +651,7 @@ The "QR" button (issue #100) opens a popover that encodes **exactly that same li
 6. i18n and editable/deletable messages.
 7. Forward secrecy in DMs (issue #25; design note in 12.1): **the minimum is implemented** (issue #93) — per-session ephemeral DM keys (9.2); the complete solution remains future work: _prekeys_ + _double ratchet_ (the issue's phase B).
 8. DMs with no shared room via manual peer connection (issue #97; design note in 12.2): **implemented** — copy/paste signaling with literally zero infrastructure; complementary to item 3 (the global signaling channel), also already implemented.
+9. At the active-room cap, a one-step "leave an active room to join the new one" offer in the join popover (RF-02; audit E7): **planned, not implemented** — today a capped join is refused with the "Active room limit reached (N)" notice alone, and freeing a slot is a manual two-step (leave from the room's sidebar control, then retry the join).
 
 ### 12.1 Design note: forward secrecy in DMs (issue #25)
 
