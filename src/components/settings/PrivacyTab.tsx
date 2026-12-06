@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   notificationPermissionState,
   requestNotificationPermission,
@@ -18,21 +18,75 @@ import { useT, type TranslationKey } from '../../i18n/index'
 import { unmutePeerAction } from './messages'
 
 /**
- * Privacy tab (RF-07/RF-08): the "Your identity" section with the user's
- * own copyable fingerprint (audit E5), the notifications toggle with its
- * permission request flow, remember-recents, the opt-in history-gossip
- * consent (issue #102), the opt-in global-DM channel with its honest
- * §9.5 exposure disclosure (issue #105), the local mute list with per-row
- * unmute (issue #95), the P2P exposure disclosure (issue #35), an at-rest
- * storage note for the wrapped identity key (issue #24) and for the TURN
- * credentials (issue #30), the visible degraded-storage notice while the
- * identity key sits unencrypted (issue #155 — derived from the persisted
- * envelope itself, so it survives reloads and clears once the vault has
- * re-wrapped the record), identity regeneration behind a confirming
- * dialog, the transport-identity reset behind a confirming dialog
- * (issue #154) and the panic button behind a double confirmation. Every
- * rendered string resolves through `t` (issue #119 — locale-live).
+ * Privacy tab (RF-07/RF-08), grouped into titled sections (audit F1): the
+ * "Your identity" section with the user's own copyable fingerprint (audit
+ * E5) leads, then Notifications (the permission request flow), Muted peers
+ * (issue #95), Network exposure (the opt-in history-gossip consent #102,
+ * the opt-in global-DM channel #105 and the honest P2P IP-exposure note
+ * #35), Data on this device (remember-recents, the at-rest storage notes
+ * #24/#30 and the degraded-storage alert #155) and — LAST, in the C8 danger
+ * box — the Danger zone with the destructive actions: identity
+ * regeneration, the transport-identity reset (#154) and the panic wipe.
+ *
+ * Long disclosures (the multi-line muted paragraphs) collapse behind a
+ * native <details>/<summary> "Read more" (audit F1) — the full text stays
+ * in the record, nothing is deleted; the short one-line hints stay visible.
+ * Every rendered string resolves through `t` (issue #119 — locale-live).
  */
+
+/**
+ * Audit F1 — one titled Privacy-tab section: an `h3` heading in the E5
+ * vocabulary (`text-sm font-semibold`) over the section's controls. With
+ * `danger` it is the LAST section (the destructive actions): a C8 danger
+ * box (`border-danger/40 rounded-lg p-3`) with the danger-tinted heading,
+ * so identity regeneration, the transport reset and the panic wipe read as
+ * separated from the everyday settings.
+ */
+function PrivacySection(props: {
+  headingKey: TranslationKey
+  danger?: boolean
+  children: ReactNode
+}) {
+  const t = useT()
+  return (
+    <section
+      className={
+        props.danger === true
+          ? 'flex flex-col gap-3 rounded-lg border border-danger/40 p-3'
+          : 'flex flex-col gap-2'
+      }
+    >
+      <h3 className={props.danger === true ? 'text-sm font-semibold text-danger' : 'text-sm font-semibold'}>
+        {t(props.headingKey)}
+      </h3>
+      {props.children}
+    </section>
+  )
+}
+
+/**
+ * Audit F1 — a long disclosure collapsed behind a native
+ * `<details>`/`<summary>` "Read more": the full text stays in the DOM
+ * (nothing deleted — the browser just hides it until the summary opens,
+ * which brings the keyboard/AT disclosure semantics for free). Only the
+ * multi-line disclosures (the §9.5 global-DM exposure, the history-gossip
+ * consent, the P2P IP note, the at-rest storage notes, the mute-list rules)
+ * collapse; short one-line hints stay visible on their controls.
+ */
+function Disclosure(props: { noteKey: TranslationKey }) {
+  const t = useT()
+  return (
+    <details className="group text-xs text-muted">
+      <summary className="inline-flex w-fit cursor-pointer list-none items-center gap-1 select-none [&::-webkit-details-marker]:hidden">
+        <span aria-hidden="true" className="group-open:rotate-90">
+          ▸
+        </span>
+        {t('settings.readMore')}
+      </summary>
+      <p className="mt-1">{t(props.noteKey)}</p>
+    </details>
+  )
+}
 
 /**
  * Audit E5 — the "Your identity" section, first in the tab: the user's own
@@ -44,11 +98,12 @@ import { unmutePeerAction } from './messages'
  * section is deliberately NOT gated behind the Global-DM opt-in (or any
  * other setting): the own fingerprint is not destructive and belongs to the
  * user, so it sits at the top — the destructive identity actions
- * (regenerate / transport reset / panic) stay at the bottom — and renders
- * regardless of `settings.globalDm`. It renders nothing without an identity
- * (like the E4 sidebar footer), which keeps identity-less standalone
- * renders unchanged. Reused copy (no new action keys): visible `common.copy`
- * named `dm.copyFingerprint` for the accessible label.
+ * (regenerate / transport reset / panic) stay in the Danger zone at the
+ * bottom — and renders regardless of `settings.globalDm`. It renders
+ * nothing without an identity (like the E4 sidebar footer), which keeps
+ * identity-less standalone renders unchanged. Reused copy (no new action
+ * keys): visible `common.copy` named `dm.copyFingerprint` for the
+ * accessible label.
  */
 function IdentitySection() {
   const t = useT()
@@ -166,66 +221,43 @@ export function PrivacyTab() {
   return (
     <div className="flex flex-col gap-4">
       {/* Audit E5 — the own identity leads the tab: not destructive, so it
-          never sits in the danger zone at the bottom, and no opt-in (the
+          never sits in the Danger zone at the bottom, and no opt-in (the
           Global-DM toggle below included) gates reaching it. */}
       <IdentitySection />
 
-      <div className="flex flex-col gap-1">
-        <Toggle
-          label={t('settings.notificationsLabel')}
-          checked={settings.notifications}
-          disabled={permission !== 'granted'}
-          hint={t(permissionKey(permission))}
-          onChange={(notifications) => setSettings({ notifications })}
-        />
-        <button
-          type="button"
-          onClick={() => void askPermission()}
-          disabled={permission !== 'default'}
-          className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
-        >
-          {t('settings.allowNotifications')}
-        </button>
-      </div>
-
-      <Toggle
-        label={t('settings.rememberRoomsLabel')}
-        checked={settings.rememberRooms}
-        onChange={(rememberRooms) => setSettings({ rememberRooms })}
-      />
-
-      {/* Issue #102 — opt-in history gossip: default silence. The flag rides
-          `gritos:settings`; only an explicit peer request can ever pull
-          history, and only while the consent is on. */}
-      <Toggle
-        label={t('settings.shareHistoryLabel')}
-        checked={settings.shareHistory}
-        hint={t('settings.shareHistoryHint')}
-        onChange={(shareHistory) => setSettings({ shareHistory })}
-      />
-
-      {/* Issue #105 (spec §12.5) — the global-DM opt-in: flipping the setting
-          is ALL this does; the signal-channel manager's module-level
-          subscription performs the actual swarm join/leave (and its teardown
-          of the signal-backed channels), so the UI stays declarative. The
-          hint is the honest §9.5 exposure disclosure. */}
-      <Toggle
-        label={t('contact.toggleLabel')}
-        checked={settings.globalDm}
-        hint={t('contact.toggleHint')}
-        onChange={(globalDm) => setSettings({ globalDm })}
-      />
+      {/* Audit F1 — Notifications: the desktop-notifications toggle with its
+          permission-request flow. The permission state is a short one-liner
+          and stays visible on the toggle. */}
+      <PrivacySection headingKey="settings.notificationsHeading">
+        <div className="flex flex-col gap-1">
+          <Toggle
+            label={t('settings.notificationsLabel')}
+            checked={settings.notifications}
+            disabled={permission !== 'granted'}
+            hint={t(permissionKey(permission))}
+            onChange={(notifications) => setSettings({ notifications })}
+          />
+          <button
+            type="button"
+            onClick={() => void askPermission()}
+            disabled={permission !== 'default'}
+            className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+          >
+            {t('settings.allowNotifications')}
+          </button>
+        </div>
+      </PrivacySection>
 
       {/* Issue #95 — the local mute list: fingerprints persisted in
           `gritos:settings` with their last-seen nickname when known this
-          session (the map rides memory-only); each row unmutes. */}
-      <div className="flex flex-col gap-2 border-t border-border pt-3">
-        <h3 className="text-sm font-semibold">{t('settings.mutedPeersHeading')}</h3>
+          session (the map rides memory-only); each row unmutes. The long
+          keying-rules hint (#149) collapses behind Read more (audit F1). */}
+      <PrivacySection headingKey="settings.mutedPeersHeading">
         {settings.mutedFingerprints.length === 0 ? (
           <p className="text-xs text-muted">{t('settings.emptyMutedPeers')}</p>
         ) : (
           <>
-            <p className="text-xs text-muted">{t('settings.mutedPeersHint')}</p>
+            <Disclosure noteKey="settings.mutedPeersHint" />
             <ul className="flex flex-col gap-1">
               {settings.mutedFingerprints.map((fingerprint) => {
                 const nickname = getMutedNickname(fingerprint)
@@ -250,70 +282,118 @@ export function PrivacyTab() {
             </ul>
           </>
         )}
-      </div>
+      </PrivacySection>
 
-      {/* Issue #35 — P2P transparency: what room peers (and trackers) see. */}
-      <div className="flex flex-col gap-2 border-t border-border pt-3">
-        <p className="text-xs text-muted">{t('settings.p2pIpExposureNote')}</p>
-      </div>
+      {/* Audit F1 — Network exposure: what reaching the network reveals.
+          The two opt-ins keep their exact labels; their long §9.5/#102
+          disclosures collapse behind Read more, as does the #35 P2P note. */}
+      <PrivacySection headingKey="settings.networkExposureHeading">
+        {/* Issue #102 — opt-in history gossip: default silence. The flag
+            rides `gritos:settings`; only an explicit peer request can ever
+            pull history, and only while the consent is on. */}
+        <div className="flex flex-col gap-1">
+          <Toggle
+            label={t('settings.shareHistoryLabel')}
+            checked={settings.shareHistory}
+            onChange={(shareHistory) => setSettings({ shareHistory })}
+          />
+          <Disclosure noteKey="settings.shareHistoryHint" />
+        </div>
 
-      <div className="flex flex-col gap-2 border-t border-border pt-3">
-        <p className="text-xs text-muted">{t('settings.turnCredentialAtRestNote')}</p>
-      </div>
+        {/* Issue #105 (spec §12.5) — the global-DM opt-in: flipping the
+            setting is ALL this does; the signal-channel manager's
+            module-level subscription performs the actual swarm join/leave
+            (and its teardown of the signal-backed channels), so the UI stays
+            declarative. The collapsed hint is the honest §9.5 exposure
+            disclosure. */}
+        <div className="flex flex-col gap-1">
+          <Toggle
+            label={t('contact.toggleLabel')}
+            checked={settings.globalDm}
+            onChange={(globalDm) => setSettings({ globalDm })}
+          />
+          <Disclosure noteKey="contact.toggleHint" />
+        </div>
 
-      <div className="flex flex-col gap-2 border-t border-border pt-3">
-        <p className="text-xs text-muted">{t('settings.identityKeyAtRestNote')}</p>
-        {/* Issue #155 — the degraded-storage notice: rendered only while the
-            persisted record actually holds the private key unencrypted (a
-            transient vault failure wrote it, and the vault has not managed
-            to re-wrap it yet). Derived from the envelope shape at render
-            time, so it never shows for a wrapped record and disappears once
-            the automatic re-wrap lands. */}
-        {identityKeyStoredPlaintext() && (
-          <p className="text-xs text-danger" role="alert">
-            {t('settings.identityPlaintextNotice')}
-          </p>
-        )}
-        <p className="text-xs text-muted">{t('settings.regenerateHint')}</p>
-        <button
-          type="button"
-          onClick={() => setRegenerateDialogOpen(true)}
-          disabled={regenerating}
-          className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
-        >
-          {t('settings.regenerateIdentity')}
-        </button>
-      </div>
+        {/* Issue #35 — P2P transparency: what room peers (and trackers) see. */}
+        <Disclosure noteKey="settings.p2pIpExposureNote" />
+      </PrivacySection>
 
-      {/* Issue #154 — the transport-identity reset: clears the device signing
-          key the P2P library may persist in IndexedDB (a full panic also
-          clears it, but this control does it alone), then reloads so every
-          peer sees a fresh transport identity. */}
-      <div className="flex flex-col gap-2 border-t border-border pt-3">
-        <p className="text-xs text-muted">{t('settings.transportIdentityNote')}</p>
-        <button
-          type="button"
-          onClick={() => setTransportDialogOpen(true)}
-          disabled={resettingTransport}
-          className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
-        >
-          {t('settings.transportIdentityAction')}
-        </button>
-      </div>
+      {/* Audit F1 — Data on this device: what the app persists locally.
+          The at-rest notes (#30/#24) collapse; the degraded-storage notice
+          (#155) is an ACTIVE warning, so it stays visible (role=alert). */}
+      <PrivacySection headingKey="settings.localDataHeading">
+        <Toggle
+          label={t('settings.rememberRoomsLabel')}
+          checked={settings.rememberRooms}
+          onChange={(rememberRooms) => setSettings({ rememberRooms })}
+        />
+        {/* Issue #30 — TURN credentials at rest (the note points at the
+            Network-tab toggle that keeps them memory-only). */}
+        <Disclosure noteKey="settings.turnCredentialAtRestNote" />
+        <div className="flex flex-col gap-1">
+          {/* Issue #24 — the wrapped identity key at rest. */}
+          <Disclosure noteKey="settings.identityKeyAtRestNote" />
+          {/* Issue #155 — the degraded-storage notice: rendered only while
+              the persisted record actually holds the private key
+              unencrypted (a transient vault failure wrote it, and the vault
+              has not managed to re-wrap it yet). Derived from the envelope
+              shape at render time, so it never shows for a wrapped record
+              and disappears once the automatic re-wrap lands. */}
+          {identityKeyStoredPlaintext() && (
+            <p className="text-xs text-danger" role="alert">
+              {t('settings.identityPlaintextNotice')}
+            </p>
+          )}
+        </div>
+      </PrivacySection>
 
-      <div className="flex flex-col gap-2 border-t border-border pt-3">
-        <p className="text-xs text-muted">{t('panic.lastResortNote')}</p>
-        {/* Audit C4 — the panic action is the `danger` variant (audit C8's
-            token fill; text-accent-text keeps the pair ≥ 4.5:1 in both
-            themes) and gains the press/disabled states with it. */}
-        <button
-          type="button"
-          onClick={() => setPanicDialogOpen(true)}
-          className={buttonStyle('danger', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
-        >
-          {t('panic.buttonLabel')}
-        </button>
-      </div>
+      {/* Audit F1 — Danger zone LAST, visually separated: the destructive
+          actions in the C8 danger box under the danger-tinted heading. */}
+      <PrivacySection danger headingKey="settings.dangerZoneHeading">
+        <div className="flex flex-col gap-1">
+          <p className="text-xs text-muted">{t('settings.regenerateHint')}</p>
+          <button
+            type="button"
+            onClick={() => setRegenerateDialogOpen(true)}
+            disabled={regenerating}
+            className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+          >
+            {t('settings.regenerateIdentity')}
+          </button>
+        </div>
+
+        {/* Issue #154 — the transport-identity reset: clears the device
+            signing key the P2P library may persist in IndexedDB (a full
+            panic also clears it, but this control does it alone), then
+            reloads so every peer sees a fresh transport identity. Its long
+            note collapses behind Read more (audit F1). */}
+        <div className="flex flex-col gap-1">
+          <Disclosure noteKey="settings.transportIdentityNote" />
+          <button
+            type="button"
+            onClick={() => setTransportDialogOpen(true)}
+            disabled={resettingTransport}
+            className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+          >
+            {t('settings.transportIdentityAction')}
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <p className="text-xs text-muted">{t('panic.lastResortNote')}</p>
+          {/* Audit C4 — the panic action is the `danger` variant (audit C8's
+              token fill; text-accent-text keeps the pair ≥ 4.5:1 in both
+              themes) and gains the press/disabled states with it. */}
+          <button
+            type="button"
+            onClick={() => setPanicDialogOpen(true)}
+            className={buttonStyle('danger', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+          >
+            {t('panic.buttonLabel')}
+          </button>
+        </div>
+      </PrivacySection>
 
       <ConfirmDialog
         open={regenerateDialogOpen}

@@ -311,6 +311,25 @@ export const en = {
   'settings.tabPrivacy': 'Privacy',
   'settings.tabAppearance': 'Appearance',
 
+  /**
+   * Audit F1 — Privacy-tab section headings: the tab groups into titled
+   * sections (the E5 heading vocabulary: `h3 text-sm font-semibold`)
+   * instead of a wall of ungrouped toggles and muted notes. «Your identity»
+   * (`settings.identityHeading`) and «Muted peers»
+   * (`settings.mutedPeersHeading`) already had keys.
+   */
+  /** The desktop-notifications toggle with its permission-request flow. */
+  'settings.notificationsHeading': 'Notifications',
+  /** The global-DM opt-in, the history-gossip consent and the P2P IP note. */
+  'settings.networkExposureHeading': 'Network exposure',
+  /** What the app keeps on this device: remembered rooms and the at-rest notes. */
+  'settings.localDataHeading': 'Data on this device',
+  /** The LAST section, in the C8 danger box: regenerate / transport reset / panic. */
+  'settings.dangerZoneHeading': 'Danger zone',
+  /** Audit F1 — the collapsed-disclosure control: the long disclosures stay
+   * complete behind a native <details>/<summary> «Read more». */
+  'settings.readMore': 'Read more',
+
   /** Privacy tab — the notifications toggle with its permission-request flow.
    * The hint mirrors the browser's NotificationPermission state. */
   'settings.notificationsLabel': 'Desktop notifications',
