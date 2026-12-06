@@ -160,7 +160,7 @@ export function PeerList({ room }: { room: Room | null }) {
                 type="button"
                 onClick={() => setMenuPeerId((current) => (current === peer.id ? null : peer.id))}
                 aria-expanded={menuPeerId === peer.id}
-                className={`relative flex items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-bg ${
+                className={`relative flex items-center gap-1.5 truncate rounded-md px-1.5 py-1 text-left hover:bg-bg ${
                   menuPeerId === peer.id ? SELECTED_ROW_CLASSES : ''
                 }`}
                 title={fingerprint ?? undefined}
@@ -187,7 +187,7 @@ export function PeerList({ room }: { room: Room | null }) {
                 <div
                   role="menu"
                   aria-label={t('sidebar.peerActionsLabel', { nickname: displayName })}
-                  className="absolute left-2 top-7 z-10 flex flex-col rounded-md border border-border-strong bg-surface p-1 text-xs shadow-elevated-md"
+                  className="absolute left-2 top-7 z-10 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md"
                 >
                   {keyChanged && (
                     // Audit C8 — security alert speaks in danger, not accent.
@@ -201,7 +201,7 @@ export function PeerList({ room }: { room: Room | null }) {
                     type="button"
                     role="menuitem"
                     onClick={() => startDm(peer)}
-                    className={`rounded px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+                    className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
                   >
                     {t('dm.directMessageAction')}
                   </button>
@@ -210,7 +210,7 @@ export function PeerList({ room }: { room: Room | null }) {
                     role="menuitem"
                     disabled={fingerprint === null}
                     onClick={() => copyFingerprint(peer)}
-                    className={`rounded px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
+                    className={`rounded-md px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
                   >
                     {t('dm.copyFingerprint')}
                   </button>
@@ -220,7 +220,7 @@ export function PeerList({ room }: { room: Room | null }) {
                       role="menuitem"
                       disabled={fingerprint === null}
                       onClick={() => unmutePeer(peer)}
-                      className={`rounded px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
+                      className={`rounded-md px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
                     >
                       {t('common.unmute')}
                     </button>
@@ -230,7 +230,7 @@ export function PeerList({ room }: { room: Room | null }) {
                       role="menuitem"
                       disabled={fingerprint === null}
                       onClick={() => requestMute(peer)}
-                      className={`rounded px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
+                      className={`rounded-md px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
                     >
                       {t('common.mute')}
                     </button>

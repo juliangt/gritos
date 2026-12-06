@@ -170,7 +170,7 @@ export function NetworkTab() {
               aria-label={t('settings.removeTrackerRowLabel', { index: index + 1 })}
               title={t('settings.removeTrackerTitle')}
               onClick={() => removeTrackerRow(index)}
-              className={`rounded px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
+              className={`rounded-md px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
             >
               <CloseIcon size={14} />
             </button>
@@ -194,7 +194,7 @@ export function NetworkTab() {
         <legend className="text-sm font-medium">{t('settings.iceServersHeading')}</legend>
         {iceDraft.length === 0 && <p className="text-xs text-muted">{t('settings.emptyIceHint')}</p>}
         {iceDraft.map((row, index) => (
-          <div key={index} className="flex flex-col gap-1 rounded-md border border-border p-2">
+          <div key={index} className="flex flex-col gap-1 rounded-lg border border-border p-2">
             <div className="flex items-center gap-1">
               <select
                 value={row.kind}
@@ -224,7 +224,7 @@ export function NetworkTab() {
                 aria-label={t('settings.removeIceRowLabel', { index: index + 1 })}
                 title={t('settings.removeIceTitle')}
                 onClick={() => removeIceRow(index)}
-                className={`rounded px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
+                className={`rounded-md px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
               >
                 <CloseIcon size={14} />
               </button>

@@ -244,7 +244,7 @@ export function ContactFlow(props: {
                   ref={canvasRef}
                   role="img"
                   aria-label={t('contact.qrCanvasLabel')}
-                  className="h-44 w-44 self-center rounded border border-border bg-surface"
+                  className="h-44 w-44 self-center rounded-lg border border-border bg-surface"
                 />
                 {/* Selectable fallback: exactly the string the QR encodes. */}
                 <p className="select-all break-all text-center font-mono text-xs text-muted">
@@ -254,7 +254,7 @@ export function ContactFlow(props: {
                 <button
                   type="button"
                   onClick={() => downloadContactQrPng(link)}
-                  className={`self-center rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text ${ACTION_AREA}`}
+                  className={`self-center rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text ${ACTION_AREA}`}
                 >
                   {t('qr.downloadButton')}
                 </button>

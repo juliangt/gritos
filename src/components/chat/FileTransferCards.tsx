@@ -17,8 +17,8 @@ import type { FileTransferRecord } from '../../lib/p2p/fileTransfer'
 
 // Audit A5 — the card buttons (accept/decline/cancel/dismiss/download) were
 // ~28 px tall; ACTION_AREA raises every one of them to a ≥40 px hit area.
-const cardActionButtonClass = `rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`
-const cardSecondaryButtonClass = `rounded border border-border-strong px-3 py-1.5 text-xs hover:border-accent ${ACTION_AREA}`
+const cardActionButtonClass = `rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`
+const cardSecondaryButtonClass = `rounded-md border border-border-strong px-3 py-1.5 text-xs hover:border-accent ${ACTION_AREA}`
 
 function MetaLine({ record }: { record: FileTransferRecord }) {
   const t = useT()
@@ -61,7 +61,7 @@ function FileTransferCard(props: {
   return (
     <article
       aria-label={fileCardLabel(meta.name, nick)}
-      className="rounded-md border border-border bg-bg px-3 py-2"
+      className="rounded-lg border border-border bg-bg px-3 py-2"
     >
       <div className="flex items-baseline justify-between gap-2">
         <MetaLine record={record} />
@@ -120,7 +120,7 @@ function FileTransferCard(props: {
             aria-valuemin={0}
             aria-valuemax={meta.chunks}
             aria-valuenow={record.transferred}
-            className="h-1.5 w-full overflow-hidden rounded bg-border"
+            className="h-1.5 w-full overflow-hidden rounded-full bg-border"
           >
             <div
               className="h-full bg-accent"

@@ -44,7 +44,7 @@ export function QrSharePopover(props: { room: Room; open: boolean; onClose: () =
           ref={canvasRef}
           role="img"
           aria-label={qrCanvasLabel(props.room.name)}
-          className="h-44 w-44 rounded border border-border bg-surface"
+          className="h-44 w-44 rounded-lg border border-border bg-surface"
         />
         <p className="select-all break-all text-center font-mono text-xs text-muted">{link}</p>
         <p className="text-center text-xs text-muted">{t('qr.sameInstallNote')}</p>
@@ -53,7 +53,7 @@ export function QrSharePopover(props: { room: Room; open: boolean; onClose: () =
         <button
           type="button"
           onClick={() => downloadQrPng(link, props.room.name)}
-          className={`rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text ${ACTION_AREA}`}
+          className={`rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text ${ACTION_AREA}`}
         >
           {t('qr.downloadButton')}
         </button>

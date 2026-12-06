@@ -41,7 +41,7 @@ export function UpdateToast() {
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className={`shrink-0 rounded border border-border-strong px-2 py-1 font-medium hover:border-accent ${ACTION_AREA}`}
+        className={`shrink-0 rounded-md border border-border-strong px-2 py-1 font-medium hover:border-accent ${ACTION_AREA}`}
       >
         {t('common.updateReload')}
       </button>
@@ -53,7 +53,7 @@ export function UpdateToast() {
         onClick={() => setVisible(false)}
         aria-label={t('common.updateToastDismiss')}
         title={t('common.updateToastDismiss')}
-        className={`shrink-0 rounded px-1 text-muted hover:text-text ${HIT_AREA}`}
+        className={`shrink-0 rounded-md px-1 text-muted hover:text-text ${HIT_AREA}`}
       >
         <CloseIcon size={14} />
       </button>
