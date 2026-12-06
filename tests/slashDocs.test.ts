@@ -58,6 +58,19 @@ describe('slash commands documentation (issue #99)', () => {
     expect(spec).toContain('focus never leaves the textarea')
   })
 
+  it('pins the @-mention popup as a second user of the combobox pattern (audit D13)', () => {
+    // Audit D13 — §10.7's autocomplete guarantee covers BOTH composer
+    // popups: the @-mention suggestion popup rides the identical ARIA
+    // combobox mechanics, keyboard model and open-state gating.
+    expect(spec).toContain('mention-suggestion popup')
+    expect(spec).toContain('typing an `@` at a token start')
+    expect(spec).toContain('never the user themselves')
+    expect(spec).toContain('the wire format is untouched')
+    expect(spec).toContain(
+      'Only an actually-open popup (either one) turns the textarea into a combobox',
+    )
+  })
+
   it('pins the /me asymmetry, /room popover arming and memory-only /clear in the spec', () => {
     expect(spec).toContain('peers see plain text')
     expect(spec).toContain('arms the password offer')

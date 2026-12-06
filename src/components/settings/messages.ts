@@ -141,6 +141,13 @@ export const REACTION_ADD_LABEL = t('common.reactionAdd')
 export const REACTION_BAR_LABEL = t('common.reactionBar')
 export const REACTIONS_ROW_LABEL = t('common.reactionsRow')
 
+/**
+ * Audit D13 — the message-row copy affordance's accessible name/tooltip and
+ * the touch-menu entry (the same wording in both surfaces). Legacy shim
+ * (module-load resolution; see the module docblock).
+ */
+export const COPY_MESSAGE_LABEL = t('common.copyMessage')
+
 /** Accessible name and tooltip of one quick-pick button. Locale-live. */
 export function reactQuickPickLabel(emo: string): string {
   return t('common.reactQuickPick', { emo })
@@ -319,6 +326,13 @@ export const CLEAR_FEED_DIALOG_BODY = t('slash.clearDialogBody')
  * Legacy shim (module-load resolution; see the module docblock).
  */
 export const SLASH_POPUP_LABEL = t('slash.popupLabel')
+
+/**
+ * Audit D13 — @-mention popup — accessible name of the composer's second
+ * inline listbox (the slash-popup pattern over the conversation roster).
+ * Legacy shim (module-load resolution; see the module docblock).
+ */
+export const MENTION_POPUP_LABEL = t('chat.mentionPopupLabel')
 
 // ---------------------------------------------------------------------------
 // Issue #103 phase 4 — P2P file transfer UI: the composer's pre-send dialog

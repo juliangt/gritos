@@ -14,6 +14,7 @@ import {
 import { en } from '../src/i18n/en'
 import { SLASH_COMMANDS } from '../src/lib/slashCommands'
 import {
+  MENTION_POPUP_LABEL,
   NO_EXPIRY_LABEL,
   SLASH_POPUP_LABEL,
   TTL_1H_LABEL,
@@ -22,7 +23,7 @@ import {
   TTL_SELECT_LABEL,
 } from '../src/components/settings/messages'
 import { useUiStore } from '../src/stores/useUiStore'
-import type { Room } from '../src/stores/useAppStore'
+import type { Peer, Room } from '../src/stores/useAppStore'
 
 const { sendChat, sendTyping, sendDm, sendDmTyping } = vi.hoisted(() => ({
   sendChat: vi.fn(),
@@ -684,6 +685,199 @@ describe('ChatInput slash submit (issue #99 Phase 3)', () => {
     expect(sendDm).not.toHaveBeenCalled()
     expect(sendChat).not.toHaveBeenCalled()
     expect(textarea()).toHaveValue('')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit D13 — @ mention autocomplete: while an @-token is being typed (an
+// '@' at a token start followed by a partial nick, anchored at the caret)
+// a second inline popup lists the conversation roster (the room's peers or
+// the DM peer; never the own nick) filtered case-insensitively by prefix.
+// The slash popup's exact rendering pattern, combobox plumbing (the A12
+// gating extended: only an open popup — either one — makes the textarea a
+// combobox) and keyboard model: ↑ ↓ cycle with wraparound, Enter/Tab insert
+// the completed `@nick ` (plain composer text; the wire format is
+// untouched), Esc dismisses (typing re-opens).
+// ---------------------------------------------------------------------------
+
+const mentionListbox = () => screen.getByRole('listbox', { name: MENTION_POPUP_LABEL })
+
+const ROSTER_PEERS: Peer[] = [
+  { id: 'peer-1', nickname: 'luna-cauta', fingerprint: null, latencyMs: 42, degraded: false },
+  { id: 'peer-2', nickname: 'zorro-bravo', fingerprint: null, latencyMs: 42, degraded: false },
+]
+
+describe('ChatInput mention popup (audit D13)', () => {
+  it('opens on a bare "@" listing the roster nicks with combobox semantics', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    fireEvent.change(textarea(), { target: { value: '@' } })
+
+    const listbox = mentionListbox()
+    // Audit C2 — the same floating-panel vocabulary as the slash popup.
+    expect(listbox).toHaveClass('shadow-elevated-md', 'border-border-strong')
+    // Audit A12/D13 — the combobox pattern exists only while the popup is
+    // open, and names ITS listbox.
+    expect(textarea()).toHaveAttribute('role', 'combobox')
+    expect(textarea()).toHaveAttribute('aria-expanded', 'true')
+    expect(textarea()).toHaveAttribute('aria-autocomplete', 'list')
+    expect(textarea()).toHaveAttribute('aria-controls', listbox.id)
+    const options = within(listbox).getAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual([
+      '@luna-cauta',
+      '@zorro-bravo',
+    ])
+    expect(options[0]).toHaveAttribute('aria-selected', 'true')
+    expect(textarea()).toHaveAttribute('aria-activedescendant', options[0]?.id)
+  })
+
+  it('filters by case-insensitive prefix and closes on a token with no matches', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+
+    fireEvent.change(textarea(), { target: { value: '@LU' } })
+    const options = within(mentionListbox()).getAllByRole('option')
+    expect(options).toHaveLength(1)
+    expect(options[0]).toHaveTextContent('luna-cauta')
+
+    fireEvent.change(textarea(), { target: { value: '@zzz' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    // Audit A12 — a candidate-less token is a plain textarea, no phantom
+    // collapsed combobox.
+    expect(textarea()).not.toHaveAttribute('role')
+    expect(textarea()).not.toHaveAttribute('aria-expanded')
+    expect(textarea()).not.toHaveAttribute('aria-autocomplete')
+  })
+
+  it('never opens with a peerless roster', () => {
+    render(<ChatInput room={makeRoom({ peers: [] })} />)
+    fireEvent.change(textarea(), { target: { value: 'mail@host' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  })
+
+  it('never opens mid-word (@ must start a token)', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    fireEvent.change(textarea(), { target: { value: 'hola@lu' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(textarea()).not.toHaveAttribute('role')
+  })
+
+  it('opens mid-composer (the @-token needs a token start, not position 0)', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    fireEvent.change(textarea(), { target: { value: 'hola @lu' } })
+    expect(within(mentionListbox()).getAllByRole('option')).toHaveLength(1)
+    expect(within(mentionListbox()).getByRole('option', { name: /luna-cauta/ })).toBeInTheDocument()
+  })
+
+  it('Enter inserts "@nick " at the caret, closes the popup and never sends', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    textarea().focus()
+    fireEvent.change(textarea(), { target: { value: 'hola @lu' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    // The completed nick plus ONE trailing space; the prefix text survives.
+    expect(textarea()).toHaveValue('hola @luna-cauta ')
+    expect(textarea().selectionStart).toBe('hola @luna-cauta '.length)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(textarea()).toHaveFocus()
+    expect(sendChat).not.toHaveBeenCalled()
+  })
+
+  it('Tab also inserts the completed mention', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    fireEvent.change(textarea(), { target: { value: '@zo' } })
+    fireEvent.keyDown(textarea(), { key: 'Tab' })
+
+    expect(textarea()).toHaveValue('@zorro-bravo ')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  })
+
+  it('cycles the active option with the arrows, wrapping at both ends', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    fireEvent.change(textarea(), { target: { value: '@' } })
+    const options = within(mentionListbox()).getAllByRole('option')
+
+    fireEvent.keyDown(textarea(), { key: 'ArrowDown' })
+    expect(options[1]).toHaveAttribute('aria-selected', 'true')
+    expect(options[0]).toHaveAttribute('aria-selected', 'false')
+    expect(textarea()).toHaveAttribute('aria-activedescendant', options[1]?.id)
+
+    fireEvent.keyDown(textarea(), { key: 'ArrowDown' })
+    expect(textarea()).toHaveAttribute('aria-activedescendant', options[0]?.id)
+
+    fireEvent.keyDown(textarea(), { key: 'ArrowUp' })
+    expect(textarea()).toHaveAttribute('aria-activedescendant', options[1]?.id)
+  })
+
+  it('Enter picks the option the arrows moved to', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    fireEvent.change(textarea(), { target: { value: '@' } })
+    fireEvent.keyDown(textarea(), { key: 'ArrowDown' })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(textarea()).toHaveValue('@zorro-bravo ')
+  })
+
+  it('closes on Esc, keeps the text, and typing again re-opens it', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    fireEvent.change(textarea(), { target: { value: '@lu' } })
+    expect(mentionListbox()).toBeInTheDocument()
+
+    fireEvent.keyDown(textarea(), { key: 'Escape' })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(textarea()).toHaveValue('@lu')
+    // Audit A12 — a dismissed token is a plain textarea again.
+    expect(textarea()).not.toHaveAttribute('role')
+    expect(textarea()).not.toHaveAttribute('aria-expanded')
+
+    // Esc is dismissal, not destruction: the next keystroke re-opens.
+    fireEvent.change(textarea(), { target: { value: '@lun' } })
+    expect(mentionListbox()).toBeInTheDocument()
+    expect(textarea()).toHaveAttribute('role', 'combobox')
+  })
+
+  it('a mouse click picks without moving the focus away from the input', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+    textarea().focus()
+    fireEvent.change(textarea(), { target: { value: '@zo' } })
+    fireEvent.click(within(mentionListbox()).getByRole('option', { name: /zorro-bravo/ }))
+
+    expect(textarea()).toHaveValue('@zorro-bravo ')
+    expect(textarea()).toHaveFocus()
+  })
+
+  it('a DM view completes the peer nick', () => {
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, peerNick: 'luna-cauta' }} />)
+    fireEvent.change(textarea(), { target: { value: '@lu' } })
+    expect(within(mentionListbox()).getAllByRole('option')).toHaveLength(1)
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(textarea()).toHaveValue('@luna-cauta ')
+    expect(sendDm).not.toHaveBeenCalled()
+  })
+
+  it('never offers the own nickname and deduplicates repeated peer nicks', () => {
+    // The roster is the PEERS only (the /dm §10.7 precedent: the user
+    // themselves is never a candidate), and two peers announcing the same
+    // nick share one completion entry.
+    const duplicated: Peer[] = [
+      { id: 'peer-1', nickname: 'luna-cauta', fingerprint: null, latencyMs: 42, degraded: false },
+      { id: 'peer-2', nickname: 'luna-cauta', fingerprint: null, latencyMs: 42, degraded: false },
+    ]
+    render(<ChatInput room={makeRoom({ peers: duplicated })} />)
+    fireEvent.change(textarea(), { target: { value: '@' } })
+
+    expect(within(mentionListbox()).getAllByRole('option')).toHaveLength(1)
+  })
+
+  it('the slash and mention popups are mutually exclusive', () => {
+    render(<ChatInput room={makeRoom({ peers: ROSTER_PEERS })} />)
+
+    fireEvent.change(textarea(), { target: { value: '/n' } })
+    expect(screen.getByRole('listbox', { name: SLASH_POPUP_LABEL })).toBeInTheDocument()
+    expect(screen.queryByRole('listbox', { name: MENTION_POPUP_LABEL })).not.toBeInTheDocument()
+
+    fireEvent.change(textarea(), { target: { value: '@lu' } })
+    expect(screen.getByRole('listbox', { name: MENTION_POPUP_LABEL })).toBeInTheDocument()
+    expect(screen.queryByRole('listbox', { name: SLASH_POPUP_LABEL })).not.toBeInTheDocument()
   })
 })
 

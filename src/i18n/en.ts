@@ -162,6 +162,12 @@ export const en = {
    * row and the accessible name of the per-row menu it opens: the same
    * actions the hover-revealed inline buttons offer on fine pointers. */
   'common.messageActions': 'Message actions',
+  /**
+   * Audit D13 — accessible name/tooltip of the row copy affordance and its
+   * touch-menu entry: copies the message body's RAW markdown source, with
+   * the `common.copied`/`common.copyFailed` toast pair as feedback.
+   */
+  'common.copyMessage': 'Copy message',
 
   /**
    * Issue #104 — the service-worker update toast (App-level, bottom corner):
@@ -605,6 +611,13 @@ export const en = {
   'chat.messageAria': 'Write a message',
   'chat.messagePlaceholder': 'Message (Markdown)…',
   'chat.markdownHint': '**bold** · *italic* · `code`',
+
+  /**
+   * Audit D13 — accessible name of the composer's @-mention popup (the
+   * second inline listbox: the slash-popup pattern over the conversation
+   * roster — the room's peers or the DM peer; never the user's own nick).
+   */
+  'chat.mentionPopupLabel': 'Mention suggestions',
 
   /** Password-recovery offer over a not-found room (issue #41, RF-05). */
   'chat.joinWithPasswordLabel': 'Join with password',

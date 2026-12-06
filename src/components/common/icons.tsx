@@ -232,8 +232,8 @@ export function LinkIcon(props: IconProps) {
 /**
  * Global DM channel marker (audit I3): a globe glyph for the channels
  * backed by the opt-in signal swarm (§12.5), replacing the frozen English
- * text marker «(global)». Decoration only: the DmChannelMark badge that
- * renders it carries the translated accessible name and tooltip.
+ * text marker «(global)». Decoration only: the DmChannelMark badge that renders it
+ * carries the translated accessible name and tooltip.
  */
 export function GlobeIcon(props: IconProps) {
   return (
@@ -241,6 +241,21 @@ export function GlobeIcon(props: IconProps) {
       <circle cx="10" cy="10" r="7.25" />
       <ellipse cx="10" cy="10" rx="3.25" ry="7.25" />
       <path d="M2.75 10h14.5" />
+    </IconBase>
+  )
+}
+
+/**
+ * Copy-message action (audit D13): the classic copy glyph — a front sheet
+ * overlapping a back sheet's top-left corner. Decoration only: the row
+ * affordance and the touch-menu entry that render it carry their own
+ * localized aria-label/title (`common.copyMessage`).
+ */
+export function CopyIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="7.5" y="7.5" width="9.5" height="9.5" rx="1.5" />
+      <path d="M12.5 4.75H4.75a1.5 1.5 0 0 0-1.5 1.5v8.25" />
     </IconBase>
   )
 }

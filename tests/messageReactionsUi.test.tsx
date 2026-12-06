@@ -4,8 +4,11 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MessageFeed } from '../src/components/chat/MessageFeed'
+import { FeedbackToast } from '../src/components/common/FeedbackToast'
+import { useToastStore } from '../src/components/common/toastStore'
 import { toggleReaction } from '../src/lib/p2p/roomManager'
 import {
+  COPY_MESSAGE_LABEL,
   REACTION_ADD_LABEL,
   REACTION_BAR_LABEL,
   REACTIONS_ROW_LABEL,
@@ -87,6 +90,9 @@ function chipNames(): string[] {
 beforeEach(() => {
   localStorage.clear()
   useSettingsStore.getState().resetSettings()
+  // The shared feedback toast is a module-level store: a stale toast from a
+  // previous test must never leak into the next assertion.
+  useToastStore.getState().dismiss()
   // The feed resolves the own nickname for chip tooltips from the identity.
   useAppStore.setState({
     identity: { nickname: 'yo-propio', fingerprint: 'A31F 09BC', createdAt: 0 },
@@ -95,6 +101,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  useToastStore.getState().dismiss()
   vi.mocked(toggleReaction).mockClear()
 })
 
@@ -221,11 +228,16 @@ describe('quick-pick bar', () => {
     ])
 
     expect(screen.queryByRole('button', { name: REACTION_ADD_LABEL })).not.toBeInTheDocument()
-    // Audit D1 — and no touch menu trigger either (the menu would have no
-    // React entry to offer).
-    expect(screen.queryByRole('button', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: REACTIONS_ROW_LABEL })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '👍 1' })).not.toBeInTheDocument()
+    // Audit D13 — the ⋯ trigger itself REMAINS: copying needs no swarm, so
+    // the menu still exists carrying (at least) the Copy entry. No React
+    // entry is mirrored into it.
+    expect(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    expect(within(menu).getByRole('menuitem', { name: COPY_MESSAGE_LABEL })).toBeInTheDocument()
+    expect(within(menu).queryByRole('menuitem', { name: REACTION_ADD_LABEL })).not.toBeInTheDocument()
   })
 })
 
@@ -348,6 +360,104 @@ describe('message row actions (audit D1)', () => {
 
     fireEvent.keyDown(screen.getByText('hola 0'), { key: 'Escape' })
     expect(screen.queryByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit D13 — copy-message: every user row gains a copy affordance on both
+// per-row surfaces — the hover/focus-revealed inline button (fine pointers)
+// and a «Copy message» entry in the ⋯ touch menu — writing the body's RAW
+// markdown source to the clipboard and confirming on the shared H2 toast
+// (success «Copied», honest warning on a denied clipboard).
+// ---------------------------------------------------------------------------
+
+function stubClipboard(writeText: ReturnType<typeof vi.fn>): void {
+  Object.defineProperty(window.navigator, 'clipboard', {
+    value: { writeText },
+    configurable: true,
+  })
+}
+
+/** The feed plus THE shared toast renderer (App mounts it once). */
+function renderFeedWithToast(messages: Message[], peers: Peer[] = PEERS) {
+  return render(
+    <>
+      <MessageFeed
+        messages={messages}
+        peers={peers}
+        fifoTrimmed={false}
+        expiredCount={0}
+        recoveredCount={0}
+        ariaLabel="feed"
+      />
+      <FeedbackToast />
+    </>,
+  )
+}
+
+describe('copy message (audit D13)', () => {
+  it('the hover-revealed button copies the RAW markdown source and toasts «Copied»', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    renderFeedWithToast([
+      makeMessage({ text: '**hola** `code` and a [link](https://example.com)' }),
+    ])
+
+    const copy = screen.getByRole('button', { name: COPY_MESSAGE_LABEL })
+    // Same D1 reveal vocabulary as the reaction opener/mute: opacity-only.
+    expect(copy).toHaveClass('opacity-0', 'group-hover:opacity-100')
+    expect(copy).toHaveClass('pointer-coarse:hidden')
+
+    fireEvent.click(copy)
+
+    // The RAW source — never the rendered HTML.
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith('**hola** `code` and a [link](https://example.com)')
+    const toast = await screen.findByText('Copied')
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'success')
+  })
+
+  it('works on own rows too (the affordance rides the D4 meta cluster)', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    renderFeedWithToast([makeMessage({ authorId: 'self', text: 'mi propio mensaje' })])
+
+    fireEvent.click(screen.getByRole('button', { name: COPY_MESSAGE_LABEL }))
+
+    expect(writeText).toHaveBeenCalledWith('mi propio mensaje')
+    await screen.findByText('Copied')
+  })
+
+  it('a denied clipboard shows the honest warning toast', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    stubClipboard(writeText)
+    renderFeedWithToast([makeMessage()])
+
+    fireEvent.click(screen.getByRole('button', { name: COPY_MESSAGE_LABEL }))
+
+    const toast = await screen.findByText('Copy failed — the browser blocked clipboard access.')
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'warning')
+    expect(screen.queryByText('Copied')).not.toBeInTheDocument()
+  })
+
+  it('the touch menu carries the Copy entry and closes after the action', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    renderFeedWithToast([makeMessage()])
+
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    fireEvent.click(within(menu).getByRole('menuitem', { name: COPY_MESSAGE_LABEL }))
+
+    expect(writeText).toHaveBeenCalledWith('hola 0')
+    expect(screen.queryByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
+  })
+
+  it('system lines keep no copy affordance', () => {
+    renderFeed([makeMessage({ kind: 'system', authorId: 'system', text: '— hola —' })])
+
+    expect(screen.queryByRole('button', { name: COPY_MESSAGE_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
   })
 })
 

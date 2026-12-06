@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, useLayoutEffect, type FormEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useLayoutEffect,
+  type FormEvent,
+} from 'react'
 import { CHAR_COUNTER_FROM, TYPING_IDLE_STOP_MS, TYPING_SIGNAL_THROTTLE_MS } from '../../lib/feed'
 import { MAX_MESSAGE_TTL_S, MAX_PLAINTEXT_LENGTH, MIN_MESSAGE_TTL_S } from '../../lib/p2p/protocol'
 import { t, useT } from '../../i18n/index'
@@ -51,6 +59,15 @@ const SLASH_LISTBOX_ID = 'slash-command-listbox'
 const SLASH_OPTION_ID_PREFIX = 'slash-command-option'
 
 /**
+ * Audit D13 — DOM id of the mention-candidate listbox and id prefix of one
+ * mention option. Same ARIA plumbing as the slash popup (a textarea-driven
+ * combobox), separate ids so `aria-controls`/`aria-activedescendant` always
+ * name the popup that is actually open.
+ */
+const MENTION_LISTBOX_ID = 'mention-listbox'
+const MENTION_OPTION_ID_PREFIX = 'mention-option'
+
+/**
  * Shape of a value while the verb token is being typed: a leading '/' and
  * no whitespace yet. This is what makes the popup a verb picker: it opens
  * on '/' (and '/n', '/h'…), stays open while the verb completes and closes
@@ -58,6 +75,16 @@ const SLASH_OPTION_ID_PREFIX = 'slash-command-option'
  * matches — the value starts with the backslash, not the slash.
  */
 const SLASH_TOKEN_PATTERN = /^\/\S*$/
+
+/**
+ * Audit D13 — shape of the text before the caret while an @-token is being
+ * typed: an '@' at a TOKEN START (the value's beginning or right after
+ * whitespace — never mid-word, so `mail@host` stays plain text) followed by
+ * a partial nick with no whitespace yet, anchored at the caret. Tested
+ * against `value.slice(0, caret)`: the token is whatever is being typed,
+ * not a value the caret has already left.
+ */
+const MENTION_TOKEN_PATTERN = /(^|\s)@(\S*)$/
 
 /**
  * M3 — composer context for a DM view (RF-04).
@@ -133,6 +160,21 @@ export interface DmComposerContext {
  * path is sendDm/sendManualDm: /me sends a DM there, while room-scoped
  * commands (/leave, /clear) naturally answer with the executor's
  * NO_ACTIVE_ROOM_TEXT line in the focused feed.
+ *
+ * Audit D13 — `@` mention autocomplete: while an @-token is being typed
+ * (an '@' at a token start — value beginning or after whitespace, never
+ * mid-word — followed by a partial nick, anchored at the caret) a second
+ * inline popup lists the conversation roster's nicknames (the room's peers,
+ * deduplicated, or the DM peer's nick; never the user's own — the /dm
+ * precedent) filtered by case-insensitive prefix. Rendering, positioning,
+ * the ARIA combobox plumbing and the keyboard model are the slash popup's
+ * exact contract: ↑ ↓ cycle with wraparound, Enter/Tab insert the completed
+ * `@nick ` (one trailing space; PLAIN composer text — the mention chips
+ * render per the existing markdown highlighting and the wire format is
+ * untouched), Esc dismisses (typing re-opens), a token with no matches
+ * opens nothing. The combobox role rides the same A12 gating as the slash
+ * popup: only an actually-open popup (either one) turns the textarea into
+ * a combobox naming its listbox.
  */
 export function ChatInput(props: {
   room?: Room
@@ -159,6 +201,17 @@ export function ChatInput(props: {
   // Issue #99 — Esc closes the popup; typing re-opens it. Separated from
   // the value-shape so closing is explicit user intent, not a side effect.
   const [slashDismissed, setSlashDismissed] = useState(false)
+  // Audit D13 — the mention popup's twin dismissal flag (same contract as
+  // slashDismissed: Esc closes, typing re-opens).
+  const [mentionDismissed, setMentionDismissed] = useState(false)
+  // Audit D13 — the caret position at the last change event. The @-token is
+  // anchored at the caret (the slash token can only sit at position 0, so
+  // it needs no caret tracking). Component STATE on purpose — the react-
+  // hooks rules forbid reading a ref during render, and the token (and the
+  // popup derived from it) is a render-level fact. It never causes an extra
+  // render: every caret write rides a value write (the same onChange
+  // commit), so React batches them into one pass.
+  const [caret, setCaret] = useState(0)
   // Issue #99 — transient inline hint for a rejected submit (unknown verb,
   // parse-level error). Static role="status" region: appears on submit,
   // cleared on the next edit, a successful send or an Esc with the popup
@@ -208,6 +261,39 @@ export function ChatInput(props: {
     : []
   const slashOpen = !slashDismissed && slashCandidates.length > 0
   const activeCandidate = slashOpen ? slashCandidates[activeIndex] : undefined
+
+  // Audit D13 — the mention roster: the nicknames of the CURRENT
+  // conversation — the room's peers (deduplicated: two peers announcing the
+  // same nick share one completion; empty nicknames are dropped) or the DM
+  // peer's nick. The own nickname is never a candidate (the /dm precedent,
+  // spec §10.7: the user themselves is never a candidate). Memoized so a
+  // re-render without a roster change does not rebuild the Set.
+  const mentionRoster = useMemo(() => {
+    if (room !== undefined) {
+      const nicks = new Set<string>()
+      for (const peer of room.peers) if (peer.nickname !== '') nicks.add(peer.nickname)
+      return [...nicks]
+    }
+    const peerNick = dm?.peerNick
+    return peerNick !== undefined && peerNick !== '' ? [peerNick] : []
+  }, [room, dm])
+
+  // Audit D13 — the @-mention popup: while an @-token is being typed (see
+  // MENTION_TOKEN_PATTERN) the roster filters by case-insensitive prefix —
+  // a bare '@' offers everyone, '@lu' narrows to luna-cauta, and a token
+  // with no matches (or no popup-worthy token at all) closes the popup.
+  // The mention and slash popups are mutually exclusive by construction
+  // (a '/'-token value never matches the @-token shape), but every shared
+  // consumer below keys on the slash popup first, defensively.
+  const mentionToken = MENTION_TOKEN_PATTERN.exec(value.slice(0, caret))
+  const mentionMatches =
+    mentionToken === null
+      ? []
+      : mentionRoster.filter((nick) => nick.toLowerCase().startsWith(mentionToken[2].toLowerCase()))
+  const mentionOpen = !mentionDismissed && mentionToken !== null && mentionMatches.length > 0
+  const activeMentionIndex =
+    mentionOpen && mentionMatches.length > 0 ? Math.min(activeIndex, mentionMatches.length - 1) : 0
+  const activeMention = mentionOpen ? mentionMatches[activeMentionIndex] : undefined
 
   const resizeTextarea = useCallback(() => {
     const element = textareaRef.current
@@ -357,6 +443,34 @@ export function ChatInput(props: {
     requestAnimationFrame(resizeTextarea)
   }
 
+  /**
+   * Audit D13 — a mention pick: the @-token under the caret ('@' + the
+   * partial nick) is replaced with the completed `@nick ` — one trailing
+   * space closes the token and dismisses the popup. PLAIN composer text:
+   * the mention chips render through the existing markdown highlighting and
+   * the wire format is untouched (nothing but the composer's value
+   * changes). Text after the caret survives (the token is replaced, not the
+   * rest of the line), and the caret lands after the inserted space via the
+   * pendingCaretRef promise (the same mechanism as a slash pick).
+   */
+  const insertMention = (nick: string) => {
+    const caretNow = Math.min(caret, value.length)
+    const before = value.slice(0, caretNow)
+    const match = MENTION_TOKEN_PATTERN.exec(before)
+    if (match === null) return
+    const tokenStart = before.length - match[2].length - 1 // the '@'
+    const caretAfter = tokenStart + 1 + nick.length + 1
+    const filled = `${value.slice(0, tokenStart)}@${nick} ${value.slice(caretNow)}`
+    setValue(filled)
+    // The state caret follows the promise the pendingCaretRef effect
+    // applies to the DOM: without it the (stale) pre-insert caret would
+    // keep matching the old token prefix and the popup would stay open.
+    setCaret(caretAfter)
+    setHint(null)
+    pendingCaretRef.current = caretAfter
+    requestAnimationFrame(resizeTextarea)
+  }
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     submit()
@@ -426,6 +540,40 @@ export function ChatInput(props: {
             ))}
           </ul>
         )}
+        {mentionOpen && (
+          /* Audit D13 — the @-mention popup: the slash popup's rendering
+             pattern verbatim (floating above the composer, C2 elevation,
+             options never focusable so the textarea keeps the focus), fed
+             by the conversation roster. Mutually exclusive with the slash
+             popup by construction. */
+          <ul
+            id={MENTION_LISTBOX_ID}
+            role="listbox"
+            aria-label={t('chat.mentionPopupLabel')}
+            className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface py-1 shadow-elevated-md"
+          >
+            {mentionMatches.map((nick, index) => (
+              <li
+                key={nick}
+                id={`${MENTION_OPTION_ID_PREFIX}-${index}`}
+                role="option"
+                aria-selected={index === activeMentionIndex}
+                onMouseEnter={() => setActiveIndex(index)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => insertMention(nick)}
+                className={`flex cursor-pointer items-center gap-0.5 px-3 py-1.5 text-sm ${
+                  index === activeMentionIndex ? 'bg-bg' : ''
+                }`}
+              >
+                {/* The '@' echo is chrome (muted); the nick itself is the
+                    completion's data. Plain composer text goes out — the
+                    chip styling happens at render, per the highlighting. */}
+                <span className="text-muted">@</span>
+                <span className="font-medium text-text">{nick}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           ref={textareaRef}
           rows={1}
@@ -436,25 +584,37 @@ export function ChatInput(props: {
           // Issue #99 — ARIA combobox pattern for the slash popup: the
           // textarea keeps the focus and announces the active candidate
           // through aria-activedescendant (the options are never focusable).
-          // Audit A12 — the pattern is honest only while the popup is
+          // Audit A12 — the pattern is honest only while a popup is
           // actually open (the code's own gating: a `/`-token value with
-          // candidates and no Esc dismissal). At rest — plain text, an
-          // empty composer, a dismissed token or a candidate-less verb —
-          // the textarea announces as a plain textarea, never as a phantom
-          // collapsed combobox; the popup keys are gated on the same
-          // `slashOpen` condition, so the keyboard contract is unchanged.
-          role={slashOpen ? 'combobox' : undefined}
-          aria-expanded={slashOpen || undefined}
-          aria-controls={slashOpen ? SLASH_LISTBOX_ID : undefined}
-          aria-activedescendant={
-            activeCandidate === undefined
-              ? undefined
-              : `${SLASH_OPTION_ID_PREFIX}-${activeCandidate.verb}`
+          // candidates and no Esc dismissal). Audit D13 — the mention
+          // popup rides the SAME gating: either open popup turns the
+          // textarea into a combobox naming ITS listbox, and at rest —
+          // plain text, an empty composer, a dismissed token or a
+          // candidate-less token — the textarea announces as a plain
+          // textarea, never as a phantom collapsed combobox; the popup keys
+          // are gated on the same open conditions, so the keyboard contract
+          // is unchanged.
+          role={slashOpen || mentionOpen ? 'combobox' : undefined}
+          aria-expanded={(slashOpen || mentionOpen) || undefined}
+          aria-controls={
+            slashOpen ? SLASH_LISTBOX_ID : mentionOpen ? MENTION_LISTBOX_ID : undefined
           }
-          aria-autocomplete={slashOpen ? 'list' : undefined}
+          aria-activedescendant={
+            activeCandidate !== undefined
+              ? `${SLASH_OPTION_ID_PREFIX}-${activeCandidate.verb}`
+              : mentionOpen
+                ? `${MENTION_OPTION_ID_PREFIX}-${activeMentionIndex}`
+                : undefined
+          }
+          aria-autocomplete={slashOpen || mentionOpen ? 'list' : undefined}
           onChange={(event) => {
             setValue(event.target.value)
+            // Audit D13 — the caret rides every edit (the @-token is
+            // anchored at it); jsdom-independent: real browsers report the
+            // fresh caret here too.
+            setCaret(event.target.selectionStart)
             setSlashDismissed(false)
+            setMentionDismissed(false)
             setActiveIndex(0)
             setHint(null)
             resizeTextarea()
@@ -464,8 +624,11 @@ export function ChatInput(props: {
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
-              // Popup open: Enter picks the active candidate, never sends.
+              // Popup open: Enter picks the active candidate, never sends
+              // (the slash popup wins if both states were somehow live —
+              // they are mutually exclusive by construction).
               if (activeCandidate !== undefined) selectCandidate(activeCandidate)
+              else if (activeMention !== undefined) insertMention(activeMention)
               else submit()
               return
             }
@@ -491,6 +654,33 @@ export function ChatInput(props: {
                 case 'Escape':
                   event.preventDefault()
                   setSlashDismissed(true)
+                  return
+              }
+            } else if (activeMention !== undefined) {
+              // Audit D13 — the mention popup's keyboard model, the slash
+              // popup's exact contract: ↑ ↓ cycle with wraparound, Enter
+              // and Tab insert (Shift+Tab keeps its focus-move meaning),
+              // Esc dismisses (typing re-opens).
+              switch (event.key) {
+                case 'ArrowDown':
+                  event.preventDefault()
+                  setActiveIndex((index) => (index + 1) % mentionMatches.length)
+                  return
+                case 'ArrowUp':
+                  event.preventDefault()
+                  setActiveIndex(
+                    (index) => (index - 1 + mentionMatches.length) % mentionMatches.length,
+                  )
+                  return
+                case 'Tab':
+                  if (!event.shiftKey) {
+                    event.preventDefault()
+                    insertMention(activeMention)
+                  }
+                  return
+                case 'Escape':
+                  event.preventDefault()
+                  setMentionDismissed(true)
                   return
               }
             } else if (event.key === 'Escape') {

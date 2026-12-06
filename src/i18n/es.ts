@@ -125,6 +125,12 @@ export const es: Translations = {
   'common.reactQuickPick': 'Reaccionar con {emo}',
   'common.messageActions': 'Acciones del mensaje',
 
+  // Auditoría D13 — nombre accesible/tooltip de la acción de copia de la
+  // fila y su entrada en el menú táctil: copia la fuente markdown del
+  // cuerpo del mensaje (sin el HTML renderizado); el par de avisos
+  // common.copied/common.copyFailed confirma el resultado.
+  'common.copyMessage': 'Copiar el mensaje',
+
   'common.updateAvailable': 'Nueva versión disponible',
   'common.updateReload': 'Recargar',
   'common.updateToastDismiss': 'Descartar el aviso',
@@ -422,6 +428,12 @@ export const es: Translations = {
   'chat.messageAria': 'Escribe un mensaje',
   'chat.messagePlaceholder': 'Mensaje (Markdown)…',
   'chat.markdownHint': '**negrita** · *cursiva* · `código`',
+
+  // Auditoría D13 — nombre accesible del popup de menciones del compositor
+  // (el segundo listbox en línea: el patrón del popup de comandos sobre el
+  // roster de la conversación — los pares de la sala o el par del DM; nunca
+  // el apodo propio).
+  'chat.mentionPopupLabel': 'Sugerencias de menciones',
 
   'chat.joinWithPasswordLabel': 'Unirse con contraseña',
   'chat.passwordJoinPrompt': 'Si la sala tiene contraseña, únete con ella:',
