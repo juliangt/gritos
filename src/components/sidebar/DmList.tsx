@@ -3,6 +3,18 @@ import { useT } from '../../i18n/index'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import type { DmChannel } from '../../stores/useAppStore'
 
+/*
+ * Audit A4 — visible selected state for sidebar rows: a 3px accent bar on
+ * the leading edge, inset inside the rounded row (absolute, so layout is
+ * unchanged) on top of the existing bold label. The accent clears 3:1
+ * (WCAG 1.4.11) against the sidebar surface in both themes, unlike the old
+ * `bg-surface` fill, which was the exact color of the sidebar. Hover uses
+ * the page-background token for the same reason. Same treatment as
+ * RoomList/PeerList.
+ */
+const SELECTED_ROW_CLASSES =
+  'before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-accent before:content-[""]'
+
 /**
  * "Direct messages" section (RF-04, §10.1): one row per open DM channel
  * with the unread badge; clicking focuses the conversation, which clears
@@ -77,8 +89,10 @@ export function DmList(props: {
                     ? undefined
                     : t('dm.peerDisconnectedHistory')
                 }
-                className={`flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-surface ${
-                  channel.peerId === props.activePeerId ? 'bg-surface font-semibold' : ''
+                className={`relative flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-bg ${
+                  channel.peerId === props.activePeerId
+                    ? `font-semibold ${SELECTED_ROW_CLASSES}`
+                    : ''
                 }`}
               >
                 <span className="truncate">{channel.peerNick}</span>
