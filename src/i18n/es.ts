@@ -353,6 +353,15 @@ export const es: Translations = {
   // atrás). El icono es el TimerIcon aria-hidden.
   'feed.ttlRowHint': 'Desaparece a las {time}',
 
+  // Audit D9 (P2) — pending marker of an own queued message (appended while
+  // the room was still searching, envelope parked in the pendingChats
+  // queue): `queuedLabel` is the muted visible text next to the hollow clock
+  // glyph; `queuedAria` is the aria-label and title of the marker span,
+  // distinct from the labels of the ✓ receipt. The manager's flush clears
+  // it (markQueuedSent) and the ordinary receipt renders again.
+  'feed.queuedLabel': 'En cola',
+  'feed.queuedAria': 'En cola — aún no enviado',
+
   // Audit H1 — the empty room reads as a calm narrative, not a problem:
   // being first is normal, the share-the-name ask stays folded into the
   // one line.

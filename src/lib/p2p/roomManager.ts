@@ -1598,6 +1598,14 @@ export function sendChat(
     if (connection.status !== 'connected') {
       queuePendingChat(connection, wire)
     } else {
+      // Audit D9 — the local echo below stamps `queued` from the status at
+      // append time, but a password room's sealed deliver runs later (the
+      // sendChain): a first peer join in that window sends DIRECTLY, so the
+      // stale queued marker must clear with the real dispatch. Public rooms
+      // deliver synchronously BEFORE the echo exists, so this is a no-op
+      // there (the echo then stamps the same connected status). The flush
+      // path clears the flag for queue-dispatched envelopes.
+      useAppStore.getState().markQueuedSent(roomId, [wire.id])
       safeSend(connection.actions.chat, wire)
     }
   }
@@ -1622,6 +1630,17 @@ export function sendChat(
   // Own echo expires on the receiver clock too (issue #96): the author's
   // copy disappears together with every peer's.
   const expiresAt = expiresAtFor(ttl, Date.now())
+  // Audit D9 — a message appended while the room has no DataChannel must not
+  // render the ✓ receipt as if it had been sent: the envelope is (or is
+  // about to be) parked in pendingChats, so the echo carries the `queued`
+  // marker and the row renders the distinct pending state until the flush
+  // dispatches it (markQueuedSent clears the flag; Message.queued). The
+  // status check matches `deliver`'s queue decision — same connection, and
+  // for public rooms the exact same tick; the sealed password-room window is
+  // corrected in `deliver` itself. A message sent while connected never
+  // carries the flag (DMs never queue at all — they append only after a
+  // successful directed send).
+  const queued = connection.status !== 'connected'
   useAppStore.getState().appendMessage(roomId, {
     id: envelope.id,
     roomId,
@@ -1631,6 +1650,7 @@ export function sendChat(
     ts: envelope.ts,
     encrypted: false,
     status: 'sent',
+    ...(queued ? { queued: true } : {}),
     ...(opts?.isAction === true ? { isAction: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
   })
@@ -2016,12 +2036,24 @@ function queuePendingChat(connection: RoomInternals, envelope: Envelope): void {
   }
 }
 
-/** Flushes chat envelopes queued while the room had no DataChannel yet. */
+/**
+ * Flushes chat envelopes queued while the room had no DataChannel yet.
+ * Audit D9 — every flushed envelope's local echo stops rendering the queued
+ * marker: the messages have now been sent to a peer (the ordinary pending ✓
+ * takes over until the receipt lands). Only what the flush actually
+ * dispatches flips — the cap-dropped oldest (issue #20) stay honestly
+ * queued, since no peer ever received them.
+ */
 function flushPendingChats(connection: RoomInternals): void {
   const pending = connection.pendingChats
   connection.pendingChats = []
   for (const envelope of pending) {
     safeSend(connection.actions.chat, envelope)
+  }
+  if (pending.length > 0) {
+    useAppStore
+      .getState()
+      .markQueuedSent(connection.roomId, pending.map((envelope) => envelope.id))
   }
 }
 

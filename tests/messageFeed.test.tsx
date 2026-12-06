@@ -753,6 +753,96 @@ describe('MessageItem TTL badge (audit D7)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Audit D9 (P2) — a queued own message (room still searching, envelope parked
+// in the manager's pendingChats queue) used to render the same ✓ receipt as a
+// delivered one. The queued row now shows a distinct pending marker in the
+// receipt slot of the D4 meta cluster — the hollow clock (the shared
+// TimerIcon) plus a muted "Queued" text — with a "Queued — not sent yet"
+// aria-label instead of the receipt's. The flush clears the flag and the
+// ordinary receipt returns; a delivered status always wins over a stale flag.
+// ---------------------------------------------------------------------------
+
+describe('MessageItem queued state (audit D9)', () => {
+  function feedProps() {
+    return {
+      peers: [] as Peer[],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  function ownRow(overrides: Partial<Message> = {}): Message {
+    return { ...makeMessages(1)[0]!, authorId: 'self', ...overrides }
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    useAppStore.setState({
+      identity: { nickname: 'yo-propio', fingerprint: 'A31F 09BC', createdAt: 0 },
+    })
+  })
+
+  afterEach(cleanup)
+
+  it('a queued row renders the pending marker instead of the ✓ receipt', () => {
+    render(<MessageFeed {...feedProps()} messages={[ownRow({ queued: true, status: 'sent' })]} />)
+
+    const marker = screen.getByLabelText('Queued — not sent yet')
+    expect(marker).toHaveAttribute('title', 'Queued — not sent yet')
+    // The hollow clock glyph is the shared aria-hidden TimerIcon; the muted
+    // "Queued" text rides beside it.
+    expect(marker.querySelector('svg')).not.toBeNull()
+    expect(marker.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(marker).toHaveTextContent('Queued')
+    // No receipt label anywhere on the row: queued ≠ sent.
+    expect(screen.queryByLabelText('sent, pending receipt')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('delivered')).not.toBeInTheDocument()
+  })
+
+  it('the marker rides the receipt slot of the D4 meta cluster', () => {
+    render(<MessageFeed {...feedProps()} messages={[ownRow({ queued: true, status: 'sent' })]} />)
+
+    const marker = screen.getByLabelText('Queued — not sent yet')
+    const meta = marker.parentElement as HTMLElement
+    expect(meta).toHaveClass('inline-flex', 'whitespace-nowrap')
+    // Right after the HH:MM — exactly where the receipt sits on sent rows.
+    expect(meta.querySelector('time')!.nextElementSibling).toBe(marker)
+  })
+
+  it('the flip renders: clearing the flag restores the ordinary receipt', () => {
+    const { rerender } = render(
+      <MessageFeed {...feedProps()} messages={[ownRow({ queued: true, status: 'sent' })]} />,
+    )
+    expect(screen.getByLabelText('Queued — not sent yet')).toBeInTheDocument()
+
+    // The manager's flush dispatched the envelope (markQueuedSent cleared
+    // the flag): the queued marker is gone, the pending ✓ is back.
+    rerender(
+      <MessageFeed {...feedProps()} messages={[ownRow({ queued: false, status: 'sent' })]} />,
+    )
+    expect(screen.queryByLabelText('Queued — not sent yet')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('sent, pending receipt').querySelector('svg')).not.toBeNull()
+  })
+
+  it('a delivered receipt wins over a stale queued flag', () => {
+    render(
+      <MessageFeed {...feedProps()} messages={[ownRow({ queued: true, status: 'delivered' })]} />,
+    )
+    expect(screen.getByLabelText('delivered').querySelector('svg')).not.toBeNull()
+    expect(screen.queryByLabelText('Queued — not sent yet')).not.toBeInTheDocument()
+  })
+
+  it('rows without the flag render the receipts exactly as before', () => {
+    render(<MessageFeed {...feedProps()} messages={[ownRow({ status: 'sent' })]} />)
+    expect(screen.queryByLabelText('Queued — not sent yet')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('sent, pending receipt')).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Audit D5 (P2) — consecutive messages of the same author group: MessageFeed
 // computes lib/feed's belongsToGroup (same authorId within five minutes,
 // same local day, no system line in between) per row and passes `grouped`

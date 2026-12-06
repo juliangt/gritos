@@ -166,6 +166,20 @@ export interface Message {
    * memory-only like every feed field.
    */
   recovered?: boolean
+  /**
+   * Audit D9 — the room send path parked this envelope in the manager's
+   * pendingChats queue: the room had no DataChannel when the local echo was
+   * appended (§10.3), so no peer holds it yet and the row must not render
+   * the ✓ receipt as if it had been sent. The manager flips it false when
+   * the first peer join flushes the queue (the marker then renders as the
+   * ordinary pending ✓). ROOM-ONLY by construction: the DM paths append
+   * their local echo only AFTER a successful directed send and a refused
+   * DM never appends at all (no §10.3 queue to hide behind), so a DM row is
+   * never queued. Memory-only presentation flag like every feed field; a
+   * delivered receipt always wins over a stale flag (a peer can only
+   * receipt a message it actually received).
+   */
+  queued?: boolean
 }
 
 export type RoomStatus = 'searching' | 'connected' | 'error'
@@ -582,6 +596,15 @@ export interface AppActions {
   clearRoomFeed: (roomId: string) => void
   markMessagesDelivered: (roomId: string, ids: string[]) => void
   /**
+   * Audit D9 — clears the `queued` marker of the given own room messages:
+   * the manager's pendingChats flush dispatched them to a peer (§10.3), so
+   * the rows render the ordinary pending ✓ again. Only own messages whose
+   * flag is still set flip; unknown ids, other authors' rows and already
+   * cleared flags no-op (state-untouched when nothing changed). Rooms only:
+   * DM feeds never carry the flag (see Message.queued).
+   */
+  markQueuedSent: (roomId: string, ids: string[]) => void
+  /**
    * Issue #96 — removes every message whose `expiresAt` is due at `now` from
    * ALL room and DM feeds in one pass, accumulating each feed's
    * `expiredCount` (the local separator). Delivered receipts are never
@@ -780,7 +803,22 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       return changed ? { rooms: { ...state.rooms, [roomId]: { ...room, messages } } } : state
     }),
 
-  // Issue #102 — the recovered append: same FIFO-cap discipline as the live
+  // Audit D9 — the pendingChats flush dispatches the queued envelopes; the
+  // rows stop rendering the queued marker (the ordinary pending ✓ returns).
+  markQueuedSent: (roomId, ids) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      const idSet = new Set(ids)
+      let changed = false
+      const messages = room.messages.map((message) => {
+        if (message.authorId !== 'self' || !idSet.has(message.id)) return message
+        if (message.queued !== true) return message
+        changed = true
+        return { ...message, queued: false }
+      })
+      return changed ? { rooms: { ...state.rooms, [roomId]: { ...room, messages } } } : state
+    }),
   // path, but arrival-silent (no unread) and latching the recovered
   // separator counter instead. `fifoTrimmed` latches when the append had to
   // trim (same formula as appendMessage).

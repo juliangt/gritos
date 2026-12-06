@@ -177,6 +177,18 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * TimerIcon). Presentation only: TTL semantics, the sweep and the composer
  * control are untouched.
  *
+ * Audit D9 (P2) — a queued own message looked exactly like a delivered one:
+ * in a searching room the row showed the same ✓ receipt although the
+ * envelope was still parked in the manager's pendingChats queue (§10.3) and
+ * no peer held it. Own rows whose `queued` flag is set now render a distinct
+ * pending marker in the receipt slot — the hollow clock (the shared
+ * TimerIcon, D7's glyph) plus a muted "Queued" label, with a
+ * "Queued — not sent yet" aria-label instead of the receipt's — until the
+ * first peer join flushes the queue (the manager clears the flag) and the
+ * ordinary ✓/✓✓ receipt takes over. A delivered status always wins over a
+ * stale flag. Room-only by construction: DM echoes append only after a
+ * successful directed send, so DM rows never carry the flag.
+ *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
  * rendered slightly dimmed (an opacity step, the system lines' muted
@@ -366,6 +378,14 @@ export const MessageItem = memo(function MessageItem(props: {
         <TimerIcon size={12} />
       </span>
     )
+  // Audit D9 (P2) — a queued own message (appended while the room was still
+  // searching; Message.queued) must not pass for a delivered one: it renders
+  // a distinct pending marker in the receipt slot — the aria-hidden hollow
+  // TimerIcon plus the muted "Queued" text — with its own aria-label, until
+  // the manager flushes the parked envelope (markQueuedSent clears the flag)
+  // and the ordinary ✓/✓✓ receipt returns. A delivered status always wins
+  // over a stale flag: a peer can only receipt a message it received.
+  const queuedReceipt = props.message.queued === true && props.message.status !== 'delivered'
   const touchTrigger =
     (reactionsOffered || muteAuthor !== null) && (
       /* Audit D1 — the coarse-pointer path: a small muted ⋯ trigger next
@@ -553,23 +573,39 @@ export const MessageItem = memo(function MessageItem(props: {
           <span className="ml-2 inline-flex items-baseline gap-1 whitespace-nowrap text-xs text-muted">
             {timeEl}
             {ttlBadge}
-            <span
-              className="text-xs text-muted"
-              aria-label={
-                props.message.status === 'delivered'
-                  ? t('chat.receiptDelivered')
-                  : t('chat.receiptPending')
-              }
-            >
-              {/* Audit C1 — the ✓/✓✓ receipt glyphs are Check/DoubleCheck
-                  icons (aria-hidden); the span's aria-label keeps speaking
-                  the state. */}
-              {props.message.status === 'delivered' ? (
-                <DoubleCheckIcon size={12} />
-              ) : (
-                <CheckIcon size={12} />
-              )}
-            </span>
+            {queuedReceipt ? (
+              /* Audit D9 — the queued pending marker rides the exact receipt
+                  slot of the D4 cluster: the hollow clock glyph (the shared
+                  TimerIcon, aria-hidden) plus the muted "Queued" label; the
+                  span's aria-label speaks the queued state, distinct from the
+                  delivered/pending receipt labels. */
+              <span
+                className="text-xs text-muted"
+                aria-label={t('feed.queuedAria')}
+                title={t('feed.queuedAria')}
+              >
+                <TimerIcon size={12} />
+                {t('feed.queuedLabel')}
+              </span>
+            ) : (
+              <span
+                className="text-xs text-muted"
+                aria-label={
+                  props.message.status === 'delivered'
+                    ? t('chat.receiptDelivered')
+                    : t('chat.receiptPending')
+                }
+              >
+                {/* Audit C1 — the ✓/✓✓ receipt glyphs are Check/DoubleCheck
+                    icons (aria-hidden); the span's aria-label keeps speaking
+                    the state. */}
+                {props.message.status === 'delivered' ? (
+                  <DoubleCheckIcon size={12} />
+                ) : (
+                  <CheckIcon size={12} />
+                )}
+              </span>
+            )}
             {recoveredBadge}
             {touchTrigger}
             {reactionOpener}

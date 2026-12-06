@@ -199,6 +199,25 @@ describe('encrypted chat flow (§6.4 step 4, §9.3)', () => {
     expect(opened).toEqual(['primero', 'segundo'])
   })
 
+  it('clears the queued marker when a join lands mid-seal and the deliver dispatches directly (audit D9)', async () => {
+    const { roomId, room } = await joinB()
+    // The echo is appended synchronously while 'searching': stamped queued
+    // before the sendChain finishes sealing the envelope.
+    const envelope = manager.sendChat(roomId, 'en cola')
+    expect(envelope).not.toBeNull()
+    const own = () => storedRoom(roomId).messages.find((m) => m.authorId === 'self')
+    expect(own()?.queued).toBe(true)
+
+    // The first peer join lands BEFORE the sealed deliver runs: the
+    // pendingChats queue is still empty (the flush cannot clear the flag),
+    // so the envelope dispatches directly and `deliver` itself must clear
+    // the stale marker with the real send.
+    room.peerJoin('peer-a')
+    await vi.waitFor(() => expect(room.action('chat').sends).toHaveLength(1))
+    expect((room.lastSend('chat').data as Envelope).id).toBe(envelope?.id)
+    expect(own()?.queued).toBe(false)
+  })
+
   it('keeps typing, receipts and presence plaintext in password rooms', async () => {
     const { roomId, room } = await joinB()
     room.peerJoin('peer-a')

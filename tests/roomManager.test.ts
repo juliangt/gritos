@@ -901,6 +901,63 @@ describe('pendingChats cap (issue #20)', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// Audit D9 — the queued marker: a message appended while the room is still
+// searching (envelope parked in pendingChats) must be distinguishable from a
+// sent one, so the local echo carries `queued: true` and the manager clears
+// it exactly when the flush dispatches the envelope (rendering flips the
+// queued marker back to the ordinary ✓ receipt).
+// ---------------------------------------------------------------------------
+
+describe('queued flag lifecycle (audit D9)', () => {
+  it('stamps queued on appends while searching and clears it when the flush dispatches', async () => {
+    const { room, roomId } = await join('lobby')
+    manager.sendChat(roomId, 'en cola')
+    manager.sendChat(roomId, 'también en cola')
+
+    const ownMessages = () => storedRoom(roomId).messages.filter((m) => m.authorId === 'self')
+    // Parked: both rows carry the marker, nothing has gone out.
+    expect(ownMessages().map((m) => m.queued)).toEqual([true, true])
+    expect(room.action('chat').sends).toHaveLength(0)
+
+    room.peerJoin('peer-1')
+    await flushMicrotasks()
+
+    // The flush dispatched both envelopes oldest-first and cleared the flag.
+    expect(ownMessages().map((m) => m.queued)).toEqual([false, false])
+    expect(room.action('chat').sends).toHaveLength(2)
+  })
+
+  it('never stamps queued on a message sent while connected', async () => {
+    const { roomId } = await join('lobby')
+    fake.rooms[fake.rooms.length - 1].peerJoin('peer-1')
+
+    manager.sendChat(roomId, 'directo')
+
+    const own = storedRoom(roomId).messages.find((m) => m.authorId === 'self')
+    expect(own?.queued).toBeUndefined()
+  })
+
+  it('keeps the cap-dropped oldest honestly queued (issue #20 interplay)', async () => {
+    const { room, roomId } = await join('lobby')
+    // Every envelope queues; the cap drops the 5 oldest (issue #20).
+    for (let i = 0; i < PENDING_CHATS_CAP + 5; i += 1) {
+      manager.sendChat(roomId, `msg-${i}`)
+    }
+
+    room.peerJoin('peer-1')
+    await flushMicrotasks()
+
+    const own = storedRoom(roomId).messages.filter((m) => m.authorId === 'self')
+    expect(own).toHaveLength(PENDING_CHATS_CAP + 5)
+    // The dropped envelopes were never dispatched to anyone: still queued.
+    expect(own.slice(0, 5).map((m) => m.queued)).toEqual(Array.from({ length: 5 }, () => true))
+    expect(own.slice(5).map((m) => m.queued)).toEqual(
+      Array.from({ length: PENDING_CHATS_CAP }, () => false),
+    )
+  })
+})
+
 describe('M2 receipts batching (§7.1: debounce + ≤50 ids)', () => {
   it('debounces ~300 ms and batches several ids into one directed payload', async () => {
     const { room } = await join('lobby')

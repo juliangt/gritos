@@ -551,6 +551,18 @@ export const en = {
    */
   'feed.ttlRowHint': 'Disappears at {time}',
 
+  /**
+   * Audit D9 (P2) — the pending marker of a queued own message (appended
+   * while the room was still searching, envelope parked in the manager's
+   * pendingChats queue): `queuedLabel` is the visible muted text next to the
+   * hollow clock glyph, `queuedAria` is the marker span's aria-label and
+   * title — distinct from the ✓ receipt's delivered/pending labels, since
+   * the message has not been sent to anyone yet. Cleared by the manager's
+   * flush (markQueuedSent), after which the ordinary receipt renders.
+   */
+  'feed.queuedLabel': 'Queued',
+  'feed.queuedAria': 'Queued — not sent yet',
+
   // Empty states (M6, spec §10.4 — discrete).
   /**
    * Empty room feed (RF-02). Audit H1 — the default first-run state (empty
