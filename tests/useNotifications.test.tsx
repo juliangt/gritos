@@ -19,17 +19,27 @@ import { fakePeerJoins, installFakeTrystero, makeFakeRemotePeer } from './fakeTr
  * click → window.focus() + origin-view navigation. The Notification API and
  * document.hidden are stubbed; the messages travel through the real
  * (fake-transport) manager receive paths.
+ *
+ * Audit H3: the stub captures the full options object, so the end-to-end
+ * tests also pin the per-conversation tag/renotify/icon contract.
  */
+
+interface CapturedNotificationOptions {
+  body?: string
+  icon?: string
+  tag?: string
+  renotify?: boolean
+}
 
 class FakeNotification {
   static permission = 'granted'
   static instances: FakeNotification[] = []
   onclick: (() => void) | null = null
   title: string
-  options?: { body?: string }
+  options?: CapturedNotificationOptions
   close = vi.fn()
 
-  constructor(title: string, options?: { body?: string }) {
+  constructor(title: string, options?: CapturedNotificationOptions) {
     this.title = title
     this.options = options
     FakeNotification.instances.push(this)
@@ -101,6 +111,10 @@ describe('useNotifications (RF-09 end to end)', () => {
     expect(FakeNotification.instances).toHaveLength(1)
     expect(FakeNotification.instances[0]?.title).toBe('gritos — mention in #general')
     expect(FakeNotification.instances[0]?.options?.body).toBe(`zorro-bravo: hola @${ownNick}`)
+    // Audit H3 — the mention stacks under the room's conversation tag.
+    expect(FakeNotification.instances[0]?.options?.tag).toBe(connection.roomId)
+    expect(FakeNotification.instances[0]?.options?.renotify).toBe(true)
+    expect(FakeNotification.instances[0]?.options?.icon).toBe('./icons/icon-192.png')
 
     FakeNotification.instances[0]?.onclick?.()
     expect(window.focus).toHaveBeenCalledTimes(1)
@@ -198,6 +212,9 @@ describe('useNotifications (RF-09 end to end)', () => {
     expect(FakeNotification.instances).toHaveLength(1)
     expect(FakeNotification.instances[0]?.title).toBe('gritos — DM from luna-cauta')
     expect(FakeNotification.instances[0]?.options?.body).toBe('luna-cauta: can you see me?')
+    // Audit H3 — the DM stacks under the peer's conversation key.
+    expect(FakeNotification.instances[0]?.options?.tag).toBe('peer-a')
+    expect(FakeNotification.instances[0]?.options?.renotify).toBe(true)
 
     FakeNotification.instances[0]?.onclick?.()
     expect(window.focus).toHaveBeenCalledTimes(1)

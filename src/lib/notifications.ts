@@ -15,6 +15,16 @@ import { useSettingsStore } from '../stores/useSettingsStore'
  * on EVERY call (locale-live — the notify* entry points call them at fire
  * time, never at module scope), so a notification renders in the locale
  * active when it fires.
+ *
+ * Audit H3 — stacked, recognizable notifications: every notification
+ * carries the PWA icon and a per-conversation `tag` (the room id or the DM
+ * conversation key) with `renotify: true`, so same-conversation alerts
+ * stack/replace per chat and re-alerting works on Chromium (without
+ * `renotify` a same-tag notification replaces the old one silently). No
+ * sound is requested: the OS plays its own alert, and a custom sound is an
+ * extra surface that needs an explicit opt-in design (a setting) — see the
+ * useUnreadCues hook for the visible-window attention cues (title +
+ * favicon badge).
  */
 
 /** §10.5 — exact DM title format: 'gritos — DM from <nick>'. Locale-live. */
@@ -72,6 +82,24 @@ interface FocusableNotification {
   onclick: (() => void) | null
 }
 
+/**
+ * Audit H3 — the Notification constructor options beyond `body`. `renotify`
+ * is a recent addition to the DOM lib it may be missing from older
+ * TypeScript targets, so it is declared explicitly here.
+ */
+interface TaggedNotificationOptions extends NotificationOptions {
+  /** Chromium/Android: re-alert when a same-tag notification fires again. */
+  renotify?: boolean
+}
+
+/**
+ * The notification icon: the PWA install icon (public/icons/icon-192.png,
+ * the manifest's `any` 192px entry). Relative URL like every asset in the
+ * build (issue #40), so subpath deployments (GitHub Pages project sites)
+ * resolve it.
+ */
+const NOTIFICATION_ICON = './icons/icon-192.png'
+
 /** True when the API exists and the user allowed notifications. */
 export function isNotificationPermissionGranted(): boolean {
   try {
@@ -119,11 +147,22 @@ function gateOpen(): boolean {
   })
 }
 
-/** Shows a notification and wires its click handler; true when shown. */
-function show(title: string, body: string, onClick: () => void): boolean {
+/**
+ * Shows a notification and wires its click handler; true when shown.
+ * `tag` is the conversation key (room id / DM peer id): same-conversation
+ * notifications stack (replace each other) per chat instead of piling up,
+ * and `renotify: true` makes a re-alert audible/visible again on Chromium.
+ */
+function show(title: string, body: string, tag: string, onClick: () => void): boolean {
   try {
     if (!gateOpen()) return false
-    const notification = new Notification(title, { body }) as FocusableNotification
+    const options: TaggedNotificationOptions = {
+      body,
+      icon: NOTIFICATION_ICON,
+      tag,
+      renotify: true,
+    }
+    const notification = new Notification(title, options) as FocusableNotification
     notification.onclick = () => {
       window.focus()
       onClick()
@@ -138,10 +177,11 @@ function show(title: string, body: string, onClick: () => void): boolean {
 
 /**
  * Incoming DM notification (§10.5): title 'gritos — DM de <nick>', body
- * '<nick>: <text>'; click focuses the tab and opens the DM view.
+ * '<nick>: <text>'; click focuses the tab and opens the DM view. Tagged
+ * with the DM conversation key so alerts stack per peer.
  */
 export function notifyIncomingDm(dm: IncomingDm): boolean {
-  return show(dmNotificationTitle(dm.nick), notificationBody(dm.nick, dm.text), () => {
+  return show(dmNotificationTitle(dm.nick), notificationBody(dm.nick, dm.text), dm.peerId, () => {
     useAppStore.getState().setActiveView({ kind: 'dm', peerId: dm.peerId })
   })
 }
@@ -149,11 +189,13 @@ export function notifyIncomingDm(dm: IncomingDm): boolean {
 /**
  * Room mention notification (§10.5): title 'gritos — mention in #<room>',
  * body '<nick>: <text>'; click focuses the tab and opens the room view.
+ * Tagged with the room id so alerts stack per room.
  */
 export function notifyMention(mention: RoomMention): boolean {
   return show(
     mentionNotificationTitle(mention.roomName),
     notificationBody(mention.nick, mention.text),
+    mention.roomId,
     () => {
       useAppStore.getState().setActiveView({ kind: 'room', id: mention.roomId })
     },

@@ -6,6 +6,7 @@ import { UpdateToast } from './components/common/UpdateToast'
 import { FeedbackToast } from './components/common/FeedbackToast'
 import { useAppBootstrap } from './hooks/useAppBootstrap'
 import { useTheme } from './hooks/useTheme'
+import { useUnreadCues } from './hooks/useUnreadCues'
 import { useAppStore } from './stores/useAppStore'
 
 /**
@@ -23,6 +24,9 @@ import { useAppStore } from './stores/useAppStore'
 export default function App() {
   useTheme()
   useAppBootstrap()
+  // Audit H3 — the unfocused-window attention cues: "(N) " title prefix and
+  // the favicon dot while unread is pending outside the focused window.
+  useUnreadCues()
   const identity = useAppStore((state) => state.identity)
   const showDebug = useMemo(() => new URLSearchParams(window.location.search).has('debug'), [])
 
