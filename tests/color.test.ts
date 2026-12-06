@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { AUTHOR_PALETTE_SIZE, authorColor, authorHue, selfColor } from '../src/lib/color'
 
@@ -228,6 +228,133 @@ describe('subtle fill token (src/styles/index.css, audit A3)', () => {
     // Same @theme wiring as border-strong: without it bg-fill-subtle never
     // generates and the class strings in the markdown renderer go dead.
     expect(stylesCss).toMatch(/--color-fill-subtle:\s*var\(--gritos-fill-subtle\)/)
+  })
+})
+
+describe('semantic status tokens (src/styles/index.css, audit C8)', () => {
+  /* Usage modes after the C8 migration (what each token renders as, and
+   * therefore which WCAG minimum applies):
+   * - danger — TEXT (role="alert" error lines, the rejected-submit hint,
+   *   the keyChanged warning glyph) and FILL (the destructive
+   *   ConfirmDialog/panic buttons paired with accent-text, the error
+   *   StatusDot) → text minimum 4.5:1 vs every backdrop (bg, surface) in
+   *   both themes; the button text-on-fill pair is pinned too.
+   * - warning — FILL only (the pulsing `searching` StatusDot) → non-text
+   *   minimum 3:1 (WCAG 1.4.11) vs bg and surface in both themes.
+   * - success — FILL only (the `connected` StatusDot) → non-text 3:1.
+   * (latencyDot() renders emoji, not classes, so warning/success have no
+   * text usage to pin today; danger clears 4.5:1 anyway, so a future text
+   * migration cannot regress by adopting it.) */
+  it('ships the three audited values per theme', () => {
+    expect(tokenOf(LIGHT, 'danger', ':root')).toBe('#dc2626')
+    expect(tokenOf(LIGHT, 'warning', ':root')).toBe('#a16207')
+    expect(tokenOf(LIGHT, 'success', ':root')).toBe('#059669')
+    expect(tokenOf(DARK, 'danger', '.dark')).toBe('#ef4444')
+    expect(tokenOf(DARK, 'warning', '.dark')).toBe('#fbbf24')
+    expect(tokenOf(DARK, 'success', '.dark')).toBe('#10b981')
+    // Per-theme shades (same relative-luminance argument as the A1 palette).
+    expect(tokenOf(DARK, 'danger', '.dark')).not.toBe(tokenOf(LIGHT, 'danger', ':root'))
+    expect(tokenOf(DARK, 'warning', '.dark')).not.toBe(tokenOf(LIGHT, 'warning', ':root'))
+    expect(tokenOf(DARK, 'success', '.dark')).not.toBe(tokenOf(LIGHT, 'success', ':root'))
+  })
+
+  it('danger clears the text minimum (≥ 4.5:1) on every backdrop it renders on', () => {
+    // Used as text on the feed background AND inside surface panels
+    // (settings alerts, the composer hint bar), in both themes.
+    for (const [theme, tokens] of [
+      [':root', LIGHT],
+      ['.dark', DARK],
+    ] as const) {
+      const danger = tokenOf(tokens, 'danger', theme)
+      for (const backdropName of ['bg', 'surface'] as const) {
+        expect(
+          contrast(danger, tokenOf(tokens, backdropName, theme)),
+          `${theme} danger vs --gritos-${backdropName}`,
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  it('the destructive button pair (accent-text on danger) clears AA in both themes', () => {
+    // ConfirmDialog / PrivacyTab panic render bg-danger filled buttons.
+    // The label borrows --gritos-accent-text (the same warm-white /
+    // near-black pair the accent buttons use) because pure white on the
+    // dark danger shade measures only 3.76:1.
+    expect(contrast(tokenOf(LIGHT, 'accent-text', ':root'), tokenOf(LIGHT, 'danger', ':root'))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(tokenOf(DARK, 'accent-text', '.dark'), tokenOf(DARK, 'danger', '.dark'))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('warning and success clear the non-text minimum (≥ 3:1) on every backdrop', () => {
+    // StatusDot fills render on surface panels (header, banner, sidebar
+    // rows) and the tokens are checked against the feed background too so
+    // any future placement stays safe.
+    for (const [theme, tokens] of [
+      [':root', LIGHT],
+      ['.dark', DARK],
+    ] as const) {
+      for (const tokenName of ['warning', 'success'] as const) {
+        const value = tokenOf(tokens, tokenName, theme)
+        for (const backdropName of ['bg', 'surface'] as const) {
+          expect(
+            contrast(value, tokenOf(tokens, backdropName, theme)),
+            `${theme} ${tokenName} vs --gritos-${backdropName}`,
+          ).toBeGreaterThanOrEqual(3)
+        }
+      }
+    }
+  })
+
+  it('warning is hues apart from the accent, so a warning never reads as brand', () => {
+    // The audit's explicit concern: the old accent IS orange-ish, so the
+    // warning token must be clearly yellow-amber, never the brand orange.
+    expect(tokenOf(DARK, 'warning', '.dark')).not.toBe(tokenOf(DARK, 'accent', '.dark'))
+    expect(tokenOf(LIGHT, 'warning', ':root')).not.toBe(tokenOf(LIGHT, 'accent', ':root'))
+    // Sanity check on the dark pair: the amber-400 warning sits clearly
+    // above the orange accent in luminance (≈ 1.4×) — the two never
+    // collapse into one perceived shade.
+    expect(luminance(tokenOf(DARK, 'warning', '.dark'))).toBeGreaterThan(
+      luminance(tokenOf(DARK, 'accent', '.dark')),
+    )
+  })
+
+  it('maps the three tokens into the Tailwind color namespace', () => {
+    // Same @theme wiring as border-strong / fill-subtle: without these
+    // lines the bg-danger / text-danger / bg-warning / bg-success
+    // utilities never generate and the migrated class strings go dead.
+    expect(stylesCss).toMatch(/--color-danger:\s*var\(--gritos-danger\)/)
+    expect(stylesCss).toMatch(/--color-warning:\s*var\(--gritos-warning\)/)
+    expect(stylesCss).toMatch(/--color-success:\s*var\(--gritos-success\)/)
+  })
+
+  it('keeps the minimal-palette posture: no raw Tailwind status shades in components', async () => {
+    // The audit evidence: red was hard-coded OUTSIDE the token system
+    // (bg-red-600) while dots shipped raw amber/emerald shades. After C8
+    // the status hue families may only ship through the semantic tokens —
+    // walk the component sources for the old escape hatches (the
+    // buildOutput.test.ts CSP-audit walk pattern). index.css is exempt:
+    // its token comments name the Tailwind shades the values derive from.
+    const srcPath = decodeURIComponent(new URL('../src/', import.meta.url).pathname).replace(
+      /\/$/,
+      '',
+    )
+    const files = (await readdir(srcPath, { recursive: true, withFileTypes: true })).filter(
+      (entry) => entry.isFile() && /\.(ts|tsx)$/.test(entry.name),
+    )
+    expect(files.length, 'the audit must have walked the real source tree').toBeGreaterThan(20)
+    expect(
+      files.some((entry) => entry.name === 'StatusDot.tsx'),
+      'the dot component — one raw-shade carrier — must be part of the walk',
+    ).toBe(true)
+    const forbidden = /(?:bg|text|border)-(?:red|amber|emerald|green|yellow|orange)-\d{2,3}/
+    for (const entry of files) {
+      const parent = entry.parentPath.slice(srcPath.length + 1)
+      const relative = parent === '' ? entry.name : `${parent}/${entry.name}`
+      const source = await readFile(`${srcPath}/${relative}`, 'utf8')
+      expect(
+        source,
+        `raw Tailwind status shade in src/${relative} — use the semantic tokens (audit C8)`,
+      ).not.toMatch(forbidden)
+    }
   })
 })
 

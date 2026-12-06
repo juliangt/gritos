@@ -169,10 +169,12 @@ export function PeerList({ room }: { room: Room | null }) {
                 </span>
                 <span className="truncate">{displayName}</span>
                 {keyChanged && (
+                  // Audit C8 — same keyChanged state as the menu alert:
+                  // the warning glyph speaks in danger as well.
                   <span
                     role="img"
                     aria-label={t('sidebar.fingerprintChangedAria')}
-                    className="text-accent"
+                    className="text-danger"
                   >
                     ⚠
                   </span>
@@ -185,7 +187,8 @@ export function PeerList({ room }: { room: Room | null }) {
                   className="absolute left-2 top-7 z-10 flex flex-col rounded-md border border-border bg-surface p-1 text-xs shadow-lg"
                 >
                   {keyChanged && (
-                    <p role="alert" className="px-2 py-1 text-accent">
+                    // Audit C8 — security alert speaks in danger, not accent.
+                    <p role="alert" className="px-2 py-1 text-danger">
                       {t('dm.keyChangedWarning')}
                     </p>
                   )}

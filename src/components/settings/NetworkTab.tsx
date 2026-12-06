@@ -176,7 +176,7 @@ export function NetworkTab() {
           </div>
         ))}
         {trackerError !== null && (
-          <p role="alert" className="text-xs text-accent">
+          <p role="alert" className="text-xs text-danger">
             {trackerError}
           </p>
         )}
@@ -259,7 +259,7 @@ export function NetworkTab() {
           <p className="text-xs text-muted">{t('settings.turnCredentialStorageHint')}</p>
         )}
         {iceError !== null && (
-          <p role="alert" className="text-xs text-accent">
+          <p role="alert" className="text-xs text-danger">
             {iceError}
           </p>
         )}
@@ -295,7 +295,7 @@ export function NetworkTab() {
           className="w-24 rounded-md border border-border-strong bg-surface px-2 py-1 text-sm focus:border-accent"
         />
         {maxRoomsError !== null && (
-          <p role="alert" className="text-xs text-accent">
+          <p role="alert" className="text-xs text-danger">
             {maxRoomsError}
           </p>
         )}

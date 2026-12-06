@@ -135,7 +135,7 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
           </button>
         </div>
         {nicknameError !== null && (
-          <p role="alert" className="text-xs text-accent">
+          <p role="alert" className="text-xs text-danger">
             {nicknameError}
           </p>
         )}

@@ -172,7 +172,7 @@ describe('ConfirmDialog (RF-07/RF-08)', () => {
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
 
-  it('marks the confirm button as the red destructive action when danger', () => {
+  it('marks the confirm button as the danger destructive action when danger', () => {
     render(
       <ConfirmDialog
         open
@@ -185,7 +185,10 @@ describe('ConfirmDialog (RF-07/RF-08)', () => {
       />,
     )
     const confirm = screen.getByTestId('confirm-dialog-confirm')
-    expect(confirm).toHaveClass('bg-red-600')
+    // Audit C8 — the destructive fill ships through the --gritos-danger
+    // token (text-accent-text keeps the label AA on both theme shades).
+    expect(confirm).toHaveClass('bg-danger')
+    expect(confirm).toHaveClass('text-accent-text')
     // Focus starts on the safe Cancel button.
     expect(document.activeElement).toBe(screen.getByText('Cancel'))
   })
