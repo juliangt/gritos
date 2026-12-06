@@ -9,9 +9,11 @@ import { useT, type TranslationKey } from '../../i18n/index'
  * `latencyDot` (stores/useAppStore), which speaks in emoji, not classes.
  * The a11y labels are dictionary KEYS resolved through `t` at render time
  * (issue #119): a module-level string map would freeze the boot locale.
+ * The pulse is wrapped in `motion-safe:` (audit A9) so it dies under
+ * `prefers-reduced-motion: reduce`, matching the C6 CSS guard.
  */
 const STATUS_STYLES: Record<RoomStatus, { className: string; labelKey: TranslationKey }> = {
-  searching: { className: 'bg-warning animate-pulse', labelKey: 'chat.statusSearching' },
+  searching: { className: 'bg-warning motion-safe:animate-pulse', labelKey: 'chat.statusSearching' },
   connected: { className: 'bg-success', labelKey: 'chat.statusConnected' },
   error: { className: 'bg-danger', labelKey: 'chat.statusError' },
 }

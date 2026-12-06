@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import spec from '../docs/spec.md?raw'
 import modalTsx from '../src/components/common/Modal.tsx?raw'
 import chatLayoutTsx from '../src/components/chat/ChatLayout.tsx?raw'
+import statusDotTsx from '../src/components/common/StatusDot.tsx?raw'
 
 /**
  * Audit C6 (P1): besides the searching-status `animate-pulse` the UI had no
@@ -128,6 +129,16 @@ describe('motion consumers (Modal.tsx, ChatLayout.tsx)', () => {
   it('slides the drawer panel in over a fading backdrop', () => {
     expect(chatLayoutTsx).toContain('gritos-fade-in absolute inset-0 bg-black/50')
     expect(chatLayoutTsx).toContain('gritos-drawer-in relative h-full')
+  })
+
+  it('keeps the only animation utility, the status dot pulse, behind motion-safe (audit A9)', () => {
+    // Tailwind's `motion-safe:` variant wraps the utility in the same
+    // `no-preference` media query as the CSS guard above, so reduced-motion
+    // users get a static dot. This is the last animation utility in src/
+    // that lived outside the C6 guard — pin both the guard and the absence
+    // of any unguarded `animate-pulse` (a bare occurrence must not return).
+    expect(statusDotTsx).toContain('motion-safe:animate-pulse')
+    expect(statusDotTsx).not.toMatch(/(?<!motion-safe:)animate-pulse/)
   })
 })
 
