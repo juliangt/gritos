@@ -4,6 +4,18 @@ import { useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { SUGGESTED_ROOMS } from '../../lib/rooms'
 
+/*
+ * Audit A4 — visible selected state for sidebar rows: a 3px accent bar on
+ * the leading edge, inset inside the rounded row (absolute, so layout is
+ * unchanged) on top of the existing bold label. The accent clears 3:1
+ * (WCAG 1.4.11) against the sidebar surface in both themes (~5.2:1 light,
+ * ~7.7:1 dark), unlike the old `bg-surface` fill, which was the exact color
+ * of the sidebar. Hover uses the page-background token instead for the
+ * same reason (see the row classes below).
+ */
+const SELECTED_ROW_CLASSES =
+  'before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-accent before:content-[""]'
+
 /**
  * Room sections of the sidebar (RF-02, §10.1): *Activas* (unread badge,
  * status dot, 🔒 placeholder, leave button), *Sugeridas* (hidden when
@@ -44,8 +56,8 @@ export function RoomList(props: {
                 type="button"
                 onClick={() => props.onOpenRoom(room.id)}
                 aria-current={room.id === props.activeRoomId ? 'true' : undefined}
-                className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-surface ${
-                  room.id === props.activeRoomId ? 'bg-surface font-semibold' : ''
+                className={`relative flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-bg ${
+                  room.id === props.activeRoomId ? `font-semibold ${SELECTED_ROW_CLASSES}` : ''
                 }`}
               >
                 <StatusDot status={room.status} />
@@ -86,7 +98,7 @@ export function RoomList(props: {
                 <button
                   type="button"
                   onClick={() => props.onJoinByName(name)}
-                  className="w-full truncate rounded px-1.5 py-1 text-left text-muted hover:bg-surface hover:text-text"
+                  className="w-full truncate rounded px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
                 >
                   #{name}
                 </button>
@@ -116,7 +128,7 @@ export function RoomList(props: {
                 <button
                   type="button"
                   onClick={() => props.onJoinByName(name)}
-                  className="w-full truncate rounded px-1.5 py-1 text-left text-muted hover:bg-surface hover:text-text"
+                  className="w-full truncate rounded px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
                 >
                   #{name}
                 </button>

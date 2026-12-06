@@ -341,6 +341,57 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-bbbb9c2' })
     expect(useAppStore.getState().dms['peer-bbbb9c2']?.unread).toBe(0)
   })
+
+  // Audit A4 — hover and selected states used to be invisible: rows painted
+  // themselves with the sidebar's own surface color (bg-surface on
+  // bg-surface) and the active row was marked by font-weight only.
+  it('rows hover on the page background and selected rows carry the accent bar (audit A4)', () => {
+    seedStore()
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-aaaa3f1', 'luna-cauta', 'A31F 09BC 77D2 4E5A')
+    store.setDmAvailable('peer-aaaa3f1', true)
+    render(<Sidebar />)
+
+    // Audit A4 selected treatment: 3px accent bar on the leading edge.
+    const accentBar = [
+      'before:absolute',
+      'before:inset-y-1',
+      'before:left-0',
+      'before:w-[3px]',
+      'before:rounded-full',
+      'before:bg-accent',
+      'before:content-[""]',
+    ]
+
+    const roomRow = screen.getByText('#lobby').closest('button') as HTMLElement
+    const peerRow = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
+    const dmRow = screen.getByText('luna-cauta').closest('button') as HTMLElement
+
+    // No row in any list paints itself with the sidebar's own color
+    // anymore; hover uses the page-background token instead.
+    for (const row of [roomRow, peerRow, dmRow]) {
+      expect(row.className).not.toContain('hover:bg-surface')
+      expect(row).toHaveClass('hover:bg-bg')
+    }
+
+    // The active room is selected: bold + leading accent bar.
+    expect(roomRow).toHaveClass('font-semibold')
+    expect(roomRow).toHaveClass(...accentBar)
+    expect(dmRow).not.toHaveClass('before:bg-accent')
+
+    // A peer row is selected while its action menu is open (same bar).
+    fireEvent.click(peerRow)
+    expect(peerRow).toHaveClass(...accentBar)
+    expect(peerRow).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(peerRow)
+    expect(peerRow).not.toHaveClass('before:bg-accent')
+
+    // Focusing a DM selects its row the same way and unmarks the room.
+    fireEvent.click(dmRow)
+    expect(dmRow).toHaveClass('font-semibold')
+    expect(dmRow).toHaveClass(...accentBar)
+    expect(roomRow).not.toHaveClass('before:bg-accent')
+  })
 })
 
 describe('PeerList local mute (issue #95)', () => {

@@ -8,6 +8,18 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { tPlural, useT } from '../../i18n/index'
 
+/*
+ * Audit A4 — visible selected state for sidebar rows: a 3px accent bar on
+ * the leading edge, inset inside the rounded row (absolute, so layout is
+ * unchanged). For peer rows the selected state is the open action menu
+ * (aria-expanded); the bar matches the treatment of active rooms and DMs
+ * (RoomList/DmList) and, unlike the old `bg-surface` fill — the exact color
+ * of the sidebar — clears 3:1 (WCAG 1.4.11) against it in both themes.
+ * Hover uses the page-background token for the same reason.
+ */
+const SELECTED_ROW_CLASSES =
+  'before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-accent before:content-[""]'
+
 /**
  * *Pares* section (RF-06): peers of the active view with nickname and
  * latency dot (🟢 <150 ms, 🟡 150–400, 🔴 >400, ⚪ degraded/no data).
@@ -146,7 +158,9 @@ export function PeerList({ room }: { room: Room | null }) {
                 type="button"
                 onClick={() => setMenuPeerId((current) => (current === peer.id ? null : peer.id))}
                 aria-expanded={menuPeerId === peer.id}
-                className="flex items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-surface"
+                className={`relative flex items-center gap-1.5 truncate rounded px-1.5 py-1 text-left hover:bg-bg ${
+                  menuPeerId === peer.id ? SELECTED_ROW_CLASSES : ''
+                }`}
                 title={fingerprint ?? undefined}
               >
                 <span role="img" aria-label={t('sidebar.latencyAria')}>
