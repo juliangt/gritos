@@ -2,7 +2,7 @@ import { useEffect, memo, useRef, useState } from 'react'
 import { MarkdownRenderer } from '../../lib/markdown/render'
 import { authorColor } from '../../lib/color'
 import { disambiguatedNickname } from '../../lib/nickname'
-import { formatTimeHHMM } from '../../lib/feed'
+import { formatFullDateTime, formatTimeHHMM } from '../../lib/feed'
 import {
   getRoomSelfPeerId,
   getSelfPeerId,
@@ -189,6 +189,13 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * stale flag. Room-only by construction: DM echoes append only after a
  * successful directed send, so DM rows never carry the flag.
  *
+ * Audit A11 (P3) — the bare HH:MM timestamp is ambiguous across days: the
+ * `<time>` element now carries a `title` with the full local date-time
+ * (`lib/feed.ts` `formatFullDateTime`, deterministic digit arithmetic —
+ * deliberately no `Intl`, the i18n runtime's no-locale-format rule stands),
+ * so hovering the timestamp disambiguates the day. One shared element serves
+ * both row shapes; the visible HH:MM itself is untouched.
+ *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
  * rendered slightly dimmed (an opacity step, the system lines' muted
@@ -339,7 +346,16 @@ export const MessageItem = memo(function MessageItem(props: {
   // renders them in exactly one branch; they are plain elements, so the
   // memo contract is untouched.)
   const timeEl = (
-    <time dateTime={new Date(props.message.ts).toISOString()} className="text-muted">
+    // Audit A11 (P3) — the visible HH:MM is ambiguous across days; the
+    // native tooltip carries the full local date-time (deterministic, no
+    // Intl — the locale-neutral format rule stands). The same element rides
+    // both row shapes (author line / D4 meta cluster), so one title covers
+    // every message timestamp.
+    <time
+      dateTime={new Date(props.message.ts).toISOString()}
+      title={formatFullDateTime(props.message.ts)}
+      className="text-muted"
+    >
       {formatTimeHHMM(props.message.ts)}
     </time>
   )

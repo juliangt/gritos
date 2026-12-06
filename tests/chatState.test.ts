@@ -20,6 +20,7 @@ import {
   FIFO_SEPARATOR_TEXT,
   RECOVERED_SEPARATOR_TEXT,
   expiredSeparatorText,
+  formatFullDateTime,
   formatTimeHHMM,
   joinSystemLine,
   leaveSystemLine,
@@ -508,6 +509,20 @@ describe('feed presentation helpers', () => {
     // Local-date constructor → deterministic against local formatting.
     expect(formatTimeHHMM(new Date(2026, 0, 1, 9, 5).getTime())).toBe('09:05')
     expect(formatTimeHHMM(new Date(2026, 5, 15, 23, 59).getTime())).toBe('23:59')
+  })
+
+  it('formats the full local date-time deterministically (audit A11)', () => {
+    // Local-date constructor → deterministic against local formatting; the
+    // zero-padded ISO-ordered 'YYYY-MM-DD HH:MM' never routes through Intl
+    // (the i18n runtime's no-locale-format rule).
+    expect(formatFullDateTime(new Date(2026, 0, 1, 9, 5).getTime())).toBe('2026-01-01 09:05')
+    expect(formatFullDateTime(new Date(2026, 11, 6, 14, 32).getTime())).toBe('2026-12-06 14:32')
+    // Year kept at fixed width (a sub-1000 year zero-pads; the two-digit
+    // Date-constructor form maps to 19xx, so a full year is used here);
+    // clock digits identical to the visible HH:MM.
+    expect(formatFullDateTime(new Date(999, 0, 2, 3, 4).getTime())).toBe('0999-01-02 03:04')
+    const ts = new Date(2026, 5, 15, 23, 59).getTime()
+    expect(formatFullDateTime(ts).slice(-5)).toBe(formatTimeHHMM(ts))
   })
 
   it('builds the system lines (RF-06)', () => {

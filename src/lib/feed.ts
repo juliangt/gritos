@@ -82,6 +82,23 @@ export function formatTimeHHMM(ts: number): string {
   return `${hours}:${minutes}`
 }
 
+/**
+ * Audit A11 (P3) — full LOCAL date-time for the hover tooltip on the feed's
+ * bare HH:MM timestamps ('2026-12-06 14:32'). Deliberately NOT `Intl`-based
+ * (the i18n runtime's design constraint stands — no locale-aware format
+ * change): deterministic digit arithmetic from the LOCAL Date getters, the
+ * exact clock digits `formatTimeHHMM` renders prefixed with an ISO-ordered
+ * (year-first, fixed-width zero-padded) calendar date. ISO order reads
+ * unambiguously in both supported locales and sorts naturally.
+ */
+export function formatFullDateTime(ts: number): string {
+  const date = new Date(ts)
+  const year = String(date.getFullYear()).padStart(4, '0')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day} ${formatTimeHHMM(ts)}`
+}
+
 // ---------------------------------------------------------------------------
 // Audit D5 (P2) — grouping of consecutive messages by the same author. The
 // feed repeats `nick HH:MM` on every row; rows that continue the previous

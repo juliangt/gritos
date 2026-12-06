@@ -676,6 +676,67 @@ describe('MessageItem own-row structure (audit D4)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Audit A11 (P3) — the feed's bare HH:MM timestamp is ambiguous across days.
+// The `<time>` element now carries a native `title` with the FULL local
+// date-time ('2026-12-06 14:32', deterministic digit arithmetic via
+// lib/feed.ts formatFullDateTime — the no-Intl format rule stands), so
+// hovering the timestamp disambiguates the day. The same element rides both
+// row shapes (author line / D4 meta cluster), and the visible HH:MM text
+// itself is untouched.
+// ---------------------------------------------------------------------------
+
+describe('MessageItem timestamp tooltip (audit A11)', () => {
+  const LOCAL_TS = new Date(2026, 11, 6, 14, 32).getTime()
+  const FULL = '2026-12-06 14:32'
+
+  function feedProps() {
+    return {
+      peers: [] as Peer[],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  function row(overrides: Partial<Message> = {}): Message {
+    return { ...makeMessages(1)[0]!, ts: LOCAL_TS, ...overrides }
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    useAppStore.setState({
+      identity: { nickname: 'yo-propio', fingerprint: 'A31F 09BC', createdAt: 0 },
+    })
+  })
+
+  afterEach(cleanup)
+
+  it('the visible HH:MM element carries the full local date-time as its title', () => {
+    render(<MessageFeed {...feedProps()} messages={[row()]} />)
+
+    const time = screen.getByText('14:32')
+    // Native tooltip = the deterministic 'YYYY-MM-DD HH:MM' local date-time.
+    expect(time).toHaveAttribute('title', FULL)
+    // The visible render stays the plain locale-neutral clock digits (no
+    // locale-aware format change).
+    expect(time).toHaveTextContent('14:32')
+  })
+
+  it('own rows get the same tooltip on the D4 meta cluster time', () => {
+    render(<MessageFeed {...feedProps()} messages={[row({ authorId: 'self' })]} />)
+
+    // The D4 cluster reuses the SAME shared time element, so the tooltip
+    // reaches own rows without a second render path.
+    const meta = screen.getByLabelText('delivered').parentElement as HTMLElement
+    const time = meta.querySelector('time')
+    expect(time).not.toBeNull()
+    expect(time).toHaveAttribute('title', FULL)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Audit D7 (P1) — self-destructing messages were invisible as such: a row
 // carrying `expiresAt` now renders a small timer badge right after the
 // HH:MM — inside the D4 trailing meta cluster on own rows, on the author
