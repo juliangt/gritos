@@ -3,6 +3,7 @@ import type { Room } from '../../stores/useAppStore'
 import { roomStatusText } from '../../lib/rooms'
 import { buildRoomLink } from '../../lib/shareLinks'
 import { tPlural, useT } from '../../i18n/index'
+import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { SettingsModal } from '../settings/SettingsModal'
@@ -68,9 +69,9 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
         onClick={props.onToggleSidebar}
         aria-label={t('chat.toggleSidebarAria')}
         title={t('chat.toggleSidebarTitle')}
-        className={`rounded px-1.5 py-1 text-base leading-none hover:bg-bg ${MOBILE_HIT_AREA}`}
+        className={`rounded px-1.5 py-1 hover:bg-bg ${MOBILE_HIT_AREA}`}
       >
-        ☰
+        <MenuIcon />
       </button>
 
       {props.room === null ? (
@@ -89,7 +90,7 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
                 title={t('common.encryptedRoomTitle')}
               >
                 {' '}
-                🔒
+                <LockIcon size={14} className="inline-block align-[-2px]" />
               </span>
             )}
           </h1>
@@ -122,9 +123,9 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
             onClick={shareRoom}
             aria-label={t('chat.shareRoomAria')}
             title={t('chat.shareRoomAria')}
-            className={`rounded px-1.5 py-1 text-base leading-none hover:bg-bg ${MOBILE_HIT_AREA}`}
+            className={`rounded px-1.5 py-1 hover:bg-bg ${MOBILE_HIT_AREA}`}
           >
-            ⤴
+            <ShareIcon />
           </button>
           <button
             type="button"
@@ -152,9 +153,9 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
         onClick={() => setSettingsOpen(true)}
         aria-label={t('common.settings')}
         title={t('common.settings')}
-        className={`rounded px-1.5 py-1 text-base leading-none hover:bg-bg ${MOBILE_HIT_AREA}`}
+        className={`rounded px-1.5 py-1 hover:bg-bg ${MOBILE_HIT_AREA}`}
       >
-        ⚙
+        <GearIcon />
       </button>
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />

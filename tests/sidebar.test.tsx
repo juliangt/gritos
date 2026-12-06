@@ -73,7 +73,9 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(screen.getByLabelText('2 unread')).toBeInTheDocument()
     expect(screen.getByLabelText('connected')).toBeInTheDocument()
     expect(screen.getByText('#dev')).toBeInTheDocument()
-    expect(screen.getByText('🔒')).toBeInTheDocument() // lock on dev
+    // Audit C1 — the lock is the shared LockIcon inside the role="img"
+    // span; the glyph itself is aria-hidden decoration now.
+    expect(screen.getByRole('img', { name: 'encrypted room' })).toBeInTheDocument() // lock on dev
   })
 
   it('hides suggested rooms that are already active and shows the rest', () => {

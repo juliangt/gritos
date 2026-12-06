@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { onUpdateReady } from '../../lib/pwa/registerSw'
 import { ACTION_AREA, HIT_AREA } from './hitArea'
+import { CloseIcon } from './icons'
 import { useT } from '../../i18n/index'
 
 /**
@@ -43,7 +44,8 @@ export function UpdateToast() {
         {t('common.updateReload')}
       </button>
       {/* Audit A5 — the ✕ was a ~16 px target; HIT_AREA grows it to 40×40
-          px around the same glyph. */}
+          px around the same glyph. Audit C1 — the glyph itself is now the
+          CloseIcon (aria-hidden; the button keeps its aria-label). */}
       <button
         type="button"
         onClick={() => setVisible(false)}
@@ -51,7 +53,7 @@ export function UpdateToast() {
         title={t('common.updateToastDismiss')}
         className={`shrink-0 rounded px-1 text-muted hover:text-text ${HIT_AREA}`}
       >
-        ✕
+        <CloseIcon size={14} />
       </button>
     </div>
   )
