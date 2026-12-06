@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { CloseIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import { Toggle } from './Toggle'
@@ -170,7 +171,7 @@ export function NetworkTab() {
               aria-label={t('settings.removeTrackerRowLabel', { index: index + 1 })}
               title={t('settings.removeTrackerTitle')}
               onClick={() => removeTrackerRow(index)}
-              className={`rounded-md px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
+              className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
             >
               <CloseIcon size={14} />
             </button>
@@ -184,7 +185,7 @@ export function NetworkTab() {
         <button
           type="button"
           onClick={addTrackerRow}
-          className={`self-start rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent ${ACTION_AREA}`}
+          className={buttonStyle('secondary', 'self-start px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
         >
           {t('settings.addTracker')}
         </button>
@@ -224,7 +225,7 @@ export function NetworkTab() {
                 aria-label={t('settings.removeIceRowLabel', { index: index + 1 })}
                 title={t('settings.removeIceTitle')}
                 onClick={() => removeIceRow(index)}
-                className={`rounded-md px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
+                className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
               >
                 <CloseIcon size={14} />
               </button>
@@ -267,7 +268,7 @@ export function NetworkTab() {
         <button
           type="button"
           onClick={addIceRow}
-          className={`self-start rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent ${ACTION_AREA}`}
+          className={buttonStyle('secondary', 'self-start px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
         >
           {t('settings.addIceServer')}
         </button>
@@ -304,10 +305,12 @@ export function NetworkTab() {
 
       <div className="flex flex-col gap-2 border-t border-border pt-3">
         <p className="text-xs text-muted">{t('settings.reconnectNote')}</p>
+        {/* Audit C4 — the Reconnect-all primary from the shared variant (it
+            had hover only; it now carries the press and disabled states too). */}
         <button
           type="button"
           onClick={() => void reconnectAll()}
-          className={`self-start rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`}
+          className={buttonStyle('primary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
         >
           {t('settings.reconnectAll')}
         </button>

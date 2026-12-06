@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Modal } from '../common/Modal'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { CloseIcon } from '../common/icons'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { isValidNickname, normalizeNickname } from '../../lib/nickname'
@@ -100,12 +101,13 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold">{t('common.settings')}</h2>
         {/* Audit A5 — the ✕ was a ~28 px target; HIT_AREA grows it to
-            40×40 px around the same glyph. */}
+            40×40 px around the same glyph. Audit C4 — the ghost variant
+            (transparent; hover/press fills from the shared set). */}
         <button
           type="button"
           aria-label={t('settings.closeAria')}
           onClick={props.onClose}
-          className={`rounded-md px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
+          className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
         >
           <CloseIcon size={16} />
         </button>
@@ -134,9 +136,12 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
             onBlur={applyNickname}
             className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
           />
+          {/* Audit C4 — the audit's hoverless "Save nickname" primary action
+              is the secondary variant: hover/press/disabled states come with
+              it, the compact label footprint is unchanged. */}
           <button
             type="submit"
-            className={`shrink-0 rounded-md border border-border-strong px-2 py-1.5 text-xs hover:border-accent ${ACTION_AREA}`}
+            className={buttonStyle('secondary', 'shrink-0 px-2 py-1.5 text-xs') + ` ${ACTION_AREA}`}
           >
             {t('settings.saveNickname')}
           </button>

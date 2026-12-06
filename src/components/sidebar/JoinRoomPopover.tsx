@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { normalizeRoomName } from '../../lib/p2p/roomManager'
 import { ACTION_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { useT } from '../../i18n/index'
 import { useRoomManager } from '../../hooks/useRoomManager'
 
@@ -147,10 +148,12 @@ export function JoinRoomPopover(props: {
         </p>
       )}
       <div className="flex items-center gap-2">
+        {/* Audit C4 — both actions from the shared variants (primary had no
+            active state and the cancel none at all before). */}
         <button
           type="submit"
           disabled={busy}
-          className={`rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text disabled:opacity-50 ${ACTION_AREA}`}
+          className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
         >
           {t('common.join')}
         </button>
@@ -158,7 +161,7 @@ export function JoinRoomPopover(props: {
           <button
             type="button"
             onClick={props.onDismiss}
-            className={`rounded-md border border-border-strong px-3 py-1.5 text-xs ${ACTION_AREA}`}
+            className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
           >
             {t('common.cancel')}
           </button>

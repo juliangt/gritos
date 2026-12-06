@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Modal } from '../common/Modal'
 import { ACTION_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { ManualBlobError, ManualPeerError, type ManualPeerState } from '../../lib/p2p/manualPeer'
 import { useT, t } from '../../i18n/index'
 import { manualBlobErrorText, manualPeerErrorText } from '../settings/messages'
@@ -254,14 +255,14 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
             <button
               type="button"
               onClick={handleCreateInvite}
-              className={`rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
+              className={buttonStyle('secondary', 'px-2 py-1.5 text-sm font-medium') + ` ${ACTION_AREA}`}
             >
               {t('wizard.roleInviteButton')}
             </button>
             <button
               type="button"
               onClick={handleStartAnswer}
-              className={`rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
+              className={buttonStyle('secondary', 'px-2 py-1.5 text-sm font-medium') + ` ${ACTION_AREA}`}
             >
               {t('wizard.roleAnswerButton')}
             </button>
@@ -287,7 +288,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className={`rounded-md border border-border-strong px-2 py-1 text-xs font-medium hover:border-accent ${ACTION_AREA}`}
+                    className={buttonStyle('secondary', 'px-2 py-1 text-xs font-medium') + ` ${ACTION_AREA}`}
                   >
                     {t('common.copy')}
                   </button>
@@ -332,7 +333,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
               type="button"
               onClick={handleConnect}
               disabled={pasted.trim() === ''}
-              className={`rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text disabled:opacity-40 ${ACTION_AREA}`}
+              className={buttonStyle('primary', 'px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
             >
               {t('wizard.connectButton')}
             </button>
@@ -377,7 +378,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
               type="button"
               onClick={handleGenerateAnswer}
               disabled={pasted.trim() === ''}
-              className={`rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text disabled:opacity-40 ${ACTION_AREA}`}
+              className={buttonStyle('primary', 'px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
             >
               {t('wizard.generateAnswerButton')}
             </button>
@@ -398,7 +399,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
             <button
               type="button"
               onClick={handleRetry}
-              className={`rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
+              className={buttonStyle('secondary', 'px-2 py-1.5 text-sm font-medium') + ` ${ACTION_AREA}`}
             >
               {t('wizard.retryButton')}
             </button>
@@ -414,7 +415,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
         <button
           type="button"
           onClick={handleCancel}
-          className={`rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
+          className={buttonStyle('secondary', 'px-2 py-1.5 text-sm font-medium') + ` ${ACTION_AREA}`}
         >
           {t('common.cancel')}
         </button>

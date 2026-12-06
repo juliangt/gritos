@@ -7,6 +7,7 @@ import { useAppStore } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useUiStore } from '../../stores/useUiStore'
 import { ACTION_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useT } from '../../i18n/index'
 
@@ -88,11 +89,13 @@ export function Sidebar(props: {
       />
 
       <div className="flex flex-col gap-2">
+        {/* Audit C4 — the '[+ Join]' entry is the secondary variant (a
+            standalone control, not a list row). */}
         <button
           type="button"
           onClick={() => setJoinOpen((open) => !open)}
           aria-expanded={joinFormOpen}
-          className={`rounded-md border border-border-strong px-2 py-1.5 text-left text-sm font-medium hover:border-accent ${ACTION_AREA}`}
+          className={buttonStyle('secondary', 'px-2 py-1.5 text-left text-sm font-medium') + ` ${ACTION_AREA}`}
         >
           {t('sidebar.joinEntry')}
         </button>

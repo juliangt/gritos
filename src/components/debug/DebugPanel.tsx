@@ -3,6 +3,7 @@ import { connectionStatusText, latencyDot, useAppStore } from '../../stores/useA
 import { getSelfPeerId, sendTestChat } from '../../lib/p2p/roomManager'
 import { en } from '../../i18n/en'
 import { ACTION_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useLatency } from '../../hooks/useLatency'
 
@@ -111,7 +112,7 @@ export function DebugPanel() {
         />
         <button
           type="submit"
-          className={`rounded-md bg-accent px-3 py-1 text-accent-text ${ACTION_AREA}`}
+          className={buttonStyle('primary', 'px-3 py-1') + ` ${ACTION_AREA}`}
         >
           Join
         </button>
@@ -164,7 +165,7 @@ function DebugRoom(props: {
             type="button"
             aria-label={`send test chat in ${room.name}`}
             onClick={() => props.onSendTestChat(draft)}
-            className={`rounded-md border border-border-strong px-2 py-1 ${ACTION_AREA}`}
+            className={buttonStyle('secondary', 'px-2 py-1') + ` ${ACTION_AREA}`}
           >
             Send test chat
           </button>
@@ -172,7 +173,7 @@ function DebugRoom(props: {
             type="button"
             aria-label={`leave ${room.name}`}
             onClick={props.onLeave}
-            className={`rounded-md border border-border-strong px-2 py-1 ${ACTION_AREA}`}
+            className={buttonStyle('secondary', 'px-2 py-1') + ` ${ACTION_AREA}`}
           >
             Leave
           </button>

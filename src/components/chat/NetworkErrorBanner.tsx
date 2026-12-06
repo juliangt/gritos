@@ -3,6 +3,7 @@ import { useAppStore, type AppState } from '../../stores/useAppStore'
 import { SettingsModal } from '../settings/SettingsModal'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { CloseIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 
@@ -93,12 +94,15 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
         >
           <StatusDot status="error" />
           <p className="min-w-0 flex-1 text-muted">{t('chat.insecureContextBanner')}</p>
+          {/* Audit C4 — the dismissals are the ghost variant, the shortcut
+              actions the secondary one; the B2 phone hit-area constants
+              compose unchanged. */}
           <button
             type="button"
             onClick={() => setContextNoticeDismissed(true)}
             aria-label={t('common.dismissNotice')}
             title={t('common.dismissNotice')}
-            className={`shrink-0 rounded-md px-1 text-muted hover:text-text ${MOBILE_HIT_AREA}`}
+            className={buttonStyle('ghost', 'shrink-0 px-1 text-muted hover:text-text') + ` ${MOBILE_HIT_AREA}`}
           >
             <CloseIcon size={14} />
           </button>
@@ -122,7 +126,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className={`shrink-0 rounded-md border border-border-strong px-2 py-1 font-medium hover:border-accent ${MOBILE_ACTION_AREA}`}
+            className={buttonStyle('secondary', 'shrink-0 px-2 py-1 font-medium') + ` ${MOBILE_ACTION_AREA}`}
           >
             {t('chat.openSettings')}
           </button>
@@ -131,7 +135,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
               type="button"
               onClick={props.onOpenManualDm}
               title={t('wizard.inviteEntryTitle')}
-              className={`shrink-0 rounded-md border border-border-strong px-2 py-1 font-medium hover:border-accent ${MOBILE_ACTION_AREA}`}
+              className={buttonStyle('secondary', 'shrink-0 px-2 py-1 font-medium') + ` ${MOBILE_ACTION_AREA}`}
             >
               {t('wizard.bannerShortcut')}
             </button>
@@ -141,7 +145,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
             onClick={dismiss}
             aria-label={t('common.dismissNotice')}
             title={t('common.dismissNotice')}
-            className={`shrink-0 rounded-md px-1 text-muted hover:text-text ${MOBILE_HIT_AREA}`}
+            className={buttonStyle('ghost', 'shrink-0 px-1 text-muted hover:text-text') + ` ${MOBILE_HIT_AREA}`}
           >
             <CloseIcon size={14} />
           </button>

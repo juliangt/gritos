@@ -6,6 +6,7 @@ import type { Room } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
 import { ACTION_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { FileSendDialog } from './FileSendDialog'
 import {
   SLASH_COMMANDS,
@@ -493,7 +494,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               aria-label={t('files.attachLabel')}
               disabled={blocked}
               onClick={() => setFileDialogOpen(true)}
-              className={`rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent disabled:opacity-50 ${ACTION_AREA}`}
+              className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
             >
               {t('files.attachButton')}
             </button>
@@ -531,10 +532,13 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               {value.length}/{MAX_PLAINTEXT_LENGTH}
             </span>
           )}
+          {/* Audit C4 — the Send primary from the shared variant: gains the
+              press (`active:opacity-80`) state, and the disabled step joins
+              the single 50 % opacity the rest of the app uses. */}
           <button
             type="submit"
             disabled={!canSend}
-            className={`ml-auto rounded-md bg-accent px-3 py-1.5 font-semibold text-accent-text disabled:opacity-40 ${ACTION_AREA}`}
+            className={buttonStyle('primary', 'ml-auto px-3 py-1.5') + ` ${ACTION_AREA}`}
           >
             {t('common.send')}
           </button>

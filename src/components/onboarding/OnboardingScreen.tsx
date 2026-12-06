@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { NicknameInput } from './NicknameInput'
 import { ACTION_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { generateNickname, isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
@@ -108,14 +109,14 @@ export function OnboardingScreen() {
             type="button"
             onClick={surprise}
             disabled={entering}
-            className={`rounded-md border border-border-strong px-3 py-2 text-sm hover:border-accent disabled:opacity-50 ${ACTION_AREA}`}
+            className={buttonStyle('secondary', 'px-3 py-2 text-sm') + ` ${ACTION_AREA}`}
           >
             {t('onboarding.surpriseButton')}
           </button>
           <button
             type="submit"
             disabled={entering}
-            className={`ml-auto rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-text disabled:opacity-50 ${ACTION_AREA}`}
+            className={buttonStyle('primary', 'ml-auto px-4 py-2 text-sm') + ` ${ACTION_AREA}`}
           >
             {t('onboarding.enterButton')}
           </button>
