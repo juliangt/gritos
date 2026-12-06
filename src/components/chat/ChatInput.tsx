@@ -17,6 +17,7 @@ import { useFileTransfers } from '../../hooks/useFileTransfers'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { StyledSelect } from '../common/StyledSelect'
 import { FileSendDialog } from './FileSendDialog'
 import { CloseIcon } from '../common/icons'
 import {
@@ -766,13 +767,15 @@ export function ChatInput(props: {
           </span>
           {/* Issue #96 — native select (keyboard-operable by construction);
             hard-blocked together with the composer on a disconnected or
-            legacy DM peer, still usable while a room is queueing. */}
-          <select
+            legacy DM peer, still usable while a room is queueing. Audit
+            D16 — the themed StyledSelect chrome (native semantics kept,
+            OS artwork stripped); the text size stays this bar's `text-xs`. */}
+          <StyledSelect
             aria-label={t('common.ttlSelectLabel')}
             value={ttlDraft}
             disabled={blocked}
             onChange={(event) => setTtlDraft(event.target.value)}
-            className="min-h-10 rounded-md border border-border-strong bg-surface px-1 py-1 text-xs focus:border-accent disabled:opacity-50"
+            className="text-xs"
           >
             <option value="">{t('common.noExpiryLabel')}</option>
             {TTL_CHOICES.map((seconds) => (
@@ -780,7 +783,7 @@ export function ChatInput(props: {
                 {ttlChoiceLabel(seconds)}
               </option>
             ))}
-          </select>
+          </StyledSelect>
           {ttlDraft !== '' && (
             /* Audit D7 (P1) — the expiry pick silently persisted across
                sends, indicated only by this small native select. While an

@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { NicknameInput } from './NicknameInput'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { StyledSelect } from '../common/StyledSelect'
 import { BrandMark } from '../common/BrandMark'
 import { generateNickname, isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { useRoomManager } from '../../hooks/useRoomManager'
@@ -122,33 +123,35 @@ export function OnboardingScreen() {
       {/* Audit G1 — quick appearance controls before entering: the same
           language options (issue #119) and theme choices (RF-07/RF-10) as
           Settings → Appearance, each through its existing write path.
-          Native selects stay keyboard-accessible with no extra code; the
-          `top-safe-4` corner rides the same notch inset as the column. */}
+          Native selects stay keyboard-accessible with no extra code (D16:
+          through the shared themed chrome — native semantics kept, OS
+          artwork stripped); the `top-safe-4` corner rides the same notch
+          inset as the column. */}
       <div className="absolute right-4 top-safe-4 flex items-center gap-2">
-        <select
+        <StyledSelect
           aria-label={t('settings.languageLabel')}
           value={language}
           onChange={(event) => setLanguagePreference(event.target.value as LanguageSetting)}
-          className="min-h-10 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-xs focus:border-accent"
+          className="text-xs"
         >
           {LANGUAGE_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
               {option.labelKey === null ? option.label : t(option.labelKey)}
             </option>
           ))}
-        </select>
-        <select
+        </StyledSelect>
+        <StyledSelect
           aria-label={t('settings.themeLabel')}
           value={theme}
           onChange={(event) => setSettings({ theme: event.target.value as ThemeChoice })}
-          className="min-h-10 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-xs focus:border-accent"
+          className="text-xs"
         >
           {THEME_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
               {t(option.labelKey)}
             </option>
           ))}
-        </select>
+        </StyledSelect>
       </div>
 
       <div className="flex flex-col items-center gap-3">

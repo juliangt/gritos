@@ -5,6 +5,7 @@ import { useRoomManager } from '../../hooks/useRoomManager'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { StyledSelect } from '../common/StyledSelect'
 import { CloseIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import { Toggle } from './Toggle'
@@ -276,7 +277,9 @@ export function NetworkTab() {
         {iceDraft.map((row, index) => (
           <div key={index} className="flex flex-col gap-1 rounded-lg border border-border p-2">
             <div className="flex items-center gap-1">
-              <select
+              {/* Audit D16 — the themed StyledSelect chrome (native
+                  semantics kept, OS artwork stripped). */}
+              <StyledSelect
                 value={row.kind}
                 aria-label={t('settings.iceTypeRowLabel', { index: index + 1 })}
                 onChange={(event) => {
@@ -285,11 +288,11 @@ export function NetworkTab() {
                   // user typed survives the switch verbatim.
                   updateIceRow(index, { kind, url: swapIceScheme(row.url, kind) })
                 }}
-                className="min-h-10 rounded-md border border-border-strong bg-surface px-1 py-1 text-xs"
+                className="text-xs"
               >
                 <option value="stun">{t('settings.stunOption')}</option>
                 <option value="turn">{t('settings.turnOption')}</option>
-              </select>
+              </StyledSelect>
               <input
                 type="text"
                 value={row.url}

@@ -353,7 +353,9 @@ describe('ChatInput armed-expiry chip (audit D7)', () => {
     const label = screen.getByText(`Expiry: ${TTL_5M_LABEL}`)
     // Beside the select: immediate sibling in the composer bar's single
     // row (A5/D1 — no extra line, the bar keeps its one-row layout).
-    expect(label.parentElement!.previousElementSibling).toBe(ttlSelect())
+    // Audit D16 — the select rides StyledSelect's sizing wrapper, so the
+    // chip's neighbor is that wrapper and the select must be its child.
+    expect(label.parentElement!.previousElementSibling).toContainElement(ttlSelect())
     // The ✕ inside the chip is reachable by its accessible name.
     expect(screen.getByRole('button', { name: CHIP_DISMISS })).toBeInTheDocument()
   })

@@ -7,6 +7,7 @@ import { useInstallPrompt } from '../../hooks/useInstallPrompt'
 import { isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { StyledSelect } from '../common/StyledSelect'
 import { setLanguagePreference, useT, type LanguageSetting } from '../../i18n/index'
 import { Toggle } from './Toggle'
 import {
@@ -247,20 +248,23 @@ export function AppearanceTab() {
 
       <fieldset className="flex flex-col gap-1">
         <legend className="text-sm font-medium">{t('settings.languageLabel')}</legend>
-        <select
+        {/* Audit D16 — the themed StyledSelect chrome (native semantics
+            kept, OS artwork stripped); the theme/text-size groups above
+            stay radio rows on purpose. */}
+        <StyledSelect
           value={settings.language}
           // Issue #119 invariant: one helper writes the setting AND applies
           // the locale (store-only writes would need a reload to show).
           onChange={(event) => setLanguagePreference(event.target.value as LanguageSetting)}
           aria-label={t('settings.languageLabel')}
-          className="min-h-10 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
+          className="text-sm"
         >
           {LANGUAGE_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
               {option.labelKey === null ? option.label : t(option.labelKey)}
             </option>
           ))}
-        </select>
+        </StyledSelect>
       </fieldset>
 
       <div className="border-t border-border pt-3">

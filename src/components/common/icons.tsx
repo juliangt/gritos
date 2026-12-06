@@ -198,6 +198,22 @@ export function ArrowDownIcon(props: IconProps) {
 }
 
 /**
+ * Dropdown chevron (audit D16): the affordance the OS-native select arrow
+ * used to provide, drawn here so the styled select can strip the UA chrome
+ * (`appearance-none`) without losing the "this opens a list" cue.
+ * Decoration only — StyledSelect renders it `aria-hidden` (IconBase) and
+ * `pointer-events-none`; the native <select> announces itself, so the
+ * chevron must stay out of the accessibility tree.
+ */
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5.5 8 10 12.5 14.5 8" />
+    </IconBase>
+  )
+}
+
+/**
  * Self-destructing message (audit D7): stopwatch glyph — a top stem, a body
  * circle and a hand pointing at twelve. Decoration only: the badge that
  * renders it carries its own aria-label/title with the localized expiry

@@ -50,7 +50,11 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
 
   it('shows the app mark: the favicon artwork inlined at 48px, decorative (audit G1)', () => {
     const { container } = render(<OnboardingScreen />)
-    const mark = container.querySelector('main svg')
+    // Audit D16 — the G1 quick pickers now render through StyledSelect,
+    // whose decorative chevron svgs (20×20) sit BEFORE the brand column in
+    // the DOM, so the mark is addressed by its own 48 px rendering instead
+    // of document order.
+    const mark = container.querySelector('main svg[width="48"]')
     expect(mark).not.toBeNull()
     expect(mark).toHaveAttribute('viewBox', '0 0 32 32')
     expect(mark).toHaveAttribute('width', '48')
