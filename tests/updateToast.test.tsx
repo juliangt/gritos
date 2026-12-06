@@ -175,28 +175,31 @@ describe('UpdateToast placement (audit B10)', () => {
     expect(toast).toHaveClass('fixed', 'bottom-4', 'right-4')
   })
 
-  it('moves top-center on phones, below the header, clear of the composer Send', async () => {
+  it('moves top-center in drawer-mode viewports, below the header, clear of the composer Send', async () => {
     primeWaitingWorker()
     render(<UpdateToast />)
     registerServiceWorker({ PROD: true })
 
-    // jsdom has no viewport, so the ≤640 px branch is asserted through the
-    // Tailwind classes that implement it (the chatHeaderMobile max-sm: pin
+    // jsdom has no viewport, so the compact-shell branch is asserted through
+    // the Tailwind classes that implement it (the chatHeaderMobile pin
     // style): the desktop corner offsets are cleared, `w-fit` +
     // `left-1/2` + `-translate-x-1/2` center the box at its content width,
     // and the top-safe offset (step 24) sits it 96 px below the display
-    // cutout — below the wrapped header's interactive row (the inset the
-    // header grows by is
-    // the same one the offset adds, so header controls stay clear in
-    // browser-tab and notched-standalone mode alike).
+    // cutout — below the header (the inset the header grows by is the same
+    // one the offset adds, so header controls stay clear in browser-tab and
+    // notched-standalone mode alike). The placement keys off the
+    // `compact-shell` custom variant — ChatLayout's MOBILE_QUERY (audit B8:
+    // ≤960 px wide OR ≤500 px tall), not a plain width cutoff — because a
+    // landscape phone (844×390) is a phone layout too and keeps its Send at
+    // the composer's bottom-right.
     const toast = await screen.findByRole('status', { name: 'New app version' })
     expect(toast).toHaveClass(
-      'max-sm:top-safe-24',
-      'max-sm:bottom-auto',
-      'max-sm:left-1/2',
-      'max-sm:right-auto',
-      'max-sm:w-fit',
-      'max-sm:-translate-x-1/2',
+      'compact-shell:top-safe-24',
+      'compact-shell:bottom-auto',
+      'compact-shell:left-1/2',
+      'compact-shell:right-auto',
+      'compact-shell:w-fit',
+      'compact-shell:-translate-x-1/2',
     )
   })
 
