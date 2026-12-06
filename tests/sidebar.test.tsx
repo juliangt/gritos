@@ -312,9 +312,10 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     fireEvent.click(screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement)
     const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
     expect(menu).toBeInTheDocument()
-    // Audit C2 — the menu floats over the sidebar (absolute, z-10), so it
-    // carries the md elevation token and the strong border token; the old
-    // hairline sat at ≈1.15:1 against the surface it overlays.
+    // Audit C2 — the menu floats over the sidebar (E8: portaled to body,
+    // fixed, z-10), so it carries the md elevation token and the strong
+    // border token; the old hairline sat at ≈1.15:1 against the surface it
+    // overlays.
     expect(menu).toHaveClass('shadow-elevated-md', 'border-border-strong')
     const directMessage = screen.getByRole('menuitem', { name: 'Direct message' })
     expect(directMessage).toBeEnabled()
@@ -352,6 +353,26 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     fireEvent.mouseDown(document.body)
 
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('the open peer menu portals out of the sidebar scroll container (audit E8)', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement)
+
+    const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
+    // Audit E8 — the menu used to be absolutely positioned INSIDE the
+    // sidebar's `overflow-y-auto` list wrapper, so a long peer list could
+    // clip it or demand scrolling to reach its items. Portaled to
+    // document.body, it is no longer a descendant of that scroll container
+    // (nor of the Peers section itself).
+    const scrollable = screen.getByRole('region', { name: 'Peers' }).closest('.overflow-y-auto')
+    expect(scrollable).not.toBeNull()
+    expect(scrollable?.contains(menu)).toBe(false)
+    // It lives directly under the portal target (body), floated by a fixed
+    // wrapper anchored to the trigger — outside every clipping context.
+    expect(menu.parentElement).toHaveStyle({ position: 'fixed' })
+    expect(menu.parentElement?.parentElement).toBe(document.body)
   })
 
   it('peer menu opens with the focus on its first item and cycles it with the arrow keys (audit A7)', () => {
