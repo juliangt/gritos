@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { useEffect, memo, useRef, useState } from 'react'
 import { MarkdownRenderer } from '../../lib/markdown/render'
 import { authorColor, selfColor } from '../../lib/color'
 import { disambiguatedNickname } from '../../lib/nickname'
@@ -11,11 +11,12 @@ import {
 } from '../../lib/p2p/roomManager'
 import { REACT_EMOJIS, type ReactEmoji } from '../../lib/p2p/protocol'
 import { useT } from '../../i18n/index'
-import { HIT_AREA } from '../common/hitArea'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import {
   CheckIcon,
   DoubleCheckIcon,
+  EllipsisIcon,
   MutedSpeakerIcon,
   SmileIcon,
 } from '../common/icons'
@@ -38,6 +39,22 @@ interface ReactionChip {
  * override the audit allows for the sidebar leave ✕.
  */
 const INLINE_HIT_AREA = 'relative before:absolute before:-inset-3 before:content-[""]'
+
+/**
+ * Audit D1 (P1) — the row actions stop being permanent chrome next to the
+ * timestamp. On fine pointers they keep their layout space (opacity only —
+ * a reveal never shifts the feed; what happens WITH that reserved space is
+ * still D3's item) but render transparent until the pointer hovers the row
+ * (`group-hover`) or keyboard focus moves into it (`group-focus-within` —
+ * tabbing to a transparent button reveals it). The ~150 ms fade rides the
+ * C6 reduced-motion guard through the `motion-safe:` variant (Tailwind's
+ * default transition duration; under `reduce` the reveal snaps). On coarse
+ * pointers hover does not exist, so the always-tappable inline buttons drop
+ * out entirely (`pointer-coarse:hidden`, the B7-verified v4 media-query
+ * variant) and the per-row ⋯ menu trigger takes over.
+ */
+const HOVER_REVEAL =
+  'pointer-coarse:hidden opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 motion-safe:transition-opacity'
 
 /**
  * Issue #98 — chips ordered by count (descending), ties broken by the fixed
@@ -86,15 +103,16 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * no callback prop destabilizes the memo contract below.
  *
  * Issue #98 — every user row also carries the reaction affordances:
- * - A small always-visible opener button (accessible name 'Reaccionar')
- *   that opens the 7-whitelist quick-pick bar on click AND on focus, so
- *   touch and keyboard users reach it without hover. Mobile affordance:
- *   pointer hover does not exist on touch screens and long-press is not
- *   implementable in a testable way here — the tap-first opener IS the
- *   touch path (tap → bar → pick), exactly like the desktop click.
+ * - A small opener button (accessible name 'Reaccionar') that opens the
+ *   7-whitelist quick-pick bar on click AND on focus, so touch and keyboard
+ *   users reach it without hover. Audit D1 — on fine pointers the row
+ *   actions (opener + mute) are revealed by row hover OR keyboard
+ *   focus-within; on coarse pointers the inline buttons drop out and the
+ *   per-row ⋯ menu carries the same actions (menu → bar → pick replaces
+ *   the old tap → bar → pick, with identical handlers and labels).
  * - The bar itself shows while the pointer hovers the row (desktop) or the
- *   opener was activated (pinned); Escape, an outside blur or a pick
- *   dismiss it. Visibility is React state, not CSS classes, so closed
+ *   opener/menu entry was activated (pinned); Escape, an outside blur or a
+ *   pick dismiss it. Visibility is React state, not CSS classes, so closed
  *   buttons leave the accessibility tree entirely (no hidden tab stops).
  * - The aggregated chips row under the bubble: one toggle button per emoji
  *   ('👍 3', aria-pressed = own reaction), tooltip listing the reactor
@@ -103,6 +121,17 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  *   peerId comes from the manager's `getSelfPeerId` seam; both clicks route
  *   through the manager's `toggleReaction` imported directly — again no
  *   callback props.
+ *
+ * Audit D1 (P1) — the 🙂/🔇 affordances sat permanently next to the
+ * timestamp (measured evidence: permanent visual noise on a minimalist
+ * feed). They are now revealed by row hover OR keyboard focus-within on
+ * fine pointers (opacity only — the space stays reserved, no feed shift),
+ * while coarse pointers get a small, muted, always-visible ⋯ trigger next
+ * to the timestamp opening a per-row menu with the SAME actions, i18n
+ * labels and store calls (the PeerList menu pattern: role=menu/menuitem,
+ * Esc / outside-pointer-down / focus-leave dismissal, closes after an
+ * action). The reaction bar's open/close behavior is unchanged (its layout
+ * behavior is D3's item).
  *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
@@ -143,6 +172,31 @@ export const MessageItem = memo(function MessageItem(props: {
   // Issue #119 — locale subscription (hooks stay before the system-line
   // early return): a language switch re-renders every mounted row.
   const t = useT()
+  // Audit D1 — the touch menu (the ⋯ trigger): open/closed per row. Same
+  // hook discipline as the flags above: a row's kind never changes for its
+  // key, so the hooks are unconditional.
+  const [menuOpen, setMenuOpen] = useState(false)
+  const rowRef = useRef<HTMLDivElement>(null)
+
+  // Audit D1 — PeerList menu dismissal: Escape closes it wherever focus
+  // sits (window level) and a pointer-down outside the row closes it.
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+    const onPointerDown = (event: MouseEvent) => {
+      if (rowRef.current !== null && !rowRef.current.contains(event.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [menuOpen])
 
   if (props.message.kind === 'system') {
     return <p className="my-1 text-center text-xs text-muted">{props.message.text}</p>
@@ -201,26 +255,29 @@ export const MessageItem = memo(function MessageItem(props: {
     setPinned(false) // a pick dismisses the bar
   }
   const barVisible = reactionsOffered && (hovered || pinned)
-  const dismissPinned = () => setPinned(false)
 
   return (
     <div
+      ref={rowRef}
       className={`group flex flex-col ${own ? 'items-end' : 'items-start'}${
         props.message.recovered === true ? ' opacity-70' : ''
       }`}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && pinned) {
+        if (event.key === 'Escape' && (pinned || menuOpen)) {
           event.stopPropagation()
-          dismissPinned()
+          setPinned(false)
+          setMenuOpen(false)
         }
       }}
       onBlur={(event) => {
-        // Focus-open stays open while the focus moves INSIDE the row
-        // (opener → bar buttons); leaving the row dismisses it.
-        if (pinned && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          dismissPinned()
+        // Focus-open states stay while the focus moves INSIDE the row
+        // (opener → bar buttons, trigger → menu items); leaving the row
+        // dismisses them.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setPinned(false)
+          setMenuOpen(false)
         }
       }}
     >
@@ -249,6 +306,73 @@ export const MessageItem = memo(function MessageItem(props: {
             {t('feed.recoveredRowBadge')}
           </span>
         )}
+        {/* Audit D1 — the coarse-pointer path: a small muted ⋯ trigger next
+            to the timestamp (subtle but discoverable), shown ONLY on coarse
+            pointers — where the hover reveal above cannot exist — and
+            opening a per-row menu with the SAME actions, labels and store
+            calls as the inline buttons (PeerList menu pattern: Esc and
+            outside-pointer-down dismissal via the row effect, closes after
+            an action). The wrapper span hides with the trigger on fine
+            pointers, so no stray flex gap remains on desktop rows. Anchor
+            mirrors the row alignment: own rows grow the menu leftward. */}
+        {(reactionsOffered || muteAuthor !== null) && (
+          <span className="relative hidden pointer-coarse:inline-flex">
+            <button
+              type="button"
+              aria-label={t('common.messageActions')}
+              title={t('common.messageActions')}
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((open) => !open)}
+              className={
+                buttonStyle(
+                  'ghost',
+                  'hidden px-0.5 text-muted hover:text-text pointer-coarse:inline-flex',
+                ) + ` ${INLINE_HIT_AREA}`
+              }
+            >
+              {/* Audit C1 — the ⋯ glyph is the shared EllipsisIcon. */}
+              <EllipsisIcon size={14} />
+            </button>
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label={t('common.messageActions')}
+                className={`absolute top-full z-10 mt-1 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md ${
+                  own ? 'right-0' : 'left-0'
+                }`}
+              >
+                {reactionsOffered && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      // The SAME bar the opener pins (click → bar → pick
+                      // becomes menu → bar → pick, one code path).
+                      setPinned(true)
+                    }}
+                    className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+                  >
+                    {t('common.reactionAdd')}
+                  </button>
+                )}
+                {muteAuthor !== null && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      muteAuthor()
+                    }}
+                    className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+                  >
+                    {muteAuthorAction(displayName)}
+                  </button>
+                )}
+              </div>
+            )}
+          </span>
+        )}
         {reactionsOffered && (
           <button
             type="button"
@@ -261,7 +385,12 @@ export const MessageItem = memo(function MessageItem(props: {
             // Audit C4 — ghost (transparent; the feed sits on bg-bg, so the
             // variant's hover fill is a no-op here and the hover:text-text
             // cue stays the visible feedback), with A5's inline hit area.
-            className={buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') + ` ${INLINE_HIT_AREA}`}
+            // Audit D1 — hover/focus-within reveal (HOVER_REVEAL), dropped
+            // on coarse pointers in favor of the ⋯ menu above.
+            className={
+              buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+              ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
+            }
           >
             {/* Audit C1 — the opener glyph becomes the SmileIcon; the emojis
                 INSIDE the bar/chips are reaction values (content) and stay. */}
@@ -274,7 +403,10 @@ export const MessageItem = memo(function MessageItem(props: {
             aria-label={muteAuthorAction(displayName)}
             title={muteAuthorAction(displayName)}
             onClick={muteAuthor}
-            className={buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') + ` ${INLINE_HIT_AREA}`}
+            className={
+              buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+              ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
+            }
           >
             <MutedSpeakerIcon size={14} />
           </button>

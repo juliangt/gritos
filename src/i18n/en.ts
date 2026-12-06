@@ -126,6 +126,10 @@ export const en = {
   'common.reactionsRow': 'Reactions',
   /** Accessible name and tooltip of one quick-pick button. */
   'common.reactQuickPick': 'React with {emo}',
+  /** Audit D1 — accessible name/tooltip of the touch ⋯ trigger on a message
+   * row and the accessible name of the per-row menu it opens: the same
+   * actions the hover-revealed inline buttons offer on fine pointers. */
+  'common.messageActions': 'Message actions',
 
   /**
    * Issue #104 — the service-worker update toast (App-level, bottom corner):
