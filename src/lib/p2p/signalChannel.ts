@@ -48,7 +48,7 @@ import {
 } from './signalChannelConstants'
 import { useAppStore } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
-import { getTofuFingerprint, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
+import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
 
 /**
  * Issue #105 (spec §12.5) — the global DM signaling channel manager ("canal
@@ -434,6 +434,8 @@ function reconcileSignalChannel(channelKey: string, peerNick: string, liveFp: st
   const state = useAppStore.getState()
   state.ensureGlobalDmChannel(channelKey, peerNick, pinStaleForLive ? pinned : (liveFp ?? pinned))
   state.setDmKeyChanged(channelKey, pinStaleForLive)
+  // Audit G2 (issue #267) — same verification-mark mirror as the room path.
+  state.setDmVerified(channelKey, isTofuVerified(channelKey))
 }
 
 /**

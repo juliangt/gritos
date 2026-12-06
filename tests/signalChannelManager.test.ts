@@ -415,7 +415,7 @@ describe('knockPeer (knocking out)', () => {
     expect(channel?.available).toBe(true)
     expect(channel?.peerFingerprint).toBe(canon(peer.fingerprint))
     // The TOFU pin (identity fp only) was written on channel creation.
-    expect(loadTofuPins()[canon(peer.fingerprint)]).toBe(canon(peer.fingerprint))
+    expect(loadTofuPins()[canon(peer.fingerprint)]?.fingerprint).toBe(canon(peer.fingerprint))
   })
 
   it('a rejection ack opens nothing and forgets the knock', async () => {
@@ -744,8 +744,8 @@ describe('issue #150 — the swarm identity is the keys-derived fingerprint', ()
     expect(useAppStore.getState().dms[fpContact]?.available).toBe(false)
     // No pin under fpC carrying fpM: every pin under fp key K carries K.
     const pins = loadTofuPins()
-    expect(pins[fpContact]).toBe(fpContact)
-    expect(pins[fpMallory]).toBe(fpMallory)
+    expect(pins[fpContact]?.fingerprint).toBe(fpContact)
+    expect(pins[fpMallory]?.fingerprint).toBe(fpMallory)
 
     // M knocks DECLARING the contact's fp: no card keyed fpC — the card
     // (if any) is keyed by M's own keys-derived fp.
@@ -830,7 +830,7 @@ describe('issue #150 — the swarm identity is the keys-derived fingerprint', ()
     expect(channel?.available).toBe(true)
     expect(channel?.peerFingerprint).toBe(fpContact)
     expect(channel?.keyChanged).toBe(false)
-    expect(loadTofuPins()[fpContact]).toBe(fpContact)
+    expect(loadTofuPins()[fpContact]?.fingerprint).toBe(fpContact)
   })
 
   it('TOFU invariant: every pin under a fingerprint key carries exactly that fingerprint', async () => {
@@ -860,7 +860,7 @@ describe('issue #150 — the swarm identity is the keys-derived fingerprint', ()
     // THE acceptance invariant (issue #150): an entry under fingerprint key
     // K is only ever written with fingerprint K — never an attacker's key.
     for (const [key, value] of Object.entries(pins)) {
-      expect(value).toBe(key)
+      expect(value.fingerprint).toBe(key)
     }
   })
 
@@ -1081,9 +1081,9 @@ describe('DM over the signal swarm (E2EE v2 round trip)', () => {
       // Every pin key and value is a 32-hex identity fingerprint; nothing
       // ephemeral was ever written under `gritos:tofu` (spec §12.1 guard).
       expect(key).toMatch(/^[0-9A-F]{32}$/)
-      expect(value).toMatch(/^[0-9A-F]{32}$/)
+      expect(value.fingerprint).toMatch(/^[0-9A-F]{32}$/)
       expect(ephemeralFps.has(key)).toBe(false)
-      expect(ephemeralFps.has(value)).toBe(false)
+      expect(ephemeralFps.has(value.fingerprint)).toBe(false)
     }
   })
 

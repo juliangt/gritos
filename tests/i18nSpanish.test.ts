@@ -92,6 +92,16 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     )
   })
 
+  it('pins the verified-fingerprint copy and the actionable disconnected hint (audit G2, #267)', () => {
+    expect(es['dm.verifiedNotice']).toBe('Marcaste esta huella como verificada')
+    expect(es['dm.markVerified']).toBe('Marcar como verificada')
+    expect(es['dm.verifiedAria']).toBe('Huella verificada')
+    expect(es['dm.disconnectedHint']).toBe(
+      'Ahora mismo no compartes ninguna sala con este par. Reabre esta conversación cuando los dos estéis otra vez en una sala compartida, o inicia un DM manual.',
+    )
+    expect(es['dm.manualDmAction']).toBe('Iniciar un DM manual')
+  })
+
   it('pins the file-encryption honesty lines (#103, §12.4)', () => {
     expect(es['files.encWarningPublic']).toBe(
       'Sala pública: sin cifrado E2E — solo DTLS. El contenido no viaja cifrado de extremo a extremo.',

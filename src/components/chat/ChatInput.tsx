@@ -99,8 +99,11 @@ export interface DmComposerContext {
  * throttled to 1/s while composing and stop on send, blur or 2 s of idle.
  * Rooms queue locally while `searching`/`error` — audit D12 dropped the
  * composer's queue note (the state already lives in the header status line
- * and in the per-row queued markers); a disconnected DM is hard-blocked with
- * the exact RF-04 text and a legacy (v1-build) peer with the issue #93 hint.
+ * and in the per-row queued markers); a disconnected DM is hard-blocked
+ * with the actionable disconnected guidance (audit G2: both paths out — a
+ * shared room again or a manual DM — plus the wired contact-flow opener;
+ * manual channels keep the bare RF-04 text) and a legacy (v1-build) peer
+ * with the issue #93 hint.
  * A memory-only TTL selector (issue
  * #96) rides every send in both modes: it defaults to 'No expiry' and stays
  * on the picked value across consecutive sends until changed — never
@@ -131,7 +134,16 @@ export interface DmComposerContext {
  * commands (/leave, /clear) naturally answer with the executor's
  * NO_ACTIVE_ROOM_TEXT line in the focused feed.
  */
-export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
+export function ChatInput(props: {
+  room?: Room
+  dm?: DmComposerContext
+  /**
+   * Audit G2 (issue #267) — DM mode only: opens the shared contact flow
+   * (ChatLayout's one instance) as the actionable way out of a disconnected
+   * peer. Absent → the guidance stays text-only.
+   */
+  onOpenContact?: () => void
+}) {
   // Issue #119 — locale subscription: rendered strings (TTL labels, the
   // slash popup chrome, hints) resolve through `t` (live snapshot).
   const t = useT()
@@ -176,6 +188,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
 
   const room = props.room
   const dm = props.dm
+  const onOpenContact = props.onOpenContact
   // Room: not ready → the manager queues the send locally (§10.3). Audit
   // D12 — no composer note for it: the state lives in the header status
   // line and in the per-row queued markers. DM: not available or a legacy
@@ -546,11 +559,34 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               {t('files.attachButton')}
             </button>
           )}
-          {disconnected && (
-            <span className="text-accent" role="status">
-              {t('dm.peerDisconnected')}
-            </span>
-          )}
+          {/* Audit G2 (issue #267) — the disconnected state is no longer a
+              dead end: the status spells out BOTH paths out of it (a shared
+              room again, or a manual DM) and wires the one natural action —
+              the shared contact flow opener, which is exactly the "start a
+              manual DM with their fingerprint" path (the fingerprint itself
+              stays copyable in the DM header above). Manual channels keep
+              the bare RF-04 wording: their disconnect is the WebRTC link
+              dying, not a shared-room loss, so the room guidance would lie
+              and their reconnect path is the blob wizard, not this seam. */}
+          {disconnected &&
+            (dm?.manual === true ? (
+              <span className="text-accent" role="status">
+                {t('dm.peerDisconnected')}
+              </span>
+            ) : (
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-accent" role="status">
+                {t('dm.disconnectedHint')}
+                {onOpenContact !== undefined && (
+                  <button
+                    type="button"
+                    onClick={onOpenContact}
+                    className={buttonStyle('secondary', 'px-2 text-xs') + ` ${ACTION_AREA}`}
+                  >
+                    {t('dm.manualDmAction')}
+                  </button>
+                )}
+              </span>
+            ))}
           {legacyPeer && (
             <span className="text-accent" role="status">
               {t('dm.legacyPeer')}

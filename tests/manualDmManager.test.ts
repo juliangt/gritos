@@ -223,12 +223,12 @@ describe('manualDmManager (issue #97, spec §12.2)', () => {
     expect(state.activeView).toEqual({ kind: 'dm', peerId: key })
 
     // The only persisted trace: the fingerprint-keyed TOFU pin (first write
-    // wins, same flat gritos:tofu map — §12.2).
+    // wins, same flat gritos:tofu map — §12.2; audit G2 record shape).
     const pins = JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) ?? '{}') as Record<
       string,
-      string
+      { fingerprint: string }
     >
-    expect(pins[key]).toBe(sessionB.identity.fingerprint)
+    expect(pins[key]?.fingerprint).toBe(sessionB.identity.fingerprint)
   })
 
   it('flags keyChanged and keeps the pinned fingerprint on divergence', async () => {
@@ -465,9 +465,9 @@ describe('manualDmManager (issue #97, spec §12.2)', () => {
     await flushCrypto()
     const pinsBefore = JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) ?? '{}') as Record<
       string,
-      string
+      { fingerprint: string }
     >
-    expect(pinsBefore[key]).toBe(sessionB.identity.fingerprint)
+    expect(pinsBefore[key]?.fingerprint).toBe(sessionB.identity.fingerprint)
 
     await regenerateSessionIdentity()
 
@@ -481,9 +481,9 @@ describe('manualDmManager (issue #97, spec §12.2)', () => {
     expect(await sendManualDm(key, 'tras regenerar')).toBe(false)
     const pinsAfter = JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) ?? '{}') as Record<
       string,
-      string
+      { fingerprint: string }
     >
-    expect(pinsAfter[key]).toBe(sessionB.identity.fingerprint)
+    expect(pinsAfter[key]?.fingerprint).toBe(sessionB.identity.fingerprint)
   })
 
   it('panicWipe aborts the live manual transport (RF-08 × #97)', async () => {

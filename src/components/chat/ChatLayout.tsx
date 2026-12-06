@@ -643,6 +643,11 @@ export function ChatLayout() {
                 // Issue #103 phase 4 — the file dialog's fixed recipient line.
                 peerNick: activeDm.peerNick,
               }}
+              // Audit G2 (issue #267) — the composer's disconnected guidance
+              // opens THE one contact-flow instance (same seam as the sidebar
+              // «+ contact» entry); manual channels never show it (their
+              // reconnect path is the blob wizard).
+              onOpenContact={() => setContactFlow({ open: true, prefill: null })}
             />
           </>
         ) : activeRoom === null ? (

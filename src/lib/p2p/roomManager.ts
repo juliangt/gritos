@@ -78,7 +78,7 @@ import { mentionsNickname } from '../markdown/parse'
 import { decryptRoomMessage, deriveRoomKey, encryptRoomMessage } from '../crypto/roomKey'
 import { t } from '../../i18n/index'
 import { dropRecentRoom, pushRecentRoom, removeRecentRoom, saveRecentRooms } from '../recentRooms'
-import { getTofuFingerprint, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
+import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
 import { joinSystemLine, leaveSystemLine, muteSystemLine, unmuteSystemLine } from '../feed'
 import {
   abortActiveTransfersWithPeer,
@@ -2442,6 +2442,10 @@ function syncDmTofuState(peerId: string, peerNick: string, liveFingerprint: stri
     pinned !== null && liveFingerprint !== null && !pinMatchesFingerprint(pinned, liveFingerprint)
   state.ensureDmChannel(peerId, peerNick, pinStaleForLive ? pinned : (liveFingerprint ?? pinned))
   state.setDmKeyChanged(peerId, pinStaleForLive)
+  // Audit G2 (issue #267) — the verification mark rides the same
+  // reconciliation: the channel mirrors what `gritos:tofu` holds (the
+  // key-changed warning above keeps outranking it).
+  state.setDmVerified(peerId, isTofuVerified(peerId))
 }
 
 /**

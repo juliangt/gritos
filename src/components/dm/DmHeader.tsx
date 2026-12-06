@@ -1,11 +1,13 @@
 import type { DmChannel } from '../../stores/useAppStore'
+import { useAppStore } from '../../stores/useAppStore'
 import { displayFingerprint } from '../../lib/crypto/identity'
+import { getTofuFingerprint, setTofuVerified } from '../../lib/tofu'
 import { tPlural, useT } from '../../i18n/index'
 import { useUiStore } from '../../stores/useUiStore'
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { showToast } from '../common/toastStore'
-import { GearIcon, MenuIcon } from '../common/icons'
+import { CheckIcon, GearIcon, MenuIcon } from '../common/icons'
 
 /**
  * DM header (spec RF-04/§10.1): the peer's nickname, its fingerprint in the
@@ -37,12 +39,24 @@ import { GearIcon, MenuIcon } from '../common/icons'
  * renders THE one `<SettingsModal>` for the shell (so the sidebar identity
  * footer's menu opens settings here too, where this header replaces
  * ChatHeader).
+ *
+ * Audit G2 (issue #267) — the fingerprint becomes verifiable in place: a
+ * small "Mark as verified" control under the notice writes `verified: true`
+ * INTO the peer's existing `gritos:tofu` record (same storage key — the
+ * store's `setDmVerified`/`setManualDmVerified` mirror keeps the channel in
+ * sync), a ✓ affordance then rides the fingerprint row and the "compare it"
+ * nudge is replaced by the verified notice for that peer. The key-CHANGED
+ * warning ALWAYS outranks the mark: while `keyChanged` stands the warning
+ * renders (and the mark control hides — verifying against a flagged
+ * rotation is what the out-of-band check is for), even for a verified pin.
  */
 export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: () => void }) {
   const t = useT()
   // Audit E4 — the ⚙ flips the SHARED settings seam (useUiStore.settingsOpen);
   // ChatLayout renders the one `<SettingsModal>` for the whole shell.
   const openSettings = useUiStore((state) => state.openSettings)
+  const setDmVerified = useAppStore((state) => state.setDmVerified)
+  const setManualDmVerified = useAppStore((state) => state.setManualDmVerified)
   const channel = props.channel
 
   // Audit B3 — tap-to-copy: the fingerprint copies in the exact displayed
@@ -60,6 +74,21 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
         // toast says so honestly; the fingerprint remains visible here.
         showToast({ kind: 'warning', message: t('common.copyFailed') })
       })
+  }
+
+  // Audit G2 — marks the peer's pinned fingerprint as verified: the mark
+  // persists inside the existing `gritos:tofu` record (no new storage key)
+  // and the channel mirror flips so the affordance renders immediately.
+  // `channel.peerId` is the TOFU key for every channel kind (the Trystero
+  // peerId, the canonical global fingerprint or the `manual:` key). A pin
+  // is the prerequisite (every fingerprinted channel is pinned), so the
+  // tofu write is guarded against the theoretical unpinned case.
+  const markVerified = () => {
+    if (channel === null || channel.peerFingerprint === null) return
+    if (getTofuFingerprint(channel.peerId) === null) return
+    setTofuVerified(channel.peerId, true)
+    if (channel.manual === true) setManualDmVerified(channel.peerId, true)
+    else setDmVerified(channel.peerId, true)
   }
 
   const fingerprint =
@@ -122,17 +151,55 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
                 {fingerprint}
               </button>
             )}
+            {/* Audit G2 — the verified mark rides the fingerprint row: a ✓
+                in the accent color with its own accessible name (the glyph
+                itself stays decorative, the house icon rule). */}
+            {channel.verified && fingerprint !== null && (
+              <span
+                role="img"
+                aria-label={t('dm.verifiedAria')}
+                title={t('dm.verifiedAria')}
+                className="inline-flex items-center text-accent"
+              >
+                <CheckIcon size={12} />
+              </span>
+            )}
             <span aria-hidden="true" className="max-sm:hidden">
               {' · '}
             </span>
             <span className="max-sm:basis-full">
-              {channel.keyChanged ? t('dm.keyChangedWarning') : t('dm.verifyNotice')}
+              {/* Audit G2 — the key-changed warning outranks the mark: a
+                  verified pin whose live key rotated still shows only the
+                  warning. Unverified keeps the RF-04 compare nudge. */}
+              {channel.keyChanged
+                ? t('dm.keyChangedWarning')
+                : channel.verified
+                  ? t('dm.verifiedNotice')
+                  : t('dm.verifyNotice')}
             </span>
           </div>
           {channel.keyChanged && (
             <p className="text-xs text-accent" role="alert">
               {t('dm.keyChangedHint')}
             </p>
+          )}
+          {/* Audit G2 — the mark-as-verified control: only for a pinned,
+              unverified, non-rotated fingerprint (a flagged rotation hides
+              it — see the warning above; the out-of-band check IS the
+              resolution path). Ghost + shared hit area, quiet `text-muted`
+              until hovered. */}
+          {!channel.keyChanged && !channel.verified && fingerprint !== null && (
+            <button
+              type="button"
+              onClick={markVerified}
+              className={
+                buttonStyle('ghost', 'mt-0.5 gap-1 self-start px-1.5 text-xs text-muted hover:text-text') +
+                ` ${HIT_AREA}`
+              }
+            >
+              <CheckIcon size={12} />
+              {t('dm.markVerified')}
+            </button>
           )}
         </div>
       )}

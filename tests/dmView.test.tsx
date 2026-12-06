@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ChatLayout } from '../src/components/chat/ChatLayout'
 import * as manager from '../src/lib/p2p/roomManager'
 import { TTL_SELECT_LABEL } from '../src/components/settings/messages'
+import { TOFU_STORAGE_KEY, pinTofuFingerprint } from '../src/lib/tofu'
 import {
   INITIAL_APP_STATE,
   useAppStore,
@@ -200,17 +201,66 @@ describe('DM view (RF-04)', () => {
     expect(sendDm).toHaveBeenCalledWith('peer-9', 'hola fugaz', 30)
   })
 
-  it('blocks the composer with the exact text once the peer disconnects', () => {
+  it('blocks the composer with the exact header text and the actionable guidance once the peer disconnects', () => {
     useAppStore.getState().setDmAvailable('peer-9', false)
     render(<ChatLayout />)
 
-    // Header status and composer status share the exact RF-04 wording.
-    expect(screen.getAllByText('The peer has disconnected')).toHaveLength(2)
+    // The header keeps the exact RF-04 wording…
+    expect(screen.getByText('The peer has disconnected')).toBeInTheDocument()
     expect(screen.getByLabelText('Write a message')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
 
+    // …while the composer status is actionable (audit G2): BOTH ways back
+    // are named and the manual-DM path is wired through the contact flow.
+    expect(
+      screen.getByText(
+        'You share no room with this peer right now. Reopen this conversation when you are both in a shared room again, or start a manual DM.',
+      ),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Start a manual DM' }))
+    expect(screen.getByRole('dialog', { name: 'Contact by fingerprint' })).toBeInTheDocument()
+
     // The sidebar channel entry keeps the history with a disconnected marker.
     expect(screen.getByLabelText('peer disconnected')).toBeInTheDocument()
+  })
+
+  // Audit G2 (issue #267) — a verified fingerprint suppresses the compare
+  // nudge in favor of the verified notice; the mark lives in the existing
+  // `gritos:tofu` record.
+  it('shows the verified state instead of the compare nudge once the pin is marked verified', () => {
+    const store = useAppStore.getState()
+    pinTofuFingerprint('peer-9', 'A31F 09BC 77D2 4E5A')
+    store.setDmVerified('peer-9', true)
+    render(<ChatLayout />)
+
+    expect(screen.getByText('You marked this fingerprint as verified')).toBeInTheDocument()
+    expect(
+      screen.queryByText('Compare it with your contact to verify their identity'),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Fingerprint verified' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Mark as verified' })).not.toBeInTheDocument()
+    // No divergence: no warning either.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('marks the fingerprint verified from the header and persists it in the tofu record', () => {
+    pinTofuFingerprint('peer-9', 'A31F 09BC 77D2 4E5A')
+    render(<ChatLayout />)
+
+    expect(screen.getByText('Compare it with your contact to verify their identity'))
+      .toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as verified' }))
+
+    // Same storage key, same record — the mark rides inside it.
+    expect(JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) as string)).toEqual({
+      'peer-9': { fingerprint: 'A31F 09BC 77D2 4E5A', verified: true },
+    })
+    expect(useAppStore.getState().dms['peer-9']?.verified).toBe(true)
+    // The header flips without a remount.
+    expect(screen.getByText('You marked this fingerprint as verified')).toBeInTheDocument()
+    expect(
+      screen.queryByText('Compare it with your contact to verify their identity'),
+    ).not.toBeInTheDocument()
   })
 
   // Issue #93 (spec §12.1): a connected peer running a legacy build (no

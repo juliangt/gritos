@@ -6,10 +6,12 @@ import { panicWipe } from '../src/lib/panic'
 import {
   TOFU_STORAGE_KEY,
   getTofuFingerprint,
+  isTofuVerified,
   loadTofuPins,
   pinMatchesFingerprint,
   pinTofuFingerprint,
   saveTofuPins,
+  setTofuVerified,
 } from '../src/lib/tofu'
 import { INITIAL_APP_STATE, useAppStore, type DmChannel } from '../src/stores/useAppStore'
 import {
@@ -64,7 +66,7 @@ async function makePeer(id: string): Promise<RemotePeer> {
 }
 
 describe('TOFU store (gritos:tofu)', () => {
-  it('roundtrips pins through localStorage as {peerId: fingerprint}', () => {
+  it('roundtrips pins through localStorage as {peerId: {fingerprint}}', () => {
     pinTofuFingerprint('peer-a', 'A31F 09BC 77D2 4E5A')
     pinTofuFingerprint('peer-b', 'B31F 09BC 77D2 4E5A')
 
@@ -72,13 +74,13 @@ describe('TOFU store (gritos:tofu)', () => {
     expect(getTofuFingerprint('peer-b')).toBe('B31F 09BC 77D2 4E5A')
     expect(getTofuFingerprint('peer-c')).toBeNull()
     expect(loadTofuPins()).toEqual({
-      'peer-a': 'A31F 09BC 77D2 4E5A',
-      'peer-b': 'B31F 09BC 77D2 4E5A',
+      'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A' },
+      'peer-b': { fingerprint: 'B31F 09BC 77D2 4E5A' },
     })
     // Raw JSON shape: a flat map, no wrapper object.
     expect(JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) as string)).toEqual({
-      'peer-a': 'A31F 09BC 77D2 4E5A',
-      'peer-b': 'B31F 09BC 77D2 4E5A',
+      'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A' },
+      'peer-b': { fingerprint: 'B31F 09BC 77D2 4E5A' },
     })
   })
 
@@ -113,16 +115,50 @@ describe('TOFU store (gritos:tofu)', () => {
       TOFU_STORAGE_KEY,
       JSON.stringify({ 'peer-a': 'A31F 09BC 77D2 4E5A', 'peer-b': 42, '': 'x', 'peer-c': null }),
     )
-    expect(loadTofuPins()).toEqual({ 'peer-a': 'A31F 09BC 77D2 4E5A' })
+    expect(loadTofuPins()).toEqual({ 'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A' } })
+
+    // Audit G2 — the object record shape drops malformed entries too: the
+    // fingerprint is the load-bearing field, a bogus one invalidates the
+    // record while a missing `verified` simply means "not verified".
+    localStorage.setItem(
+      TOFU_STORAGE_KEY,
+      JSON.stringify({
+        'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A', verified: true },
+        'peer-b': { fingerprint: 42 },
+        'peer-c': { verified: true },
+        'peer-d': { fingerprint: 'B31F 09BC 77D2 4E5A', verified: 'yes' },
+      }),
+    )
+    expect(loadTofuPins()).toEqual({
+      'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A', verified: true },
+      // A non-true mark is simply absent (absent = false).
+      'peer-d': { fingerprint: 'B31F 09BC 77D2 4E5A' },
+    })
+  })
+
+  it('reads records written by pre-G2 builds (bare-string values) with no migration', () => {
+    localStorage.setItem(
+      TOFU_STORAGE_KEY,
+      JSON.stringify({ 'peer-a': 'A31F 09BC 77D2 4E5A', 'peer-b': 'B31F 09BC 77D2 4E5A' }),
+    )
+    expect(getTofuFingerprint('peer-a')).toBe('A31F 09BC 77D2 4E5A')
+    expect(loadTofuPins()).toEqual({
+      'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A' },
+      'peer-b': { fingerprint: 'B31F 09BC 77D2 4E5A' },
+    })
+    // A missing mark is the unverified default.
+    expect(isTofuVerified('peer-a')).toBe(false)
   })
 
   it('is null-safe when localStorage is unavailable (private mode)', () => {
     vi.stubGlobal('localStorage', undefined)
 
-    expect(() => saveTofuPins({ 'peer-a': 'A31F 09BC 77D2 4E5A' })).not.toThrow()
+    expect(() => saveTofuPins({ 'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A' } })).not.toThrow()
     expect(loadTofuPins()).toEqual({})
     expect(getTofuFingerprint('peer-a')).toBeNull()
     expect(() => pinTofuFingerprint('peer-a', 'A31F 09BC 77D2 4E5A')).not.toThrow()
+    expect(() => isTofuVerified('peer-a')).not.toThrow()
+    expect(() => setTofuVerified('peer-a', true)).not.toThrow()
   })
 
   it('the panic wipe clears the pin store (RF-08)', async () => {
@@ -134,6 +170,64 @@ describe('TOFU store (gritos:tofu)', () => {
 
     expect(localStorage.getItem(TOFU_STORAGE_KEY)).toBeNull()
     expect(getTofuFingerprint('peer-a')).toBeNull()
+  })
+})
+
+describe('verified mark (audit G2, issue #267)', () => {
+  it('stores verified INSIDE the existing peer record — no new storage key', () => {
+    pinTofuFingerprint('peer-a', 'A31F 09BC 77D2 4E5A')
+    pinTofuFingerprint('peer-b', 'B31F 09BC 77D2 4E5A')
+
+    setTofuVerified('peer-a', true)
+
+    // Same single key, same flat record per peer; only peer-a grew the mark.
+    expect(localStorage.getItem(TOFU_STORAGE_KEY)).not.toBeNull()
+    expect(JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) as string)).toEqual({
+      'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A', verified: true },
+      'peer-b': { fingerprint: 'B31F 09BC 77D2 4E5A' },
+    })
+    expect(isTofuVerified('peer-a')).toBe(true)
+    expect(isTofuVerified('peer-b')).toBe(false)
+    // The pinned fingerprint is untouched by the mark.
+    expect(getTofuFingerprint('peer-a')).toBe('A31F 09BC 77D2 4E5A')
+  })
+
+  it('marks a legacy bare-string record, upgrading only that entry', () => {
+    localStorage.setItem(TOFU_STORAGE_KEY, JSON.stringify({ 'peer-a': 'A31F 09BC 77D2 4E5A' }))
+
+    setTofuVerified('peer-a', true)
+
+    expect(JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) as string)).toEqual({
+      'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A', verified: true },
+    })
+    expect(isTofuVerified('peer-a')).toBe(true)
+  })
+
+  it('is a no-op without a pin (nothing unpinned to verify) or unchanged mark', () => {
+    setTofuVerified('ghost-peer', true)
+    expect(localStorage.getItem(TOFU_STORAGE_KEY)).toBeNull()
+
+    pinTofuFingerprint('peer-a', 'A31F 09BC 77D2 4E5A')
+    setTofuVerified('peer-a', true)
+    const raw = localStorage.getItem(TOFU_STORAGE_KEY)
+    setTofuVerified('peer-a', true)
+    expect(localStorage.getItem(TOFU_STORAGE_KEY)).toBe(raw)
+
+    // Revoking writes the mark back off, in the same record.
+    setTofuVerified('peer-a', false)
+    expect(isTofuVerified('peer-a')).toBe(false)
+    expect(JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) as string)).toEqual({
+      'peer-a': { fingerprint: 'A31F 09BC 77D2 4E5A', verified: false },
+    })
+  })
+
+  it('first write wins keeps the mark: re-pinning a verified peer never clears it', () => {
+    pinTofuFingerprint('peer-a', 'A31F 09BC 77D2 4E5A')
+    setTofuVerified('peer-a', true)
+    pinTofuFingerprint('peer-a', 'DEAD BEEF DEAD BEEF')
+
+    expect(getTofuFingerprint('peer-a')).toBe('A31F 09BC 77D2 4E5A')
+    expect(isTofuVerified('peer-a')).toBe(true)
   })
 })
 
@@ -262,5 +356,31 @@ describe('keys handler TOFU enforcement (issue #22)', () => {
     expect(dmChannel(A.id).peerFingerprint).toBe(A.fingerprint)
     const peerEntry = Object.values(useAppStore.getState().rooms)[0]?.peers[0]
     expect(peerEntry?.fingerprint).toBe(A.fingerprint)
+  })
+
+  it('mirrors the verified mark into the channel on every reconciliation (audit G2)', async () => {
+    await joinAndReceiveKeys()
+    expect(manager.openDmChannel(A.id)).toBe(true)
+    // Unverified by default: the mark is off until the user sets it.
+    expect(dmChannel(A.id).verified).toBe(false)
+
+    setTofuVerified(A.id, true)
+    // A reload + rejoin: the manager reconciles from the pin store and the
+    // channel mirror comes back verified with the rest of the TOFU state.
+    manager.resetManagerForTests()
+    fake = installFakeTrystero()
+    await joinAndReceiveKeys()
+    expect(manager.openDmChannel(A.id)).toBe(true)
+
+    expect(isTofuVerified(A.id)).toBe(true)
+    expect(dmChannel(A.id).verified).toBe(true)
+    expect(dmChannel(A.id).keyChanged).toBe(false)
+
+    // A rotated key flags the channel as always — the mark survives in the
+    // record, and the UI keeps the warning outranking it (header-tested).
+    ;(fake.rooms[0] as FakeTrysteroRoom).receive('keys', rotated.rawPublicKey, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).keyChanged).toBe(true)
+    expect(dmChannel(A.id).verified).toBe(true)
   })
 })
