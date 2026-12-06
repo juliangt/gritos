@@ -89,7 +89,7 @@ export function JoinRoomPopover(props: {
       // Audit C2 — floating-panel elevation: shadow-elevated-md token and
       // the strong border token, so the popover edge stays findable in
       // dark theme (the old hairline measured ≈ 1.15:1 against surface).
-      className="flex flex-col gap-2 rounded-md border border-border-strong bg-surface p-2 shadow-elevated-md"
+      className="flex flex-col gap-2 rounded-lg border border-border-strong bg-surface p-2 shadow-elevated-md"
     >
       <input
         aria-label={t('sidebar.roomNameAria')}
@@ -101,7 +101,7 @@ export function JoinRoomPopover(props: {
           setName(event.target.value)
           setError(null)
         }}
-        className="w-full rounded border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
+        className="w-full rounded-md border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
       />
       {name.trim() !== '' && (
         <p className="text-xs text-muted">
@@ -136,7 +136,7 @@ export function JoinRoomPopover(props: {
               setPassword(event.target.value)
               setError(null)
             }}
-            className="w-full rounded border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
+            className="w-full rounded-md border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
           />
           <p className="text-xs text-muted">{t('settings.encryptedRoomHint')}</p>
         </>
@@ -150,7 +150,7 @@ export function JoinRoomPopover(props: {
         <button
           type="submit"
           disabled={busy}
-          className={`rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text disabled:opacity-50 ${ACTION_AREA}`}
+          className={`rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text disabled:opacity-50 ${ACTION_AREA}`}
         >
           {t('common.join')}
         </button>
@@ -158,7 +158,7 @@ export function JoinRoomPopover(props: {
           <button
             type="button"
             onClick={props.onDismiss}
-            className={`rounded border border-border-strong px-3 py-1.5 text-xs ${ACTION_AREA}`}
+            className={`rounded-md border border-border-strong px-3 py-1.5 text-xs ${ACTION_AREA}`}
           >
             {t('common.cancel')}
           </button>

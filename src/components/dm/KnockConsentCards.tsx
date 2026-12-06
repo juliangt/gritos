@@ -85,7 +85,7 @@ export function KnockConsentCards() {
           key={knock.fp}
           role="status"
           aria-label={knockCardLabel(knock.nick)}
-          className="flex flex-col gap-2 rounded-md border border-border bg-bg p-3"
+          className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3"
         >
           <p className="text-sm font-medium">{knockConsentText(knock.nick)}</p>
           {knock.note !== undefined && (

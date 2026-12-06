@@ -26,7 +26,7 @@ const SELECTED_ROW_CLASSES =
  * override WCAG 2.5.8 target-size allows. Audit C1 — the ✕ glyph itself
  * is the shared 14 px CloseIcon (the hit box is unaffected).
  */
-const LEAVE_BUTTON_CLASSES = `${HIT_AREA} -my-1.5 rounded px-1 text-muted opacity-0 hover:text-accent group-hover:opacity-100 focus-visible:opacity-100`
+const LEAVE_BUTTON_CLASSES = `${HIT_AREA} -my-1.5 rounded-md px-1 text-muted opacity-0 hover:text-accent group-hover:opacity-100 focus-visible:opacity-100`
 
 /**
  * Room sections of the sidebar (RF-02, §10.1): *Activas* (unread badge,
@@ -68,7 +68,7 @@ export function RoomList(props: {
                 type="button"
                 onClick={() => props.onOpenRoom(room.id)}
                 aria-current={room.id === props.activeRoomId ? 'true' : undefined}
-                className={`relative flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-bg ${
+                className={`relative flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-bg ${
                   room.id === props.activeRoomId ? `font-semibold ${SELECTED_ROW_CLASSES}` : ''
                 }`}
               >
@@ -110,7 +110,7 @@ export function RoomList(props: {
                 <button
                   type="button"
                   onClick={() => props.onJoinByName(name)}
-                  className="w-full truncate rounded px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
+                  className="w-full truncate rounded-md px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
                 >
                   #{name}
                 </button>
@@ -140,7 +140,7 @@ export function RoomList(props: {
                 <button
                   type="button"
                   onClick={() => props.onJoinByName(name)}
-                  className="w-full truncate rounded px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
+                  className="w-full truncate rounded-md px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
                 >
                   #{name}
                 </button>

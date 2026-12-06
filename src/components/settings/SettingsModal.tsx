@@ -105,7 +105,7 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
           type="button"
           aria-label={t('settings.closeAria')}
           onClick={props.onClose}
-          className={`rounded px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
+          className={`rounded-md px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
         >
           <CloseIcon size={16} />
         </button>

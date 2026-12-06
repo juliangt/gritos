@@ -59,7 +59,7 @@ export function DmList(props: {
               onClick={props.onOpenContact}
               aria-label={t('contact.entry')}
               title={t('contact.entryTitle')}
-              className={`rounded px-1 py-0.5 text-xs font-medium text-muted hover:border-accent hover:text-text ${ACTION_AREA}`}
+              className={`rounded-md px-1 py-0.5 text-xs font-medium text-muted hover:border-accent hover:text-text ${ACTION_AREA}`}
             >
               {t('contact.entry')}
             </button>
@@ -70,7 +70,7 @@ export function DmList(props: {
               onClick={props.onOpenInvite}
               aria-label={t('wizard.inviteEntry')}
               title={t('wizard.inviteEntryTitle')}
-              className={`rounded px-1 py-0.5 text-xs font-medium text-muted hover:border-accent hover:text-text ${ACTION_AREA}`}
+              className={`rounded-md px-1 py-0.5 text-xs font-medium text-muted hover:border-accent hover:text-text ${ACTION_AREA}`}
             >
               {t('wizard.inviteEntry')}
             </button>
@@ -92,7 +92,7 @@ export function DmList(props: {
                     ? undefined
                     : t('dm.peerDisconnectedHistory')
                 }
-                className={`relative flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-bg ${
+                className={`relative flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-bg ${
                   channel.peerId === props.activePeerId
                     ? `font-semibold ${SELECTED_ROW_CLASSES}`
                     : ''

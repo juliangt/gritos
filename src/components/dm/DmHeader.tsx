@@ -64,7 +64,7 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
         onClick={props.onToggleSidebar}
         aria-label={t('chat.toggleSidebarAria')}
         title={t('chat.toggleSidebarTitle')}
-        className={`${HIT_AREA} rounded hover:bg-bg`}
+        className={`${HIT_AREA} rounded-md hover:bg-bg`}
       >
         <MenuIcon />
       </button>
@@ -132,7 +132,7 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
         onClick={() => setSettingsOpen(true)}
         aria-label={t('common.settings')}
         title={t('common.settings')}
-        className={`${HIT_AREA} ml-auto rounded hover:bg-bg`}
+        className={`${HIT_AREA} ml-auto rounded-md hover:bg-bg`}
       >
         <GearIcon />
       </button>

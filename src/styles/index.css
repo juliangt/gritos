@@ -140,6 +140,17 @@
   --gritos-author-11: #da4f94;
 }
 
+/*
+ * Border-radius rule (audit C3): Tailwind's rounded utilities ARE the tokens
+ * — no CSS vars needed — and every element picks exactly one by family:
+ *   rounded-md    controls: buttons, inputs, selects, textareas, list rows
+ *   rounded-lg    cards, dialogs, popovers, menus and other surface blocks
+ *   rounded-full  pills: badges, status dots, reaction/mention/code chips,
+ *                 thin bars (progress tracks, the selected-row accent bar)
+ * Partial radii (`rounded-t-*`) only where a surface attaches to an edge —
+ * currently just the settings tabs rising from the tablist underline.
+ */
+
 /* Expose the tokens as Tailwind utilities: bg-bg, bg-surface, border-border,
    border-border-strong, bg-fill-subtle, text-text, text-muted, bg-accent,
    text-accent, bg-danger, text-danger, bg-warning, bg-success… plus the

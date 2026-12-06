@@ -132,7 +132,7 @@ export function MessageFeed(props: {
         {props.historyAsk !== undefined && (
           <section
             aria-label={t('settings.historyAskLabel')}
-            className="mx-auto my-2 w-full max-w-sm rounded-md border border-border bg-surface px-3 py-2 text-center"
+            className="mx-auto my-2 w-full max-w-sm rounded-lg border border-border bg-surface px-3 py-2 text-center"
           >
             <p className="text-sm">{t('settings.historyAskText')}</p>
             <div className="mt-2 flex justify-center gap-2">
@@ -140,14 +140,14 @@ export function MessageFeed(props: {
               <button
                 type="button"
                 onClick={props.historyAsk.onAsk}
-                className={`rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`}
+                className={`rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`}
               >
                 {t('settings.historyAskConfirm')}
               </button>
               <button
                 type="button"
                 onClick={props.historyAsk.onDismiss}
-                className={`rounded border border-border-strong px-3 py-1.5 text-xs hover:border-accent ${ACTION_AREA}`}
+                className={`rounded-md border border-border-strong px-3 py-1.5 text-xs hover:border-accent ${ACTION_AREA}`}
               >
                 {t('settings.historyAskDismiss')}
               </button>

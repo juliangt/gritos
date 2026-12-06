@@ -242,7 +242,7 @@ export const MessageItem = memo(function MessageItem(props: {
           // so the row must never pass as an ordinary row of the peer it
           // names. The badge rides the separator's provenance labeling.
           <span
-            className="shrink-0 rounded border border-border px-1 text-xs text-muted"
+            className="shrink-0 rounded-full border border-border px-1 text-xs text-muted"
             title={t('feed.recoveredRowNote')}
           >
             {t('feed.recoveredRowBadge')}
@@ -257,7 +257,7 @@ export const MessageItem = memo(function MessageItem(props: {
             // click on mouse activation, so a toggle would close instantly).
             onClick={() => setPinned(true)}
             onFocus={() => setPinned(true)}
-            className={`rounded px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
+            className={`rounded-md px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
           >
             {/* Audit C1 — the opener glyph becomes the SmileIcon; the emojis
                 INSIDE the bar/chips are reaction values (content) and stay. */}
@@ -270,7 +270,7 @@ export const MessageItem = memo(function MessageItem(props: {
             aria-label={muteAuthorAction(displayName)}
             title={muteAuthorAction(displayName)}
             onClick={muteAuthor}
-            className={`rounded px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
+            className={`rounded-md px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
           >
             <MutedSpeakerIcon size={14} />
           </button>
@@ -298,7 +298,7 @@ export const MessageItem = memo(function MessageItem(props: {
               aria-label={reactQuickPickLabel(emo)}
               title={reactQuickPickLabel(emo)}
               onClick={() => react(emo)}
-              className={`rounded border border-border-strong bg-surface text-sm hover:bg-bg ${HIT_AREA}`}
+              className={`rounded-md border border-border-strong bg-surface text-sm hover:bg-bg ${HIT_AREA}`}
             >
               {emo}
             </button>

@@ -78,7 +78,7 @@ export function DebugPanel() {
                   }
                   setNickDraft(null)
                 }}
-                className="min-h-10 rounded border border-border-strong bg-surface px-2 py-1"
+                className="min-h-10 rounded-md border border-border-strong bg-surface px-2 py-1"
               />
             </label>
             <span className="font-mono text-xs">{identity.fingerprint}</span>
@@ -100,18 +100,18 @@ export function DebugPanel() {
           placeholder="room name"
           value={name}
           onChange={(event) => setName(event.target.value)}
-          className="min-h-10 rounded border border-border-strong bg-surface px-2 py-1"
+          className="min-h-10 rounded-md border border-border-strong bg-surface px-2 py-1"
         />
         <input
           aria-label="room password"
           placeholder="password (optional)"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className="min-h-10 rounded border border-border-strong bg-surface px-2 py-1"
+          className="min-h-10 rounded-md border border-border-strong bg-surface px-2 py-1"
         />
         <button
           type="submit"
-          className={`rounded bg-accent px-3 py-1 text-accent-text ${ACTION_AREA}`}
+          className={`rounded-md bg-accent px-3 py-1 text-accent-text ${ACTION_AREA}`}
         >
           Join
         </button>
@@ -152,7 +152,7 @@ function DebugRoom(props: {
   if (room === undefined) return null
 
   return (
-    <article className="flex flex-col gap-2 rounded border border-border p-3">
+    <article className="flex flex-col gap-2 rounded-lg border border-border p-3">
       <header className="flex flex-wrap items-center gap-2">
         <h3 className="font-semibold">
           #{room.name}
@@ -164,7 +164,7 @@ function DebugRoom(props: {
             type="button"
             aria-label={`send test chat in ${room.name}`}
             onClick={() => props.onSendTestChat(draft)}
-            className={`rounded border border-border-strong px-2 py-1 ${ACTION_AREA}`}
+            className={`rounded-md border border-border-strong px-2 py-1 ${ACTION_AREA}`}
           >
             Send test chat
           </button>
@@ -172,7 +172,7 @@ function DebugRoom(props: {
             type="button"
             aria-label={`leave ${room.name}`}
             onClick={props.onLeave}
-            className={`rounded border border-border-strong px-2 py-1 ${ACTION_AREA}`}
+            className={`rounded-md border border-border-strong px-2 py-1 ${ACTION_AREA}`}
           >
             Leave
           </button>
@@ -184,7 +184,7 @@ function DebugRoom(props: {
           aria-label={`test text ${room.name}`}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          className="min-h-10 w-full rounded border border-border-strong bg-surface px-2 py-1"
+          className="min-h-10 w-full rounded-md border border-border-strong bg-surface px-2 py-1"
         />
       </div>
 
