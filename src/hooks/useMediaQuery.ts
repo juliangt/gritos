@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react'
 
 /**
- * Subscribes to a media query (spec §10.1: the sidebar becomes a drawer
- * at ≤768 px). Server/render fallback: false.
+ * Subscribes to a media query (spec §10.1: the sidebar becomes a drawer on
+ * narrow or short viewports — ChatLayout's MOBILE_QUERY, audit B8).
+ * Server/render fallback: false.
  */
 export function useMediaQuery(query: string): boolean {
   const subscribe = (onChange: () => void) => {

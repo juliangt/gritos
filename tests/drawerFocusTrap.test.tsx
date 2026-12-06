@@ -25,11 +25,11 @@ beforeEach(() => {
   window.history.pushState({}, '', '/')
   useSettingsStore.getState().resetSettings()
   installFakeTrystero()
-  // Force the mobile breakpoint for useMediaQuery.
+  // Force the drawer breakpoint for useMediaQuery (audit B8).
   const realMatchMedia = window.matchMedia.bind(window)
   vi.stubGlobal('matchMedia', (query: string) => ({
     ...realMatchMedia(query),
-    matches: query === '(max-width: 768px)',
+    matches: query === '(max-width: 960px), (max-height: 500px)',
   }))
 })
 

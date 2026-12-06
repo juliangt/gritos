@@ -10,10 +10,11 @@ import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { installFakeTrystero } from './fakeTrystero'
 
 /**
- * Responsive check for the ≤768 px layout (M6, RNF-05/plan §4): jsdom has no
- * viewport, so the mobile branch is exercised by forcing the media query to
- * match — the sidebar must work as an overlay drawer with backdrop, the
- * composer must stay usable and the compact header controls present.
+ * Responsive check for the drawer layout (M6, RNF-05/plan §4; audit B8):
+ * jsdom has no viewport, so the drawer branch is exercised by forcing the
+ * media query to match (≤960 px wide OR ≤500 px tall) — the sidebar must
+ * work as an overlay drawer with backdrop, the composer must stay usable
+ * and the compact header controls present.
  */
 
 beforeEach(() => {
@@ -24,7 +25,7 @@ beforeEach(() => {
   const realMatchMedia = window.matchMedia.bind(window)
   vi.stubGlobal('matchMedia', (query: string) => ({
     ...realMatchMedia(query),
-    matches: query === '(max-width: 768px)',
+    matches: query === '(max-width: 960px), (max-height: 500px)',
   }))
 })
 
@@ -54,7 +55,7 @@ function openDrawer() {
   return screen.getByRole('dialog', { name: 'Sidebar' })
 }
 
-describe('Responsive ≤768 px (mobile drawer layout)', () => {
+describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
   it('renders no persistent sidebar and opens it as a drawer with backdrop', async () => {
     await renderMobileApp()
 
@@ -69,6 +70,26 @@ describe('Responsive ≤768 px (mobile drawer layout)', () => {
     // Sidebar content is reachable inside the drawer.
     expect(within(drawer).getByRole('region', { name: 'Active rooms' })).toBeInTheDocument()
     expect(within(drawer).getByRole('button', { name: '[+ Join]' })).toBeInTheDocument()
+  })
+
+  it('uses the drawer when only the height clause matches (audit B8)', async () => {
+    // Audit B8 — landscape phones (e.g. 844×390) must not get the desktop
+    // layout: the drawer query is "narrow OR short", so a wide-but-short
+    // viewport (>960 px wide, ≤500 px tall — landscape phone, half-screened
+    // desktop window) has to qualify through the height clause alone.
+    // Simulated by matching that clause in isolation; a width-only
+    // regression of MOBILE_QUERY fails here.
+    const realMatchMedia = window.matchMedia.bind(window)
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      ...realMatchMedia(query),
+      matches: query.includes('(max-height: 500px)'),
+    }))
+
+    await renderMobileApp()
+
+    expect(screen.queryByRole('region', { name: 'Active rooms' })).not.toBeInTheDocument()
+    const drawer = openDrawer()
+    expect(within(drawer).getByRole('region', { name: 'Active rooms' })).toBeInTheDocument()
   })
 
   it('opening a room from the drawer closes it', async () => {

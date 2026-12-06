@@ -97,12 +97,12 @@ describe('Accessibility (RNF-05)', () => {
     expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
   })
 
-  it('the mobile drawer closes with Esc (≤768 px)', async () => {
-    // Force the mobile breakpoint for useMediaQuery.
+  it('the mobile drawer closes with Esc (narrow or short viewport)', async () => {
+    // Force the drawer breakpoint for useMediaQuery (audit B8).
     const realMatchMedia = window.matchMedia.bind(window)
     vi.stubGlobal('matchMedia', (query: string) => ({
       ...realMatchMedia(query),
-      matches: query === '(max-width: 768px)',
+      matches: query === '(max-width: 960px), (max-height: 500px)',
     }))
 
     useAppStore.getState().setIdentity(IDENTITY)
