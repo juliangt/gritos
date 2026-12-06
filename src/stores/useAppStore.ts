@@ -157,8 +157,11 @@ export interface Message {
   /**
    * Issue #102 — provenance marker: the row was recovered through opt-in
    * history gossip, not received live. Rendered slightly dimmed under the
-   * "messages recovered from peers" separator (MessageItem/MessageFeed). Purely
-   * presentational: recovered rows never badge, never notify and never
+   * "messages recovered from peers" separator (MessageItem/MessageFeed), and
+   * since issue #153 with a visible per-row recovered badge: the sharing peer
+   * declares every replayed row's `from`/`nick`, so the badge keeps a forged
+   * attribution from passing as an ordinary row. Purely
+   * presentational: recovered rows never mark unread, never notify and never
    * receipt (the recovered append path guarantees it), and the marker is
    * memory-only like every feed field.
    */
@@ -569,8 +572,11 @@ export interface AppActions {
   setRecentRooms: (recent: string[]) => void
   /**
    * M3 — creates the DM channel for `peerId` when missing (RF-04); an
-   * existing channel only gets its fingerprint refreshed when a non-null
-   * one is provided (nickname history is kept).
+   * existing channel gets its fingerprint refreshed when a non-null one is
+   * provided and its nickname refreshed when a non-empty one is provided
+   * (issue #153: callers pass the ANNOUNCED nickname — the display authority —
+   * and the `''` convention keeps the stored label; a `keyChanged` channel
+   * keeps both display values frozen under the TOFU discipline).
    */
   ensureDmChannel: (peerId: string, peerNick: string, peerFingerprint: string | null) => void
   /** M3 — appends to `dms[peerId]` with the 500-message cap (RF-04). */
@@ -629,10 +635,11 @@ export interface AppActions {
   /**
    * Issue #105 (spec §12.5) — creates the signal-backed DM channel for
    * `key` (the canonical identity fingerprint) when missing, marked
-   * `global: true`; an existing channel only gets its fingerprint refreshed
-   * under the same TOFU discipline as `ensureDmChannel`. The other channel
-   * mutations reuse the `dms` actions above: the store stays unaware of the
-   * backing swarm.
+   * `global: true`; an existing channel gets its fingerprint and nickname
+   * refreshed under the same TOFU discipline as `ensureDmChannel` (issue
+   * #153: the announced whoami nickname is the display authority). The other
+   * channel mutations reuse the `dms` actions above: the store stays unaware
+   * of the backing swarm.
    */
   ensureGlobalDmChannel: (key: string, peerNick: string, peerFingerprint: string | null) => void
 }
@@ -917,12 +924,24 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       // Issue #22 (TOFU): a flagged channel keeps its pinned fingerprint —
       // a rotated live value never silently overwrites the verified one.
       if (existing.keyChanged) return state
-      if (peerFingerprint !== null && existing.peerFingerprint !== peerFingerprint) {
-        return {
-          dms: { ...state.dms, [peerId]: { ...existing, peerFingerprint } },
-        }
+      // Issue #153 — a non-empty nickname refreshes the label in the SAME
+      // guarded write as the fingerprint refresh (callers pass the announced
+      // nickname; '' keeps the stored one). One combined write: a call that
+      // carries both a new nick and a new fingerprint must land both.
+      const nickChanged = peerNick !== '' && existing.peerNick !== peerNick
+      const fingerprintChanged =
+        peerFingerprint !== null && existing.peerFingerprint !== peerFingerprint
+      if (!nickChanged && !fingerprintChanged) return state
+      return {
+        dms: {
+          ...state.dms,
+          [peerId]: {
+            ...existing,
+            ...(nickChanged ? { peerNick } : {}),
+            ...(fingerprintChanged ? { peerFingerprint } : {}),
+          },
+        },
       }
-      return state
     }),
 
   appendDmMessage: (peerId, message) =>
@@ -1050,13 +1069,22 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       }
       // Same TOFU discipline as `ensureDmChannel`: a flagged channel keeps
       // its pinned fingerprint — a rotated live value never overwrites it.
+      // Issue #153 — same combined nickname/fingerprint guarded refresh.
       if (existing.keyChanged) return state
-      if (peerFingerprint !== null && existing.peerFingerprint !== peerFingerprint) {
-        return {
-          manualDms: { ...state.manualDms, [key]: { ...existing, peerFingerprint } },
-        }
+      const nickChanged = peerNick !== '' && existing.peerNick !== peerNick
+      const fingerprintChanged =
+        peerFingerprint !== null && existing.peerFingerprint !== peerFingerprint
+      if (!nickChanged && !fingerprintChanged) return state
+      return {
+        manualDms: {
+          ...state.manualDms,
+          [key]: {
+            ...existing,
+            ...(nickChanged ? { peerNick } : {}),
+            ...(fingerprintChanged ? { peerFingerprint } : {}),
+          },
+        },
       }
-      return state
     }),
 
   appendManualDmMessage: (key, message) =>
@@ -1155,12 +1183,21 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       }
       // Same TOFU discipline as `ensureDmChannel`: a flagged channel keeps
       // its pinned fingerprint — a rotated live value never overwrites it.
+      // Issue #153 — same combined nickname/fingerprint guarded refresh.
       if (existing.keyChanged) return state
-      if (peerFingerprint !== null && existing.peerFingerprint !== peerFingerprint) {
-        return {
-          dms: { ...state.dms, [key]: { ...existing, peerFingerprint } },
-        }
+      const nickChanged = peerNick !== '' && existing.peerNick !== peerNick
+      const fingerprintChanged =
+        peerFingerprint !== null && existing.peerFingerprint !== peerFingerprint
+      if (!nickChanged && !fingerprintChanged) return state
+      return {
+        dms: {
+          ...state.dms,
+          [key]: {
+            ...existing,
+            ...(nickChanged ? { peerNick } : {}),
+            ...(fingerprintChanged ? { peerFingerprint } : {}),
+          },
+        },
       }
-      return state
     }),
 }))

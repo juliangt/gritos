@@ -90,6 +90,17 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * spirit while staying bubble-styled), honestly labeling provenance under
  * the feed's recovered separator.
  *
+ * Issue #153 — nickname display authority: the author line renders the
+ * author's ANNOUNCED nickname (`peers[authorId].nickname`, the presence
+ * entry bound to its DTLS-authenticated transport identity) while the author
+ * is present; the per-envelope `nick` is display-only and renders ONLY for
+ * authors that already left (their announced entry is gone). The RF-06
+ * duplicate suffix runs on the announced source, so a peer announcing
+ * `mallory` cannot post a row that renders as a bare `alice`. Recovered rows
+ * (whose `from`/`nick` the sharer declares) additionally carry a visible
+ * recovered badge: a replayed row can never pass as an ordinary row of the
+ * peer it names.
+ *
  * Wrapped in React.memo (M6, RNF-03): every prop is stable while the
  * message is unchanged — `message` is immutable, `peers`/`mentionCandidates`
  * keep their identity across message appends and `ownNickname` rarely
@@ -118,19 +129,30 @@ export const MessageItem = memo(function MessageItem(props: {
   }
 
   const own = props.message.authorId === 'self'
+  // Issue #153 — display authority: the author's ANNOUNCED nickname (the
+  // presence entry bound to its DTLS-authenticated transport identity) is
+  // what renders while the author is present; the per-envelope `nick` —
+  // picked by the sender per message and bound to nothing — is display-only
+  // and surfaces ONLY for authors that already left (their announced entry
+  // is gone). RF-06 disambiguation runs on the SAME announced list, so a
+  // spoofed envelope nick can never render as a bare other-peer name: while
+  // the author is present its row shows the announced name (suffixed when
+  // duplicated), never the envelope's claimed one.
+  const authorPeer = props.peers.find((peer) => peer.id === props.message.authorId)
   const displayName = own
     ? props.ownNickname
-    : disambiguatedNickname(props.message.authorNick, props.message.authorId, props.peers as Peer[])
+    : disambiguatedNickname(
+        authorPeer?.nickname ?? props.message.authorNick,
+        props.message.authorId,
+        props.peers as Peer[],
+      )
   // Issue #95 — the author affordance needs the author's entry (its live
   // fingerprint): unknown or fingerprint-less authors offer nothing to key
-  // the mute on, so no affordance renders.
-  const authorFingerprint = own
-    ? null
-    : (props.peers.find((peer) => peer.id === props.message.authorId)?.fingerprint ?? null)
+  // the mute on, so no affordance renders. Issue #153 — the accessible name
+  // carries the DISPLAYED nickname (the same source as the row above).
+  const authorFingerprint = own ? null : (authorPeer?.fingerprint ?? null)
   const muteAuthor =
-    authorFingerprint === null
-      ? null
-      : () => muteFromUi(authorFingerprint, props.message.authorNick)
+    authorFingerprint === null ? null : () => muteFromUi(authorFingerprint, displayName)
 
   // Issue #98 — reaction affordances. Manual channels (no room swarm) get
   // none: `reactToMessage` would silently drop the toggle.
@@ -188,6 +210,18 @@ export const MessageItem = memo(function MessageItem(props: {
         <time dateTime={new Date(props.message.ts).toISOString()} className="text-muted">
           {formatTimeHHMM(props.message.ts)}
         </time>
+        {props.message.recovered === true && (
+          // Issue #153 — visible provenance marker: a recovered row's author
+          // attribution (`from`/`nick`) is whatever the sharing peer declared,
+          // so the row must never pass as an ordinary row of the peer it
+          // names. The badge rides the separator's provenance labeling.
+          <span
+            className="shrink-0 rounded border border-border px-1 text-[10px] text-muted"
+            title={t('feed.recoveredRowNote')}
+          >
+            {t('feed.recoveredRowBadge')}
+          </span>
+        )}
         {reactionsOffered && (
           <button
             type="button"
@@ -205,8 +239,8 @@ export const MessageItem = memo(function MessageItem(props: {
         {muteAuthor !== null && (
           <button
             type="button"
-            aria-label={muteAuthorAction(props.message.authorNick)}
-            title={muteAuthorAction(props.message.authorNick)}
+            aria-label={muteAuthorAction(displayName)}
+            title={muteAuthorAction(displayName)}
             onClick={muteAuthor}
             className="rounded px-0.5 text-muted hover:text-text"
           >

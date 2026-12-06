@@ -453,6 +453,17 @@ export const en = {
    * FROZEN verbatim by tests/historyGossipDocs.test.ts.
    */
   'feed.recoveredSeparator': '— messages recovered from peers —',
+  /**
+   * Issue #153 — visible per-row provenance marker on recovered rows (they
+   * ride the separator AND carry this badge): a replayed row's author
+   * attribution (`from`/`nick`) is whatever the sharing peer declared, so the
+   * badge keeps a forged attribution from passing as an ordinary row of the
+   * peer it names. The badge is the visible text; the title (tooltip +
+   * accessible description) states why.
+   */
+  'feed.recoveredRowBadge': 'recovered',
+  'feed.recoveredRowNote':
+    'Replayed from a peer’s shared history: the author attribution is unverified',
 
   // Empty states (M6, spec §10.4 — discrete).
   /** Empty room feed: invites sharing the room name (RF-02). */
