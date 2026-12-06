@@ -18,6 +18,20 @@ import type { DmChannel } from '../../stores/useAppStore'
 const SELECTED_ROW_CLASSES =
   'before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-accent before:content-[""]'
 
+/*
+ * Audit E6 (P2, umbrella #166) — the DM twin of RoomList's unread emphasis:
+ * a channel with pending messages renders bold, full-contrast text
+ * (`font-semibold` + the `text-text` token, never muted) on top of the
+ * count pill, so read vs unread rows differ by more than the badge alone.
+ * The A4 selected treatment (bold + 3px accent bar) keeps layering over it:
+ * opening the channel drains `unread` and the emphasis falls back to the
+ * selected treatment in the same store write. A distinct marker for DMs
+ * that arrived while mentioned is planned, NOT shipped — like rooms, the
+ * store carries no per-channel mention flag (the DM notification path,
+ * RF-09/§10.5, is the only mention-adjacent signal today).
+ */
+const UNREAD_ROW_CLASSES = 'font-semibold text-text'
+
 /**
  * "Direct messages" section (RF-04, §10.1): one row per open DM channel
  * with the unread badge; clicking focuses the conversation, which clears
@@ -102,7 +116,9 @@ export function DmList(props: {
                 className={`relative flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-bg ${
                   channel.peerId === props.activePeerId
                     ? `font-semibold ${SELECTED_ROW_CLASSES}`
-                    : ''
+                    : channel.unread > 0
+                      ? UNREAD_ROW_CLASSES
+                      : ''
                 }`}
               >
                 <span className="truncate">{channel.peerNick}</span>

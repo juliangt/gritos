@@ -500,6 +500,117 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
   })
 })
 
+describe('Unread row emphasis (audit E6)', () => {
+  /**
+   * Audit E6 (umbrella #166) — read vs unread rows used to differ only by
+   * the count pill. The emphasis is class-level and derived: an unread row
+   * carries `font-semibold text-text` (bold, the high-contrast text token —
+   * never muted), a read row keeps the inherited 400 weight, and the A4
+   * selected treatment (bold + 3px accent bar) layers on top without
+   * clashing. A mention marker is deliberately absent: the store carries no
+   * per-conversation mention flag (mention detection lives behind the
+   * manager's RF-09 notification seam only), so there is nothing honest to
+   * render — the marker stays documented as planned, not shipped.
+   */
+  it('an unread background room is bold full-contrast; read rows stay plain', () => {
+    const store = useAppStore.getState()
+    store.setActiveView({ kind: 'room', id: 'room-lobby' })
+    store.upsertRoom(room({ unread: 0 })) // selected, fully read
+    store.upsertRoom(room({ id: 'room-dev', name: 'dev', status: 'searching', unread: 3 }))
+    store.upsertRoom(room({ id: 'room-general', name: 'general', unread: 0 })) // read, background
+    render(<Sidebar />)
+
+    const selectedRow = screen.getByText('#lobby').closest('button') as HTMLElement
+    const unreadRow = screen.getByText('#dev').closest('button') as HTMLElement
+    const readRow = screen.getByText('#general').closest('button') as HTMLElement
+
+    // The pending conversation stands out beyond the pill: bold + the
+    // high-contrast text token (the AA duty rides the existing tokens —
+    // no new colors), without stealing the selection's accent bar.
+    expect(unreadRow).toHaveClass('font-semibold')
+    expect(unreadRow).toHaveClass('text-text')
+    expect(unreadRow).not.toHaveClass('text-muted')
+    expect(unreadRow).not.toHaveClass('before:bg-accent')
+
+    // A read, unselected row stays at the inherited weight with no color
+    // override at all.
+    expect(readRow).not.toHaveClass('font-semibold')
+    expect(readRow).not.toHaveClass('text-text')
+    expect(readRow).not.toHaveClass('text-muted')
+    expect(readRow).not.toHaveClass('before:bg-accent')
+
+    // The selected row keeps its A4 treatment (bold + accent bar) — bold
+    // alone no longer implies unread.
+    expect(selectedRow).toHaveClass('font-semibold')
+    expect(selectedRow).toHaveClass('before:bg-accent')
+  })
+
+  it('emphasis is derived from unread: opening the room un-bolds it in the same write', () => {
+    const store = useAppStore.getState()
+    store.setActiveView({ kind: 'room', id: 'room-lobby' })
+    store.upsertRoom(room({ unread: 0 }))
+    store.upsertRoom(room({ id: 'room-dev', name: 'dev', status: 'searching', unread: 3 }))
+    render(<Sidebar />)
+
+    const devRow = screen.getByText('#dev').closest('button') as HTMLElement
+    expect(devRow).toHaveClass('font-semibold', 'text-text')
+    expect(screen.getByLabelText('3 unread')).toBeInTheDocument()
+
+    // Opening the room is ONE store write (setActiveView, RF-02): the badge
+    // drains and the emphasis falls away with it — the pill, the H3 cues
+    // and the bold text all read the same `unread`, so they cannot drift.
+    fireEvent.click(devRow)
+    expect(useAppStore.getState().rooms['room-dev']?.unread).toBe(0)
+    expect(screen.queryByLabelText('3 unread')).not.toBeInTheDocument()
+    // The A4 selected treatment takes over (bold + accent bar); the E6
+    // explicit text token belongs to the unread branch alone.
+    expect(devRow).toHaveClass('font-semibold')
+    expect(devRow).toHaveClass('before:bg-accent')
+    expect(devRow).not.toHaveClass('text-text')
+  })
+
+  it('an unread DM channel gets the same emphasis until it is opened', () => {
+    seedStore()
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-bbbb9c2', 'zorro-bravo', 'B31F 09BC 77D2 4E5A')
+    store.appendDmMessage('peer-bbbb9c2', {
+      id: 'dm-1',
+      roomId: 'dm:peer-bbbb9c2',
+      authorId: 'peer-bbbb9c2',
+      authorNick: 'zorro-bravo',
+      text: 'psst',
+      ts: Date.now(),
+      encrypted: false,
+      status: 'delivered',
+      kind: 'user',
+    })
+    render(<Sidebar />)
+
+    const dmRow = screen.getByText('zorro-bravo').closest('button') as HTMLElement
+    expect(dmRow).toHaveClass('font-semibold')
+    expect(dmRow).toHaveClass('text-text')
+    expect(dmRow).not.toHaveClass('before:bg-accent')
+
+    fireEvent.click(dmRow)
+    expect(useAppStore.getState().dms['peer-bbbb9c2']?.unread).toBe(0)
+    // Selected now: the A4 pair (bold + accent bar) replaces the unread one.
+    expect(dmRow).toHaveClass('font-semibold')
+    expect(dmRow).toHaveClass('before:bg-accent')
+  })
+
+  it('suggested and recent rows keep the muted vocabulary — emphasis never leaks there', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    // Non-conversation rows (Suggested/Recents) are the muted tier by
+    // design (A4); E6 only promotes real conversations.
+    const suggestedRow = screen.getByRole('button', { name: '#general' })
+    expect(suggestedRow).toHaveClass('text-muted')
+    expect(suggestedRow).not.toHaveClass('font-semibold')
+    expect(suggestedRow).not.toHaveClass('text-text')
+  })
+})
+
 describe('PeerList local mute (issue #95)', () => {
   // 128-bit fingerprint in the spaced 8×4 display form, as announced/derived.
   const PEER_FP = 'A31F 09BC 77D2 4E5A 0F1E 2D3C 4B5A 6978'

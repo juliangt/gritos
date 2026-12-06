@@ -20,6 +20,25 @@ import { SUGGESTED_ROOMS } from '../../lib/rooms'
 const SELECTED_ROW_CLASSES =
   'before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-accent before:content-[""]'
 
+/*
+ * Audit E6 (P2, umbrella #166) — read vs unread rows differed only by the
+ * count pill, a ~20px target easy to scan past. Unread rows now also render
+ * bold, full-contrast text: `font-semibold` plus the `text-text` token
+ * (never `text-muted` — muted is the Suggested/Recents vocabulary). No new
+ * colors: `--gritos-text` is the body default (≈16:1 on the light surface,
+ * ≈13:1 dark), so the emphasis clears AA with wide headroom while the read
+ * rows keep the inherited 400 weight. The A4 selected treatment layers on
+ * top instead of clashing: the active row is bold either way, and the 3px
+ * accent bar stays the selection's alone. The emphasis is DERIVED state —
+ * it keys off the same `unread` the Badge pill and the H3 cues read, so
+ * clearing the badge is the same store write that un-bolds the row. A
+ * distinct marker for conversations that mentioned the own nickname is
+ * planned, NOT shipped: mention detection lives behind the manager's
+ * notification seam (RF-09/§10.5) and the store carries no per-room
+ * mention flag, so there is nothing honest to render yet.
+ */
+const UNREAD_ROW_CLASSES = 'font-semibold text-text'
+
 /**
  * Audit A5 — the per-row leave ✕ was measured at 18.7×20 px. `HIT_AREA`
  * grows it to a 40×40 px box; `-my-1.5` gives back the row's own height
@@ -102,7 +121,11 @@ export function RoomList(props: {
                 onClick={() => props.onOpenRoom(room.id)}
                 aria-current={room.id === props.activeRoomId ? 'true' : undefined}
                 className={`relative flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-bg ${
-                  room.id === props.activeRoomId ? `font-semibold ${SELECTED_ROW_CLASSES}` : ''
+                  room.id === props.activeRoomId
+                    ? `font-semibold ${SELECTED_ROW_CLASSES}`
+                    : room.unread > 0
+                      ? UNREAD_ROW_CLASSES
+                      : ''
                 }`}
               >
                 <StatusDot status={room.status} />

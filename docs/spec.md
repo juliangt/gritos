@@ -87,6 +87,7 @@ The user can be connected to **several rooms at once**. Joining a room does not 
 - "Leave room" closes its connection (frees the mesh) and removes it from the list; optionally it is recorded under Recents.
 - Recent-rooms list (names only, never content) when `rememberRooms` is on; a click rejoins the room. Password-room names are never recorded and an earlier entry is purged when joining with a password (issue #31).
 - Switching the active room does not interrupt the other connections; messages arriving in non-active rooms raise their unread badge.
+- Audit E6 — unread is emphasized beyond the badge: a row with pending messages renders bold, full-contrast text (`font-semibold` + the `text` token, never muted; DM channels too, RF-04), and opening the conversation drops the emphasis in the same write that clears the badge. The selected row keeps its accent-bar treatment (audit A4); Suggested/Recents stay muted. A distinct marker for conversations that mentioned the own nickname is **planned, not shipped**: the store carries no per-conversation mention flag — mention detection lives only behind the notification seam (RF-09, §10.5), so there is nothing to render yet.
 
 ### RF-03 · Room messaging
 
