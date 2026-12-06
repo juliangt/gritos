@@ -2,7 +2,7 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MessageFeed } from '../src/components/chat/MessageFeed'
 import { getSelfPeerId } from '../src/lib/p2p/roomManager'
 import { MESSAGE_CAP, type Message, type Peer } from '../src/stores/useAppStore'
@@ -553,5 +553,123 @@ describe('MessageFeed history-request card (issue #102 phase 3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'No' }))
     expect(onDismiss).toHaveBeenCalledTimes(1)
     expect(onAsk).toHaveBeenCalledTimes(1) // the tap already happened
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit D4 (P1) — an own message used to take three visual lines (measured
+// ≈55 px vs ≈39 px for others' one-line rows: nickname + HH:MM, body, then
+// the ✓/✓✓ receipt on its own line). Own rows now skip the author line
+// entirely and ride the time + receipt as ONE atomic meta cluster INLINE at
+// the trailing edge of the body, so a short own message is a single visual
+// line. Other-author rows are untouched (grouping is D5).
+// ---------------------------------------------------------------------------
+
+describe('MessageItem own-row structure (audit D4)', () => {
+  const FEED_PEERS: Peer[] = [
+    { id: 'peer-1', nickname: 'luna-cauta', fingerprint: null, latencyMs: 42, degraded: false },
+  ]
+
+  function feedProps() {
+    return {
+      peers: FEED_PEERS,
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  function ownRow(overrides: Partial<Message> = {}): Message {
+    return { ...makeMessages(1)[0]!, authorId: 'self', ...overrides }
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    useAppStore.setState({
+      identity: { nickname: 'yo-propio', fingerprint: 'A31F 09BC', createdAt: 0 },
+    })
+  })
+
+  afterEach(cleanup)
+
+  it('own rows drop the nickname: no author line renders above the body', () => {
+    render(<MessageFeed {...feedProps()} messages={[ownRow()]} />)
+
+    // The nickname is always you — the author slot is not rendered at all
+    // (no nickname anywhere on the row, not even as the line's residue).
+    expect(screen.queryByText('yo-propio')).not.toBeInTheDocument()
+
+    // The body block is the row's FIRST child: the author line is gone,
+    // not just emptied (an emptied flex line would still take vertical
+    // space — the measured 55 px → one-line reduction hinges on this).
+    const body = screen.getByText('hola 0').closest('div') as HTMLElement
+    const row = body.closest('.group') as HTMLElement
+    expect(row.firstElementChild).toBe(body)
+    // Right alignment and the D3 anchoring context stay untouched.
+    expect(row).toHaveClass('relative', 'items-end')
+  })
+
+  it('time and receipt render inline at the trailing edge of the body line', () => {
+    render(<MessageFeed {...feedProps()} messages={[ownRow()]} />)
+
+    const body = screen.getByText('hola 0').closest('div') as HTMLElement
+    const receipt = screen.getByLabelText('delivered')
+    const meta = receipt.parentElement as HTMLElement
+    const time = meta.querySelector('time')
+    expect(time).not.toBeNull()
+
+    // ONE atomic trailing cluster INSIDE the body block (inline flow — no
+    // forced extra line), holding the time and the receipt together.
+    expect(time!.parentElement).toBe(meta)
+    expect(meta.parentElement).toBe(body)
+    // Non-wrapping internally: time+receipt never split across lines; the
+    // cluster keeps the muted text-xs sizing on the text baseline.
+    expect(meta).toHaveClass('inline-flex', 'items-baseline', 'whitespace-nowrap')
+    expect(meta).toHaveClass('text-xs', 'text-muted')
+    // The body keeps its wrapping bound.
+    expect(body).toHaveClass('max-w-[85%]', 'break-words')
+  })
+
+  it('receipts keep their aria-labels exactly (pending and delivered)', () => {
+    const { rerender } = render(
+      <MessageFeed {...feedProps()} messages={[ownRow({ status: 'sent' })]} />,
+    )
+    expect(screen.getByLabelText('sent, pending receipt').querySelector('svg')).not.toBeNull()
+
+    rerender(<MessageFeed {...feedProps()} messages={[ownRow({ status: 'delivered' })]} />)
+    expect(screen.getByLabelText('delivered').querySelector('svg')).not.toBeNull()
+  })
+
+  it('a wrapping own body keeps the meta inline after the last word (no extra line)', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          ownRow({ text: 'una respuesta bastante larga que seguro desborda la línea del feed' }),
+        ]}
+      />,
+    )
+
+    // Structural pin: the meta cluster stays a flow child of the body
+    // block, so the wrapped text and the cluster share one inline
+    // formatting context — the meta flows after the last word instead of
+    // being forced onto its own line.
+    const body = screen.getByText(/desborda/).closest('div') as HTMLElement
+    const meta = screen.getByLabelText('delivered').parentElement as HTMLElement
+    expect(meta.parentElement).toBe(body)
+  })
+
+  it('other-author rows keep the author line and carry no receipt', () => {
+    render(<MessageFeed {...feedProps()} messages={makeMessages(1)} />)
+
+    const row = screen.getByText('hola 0').closest('.group') as HTMLElement
+    const authorLine = row.firstElementChild as HTMLElement
+    // Nickname + time stay put above the body (D5 grouping is a later item).
+    expect(within(authorLine).getByText('luna-cauta')).toBeInTheDocument()
+    expect(authorLine.querySelector('time')).not.toBeNull()
+    // And others' rows never render the receipt marker.
+    expect(screen.queryByLabelText('delivered')).not.toBeInTheDocument()
   })
 })
