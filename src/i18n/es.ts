@@ -849,8 +849,15 @@ export const es: Translations = {
     'Sin servidores ni cuentas: tus mensajes viajan directamente entre navegadores y desaparecen al recargar.',
   'onboarding.formAria': 'entrar',
   'onboarding.nicknamePlaceholder': 'p. ej. zorro-bravo',
-  'onboarding.surpriseButton': 'sorpréndeme',
+  // Auditoría G1 — la ayuda bajo el campo: un envío vacío genera un apodo
+  // aleatorio (aceptación RF-01).
+  'onboarding.randomNicknameHint': 'Déjalo vacío para un apodo aleatorio',
+  // Auditoría G1 — el generador se lee como frase («Sorpréndeme»).
+  'onboarding.surpriseButton': 'Sorpréndeme',
   'onboarding.enterButton': 'Entrar →',
+  // Auditoría G1 — etiqueta de «ocupado» del envío mientras se genera la
+  // identidad, deshabilitado hasta que la interfaz de chat toma el control.
+  'onboarding.enteringButton': 'Entrando…',
   'onboarding.lobbyHint':
     'Te unirás a #lobby automáticamente; desde la barra lateral puedes unirte a otras salas.',
   'onboarding.linkedRoomPrefix': 'Te unirás a la sala',
