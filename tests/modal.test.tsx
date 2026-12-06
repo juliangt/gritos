@@ -83,6 +83,39 @@ describe('Modal (RNF-05)', () => {
     )
   })
 
+  it('elevates both panel branches with the shadow token and a findable border (audit C2)', () => {
+    // Default panel: the lg elevation token replaces the old
+    // `box-shadow: none` + 1.26:1 hairline combination (no elevation in
+    // light theme, unfindable edges in dark theme), and the boundary uses
+    // the strong border token from audit A2.
+    render(
+      <Modal open onClose={() => {}} label="elevated">
+        <button type="button">x</button>
+      </Modal>,
+    )
+    const dialog = screen.getByRole('dialog', { name: 'elevated' })
+    expect(dialog).toHaveClass('shadow-elevated-lg', 'border-border-strong')
+    // The light-theme backdrop dims harder than the dark one (which keeps
+    // its audited /50), so the lifted panel separates from the page.
+    expect(dialog.parentElement).toHaveClass('bg-black/60', 'dark:bg-black/50')
+
+    cleanup()
+
+    // Custom-className panels get the same elevation from the shared prefix
+    // (the C6/B9 prefix pattern) — consumers never declare the shadow.
+    render(
+      <Modal open onClose={() => {}} label="elevated custom" className="w-full max-w-md">
+        <button type="button">x</button>
+      </Modal>,
+    )
+    expect(screen.getByRole('dialog', { name: 'elevated custom' })).toHaveClass(
+      'gritos-modal-in',
+      'max-h-[90dvh]',
+      'overflow-y-auto',
+      'shadow-elevated-lg',
+    )
+  })
+
   it('moves the initial focus inside and traps Tab cycling', () => {
     render(<Harness open onClose={() => {}} />)
     const first = screen.getByText('primero')

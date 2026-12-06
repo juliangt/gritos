@@ -123,11 +123,16 @@ describe('motion consumers (Modal.tsx, ChatLayout.tsx)', () => {
     // consumer-provided classNames (SettingsModal, wizard, ConfirmDialog…) —
     // so every modal gets the same entrance. Audit B9 rides the same prefix
     // pattern: `max-h-[90dvh] overflow-y-auto` sits in both branches too, so
-    // the entrance and the viewport cap always ship together.
+    // the entrance and the viewport cap always ship together. Audit C2 adds
+    // the `shadow-elevated-lg` token to the same prefix (custom panels get
+    // the elevation without declaring it), and the default panel's boundary
+    // moves to the strong border token.
     expect(modalTsx).toContain(
-      '`gritos-modal-in max-h-[90dvh] overflow-y-auto ${props.className}`',
+      '`gritos-modal-in max-h-[90dvh] overflow-y-auto shadow-elevated-lg ${props.className}`',
     )
-    expect(modalTsx).toContain("'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto")
+    expect(modalTsx).toContain(
+      "'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-lg border border-border-strong bg-surface p-4 shadow-elevated-lg outline-none",
+    )
   })
 
   it('slides the drawer panel in over a fading backdrop', () => {

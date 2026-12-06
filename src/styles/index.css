@@ -54,6 +54,21 @@
   --gritos-success: #059669;
 
   /*
+   * Elevation shadows (audit C2): full box-shadow values for the three
+   * floating-surface levels — sm for small floating bits (toast, pills),
+   * md for popovers/menus, lg for modal panels. Each value layers a tight
+   * contact shadow with a wide ambient one, so the surface reads as lifted
+   * instead of outlined. Per theme ON PURPOSE: a black shadow reads far
+   * worse on the near-black dark surfaces, so the dark set runs much
+   * stronger alphas (≈ 5–8× the light ones) and a wider ambient spread;
+   * in dark theme the border-strong boundary (audit A2) carries the edge
+   * and the shadow adds the depth cue on top. Pinned by tests/color.test.ts.
+   */
+  --gritos-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.1);
+  --gritos-shadow-md: 0 2px 4px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.12);
+  --gritos-shadow-lg: 0 4px 8px rgb(0 0 0 / 0.08), 0 12px 32px rgb(0 0 0 / 0.16);
+
+  /*
    * Author identity palette (spec §10.4, audit A1): 12 fixed entries,
    * indexed by hash(peerId) hue bucket — src/lib/color.ts only maps the
    * hash to the var() reference. Per-theme shades because ONE color cannot
@@ -104,6 +119,12 @@
   /* emerald-500: 6.89:1 on surface, 7.79:1 on bg. */
   --gritos-success: #10b981;
 
+  /* Dark shades of the elevation shadows (see :root; audit C2) — deeper
+   * and stronger, since shadows read worse on dark surfaces. */
+  --gritos-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.55);
+  --gritos-shadow-md: 0 2px 4px rgb(0 0 0 / 0.5), 0 4px 12px rgb(0 0 0 / 0.65);
+  --gritos-shadow-lg: 0 4px 8px rgb(0 0 0 / 0.55), 0 16px 40px rgb(0 0 0 / 0.75);
+
   /* Dark shades of the same 12 author entries (same indexing; see :root). */
   --gritos-author-0: #db5757;
   --gritos-author-1: #bb7128;
@@ -121,7 +142,9 @@
 
 /* Expose the tokens as Tailwind utilities: bg-bg, bg-surface, border-border,
    border-border-strong, bg-fill-subtle, text-text, text-muted, bg-accent,
-   text-accent, bg-danger, text-danger, bg-warning, bg-success… */
+   text-accent, bg-danger, text-danger, bg-warning, bg-success… plus the
+   elevation shadows in Tailwind's --shadow-* namespace: shadow-elevated-sm,
+   shadow-elevated-md, shadow-elevated-lg (audit C2). */
 @theme inline {
   --color-bg: var(--gritos-bg);
   --color-surface: var(--gritos-surface);
@@ -135,6 +158,9 @@
   --color-danger: var(--gritos-danger);
   --color-warning: var(--gritos-warning);
   --color-success: var(--gritos-success);
+  --shadow-elevated-sm: var(--gritos-shadow-sm);
+  --shadow-elevated-md: var(--gritos-shadow-md);
+  --shadow-elevated-lg: var(--gritos-shadow-lg);
 }
 
 body {

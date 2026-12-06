@@ -287,7 +287,10 @@ export function ChatLayout() {
           <div
             ref={drawerPanelRef}
             tabIndex={-1}
-            className="gritos-drawer-in relative h-full shadow-xl focus:outline-none"
+            // Audit C2 — the drawer is a floating panel like a modal, so it
+            // rides the lg elevation token instead of an ad-hoc Tailwind
+            // shadow default.
+            className="gritos-drawer-in relative h-full shadow-elevated-lg focus:outline-none"
           >
             {sidebar}
           </div>

@@ -29,6 +29,15 @@ import { useFocusTrap } from '../../hooks/useFocusTrap'
  * within the viewport. SettingsModal keeps its own inner scroll section —
  * its `flex flex-col` + `min-h-0 flex-1` tabpanel shrinks to fit, so the
  * base panel never overflows and only one scrollbar ever shows.
+ *
+ * Audit C2 — elevation: the panel carries the `shadow-elevated-lg` token
+ * shadow in BOTH branches (custom-className consumers get it from the same
+ * prefix that carries the C6/B9 classes), and the default panel's boundary
+ * uses the strong border token — the old 1.26:1 hairline left the edges
+ * unfindable in dark theme. The backdrop dims harder in light theme
+ * (bg-black/60 vs the dark theme's unchanged bg-black/50) so the lifted
+ * panel separates from the page it floats over; shadows defined by the
+ * --gritos-shadow-* tokens (index.css), never Tailwind defaults.
  */
 
 export interface ModalProps {
@@ -60,7 +69,7 @@ export function Modal(props: ModalProps) {
 
   return createPortal(
     <div
-      className="gritos-fade-in fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4"
+      className="gritos-fade-in fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4 dark:bg-black/50"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCloseRef.current()
       }}
@@ -73,8 +82,8 @@ export function Modal(props: ModalProps) {
         tabIndex={-1}
         className={
           props.className
-            ? `gritos-modal-in max-h-[90dvh] overflow-y-auto ${props.className}`
-            : 'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-lg border border-border bg-surface p-4 outline-none'
+            ? `gritos-modal-in max-h-[90dvh] overflow-y-auto shadow-elevated-lg ${props.className}`
+            : 'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-lg border border-border-strong bg-surface p-4 shadow-elevated-lg outline-none'
         }
       >
         {props.children}

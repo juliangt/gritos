@@ -137,6 +137,10 @@ describe('Sidebar join-popover prefill (/room password flow seam)', () => {
       useUiStore.getState().openJoinPopover('sala-secreta')
     })
     expect(screen.getByLabelText('Room name')).toHaveValue('sala-secreta')
+    // Audit C2 — the popover is a floating panel: md elevation token plus
+    // the strong border token, so its edge stays findable in dark theme.
+    const form = screen.getByLabelText('Room name').closest('form')
+    expect(form).toHaveClass('shadow-elevated-md', 'border-border-strong')
 
     // Dismissing clears the seam: the popover closes for the store too.
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
