@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { NicknameInput } from './NicknameInput'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { BrandMark } from '../common/BrandMark'
 import { generateNickname, isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
@@ -11,40 +12,9 @@ import { setLanguagePreference, useT, type LanguageSetting } from '../../i18n/in
 import { LANGUAGE_OPTIONS, THEME_OPTIONS } from '../settings/appearanceOptions'
 
 /**
- * The app mark (audit G1): the favicon artwork (public/favicon.svg) inlined
- * byte-for-byte so the onboarding mark costs no extra request and resolves
- * under any deploy subpath (the build's `./` base). It is deliberately NOT
- * a member of the shared icon set (icons.tsx house rules: monochrome
- * 20×20 stroke glyphs) — this is brand artwork with its own fixed palette.
- * public/favicon.svg stays the source of truth; keep the two in sync.
- */
-function AppMark() {
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      width={48}
-      height={48}
-      aria-hidden="true"
-      focusable="false"
-      className="shrink-0"
-    >
-      <rect width="32" height="32" rx="7" fill="#1c1917" />
-      <path
-        d="M8 7h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8.6l-4.7 4.3A1 1 0 0 1 9 24.6V21H8a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"
-        fill="#fafaf9"
-      />
-      <path
-        d="M16 9.6c.9 0 1.63.77 1.53 1.68l-.5 4.35a1.04 1.04 0 0 1-2.06 0l-.5-4.35c-.1-.91.63-1.68 1.53-1.68Z"
-        fill="#1c1917"
-      />
-      <circle cx="16" cy="17.9" r="1.35" fill="#1c1917" />
-    </svg>
-  )
-}
-
-/**
  * First-visit onboarding (RF-01, spec §10.2): centered screen over the
- * theme background with the favicon mark, the typographic logo, the
+ * theme background with the favicon mark (the shared BrandMark, audit
+ * G1 — extracted for reuse by C9), the typographic logo, the
  * nickname field with the random-nickname helper, the 'Surprise me'
  * generator and the 'Enter →' action. Entering persists the identity
  * profile and — when `autoJoinLobby` is on — joins #lobby, which becomes
@@ -182,7 +152,7 @@ export function OnboardingScreen() {
       </div>
 
       <div className="flex flex-col items-center gap-3">
-        <AppMark />
+        <BrandMark />
         <h1 className="text-5xl font-bold tracking-tight">gritos</h1>
         <p className="max-w-md text-center text-sm text-muted">{t('onboarding.tagline')}</p>
       </div>

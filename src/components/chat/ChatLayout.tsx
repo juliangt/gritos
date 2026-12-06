@@ -15,6 +15,7 @@ import { SlashHelpModal } from './SlashHelpModal'
 import { QuickSwitcher } from './QuickSwitcher'
 import { SettingsModal } from '../settings/SettingsModal'
 import { ConfirmDialog } from '../common/ConfirmDialog'
+import { BrandMark } from '../common/BrandMark'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { CloseIcon } from '../common/icons'
@@ -64,7 +65,9 @@ function RoomLatencyLoop(props: { roomId: string }) {
  * SUGGESTED_ROOMS constant RoomList renders, minus already-active rooms)
  * as secondary buttons that join directly through the manager seam the
  * sidebar's suggestion rows fire (`joinRoomFocused`, which also focuses the
- * room — the first success unmounts this whole block).
+ * room — the first success unmounts this whole block). Audit C9 crowns the
+ * block with the shared BrandMark (40 px, decorative): the brand's own
+ * surface when the app has nothing to show yet.
  *
  * The join affordance is an INLINE `JoinRoomPopover` mount, not a pointer
  * at the sidebar's instance: the popover is self-contained (own local
@@ -97,6 +100,10 @@ function NoRoomEmptyState() {
 
   return (
     <main className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+      {/* Audit C9 — the decorative brand mark above the hint: aria-hidden
+          (the hint already names the app's state), 40 px per the audit's
+          32–48 px window, centered by the block's own flex column. */}
+      <BrandMark size={40} />
       <p className="max-w-sm text-sm text-muted">{t('chat.noActiveRoomHint')}</p>
       {/* The D11 CTA row's exact vocabulary: shared variants + the ≥40 px
           ACTION_AREA hit floor (audits A5/C4), wrapping on narrow screens. */}
@@ -521,8 +528,12 @@ export function ChatLayout() {
                 above the scrolling sidebar so the control never scrolls
                 away. Swipe-to-close is deliberately deferred (optional per
                 the audit); this button, the backdrop, Esc and picking a
-                room close the drawer today. */}
-            <div className="flex shrink-0 items-center justify-end px-2 pt-2">
+                room close the drawer today. Audit C9 — the row had room for
+                a natural header: the BrandMark (20 px, aria-hidden) anchors
+                the left edge while the ✕ keeps the right, so the drawer
+                reads as the app's own surface. */}
+            <div className="flex shrink-0 items-center justify-between px-2 pt-2">
+              <BrandMark size={20} className="ml-1" />
               <button
                 type="button"
                 aria-label={t('chat.sidebarDrawerClose')}
