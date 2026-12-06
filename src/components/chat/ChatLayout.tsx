@@ -419,6 +419,9 @@ export function ChatLayout() {
               fifoTrimmed={false}
               expiredCount={activeDm.expiredCount}
               recoveredCount={0}
+              // Audit D6 — the unread count captured on open (before the
+              // badge cleared) drives the feed's "New messages" divider.
+              unreadAtOpen={activeDm.lastReadCount ?? 0}
               ariaLabel={dmFeedLabel(activeDm.peerNick)}
               emptyStateText={t('feed.emptyDm')}
             />
@@ -463,6 +466,9 @@ export function ChatLayout() {
               fifoTrimmed={activeRoom.fifoTrimmed}
               expiredCount={activeRoom.expiredCount}
               recoveredCount={activeRoom.recoveredCount}
+              // Audit D6 — the unread count captured on open (before the
+              // badge cleared) drives the feed's "New messages" divider.
+              unreadAtOpen={activeRoom.lastReadCount ?? 0}
               ariaLabel={t('chat.roomFeedLabel', { name: activeRoom.name })}
               emptyStateText={t('feed.emptyRoom')}
               historyAsk={historyAsk}

@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { MessageItem } from './MessageItem'
 import { NewMessagesButton } from './NewMessagesButton'
-import { belongsToGroup, expiredSeparatorText, shouldAutoScroll } from '../../lib/feed'
+import {
+  belongsToGroup,
+  daySeparatorLabel,
+  differsLocalDay,
+  expiredSeparatorText,
+  shouldAutoScroll,
+  unreadBoundaryIndex,
+} from '../../lib/feed'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { useT } from '../../i18n/index'
@@ -30,6 +37,21 @@ import { useMentionCandidates } from '../../hooks/useMentionCandidates'
  * `lib/feed.ts`'s `belongsToGroup`). A continuation row passes `grouped` to
  * its MessageItem, which drops the repeated nickname and tightens the
  * spacing; the first row of every group renders exactly as before.
+ *
+ * Audit D6 (P2) — the feed inserts two kinds of hairline separators between
+ * rows: a DAY separator (centered, muted) between rows whose local calendar
+ * days differ ("Today" / "Yesterday" / a short localized date — lib/feed's
+ * `differsLocalDay`/`daySeparatorLabel`, driven by D5's day-key rule), and
+ * the UNREAD divider (accent hairline, "New messages") before the first
+ * unread row. The unread position is derived ONCE per mount from
+ * `unreadAtOpen` — the unread count the store captured in `setActiveView`
+ * the moment BEFORE it cleared the badge (`lastReadCount`), so the divider
+ * renders while `unread` is already 0; ChatLayout remounts this feed per
+ * room/DM switch (the `key`s), and a reopen with everything read mounts
+ * with 0 — the divider never reappears after the user has seen the rows.
+ * Both separators carry `role="separator"` with an accessible label, and a
+ * row landing right after either renders as a GROUP START (the D5 nick
+ * rule), so the visual break never hides the author.
  */
 export function MessageFeed(props: {
   messages: readonly Message[]
@@ -40,6 +62,13 @@ export function MessageFeed(props: {
   /** Chat rows accepted through history gossip (issue #102); 0 hides the line. */
   recoveredCount: number
   ariaLabel: string
+  /**
+   * Audit D6 — how many of the feed's trailing rows were unread when this
+   * view was opened (the store's `lastReadCount`, captured before the badge
+   * cleared); 0/undefined renders no unread divider. Frozen at mount: live
+   * arrivals while the user reads never drag the divider down.
+   */
+  unreadAtOpen?: number
   /** Shown when the feed has no messages (M6 empty state). */
   emptyStateText?: string
   /**
@@ -61,6 +90,23 @@ export function MessageFeed(props: {
     },
   )
   const [newCount, setNewCount] = useState(0)
+  // Audit D6 — the unread-divider position, derived ONCE per mount (lazy
+  // initializer) from the store's captured unread-at-open count: ChatLayout
+  // remounts this feed per room/DM switch (the `key`s), so a mount IS a
+  // view switch. Freezing the index keeps live arrivals (which ride in
+  // while the user reads, unread staying 0) from dragging the divider
+  // down, and a later reopen with everything read mounts with 0 → -1 → no
+  // divider.
+  const [unreadBoundary] = useState(() =>
+    unreadBoundaryIndex(props.messages, props.unreadAtOpen ?? 0),
+  )
+  // Audit D6 — the "now" the day labels are seen from, captured once per
+  // mount (the react-hooks purity rule forbids Date.now() mid-render). The
+  // mount is a room/DM switch (ChatLayout keys this feed), so the labels
+  // always reflect a fresh open; a feed left open across midnight keeps its
+  // labels until the next remount — the day-BREAK insertion itself never
+  // goes stale (differsLocalDay compares row days only).
+  const [dayLabelNow] = useState(() => Date.now())
   // Fine slice selectors (M6, RNF-03): the own-nickname subscription lives
   // here — once per feed, never per message row.
   const ownNickname = useAppStore((state) => state.identity?.nickname ?? '')
@@ -166,18 +212,52 @@ export function MessageFeed(props: {
         {/* Audit D5 — grouping is a pure function of the rendered order:
             a row is `grouped` iff it directly follows a row it belongs to
             (lib/feed's belongsToGroup). Rebuilt from scratch on every
-            render, so FIFO trims and ordered insertions keep it honest. */}
+            render, so FIFO trims and ordered insertions keep it honest.
+            Audit D6 — a day separator renders before a row whose local
+            calendar day differs from the previous row's (lib/feed's
+            differsLocalDay, the D5 day-key rule; the day break already
+            breaks groups), and the accent unread divider renders before
+            the first unread row (the mount-frozen boundary). A row right
+            after the unread divider is forced to a GROUP START — the
+            divider can land between same-day rows of one author, and the
+            nick must show across a visual break. */}
         {props.messages.map((message, index) => {
           const previous = index > 0 ? props.messages[index - 1] : undefined
+          const dayLabel =
+            previous !== undefined && differsLocalDay(previous.ts, message.ts)
+              ? daySeparatorLabel(message.ts, dayLabelNow)
+              : null
+          const isUnreadBoundary = index === unreadBoundary
           return (
-            <MessageItem
-              key={message.id}
-              message={message}
-              grouped={previous !== undefined && belongsToGroup(previous, message)}
-              peers={props.peers}
-              mentionCandidates={mentionCandidates}
-              ownNickname={ownNickname}
-            />
+            <Fragment key={message.id}>
+              {dayLabel !== null && (
+                <div role="separator" aria-label={dayLabel} className="my-2 flex items-center gap-3">
+                  <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                  <span className="text-xs text-muted">{dayLabel}</span>
+                  <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                </div>
+              )}
+              {isUnreadBoundary && (
+                <div
+                  role="separator"
+                  aria-label={t('feed.unreadDivider')}
+                  className="gritos-fade-in my-2 flex items-center gap-3"
+                >
+                  <span aria-hidden="true" className="h-px flex-1 bg-accent" />
+                  <span className="text-xs font-medium text-accent">{t('feed.unreadDivider')}</span>
+                  <span aria-hidden="true" className="h-px flex-1 bg-accent" />
+                </div>
+              )}
+              <MessageItem
+                message={message}
+                grouped={
+                  previous !== undefined && !isUnreadBoundary && belongsToGroup(previous, message)
+                }
+                peers={props.peers}
+                mentionCandidates={mentionCandidates}
+                ownNickname={ownNickname}
+              />
+            </Fragment>
           )
         })}
       </div>

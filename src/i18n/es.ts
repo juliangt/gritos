@@ -344,6 +344,40 @@ export const es: Translations = {
   'feed.newMessagesOne': '↓ {count} mensaje nuevo',
   'feed.newMessagesOther': '↓ {count} mensajes nuevos',
 
+  /**
+   * Audit D6 (P2) — day-separator labels between rows of different local
+   * calendar days. Older days use the short date builder (lib/feed's
+   * `daySeparatorLabel`), which — like the whole i18n runtime — avoids
+   * `Intl` by design: a day-first 'day month' shape ('5 dic') with the year
+   * appended only when it differs from the current one. The short month
+   * names get their own keys, so en/es parity stays compile-enforced.
+   * The September abbreviation follows the CLDR Spanish set («sept»).
+   */
+  'feed.dayToday': 'Hoy',
+  'feed.dayYesterday': 'Ayer',
+  /** Audit D6 — short month names for day-separator dates ('5 dic'). */
+  'feed.monthJan': 'ene',
+  'feed.monthFeb': 'feb',
+  'feed.monthMar': 'mar',
+  'feed.monthApr': 'abr',
+  'feed.monthMay': 'may',
+  'feed.monthJun': 'jun',
+  'feed.monthJul': 'jul',
+  'feed.monthAug': 'ago',
+  'feed.monthSep': 'sept',
+  'feed.monthOct': 'oct',
+  'feed.monthNov': 'nov',
+  'feed.monthDec': 'dic',
+
+  /**
+   * Audit D6 (P2) — the unread divider rendered before the first unread row
+   * of a feed opened with unread > 0 (the position is captured in the store
+   * BEFORE the badge clears — see `lastReadCount`). Accent variant of the
+   * day separators; `role="separator"` plus this text keep it sensible to
+   * assistive tech.
+   */
+  'feed.unreadDivider': 'Mensajes nuevos',
+
   'feed.encryptedPlaceholder': '🔒 mensaje cifrado',
 
   // -------------------------------------------------------------------------

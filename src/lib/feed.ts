@@ -12,7 +12,7 @@
  * instead, and a shim with no remaining test importer is deleted.
  */
 
-import { t, tPlural } from '../i18n/index'
+import { t, tPlural, type TranslationKey } from '../i18n/index'
 import type { Message } from '../stores/useAppStore'
 
 /** RF-03 — separator shown when the 500-message cap has trimmed history.
@@ -143,6 +143,111 @@ export function belongsToGroup(prev: Message, curr: Message): boolean {
   if (!Number.isFinite(prev.ts) || !Number.isFinite(curr.ts)) return false
   if (Math.abs(curr.ts - prev.ts) > GROUP_WINDOW_MS) return false
   return localDayKey(prev.ts) === localDayKey(curr.ts)
+}
+
+// ---------------------------------------------------------------------------
+// Audit D6 (P2) — day separators and the unread divider. Two pure rules
+// drive the MessageFeed's insertions, both unit-testable next to the other
+// feed presentation helpers:
+//
+// 1. `differsLocalDay` + `daySeparatorLabel`: a centered hairline with a
+//    date label renders between rows whose local calendar days differ
+//    ("Today" / "Yesterday" / otherwise a short localized date). The date
+//    is built WITHOUT `Intl` (the i18n runtime's design constraint — the
+//    app targets exactly en/es): clock/calendar digit arithmetic in local
+//    time, the same local rendering `formatTimeHHMM` shows, plus the
+//    localized short month names from the `feed.month*` dictionary keys.
+// 2. `unreadBoundaryIndex`: the feed's first unread row, derived from the
+//    unread count the store captured when the view was opened (BEFORE the
+//    badge clears — `Room`/`DmChannel` `lastReadCount`), so the "New
+//    messages" divider can render at the right row without changing when
+//    `unread` itself clears.
+// ---------------------------------------------------------------------------
+
+/** Audit D6 — localized short month names, January-indexed ('5 Dec'). */
+const MONTH_KEYS: readonly TranslationKey[] = [
+  'feed.monthJan',
+  'feed.monthFeb',
+  'feed.monthMar',
+  'feed.monthApr',
+  'feed.monthMay',
+  'feed.monthJun',
+  'feed.monthJul',
+  'feed.monthAug',
+  'feed.monthSep',
+  'feed.monthOct',
+  'feed.monthNov',
+  'feed.monthDec',
+]
+
+/** Milliseconds per day — the unit of the local-midnight day arithmetic. */
+const DAY_MS = 86_400_000
+
+/** Local midnight of `ts` (Date.getMonth/setHours are local, like formatTimeHHMM). */
+function localMidnight(ts: number): number {
+  const date = new Date(ts)
+  date.setHours(0, 0, 0, 0)
+  return date.getTime()
+}
+
+/** Localized short month name for `month` (0-11; Date never yields others). */
+function monthKey(month: number): TranslationKey {
+  return MONTH_KEYS[month] ?? 'feed.monthJan'
+}
+
+/**
+ * Audit D6 — true when the two timestamps fall on different local calendar
+ * days, i.e. exactly when the feed inserts a day separator. A non-finite
+ * (corrupted/future envelope) timestamp never inserts one — mirroring
+ * `belongsToGroup`, which likewise refuses to group non-finite pairs, so a
+ * separator position is always a group start.
+ */
+export function differsLocalDay(prevTs: number, currTs: number): boolean {
+  if (!Number.isFinite(prevTs) || !Number.isFinite(currTs)) return false
+  return localDayKey(prevTs) !== localDayKey(currTs)
+}
+
+/**
+ * Audit D6 — the day-separator label for the local calendar day of `ts`,
+ * seen from `now`: the label counts whole days AGO on the local-midnight
+ * line — 'Today' / 'Yesterday' for the adjacent days, otherwise
+ * the short localized date 'day month' ('5 Dec' / '5 dic'), year appended
+ * only when it differs from `now`'s year ('5 Dec 2025'). Day arithmetic
+ * runs on LOCAL MIDNIGHTS with a rounding absorb, so DST shifts (23/25-hour
+ * days) cannot mislabel adjacent days; no `Intl` anywhere, matching the
+ * i18n runtime's design constraint. Locale-live (every call re-resolves).
+ * Returns '' for a non-finite input (the feed never calls it with one).
+ */
+export function daySeparatorLabel(ts: number, now: number): string {
+  if (!Number.isFinite(ts) || !Number.isFinite(now)) return ''
+  const daysAgo = Math.round((localMidnight(now) - localMidnight(ts)) / DAY_MS)
+  if (daysAgo === 0) return t('feed.dayToday')
+  if (daysAgo === 1) return t('feed.dayYesterday')
+  const date = new Date(ts)
+  const dayMonth = `${date.getDate()} ${t(monthKey(date.getMonth()))}`
+  return date.getFullYear() === new Date(now).getFullYear()
+    ? dayMonth
+    : `${dayMonth} ${date.getFullYear()}`
+}
+
+/**
+ * Audit D6 — index of the feed's FIRST UNREAD row, derived from the unread
+ * count captured at open time (`lastReadCount`): unread only ever counts
+ * regular (non-system) messages, so the Nth regular message counted from
+ * the tail is the last unread one and the divider renders BEFORE its index.
+ * -1 when there is nothing to divide (count ≤ 0 or empty feed); 0 when the
+ * count overshoots the visible history (heavy FIFO trimming) and the whole
+ * feed is unread — the divider clamps to the top.
+ */
+export function unreadBoundaryIndex(messages: readonly Message[], unreadCount: number): number {
+  if (!Number.isFinite(unreadCount) || unreadCount <= 0 || messages.length === 0) return -1
+  let remaining = unreadCount
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.kind === 'system') continue
+    remaining -= 1
+    if (remaining === 0) return index
+  }
+  return 0
 }
 
 /** RF-06 — system feed lines for peer joins/leaves. Locale-live. */
