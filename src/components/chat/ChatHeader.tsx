@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Room } from '../../stores/useAppStore'
 import { roomStatusText } from '../../lib/rooms'
 import { buildRoomLink } from '../../lib/shareLinks'
-import { tPlural, useT } from '../../i18n/index'
+import { useT } from '../../i18n/index'
 import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
@@ -13,12 +13,23 @@ import { QrSharePopover } from './QrSharePopover'
 
 /**
  * Main-area header (spec §10.1/§10.3): '#name' with the 🔒 marker, the
- * exact connection status text (RF-05: a password room that exhausts the
- * heuristic without peers shows the single not-found message), peer count,
- * the sidebar toggle, the share affordance (issue #41: navigator.share with
- * a clipboard fallback; the link carries only the room name) with the QR
+ * connection status text (RF-05: a password room that exhausts the
+ * heuristic without peers shows the single not-found message), the sidebar
+ * toggle, the share affordance (issue #41: navigator.share with a
+ * clipboard fallback; the link carries only the room name) with the QR
  * invite popover next to it (issue #100: same link, scannable) and the
  * settings entry (RF-07 modal).
+ *
+ * Audit E1 — the header states each fact once. The peer count is not a
+ * separate element (the old desktop-only `· N peers` span duplicated the
+ * count the §10.3 status text already carries: 'P2P channel established ·
+ * N peers'); and in the tracker-error state the header shows the short
+ * `chat.statusErrorShort` label instead of repeating the NetworkErrorBanner
+ * sentence — the banner owns the detail, and the status dot's
+ * tooltip/accessible name carries the full §10.3 sentence (`errorDetail`)
+ * so nothing is lost, even with the banner dismissed. The share button
+ * takes over the `ml-auto` that pushed the trailing action cluster to the
+ * right edge (`sm:` only, so the B1 phone rows stay left-packed).
  *
  * Audit H1 — the status dot carries the issue #125 peerless nuance: when
  * the room latched `peerlessHint` (still `searching`, so the pinned status
@@ -37,9 +48,8 @@ import { QrSharePopover } from './QrSharePopover'
  * title to a couple of characters, so the header wraps into two rows: row 1
  * keeps ☰ + the room title + the action buttons; row 2 is the status group
  * (`order-last basis-full`), where the status text wraps instead of
- * truncating and the duplicate peer count disappears (the §10.3 status text
- * already carries it). At ≥640 px (`sm:`) the single §10.1 row comes back
- * with the exact same element order as before.
+ * truncating. At ≥640 px (`sm:`) the single §10.1 row comes back with the
+ * exact same element order as before.
  */
 export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => void }) {
   const t = useT()
@@ -114,26 +124,39 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
           {/* Audit B1 — the status group is one full-width row on phones
               (after the action row via `order-last basis-full`): the §10.3
               text wraps there (`sm:truncate` keeps the desktop ellipsis) so
-              the error/searching wording stays readable. Audit H1 — ONE
+              the searching/not-found wording stays readable. Audit H1 — ONE
               status line: the issue #125 peerless nuance rides the dot's
-              accessible name/title (StatusDot), never a stacked span. */}
+              accessible name/title (StatusDot), never a stacked span. Audit
+              E1 — in the tracker-error state the visible text is the short
+              `chat.statusErrorShort` label (roomStatusText), and the dot's
+              tooltip/accessible name carries the full §10.3 sentence so the
+              banner stays the only place repeating it. */}
           <div className="order-last flex min-w-0 basis-full items-center gap-2 max-sm:flex-wrap sm:order-none sm:basis-auto">
-            <StatusDot status={props.room.status} peerless={props.room.peerlessHint === true} />
+            <StatusDot
+              status={props.room.status}
+              peerless={props.room.peerlessHint === true}
+              errorDetail={
+                props.room.status === 'error' && !props.room.hasPassword
+                  ? t('chat.networkErrorBanner')
+                  : undefined
+              }
+            />
             <span className="min-w-0 text-xs text-muted sm:truncate">
               {roomStatusText(props.room)}
             </span>
           </div>
-          {/* Audit B1 — mobile drops this duplicate count: the §10.3 status
-              text already carries it ('P2P channel established · N peers'). */}
-          <span className="ml-auto hidden shrink-0 text-xs text-muted sm:inline">
-            {tPlural('common.peerCount', props.room.peers.length)}
-          </span>
           <button
             type="button"
             onClick={shareRoom}
             aria-label={t('chat.shareRoomAria')}
             title={t('chat.shareRoomAria')}
-            className={buttonStyle('ghost', 'px-1.5 py-1') + ` ${MOBILE_HIT_AREA}`}
+            // Audit E1 — the peer-count span that carried the desktop
+            // `ml-auto` is gone (the §10.3 status text already states the
+            // count), so the share button inherits it: the trailing action
+            // cluster stays pinned to the right edge at ≥640 px, while the
+            // B1 phone rows keep their left-packed order (no `ml-auto`
+            // under `max-sm`).
+            className={buttonStyle('ghost', 'px-1.5 py-1 sm:ml-auto') + ` ${MOBILE_HIT_AREA}`}
           >
             <ShareIcon />
           </button>

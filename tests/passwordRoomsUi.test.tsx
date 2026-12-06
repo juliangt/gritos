@@ -158,18 +158,32 @@ describe('🔒 indicators and not-found status (RF-05)', () => {
     expect(screen.getByText('Room #secreta not found with that password')).toBeInTheDocument()
   })
 
-  it('a public room in error keeps the exact §10.3 tracker text', () => {
+  it('a public room in error shows the short header label; the dot keeps the §10.3 sentence (audit E1)', () => {
     render(
       <ChatHeader
         room={room({ id: 'room-x', name: 'lobby', status: 'error' })}
         onToggleSidebar={vi.fn()}
       />,
     )
+    // Audit E1 — the header no longer repeats the NetworkErrorBanner's
+    // sentence: the visible line is the short `chat.statusErrorShort`
+    // label, and the banner keeps owning the detail.
+    expect(screen.getByText('Connection problem')).toBeInTheDocument()
     expect(
-      screen.getByText(
+      screen.queryByText(
         'No tracker access — check your connection or configure alternative trackers',
       ),
-    ).toBeInTheDocument()
+    ).not.toBeInTheDocument()
+    // Nothing is lost: the status dot's accessible name and tooltip carry
+    // the exact §10.3 sentence.
+    const dot = screen.getByRole(
+      'img',
+      { name: 'No tracker access — check your connection or configure alternative trackers' },
+    )
+    expect(dot).toHaveAttribute(
+      'title',
+      'No tracker access — check your connection or configure alternative trackers',
+    )
   })
 
   it('RoomList marks password rooms with the lock indicator in the sidebar', () => {

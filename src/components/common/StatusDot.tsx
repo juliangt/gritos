@@ -32,6 +32,14 @@ import { WarningIcon } from './icons'
  * state composes: the latch only exists while searching (a real error or a
  * peer arrival clears it), and the plain labels stay byte-identical
  * everywhere else.
+ *
+ * Audit E1 — the header's error dot takes the full §10.3 sentence through
+ * the optional `errorDetail` prop: the visible header line there is the
+ * short `chat.statusErrorShort` label (the NetworkErrorBanner owns the
+ * detail), so the dot's tooltip and accessible name carry the sentence
+ * instead and nothing is lost — including after the banner is dismissed.
+ * Without the prop every dot (the banner's own ones included) keeps the
+ * generic `chat.statusError` label, byte-identical.
  */
 const STATUS_LABEL_KEYS: Record<RoomStatus, TranslationKey> = {
   searching: 'chat.statusSearching',
@@ -46,11 +54,24 @@ const RING_CLASSES =
 /** `connected` shape: the solid dot — the only filled circle in the set. */
 const DOT_CLASSES = 'inline-block h-2 w-2 rounded-full bg-success'
 
-export function StatusDot({ status, peerless = false }: { status: RoomStatus; peerless?: boolean }) {
+export function StatusDot({
+  status,
+  peerless = false,
+  errorDetail,
+}: {
+  status: RoomStatus
+  peerless?: boolean
+  /** Audit E1 — full §10.3 sentence for the header's error dot (see above). */
+  errorDetail?: string
+}) {
   const t = useT()
   const peerlessSearching = peerless && status === 'searching'
-  const label = peerlessSearching ? t('chat.statusSearchingPeerless') : t(STATUS_LABEL_KEYS[status])
-  const title = peerlessSearching ? t('chat.peerlessHint') : label
+  // Audit E1 — the detail overrides only in the `error` state (the only one
+  // ChatHeader passes it for); every other dot resolves the label keys.
+  const detail = status === 'error' && errorDetail !== undefined ? errorDetail : null
+  const label =
+    detail ?? (peerlessSearching ? t('chat.statusSearchingPeerless') : t(STATUS_LABEL_KEYS[status]))
+  const title = detail ?? (peerlessSearching ? t('chat.peerlessHint') : label)
   return (
     <span
       role="img"

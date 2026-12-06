@@ -17,9 +17,10 @@ import type { Peer, Room } from '../src/stores/useAppStore'
  * the strings — i18nCopy.test.ts covers the key-level contract):
  *
  *  (a) StatusDot's three connection-status labels render through `t`,
- *  (b) ChatHeader's peer count renders through the `common.peerCount`
- *      tPlural pair at 1 and 2 (the hardcoded 'peer'/'peers' ternary and
- *      DmHeader's hardcoded '1 peer' are gone),
+ *  (b) ChatHeader's peer count renders through the `chat.connectedStatus`
+ *      tPlural pair at 1 and 2 inside the §10.3 status text (audit E1: the
+ *      separate `common.peerCount` span is gone — the count renders once;
+ *      DmHeader's count keeps the `common.peerCount` pair),
  *  (c) Badge's unread pill renders through the `common.unreadCount` pair,
  *  and that all of it is LOCALE-LIVE (an es flip re-renders the labels).
  */
@@ -75,18 +76,24 @@ describe('StatusDot — a11y labels resolve through t', () => {
 })
 
 describe('ChatHeader — peer count through the tPlural pair', () => {
-  it('renders 1 and 2 peers through common.peerCount (the ternary is gone)', () => {
+  it('renders 1 and 2 peers inside the status text through chat.connectedStatus (audit E1: once)', () => {
     const { rerender } = render(
       <ChatHeader room={roomWithPeers([peer('a')])} onToggleSidebar={() => {}} />,
     )
-    expect(screen.getByText('1 peer')).toBeInTheDocument()
+    // The count rides the §10.3 status text ('· 1 peer'), the only place
+    // it renders since audit E1 dropped the separate `common.peerCount`
+    // span (the old hardcoded 'peer'/'peers' ternary died with issue #119).
+    expect(screen.getByText('P2P channel established · 1 peer')).toBeInTheDocument()
 
     rerender(<ChatHeader room={roomWithPeers([peer('a'), peer('b')])} onToggleSidebar={() => {}} />)
-    expect(screen.getByText('2 peers')).toBeInTheDocument()
+    expect(screen.getByText('P2P channel established · 2 peers')).toBeInTheDocument()
+    // No bare count element anywhere (the status span's full text does not
+    // match a bare query — this asserts the duplicate's absence).
+    expect(screen.queryByText('2 peers')).not.toBeInTheDocument()
 
     // The pair itself, at the template level.
-    expect(tPlural('common.peerCount', 1)).toBe('1 peer')
-    expect(tPlural('common.peerCount', 2)).toBe('2 peers')
+    expect(tPlural('chat.connectedStatus', 1)).toBe('P2P channel established · 1 peer')
+    expect(tPlural('chat.connectedStatus', 2)).toBe('P2P channel established · 2 peers')
   })
 })
 

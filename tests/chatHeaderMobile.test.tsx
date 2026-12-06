@@ -13,9 +13,11 @@ import { useSettingsStore } from '../src/stores/useSettingsStore'
  * implement it (the responsive.test.tsx precedent): the header wraps into
  * two rows (title + actions above, a full-width status row below), the
  * status text yields last (it wraps on phones and only truncates at ≥640
- * px), the duplicate peer count is mobile-hidden, and the icon buttons grow
- * ≥40×40 px touch targets without enlarging their glyphs. The pinned §10.3
- * status texts render untouched.
+ * px), and the icon buttons grow ≥40×40 px touch targets without enlarging
+ * their glyphs. Audit E1 — the separate peer-count element is gone in EVERY
+ * viewport (the §10.3 status text already carries the count) and the
+ * tracker-error header shows the short label while the dot keeps the full
+ * §10.3 sentence in its tooltip/accessible name.
  */
 
 beforeEach(() => {
@@ -83,17 +85,29 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
       <ChatHeader room={room({ status: 'error', peerlessHint: true })} onToggleSidebar={vi.fn()} />,
     )
 
-    // The audit measured the error wording collapsing to 'No tracker …':
-    // no bare `truncate` under 640 px — the pinned §10.3 wording wraps to
-    // multiple lines instead.
-    const status = screen.getByText(
-      'No tracker access — check your connection or configure alternative trackers',
-    )
+    // Audit E1 — the error header shows the SHORT label (the banner owns
+    // the §10.3 sentence); the B1 wrap contract is unchanged: no bare
+    // `truncate` under 640 px, the status span only truncates at ≥640 px.
+    const status = screen.getByText('Connection problem')
     expect(status).not.toHaveClass('truncate')
     expect(status).toHaveClass('sm:truncate')
 
+    // Audit E1 — the banner's sentence renders nowhere in the header; the
+    // status dot keeps it in its tooltip/accessible name instead, so the
+    // detail survives (even with the banner dismissed).
+    expect(
+      screen.queryByText(
+        'No tracker access — check your connection or configure alternative trackers',
+      ),
+    ).not.toBeInTheDocument()
+    const dot = screen.getByRole('img', { name: 'No tracker access — check your connection or configure alternative trackers' })
+    expect(dot).toHaveAttribute(
+      'title',
+      'No tracker access — check your connection or configure alternative trackers',
+    )
+
     // Audit H1 — the peerless hint is not a stacked line anymore: it rides
-    // the status dot's title/accessible name, so the error wording stays
+    // the status dot's title/accessible name, so the short error label stays
     // the only status text in the header.
     expect(screen.queryByText('Still waiting for peers — the room may be empty')).not.toBeInTheDocument()
 
@@ -103,15 +117,20 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveClass('min-w-0', 'truncate')
   })
 
-  it('drops the duplicate peer count on phones (it already rides the status text)', () => {
+  it('renders no separate peer-count element in any viewport (audit E1)', () => {
     render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
 
-    const count = screen.getByText('2 peers')
-    expect(count).toHaveClass('hidden')
-    expect(count).toHaveClass('sm:inline')
-    // The §10.3 status text is the mobile source of the count, exactly as
-    // pinned in the spec table.
+    // The old desktop-only span (B1's `hidden sm:inline`) is gone entirely:
+    // the §10.3 status text is the single source of the count, exactly as
+    // pinned in the spec table. (The status span's full text does not match
+    // a bare getByText('2 peers'), so this asserts the duplicate's absence.)
+    expect(screen.queryByText('2 peers')).not.toBeInTheDocument()
     expect(screen.getByText('P2P channel established · 2 peers')).toBeInTheDocument()
+
+    // Audit E1 — the share button inherited the span's `ml-auto` (sm: only,
+    // so the B1 phone rows stay left-packed): the trailing action cluster
+    // keeps hugging the right edge at ≥640 px.
+    expect(screen.getByRole('button', { name: 'Share room' })).toHaveClass('sm:ml-auto')
   })
 
   it('grows ≥40×40 px hit areas on phones without enlarging the glyphs', () => {
