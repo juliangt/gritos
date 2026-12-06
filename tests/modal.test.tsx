@@ -51,6 +51,38 @@ describe('Modal (RNF-05)', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('caps the panel at 90dvh and scrolls internally, custom classNames included (audit B9)', () => {
+    // Default panel: capped so a tall modal (/help on a small or landscape
+    // phone) scrolls inside instead of overflowing the centered flex
+    // wrapper with its top unreachable, and the C6 entrance class stays.
+    render(
+      <Modal open onClose={() => {}} label="capped">
+        <button type="button">x</button>
+      </Modal>,
+    )
+    expect(screen.getByRole('dialog', { name: 'capped' })).toHaveClass(
+      'gritos-modal-in',
+      'max-h-[90dvh]',
+      'overflow-y-auto',
+    )
+
+    cleanup()
+
+    // The cap rides the branch that prefixes consumer classNames too
+    // (SettingsModal, FileSendDialog…), so custom panels are capped as well.
+    render(
+      <Modal open onClose={() => {}} label="capped custom" className="w-full max-w-md">
+        <button type="button">x</button>
+      </Modal>,
+    )
+    expect(screen.getByRole('dialog', { name: 'capped custom' })).toHaveClass(
+      'gritos-modal-in',
+      'max-h-[90dvh]',
+      'overflow-y-auto',
+      'max-w-md',
+    )
+  })
+
   it('moves the initial focus inside and traps Tab cycling', () => {
     render(<Harness open onClose={() => {}} />)
     const first = screen.getByText('primero')

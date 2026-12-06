@@ -121,9 +121,13 @@ describe('motion consumers (Modal.tsx, ChatLayout.tsx)', () => {
     expect(modalTsx).toContain('gritos-fade-in fixed inset-0')
     // The panel class prefixes BOTH branches — the default class string and
     // consumer-provided classNames (SettingsModal, wizard, ConfirmDialog…) —
-    // so every modal gets the same entrance.
-    expect(modalTsx).toContain('`gritos-modal-in ${props.className}`')
-    expect(modalTsx).toContain("'gritos-modal-in w-full max-w-sm")
+    // so every modal gets the same entrance. Audit B9 rides the same prefix
+    // pattern: `max-h-[90dvh] overflow-y-auto` sits in both branches too, so
+    // the entrance and the viewport cap always ship together.
+    expect(modalTsx).toContain(
+      '`gritos-modal-in max-h-[90dvh] overflow-y-auto ${props.className}`',
+    )
+    expect(modalTsx).toContain("'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto")
   })
 
   it('slides the drawer panel in over a fading backdrop', () => {

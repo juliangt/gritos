@@ -47,7 +47,11 @@ export function SettingsModal(props: {
       open
       onClose={props.onClose}
       label={t('common.settings')}
-      className="flex max-h-[90vh] w-full max-w-md flex-col rounded-lg border border-border bg-surface p-4 outline-none"
+      // Audit B9 — the height cap comes from the base Modal panel
+      // (max-h-[90dvh] overflow-y-auto); this panel stays a `flex flex-col`
+      // so the `min-h-0 flex-1 overflow-y-auto` tabpanel below is the only
+      // scroll region (the panel itself never overflows).
+      className="flex w-full max-w-md flex-col rounded-lg border border-border bg-surface p-4 outline-none"
     >
       <SettingsModalContent initialTab={props.initialTab ?? 'network'} onClose={props.onClose} />
     </Modal>
