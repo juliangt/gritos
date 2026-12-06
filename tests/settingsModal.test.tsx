@@ -366,6 +366,12 @@ describe('Red tab (RF-07)', () => {
   })
 
   it('remembers TURN credentials by default and goes memory-only when unchecked (issue #30)', () => {
+    // Audit F4: the toggle renders only while a TURN server is configured,
+    // so this toggle-behavior pin seeds one first (through the store, the
+    // way a saved record rehydrates).
+    useSettingsStore.getState().setSettings({
+      iceServers: [{ urls: 'turn:turn.ejemplo:3478', username: 'ana', credential: 'secreta' }],
+    })
     renderModal()
     const toggle = screen.getByRole('checkbox', {
       name: 'Remember TURN credentials in this browser',
@@ -537,6 +543,99 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
     fireEvent.change(screen.getByLabelText('Tracker 1'), { target: { value: 'http://no' } })
 
     expect(screen.queryByText(en['settings.pendingChangesNotice'])).not.toBeInTheDocument()
+  })
+})
+
+describe('ICE editor traps (audit F4)', () => {
+  const TURN_TOGGLE_LABEL = 'Remember TURN credentials in this browser'
+
+  it('switching the type select swaps only the scheme and keeps the typed URL', () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Add ICE server' }))
+    const url = screen.getByLabelText('ICE server URL 1')
+    fireEvent.change(url, { target: { value: 'stun:my.server.example:3478' } })
+
+    // STUN → TURN: the typed host:port survives verbatim under the new
+    // scheme, in the draft AND in the committed store.
+    fireEvent.change(screen.getByLabelText('ICE server type 1'), { target: { value: 'turn' } })
+    expect(url).toHaveValue('turn:my.server.example:3478')
+    expect(useSettingsStore.getState().settings.iceServers).toEqual([
+      { urls: 'turn:my.server.example:3478', username: '', credential: '' },
+    ])
+
+    // And back: the body survives the round trip too.
+    fireEvent.change(screen.getByLabelText('ICE server type 1'), { target: { value: 'stun' } })
+    expect(url).toHaveValue('stun:my.server.example:3478')
+    expect(useSettingsStore.getState().settings.iceServers).toEqual([
+      { urls: 'stun:my.server.example:3478' },
+    ])
+  })
+
+  it('switching the type on a URL-less row leaves it empty', () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Add ICE server' }))
+    const url = screen.getByLabelText('ICE server URL 1')
+    fireEvent.change(url, { target: { value: '' } })
+
+    fireEvent.change(screen.getByLabelText('ICE server type 1'), { target: { value: 'turn' } })
+    expect(url).toHaveValue('')
+    // The blank row is not committed to the store either way.
+    expect(useSettingsStore.getState().settings.iceServers).toEqual([])
+  })
+
+  it('a stored turns: URL keeps its variant on a TURN switch and lands on stun: otherwise', () => {
+    // `turns:` is one of lib/validateSettings.ts' accepted ICE schemes (an
+    // imported record can carry it into the draft), so the swap must mirror
+    // that set: TURN → TURN keeps `turns:`, while → STUN lands on `stun:`
+    // because `stuns:` is NOT accepted and would break the row.
+    useSettingsStore.getState().setSettings({
+      iceServers: [{ urls: 'turns:turn.ejemplo:5349', username: 'ana' }],
+    })
+    renderModal()
+    const url = screen.getByLabelText('ICE server URL 1')
+    expect(url).toHaveValue('turns:turn.ejemplo:5349')
+
+    fireEvent.change(screen.getByLabelText('ICE server type 1'), { target: { value: 'turn' } })
+    expect(url).toHaveValue('turns:turn.ejemplo:5349')
+
+    fireEvent.change(screen.getByLabelText('ICE server type 1'), { target: { value: 'stun' } })
+    expect(url).toHaveValue('stun:turn.ejemplo:5349')
+  })
+
+  it('shows the credentials toggle only while a TURN row exists', () => {
+    renderModal()
+    // No ICE rows at all: hidden.
+    expect(screen.queryByRole('checkbox', { name: TURN_TOGGLE_LABEL })).not.toBeInTheDocument()
+
+    // A STUN-only editor keeps it hidden.
+    fireEvent.click(screen.getByRole('button', { name: 'Add ICE server' }))
+    fireEvent.change(screen.getByLabelText('ICE server URL 1'), {
+      target: { value: 'stun:stun.ejemplo:19302' },
+    })
+    expect(screen.queryByRole('checkbox', { name: TURN_TOGGLE_LABEL })).not.toBeInTheDocument()
+
+    // The row switching to TURN reveals it (the swapped `turn:` scheme
+    // counts), together with the row's credential fields.
+    fireEvent.change(screen.getByLabelText('ICE server type 1'), { target: { value: 'turn' } })
+    expect(screen.getByRole('checkbox', { name: TURN_TOGGLE_LABEL })).toBeInTheDocument()
+    expect(screen.getByLabelText('TURN username 1')).toBeInTheDocument()
+  })
+
+  it('the hidden toggle never mutates the stored setting', () => {
+    // The flag defaults to true; with no TURN rows the toggle is absent, so
+    // nothing in the ICE editor may write it — including a STUN commit.
+    renderModal()
+    expect(screen.queryByRole('checkbox', { name: TURN_TOGGLE_LABEL })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add ICE server' }))
+    fireEvent.change(screen.getByLabelText('ICE server URL 1'), {
+      target: { value: 'stun:stun.ejemplo:19302' },
+    })
+    expect(useSettingsStore.getState().settings.iceServers).toEqual([
+      { urls: 'stun:stun.ejemplo:19302' },
+    ])
+    expect(useSettingsStore.getState().settings.rememberTurnCredentials).toBe(true)
+    expect(rawSettings().rememberTurnCredentials).toBe(true)
   })
 })
 

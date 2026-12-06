@@ -21,7 +21,10 @@ import { Toggle } from './Toggle'
  * Reconnect-all action is a demoted (secondary) control that asks for
  * consent through the shared ConfirmDialog while any room/DM is actually
  * connected, and a muted pending-changes notice surfaces when the tab holds
- * uncommitted draft edits while live.
+ * uncommitted draft edits while live. Audit F4: switching a row's type
+ * select swaps ONLY the URL's scheme prefix (the typed host:port survives),
+ * and the credentials toggle renders only while a TURN row actually exists
+ * — its stored setting is never touched while it is hidden.
  */
 
 /** wss:// scheme + something after it. */
@@ -67,6 +70,31 @@ function rowsToSettings(rows: readonly IceRow[]): RTCIceServer[] {
     )
 }
 
+/**
+ * Audit F4 — the ICE schemes accepted by lib/validateSettings.ts'
+ * ICE_PROTOCOLS (`stun:`/`turn:`/`turns:`; `stuns:` is deliberately NOT one
+ * of them), anchored at the start of the field with any leading whitespace
+ * the validator would trim anyway.
+ */
+const ICE_SCHEME_PATTERN = /^\s*(stun:|turn:|turns:)/i
+
+/**
+ * Audit F4 — the row type select swaps ONLY the scheme prefix of the
+ * current URL and keeps everything after it verbatim (the old behavior
+ * reset the whole field to the bare `stun:`/`turn:`, wiping whatever the
+ * user had typed). URL-less rows stay empty; a `turns:` prefix switching to
+ * TURN keeps `turns:` (already a TURN scheme), and any TURN-family prefix
+ * switching to STUN lands on `stun:` — the scheme the validation accepts
+ * (`stuns:` is not one of lib/validateSettings.ts' ICE_PROTOCOLS).
+ */
+function swapIceScheme(url: string, kind: IceRow['kind']): string {
+  const match = ICE_SCHEME_PATTERN.exec(url)
+  if (match === null) return url
+  const scheme =
+    kind === 'turn' ? (match[1].toLowerCase() === 'turns:' ? 'turns:' : 'turn:') : 'stun:'
+  return url.slice(0, match.index) + scheme + url.slice(match.index + match[0].length)
+}
+
 export function NetworkTab() {
   const t = useT()
   const settings = useSettingsStore((state) => state.settings)
@@ -102,6 +130,11 @@ export function NetworkTab() {
     iceDraft.some((row) => row.url.trim() !== '' && !isValidIceUrl(row.url)) === true
       ? t('settings.iceError')
       : null
+  // Audit F4 — a row counts as TURN by its URL's scheme (turn:/turns:,
+  // case-insensitive — the same TURN family lib/validateSettings.ts
+  // accepts), however it got that way: a select switch or a typed URL. The
+  // bare `turn:` seed a fresh switch leaves on an empty row counts too.
+  const hasTurnRow = iceDraft.some((row) => /^turns?:/i.test(row.url.trim()))
 
   const updateTrackerRow = (index: number, value: string): void => {
     const next = trackerDraft.map((url, i) => (i === index ? value : url))
@@ -246,12 +279,12 @@ export function NetworkTab() {
               <select
                 value={row.kind}
                 aria-label={t('settings.iceTypeRowLabel', { index: index + 1 })}
-                onChange={(event) =>
-                  updateIceRow(index, {
-                    kind: event.target.value === 'turn' ? 'turn' : 'stun',
-                    url: event.target.value === 'turn' ? 'turn:' : 'stun:',
-                  })
-                }
+                onChange={(event) => {
+                  const kind: IceRow['kind'] = event.target.value === 'turn' ? 'turn' : 'stun'
+                  // Audit F4 — only the scheme prefix flips; the URL the
+                  // user typed survives the switch verbatim.
+                  updateIceRow(index, { kind, url: swapIceScheme(row.url, kind) })
+                }}
                 className="min-h-10 rounded-md border border-border-strong bg-surface px-1 py-1 text-xs"
               >
                 <option value="stun">{t('settings.stunOption')}</option>
@@ -303,7 +336,7 @@ export function NetworkTab() {
         {/* Issue #30: persistent-storage disclosure next to the TURN
             credential fields; the memory-only wording takes over while the
             remember toggle is off (it then lives under the checkbox). */}
-        {settings.rememberTurnCredentials && iceDraft.some((row) => row.kind === 'turn') && (
+        {settings.rememberTurnCredentials && hasTurnRow && (
           <p className="text-xs text-muted">{t('settings.turnCredentialStorageHint')}</p>
         )}
         {iceError !== null && (
@@ -320,12 +353,18 @@ export function NetworkTab() {
         </button>
       </fieldset>
 
-      <Toggle
-        label={t('settings.rememberTurnCredentialsLabel')}
-        checked={settings.rememberTurnCredentials}
-        hint={settings.rememberTurnCredentials ? undefined : t('settings.turnCredentialMemoryHint')}
-        onChange={(rememberTurnCredentials) => setSettings({ rememberTurnCredentials })}
-      />
+      {/* Audit F4 — the toggle is meaningful only with a TURN server to
+          remember credentials FOR, so it renders just while at least one row
+          carries a turn:/turns: URL. Hidden does NOT mean off: the stored
+          `rememberTurnCredentials` setting is left exactly as it was. */}
+      {hasTurnRow && (
+        <Toggle
+          label={t('settings.rememberTurnCredentialsLabel')}
+          checked={settings.rememberTurnCredentials}
+          hint={settings.rememberTurnCredentials ? undefined : t('settings.turnCredentialMemoryHint')}
+          onChange={(rememberTurnCredentials) => setSettings({ rememberTurnCredentials })}
+        />
+      )}
 
       <div className="flex flex-col gap-1">
         <label className="text-sm font-medium" htmlFor="max-active-rooms">
