@@ -1,0 +1,167 @@
+import type { ReactNode } from 'react'
+
+/**
+ * Hand-rolled inline SVG icon set (audit C1): the emoji/text glyphs that
+ * served as icons (☰ ⤴ ⚙ ✕ 🔒 🙂 🔇 ⚠ ✓✓ ↓) rendered inconsistently —
+ * in the same header bar ⚙ came from an emoji font (full color, per-OS
+ * artwork) while ☰ was a text glyph. Every icon here is one monochrome
+ * inline SVG so the whole set inherits `currentColor` and renders
+ * identically on every OS.
+ *
+ * House rules (all icons, no exceptions):
+ * - One 20×20 viewBox grid, drawn for ~16-20 px rendering.
+ * - Monochrome via `currentColor`: the root carries `stroke="currentColor"`
+ *   and `fill="none"`, stroke-based artwork with a uniform 1.5 stroke
+ *   width; fills only where a shape cannot read as a stroke (the two
+ *   one-pixel smile eyes are `strokeLinecap` dots).
+ * - Default 20×20 px; the `size` prop scales both sides (the stroke
+ *   scales with the viewBox, so small sizes stay proportional).
+ * - `aria-hidden="true"` + `focusable="false"`: icons are decorations —
+ *   every control keeps its own aria-label/title, and a glyph that only
+ *   ever was decoration leaves the accessibility tree instead of being
+ *   read as text.
+ * - `shrink-0` in the className so flex rows never squash the artwork.
+ *
+ * CONTENT emoji are deliberately NOT here: reaction values (the whitelist
+ * emojis in the quick-pick bar and the aggregated chips), the frozen
+ * spec-copy strings that carry a glyph inside the text (§10.x markers,
+ * the '↓'/'⚠' prefixes pinned by the i18n suites, '🔒 encrypted message')
+ * are message content or pinned text, not icons — they stay as-is.
+ */
+
+export interface IconProps {
+  /** Rendered width/height in px (default 20 — the viewBox grid). */
+  size?: number
+  /** Extra classes appended after the shared `shrink-0`. */
+  className?: string
+}
+
+function IconBase({ size = 20, className, children }: IconProps & { children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      className={`shrink-0${className === undefined ? '' : ` ${className}`}`}
+    >
+      {children}
+    </svg>
+  )
+}
+
+/** Sidebar toggle (the old ☰ text glyph): three equal horizontal bars. */
+export function MenuIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
+    </IconBase>
+  )
+}
+
+/** Share / external (the old ⤴ glyph): arrow leaving toward the top right. */
+export function ShareIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 14 14 6" />
+      <path d="M7.5 6H14v6.5" />
+    </IconBase>
+  )
+}
+
+/** Settings (the old ⚙ EMOJI): ring + teeth + hub, one uniform stroke. */
+export function GearIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="10" cy="10" r="4.75" />
+      <circle cx="10" cy="10" r="1.75" />
+      <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.727 4.727l1.414 1.414M13.859 13.859l1.414 1.414M15.273 4.727l-1.414 1.414M6.141 13.859l-1.414 1.414" />
+    </IconBase>
+  )
+}
+
+/** Close / dismiss (the old ✕ glyph): two crossed diagonals. */
+export function CloseIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m5 5 10 10M15 5 5 15" />
+    </IconBase>
+  )
+}
+
+/** Encrypted room / password (the old 🔒 EMOJI): shackle over a body. */
+export function LockIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="4.25" y="8.75" width="11.5" height="8" rx="1.5" />
+      <path d="M6.75 8.5V6.25a3.25 3.25 0 0 1 6.5 0V8.5" />
+    </IconBase>
+  )
+}
+
+/** React action opener (the old 🙂 EMOJI): face with eyes and smile. */
+export function SmileIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M6.75 12s1.1 1.75 3.25 1.75S13.25 12 13.25 12" />
+      <path d="M7.25 8.25h.01M12.75 8.25h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}
+
+/** Mute author action (the old 🔇 EMOJI): speaker with a strike-through. */
+export function MutedSpeakerIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3.5 7.75h2.75L10 4.25v11.5l-3.75-3.5H3.5z" />
+      <path d="m13 7.5 4.5 5M17.5 7.5l-4.5 5" />
+    </IconBase>
+  )
+}
+
+/** Fingerprint-changed warning (the old ⚠ glyph): triangle + exclamation. */
+export function WarningIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 3.25 17.25 16h-14.5z" />
+      <path d="M10 8v3" />
+      <path d="M10 13.5h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}
+
+/** Own-message receipt, sent (the old ✓ glyph): one check. */
+export function CheckIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4.25 10.75 8 14.5 15.75 5.75" />
+    </IconBase>
+  )
+}
+
+/** Own-message receipt, delivered (the old ✓✓ glyph): a double check. */
+export function DoubleCheckIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M2.5 11 6 14.5 13.25 5.5" />
+      <path d="M11.75 13.5 13.5 15.25 17.75 7.75" />
+    </IconBase>
+  )
+}
+
+/** Jump to the newest messages (the ↓ of the frozen RF-03 label): arrow down. */
+export function ArrowDownIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 3.75v12" />
+      <path d="M5.25 11 10 15.75 14.75 11" />
+    </IconBase>
+  )
+}

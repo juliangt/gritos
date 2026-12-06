@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
+import { CloseIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import { Toggle } from './Toggle'
 
@@ -169,9 +170,9 @@ export function NetworkTab() {
               aria-label={t('settings.removeTrackerRowLabel', { index: index + 1 })}
               title={t('settings.removeTrackerTitle')}
               onClick={() => removeTrackerRow(index)}
-              className={`rounded px-1.5 py-1 text-xs text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
+              className={`rounded px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
             >
-              ✕
+              <CloseIcon size={14} />
             </button>
           </div>
         ))}
@@ -223,9 +224,9 @@ export function NetworkTab() {
                 aria-label={t('settings.removeIceRowLabel', { index: index + 1 })}
                 title={t('settings.removeIceTitle')}
                 onClick={() => removeIceRow(index)}
-                className={`rounded px-1.5 py-1 text-xs text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
+                className={`rounded px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
               >
-                ✕
+                <CloseIcon size={14} />
               </button>
             </div>
             {row.kind === 'turn' && (

@@ -3,6 +3,7 @@ import { useAppStore, type AppState } from '../../stores/useAppStore'
 import { SettingsModal } from '../settings/SettingsModal'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
+import { CloseIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 
 /**
@@ -99,7 +100,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
             title={t('common.dismissNotice')}
             className={`shrink-0 rounded px-1 text-muted hover:text-text ${MOBILE_HIT_AREA}`}
           >
-            ✕
+            <CloseIcon size={14} />
           </button>
         </div>
       )}
@@ -142,7 +143,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
             title={t('common.dismissNotice')}
             className={`shrink-0 rounded px-1 text-muted hover:text-text ${MOBILE_HIT_AREA}`}
           >
-            ✕
+            <CloseIcon size={14} />
           </button>
         </div>
       )}

@@ -159,11 +159,13 @@ describe('Network error banner — mobile layout (audit B2)', () => {
 
     const dismiss = screen.getByRole('button', { name: 'Dismiss the notice' })
     // min-h-10/min-w-10 = 40 px, phones only (max-sm:), flex-centered
-    // around the unchanged ✕ glyph; desktop keeps the compact px-1 control.
+    // around the icon; desktop keeps the compact px-1 control. Audit C1 —
+    // the ✕ glyph is the shared CloseIcon now (assert the svg, not the
+    // old text).
     expect(dismiss).toHaveClass('max-sm:min-h-10', 'max-sm:min-w-10')
     expect(dismiss).toHaveClass('max-sm:inline-flex', 'max-sm:items-center', 'max-sm:justify-center')
     expect(dismiss).toHaveClass('px-1')
-    expect(dismiss).toHaveTextContent('✕')
+    expect(dismiss.querySelector('svg')).not.toBeNull()
 
     // The two text actions grow tall enough to tap, and a long secondary
     // label may wrap inside the button — layout only, the strings are

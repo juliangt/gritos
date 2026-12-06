@@ -12,6 +12,12 @@ import {
 import { REACT_EMOJIS, type ReactEmoji } from '../../lib/p2p/protocol'
 import { useT } from '../../i18n/index'
 import { HIT_AREA } from '../common/hitArea'
+import {
+  CheckIcon,
+  DoubleCheckIcon,
+  MutedSpeakerIcon,
+  SmileIcon,
+} from '../common/icons'
 import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
 import type { Message, Peer } from '../../stores/useAppStore'
 
@@ -253,7 +259,9 @@ export const MessageItem = memo(function MessageItem(props: {
             onFocus={() => setPinned(true)}
             className={`rounded px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
           >
-            🙂
+            {/* Audit C1 — the opener glyph becomes the SmileIcon; the emojis
+                INSIDE the bar/chips are reaction values (content) and stay. */}
+            <SmileIcon size={14} />
           </button>
         )}
         {muteAuthor !== null && (
@@ -264,7 +272,7 @@ export const MessageItem = memo(function MessageItem(props: {
             onClick={muteAuthor}
             className={`rounded px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
           >
-            🔇
+            <MutedSpeakerIcon size={14} />
           </button>
         )}
       </div>
@@ -336,7 +344,13 @@ export const MessageItem = memo(function MessageItem(props: {
               : t('chat.receiptPending')
           }
         >
-          {props.message.status === 'delivered' ? '✓✓' : '✓'}
+          {/* Audit C1 — the ✓/✓✓ receipt glyphs become Check/DoubleCheck icons
+              (aria-hidden); the span's aria-label keeps speaking the state. */}
+          {props.message.status === 'delivered' ? (
+            <DoubleCheckIcon size={12} />
+          ) : (
+            <CheckIcon size={12} />
+          )}
         </span>
       )}
     </div>

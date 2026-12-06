@@ -124,13 +124,16 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
     for (const button of [toggle, share, qr, settings]) {
       // min-h-10/min-w-10 = 40 px, phones only (max-sm:).
       expect(button).toHaveClass('max-sm:min-h-10', 'max-sm:min-w-10')
-      // Flex centering keeps the small glyph centered inside the target.
+      // Flex centering keeps the small icon centered inside the target.
       expect(button).toHaveClass('max-sm:inline-flex', 'max-sm:items-center')
     }
-    // The glyphs keep their compact sizes: the target grows around them.
+    // Audit C1 — the ☰/⤴/⚙ glyphs are fixed-size SVG icons now (20×20 px
+    // viewBox; the QR entry stays a text label at its compact size), so the
+    // target grows around artwork that no longer carries a font size.
     expect(qr).toHaveClass('text-xs')
-    expect(share).toHaveClass('text-base')
-    expect(settings).toHaveClass('text-base')
+    expect(share.querySelector('svg')).not.toBeNull()
+    expect(settings.querySelector('svg')).not.toBeNull()
+    expect(toggle.querySelector('svg')).not.toBeNull()
   })
 
   it('keeps the same hit-area treatment with no active room', () => {

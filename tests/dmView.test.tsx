@@ -165,7 +165,10 @@ describe('DM view (RF-04)', () => {
     const feed = screen.getByLabelText('Direct messages with zorro-bravo')
     expect(feed.textContent).toContain('hola en secreto')
     expect(feed.textContent).toContain('respuesta propia')
-    expect(screen.getByLabelText('sent, pending receipt')).toHaveTextContent('✓')
+    // Audit C1 — the ✓ receipt is the shared CheckIcon (aria-hidden);
+    // the labeled span keeps announcing the pending state.
+    expect(screen.getByLabelText('sent, pending receipt')).toBeInTheDocument()
+    expect(screen.getByLabelText('sent, pending receipt').querySelector('svg')).not.toBeNull()
     const textarea = screen.getByLabelText('Write a message')
     expect(textarea).toBeEnabled()
     // The composer enables sending as soon as there is text.

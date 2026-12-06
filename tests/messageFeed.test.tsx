@@ -84,11 +84,13 @@ describe('MessageFeed smart scroll past the FIFO cap (RF-03)', () => {
 
     const one = cappedAppend(base, 1)
     rerender(<MessageFeed {...props} messages={one} />)
-    expect(screen.getByRole('button', { name: '↓ 1 new message' })).toBeInTheDocument()
+    // Audit C1 — the ↓ glyph of the frozen RF-03 label is the aria-hidden
+    // ArrowDownIcon now, so the accessible name is the plain text.
+    expect(screen.getByRole('button', { name: '1 new message' })).toBeInTheDocument()
 
     // A second capped append accumulates.
     rerender(<MessageFeed {...props} messages={cappedAppend(one, 2)} />)
-    expect(screen.getByRole('button', { name: '↓ 2 new messages' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '2 new messages' })).toBeInTheDocument()
   })
 })
 

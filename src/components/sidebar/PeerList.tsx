@@ -7,6 +7,7 @@ import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
+import { WarningIcon } from '../common/icons'
 import { tPlural, useT } from '../../i18n/index'
 
 /*
@@ -170,13 +171,15 @@ export function PeerList({ room }: { room: Room | null }) {
                 <span className="truncate">{displayName}</span>
                 {keyChanged && (
                   // Audit C8 — same keyChanged state as the menu alert:
-                  // the warning glyph speaks in danger as well.
+                  // the warning glyph speaks in danger as well. Audit C1 —
+                  // the ⚠ glyph is the shared WarningIcon (aria-hidden; the
+                  // span's role/aria-label keep announcing the state).
                   <span
                     role="img"
                     aria-label={t('sidebar.fingerprintChangedAria')}
                     className="text-danger"
                   >
-                    ⚠
+                    <WarningIcon size={12} className="inline-block align-[-1px]" />
                   </span>
                 )}
               </button>

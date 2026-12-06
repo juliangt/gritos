@@ -1,6 +1,7 @@
 import { Badge } from '../common/Badge'
 import { StatusDot } from '../common/StatusDot'
 import { HIT_AREA } from '../common/hitArea'
+import { CloseIcon, LockIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { SUGGESTED_ROOMS } from '../../lib/rooms'
@@ -22,7 +23,8 @@ const SELECTED_ROW_CLASSES =
  * grows it to a 40×40 px box; `-my-1.5` gives back the row's own height
  * (40 − 12 = 28 px) so the compact §10.1 rows don't grow — the extra hit
  * box spreads over the 4 px inter-row gap instead, the slight-overlap
- * override WCAG 2.5.8 target-size allows. The glyph stays a small ✕.
+ * override WCAG 2.5.8 target-size allows. Audit C1 — the ✕ glyph itself
+ * is the shared 14 px CloseIcon (the hit box is unaffected).
  */
 const LEAVE_BUTTON_CLASSES = `${HIT_AREA} -my-1.5 rounded px-1 text-muted opacity-0 hover:text-accent group-hover:opacity-100 focus-visible:opacity-100`
 
@@ -78,7 +80,7 @@ export function RoomList(props: {
                     aria-label={t('common.encryptedRoomAria')}
                     title={t('common.encryptedRoomTitle')}
                   >
-                    🔒
+                    <LockIcon size={14} className="inline-block align-[-2px]" />
                   </span>
                 )}
                 <Badge count={room.unread} />
@@ -90,7 +92,7 @@ export function RoomList(props: {
                 title={t('sidebar.leaveRoom', { name: room.name })}
                 className={LEAVE_BUTTON_CLASSES}
               >
-                ✕
+                <CloseIcon size={14} />
               </button>
             </li>
           ))}

@@ -1,5 +1,6 @@
 import { newMessagesButtonText } from '../../lib/feed'
 import { ACTION_AREA } from '../common/hitArea'
+import { ArrowDownIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 
 /**
@@ -8,16 +9,25 @@ import { useT } from '../../i18n/index'
  * label resolves locale-live through the builder; useT re-renders the
  * button on a locale switch. Audit A5 — the floating pill was ~28 px tall;
  * `ACTION_AREA` raises it to ≥40 px without changing the label size.
+ *
+ * Audit C1 — the RF-03 copy (and its '↓' prefix) is frozen spec text the
+ * i18n suites pin verbatim, so `newMessagesButtonText` stays untouched:
+ * the button renders the ArrowDownIcon instead and strips the glyph from
+ * the displayed string. The icon is aria-hidden, so the accessible name
+ * is the plain 'N new message(s)' text.
  */
 export function NewMessagesButton(props: { count: number; onClick: () => void }) {
   useT()
+  const label = newMessagesButtonText(props.count)
+  const text = label.replace(/^↓\s*/, '')
   return (
     <button
       type="button"
       onClick={props.onClick}
-      className={`absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text shadow-lg ${ACTION_AREA}`}
+      className={`absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text shadow-lg ${ACTION_AREA} gap-1`}
     >
-      {newMessagesButtonText(props.count)}
+      <ArrowDownIcon size={12} />
+      {text}
     </button>
   )
 }

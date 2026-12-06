@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Modal } from '../common/Modal'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
+import { CloseIcon } from '../common/icons'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { useT, type TranslationKey } from '../../i18n/index'
@@ -102,9 +103,9 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
           type="button"
           aria-label={t('settings.closeAria')}
           onClick={props.onClose}
-          className={`rounded px-1.5 py-1 text-sm text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
+          className={`rounded px-1.5 py-1 text-muted hover:bg-bg hover:text-text ${HIT_AREA}`}
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
 

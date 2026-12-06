@@ -129,14 +129,17 @@ describe('JoinRoomPopover — encrypted room toggle (RF-05)', () => {
 })
 
 describe('🔒 indicators and not-found status (RF-05)', () => {
-  it('ChatHeader shows 🔒 next to the room name when hasPassword', () => {
+  it('ChatHeader shows the lock indicator next to the room name when hasPassword', () => {
     render(
       <ChatHeader
         room={room({ id: 'room-x', name: 'secreta', hasPassword: true })}
         onToggleSidebar={vi.fn()}
       />,
     )
-    expect(screen.getByRole('img', { name: 'encrypted room' })).toHaveTextContent('🔒')
+    // Audit C1 — the lock is the shared LockIcon inside the role="img"
+    // span; query by the accessible name, not the old emoji glyph.
+    expect(screen.getByRole('img', { name: 'encrypted room' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'encrypted room' }).querySelector('svg')).not.toBeNull()
     expect(screen.getByText(/#secreta/)).toBeInTheDocument()
   })
 
@@ -169,7 +172,7 @@ describe('🔒 indicators and not-found status (RF-05)', () => {
     ).toBeInTheDocument()
   })
 
-  it('RoomList marks password rooms with 🔒 in the sidebar', () => {
+  it('RoomList marks password rooms with the lock indicator in the sidebar', () => {
     render(
       <RoomList
         rooms={[room({ id: 'room-x', name: 'secreta', hasPassword: true })]}
@@ -181,7 +184,9 @@ describe('🔒 indicators and not-found status (RF-05)', () => {
         onJoinByName={vi.fn()}
       />,
     )
-    expect(screen.getByRole('img', { name: 'encrypted room' })).toHaveTextContent('🔒')
+    // Audit C1 — the icon is aria-hidden; assert by the span's role/name.
+    expect(screen.getByRole('img', { name: 'encrypted room' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'encrypted room' }).querySelector('svg')).not.toBeNull()
   })
 })
 

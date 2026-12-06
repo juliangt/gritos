@@ -3,6 +3,7 @@ import type { DmChannel } from '../../stores/useAppStore'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { tPlural, useT } from '../../i18n/index'
 import { HIT_AREA } from '../common/hitArea'
+import { GearIcon, MenuIcon } from '../common/icons'
 import { SettingsModal } from '../settings/SettingsModal'
 
 /** How long the 'Fingerprint copied.' feedback stays visible (ChatHeader pattern). */
@@ -63,9 +64,9 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
         onClick={props.onToggleSidebar}
         aria-label={t('chat.toggleSidebarAria')}
         title={t('chat.toggleSidebarTitle')}
-        className={`${HIT_AREA} rounded text-base leading-none hover:bg-bg`}
+        className={`${HIT_AREA} rounded hover:bg-bg`}
       >
-        ☰
+        <MenuIcon />
       </button>
 
       {channel === null ? (
@@ -131,9 +132,9 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
         onClick={() => setSettingsOpen(true)}
         aria-label={t('common.settings')}
         title={t('common.settings')}
-        className={`${HIT_AREA} ml-auto rounded text-base leading-none hover:bg-bg`}
+        className={`${HIT_AREA} ml-auto rounded hover:bg-bg`}
       >
-        ⚙
+        <GearIcon />
       </button>
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
