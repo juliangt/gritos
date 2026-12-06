@@ -310,6 +310,17 @@ export const es: Translations = {
   'chat.switcherEmpty':
     'Todavía no hay salas ni mensajes directos abiertos: únete a uno desde la barra lateral (Ctrl/Cmd+B).',
 
+  /**
+   * Auditoría E3 — el cambiador rápido de Ctrl/Cmd+K: el nombre accesible
+   * del diálogo, el nombre accesible y el placeholder del campo de filtro y
+   * el estado vacío sin coincidencias ({query} lleva el texto recortado).
+   * Sin nada abierto, el estado vacío reutiliza `chat.switcherEmpty`.
+   */
+  'chat.quickSwitcherLabel': 'Cambiador rápido',
+  'chat.quickSwitcherInputAria': 'Filtrar salas y mensajes directos',
+  'chat.quickSwitcherPlaceholder': 'Filtrar salas y mensajes…',
+  'chat.quickSwitcherNoMatch': 'Ninguna sala o mensaje coincide con "{query}"',
+
   'chat.shareRoomAria': 'Compartir la sala',
   'chat.shareTitle': 'Sala #{name} en gritos',
   'chat.linkCopied': 'Enlace copiado',
@@ -530,6 +541,22 @@ export const es: Translations = {
   'slash.helpTitle': 'Comandos',
   'slash.helpEscapeHint':
     'Para enviar un texto que empiece por "/", antepón una barra invertida: \\/hola envía "/hola".',
+
+  /**
+   * Auditoría E3 — el bloque de atajos de teclado del overlay de /help, que
+   * documenta la capa de navegación (barra lateral, cambiador rápido,
+   * circular salas). Las combinaciones de teclas son texto literal en ambas
+   * locales (el precedente de `chat.toggleSidebarTitle`: el nombre de una
+   * tecla no es prosa); solo las descripciones se traducen.
+   */
+  'slash.helpShortcutsTitle': 'Atajos de teclado',
+  'slash.shortcutSidebarKey': 'Ctrl/Cmd+B',
+  'slash.shortcutSidebarDesc': 'Mostrar u ocultar la barra lateral',
+  'slash.shortcutSwitcherKey': 'Ctrl/Cmd+K',
+  'slash.shortcutSwitcherDesc':
+    'Abrir el cambiador rápido y saltar a cualquier sala o mensaje directo abierto',
+  'slash.shortcutCycleKey': 'Alt+↑/↓',
+  'slash.shortcutCycleDesc': 'Circular entre tus salas abiertas',
 
   'slash.clearDialogTitle': 'Borrar el historial local',
   'slash.clearDialogBody':

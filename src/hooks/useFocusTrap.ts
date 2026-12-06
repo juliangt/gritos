@@ -9,6 +9,19 @@ import { useEffect, useRef, type RefObject } from 'react'
  * open dialog), so stacked dialogs (the ConfirmDialog over the
  * SettingsModal) close topmost-first. Extracted verbatim from the Modal
  * implementation (issue #48: the mobile drawer needs the same trap).
+ *
+ * Audit E3 — the initial-focus handoff between two open dialogs: dialogs
+ * mounted by the SAME commit (the nested Modal-in-Modal stack, a
+ * ConfirmDialog opening together with its parent) focus first in effect
+ * order and the outer trap must not steal the focus back — that is the
+ * `focusInsideAnotherDialog` guard. But a dialog opened by a LATER user
+ * interaction (the Ctrl/Cmd+K quick switcher over the already-open mobile
+ * drawer, /help over a dialog…) is an explicit invocation and MUST take the
+ * focus. The two cases are told apart with a flush-scoped flag: whenever a
+ * trap moves the initial focus it latches `initialFocusThisFlush`, and the
+ * flag clears on the next microtask — passive effects of one commit run in
+ * a single synchronous block, so same-commit traps see the latch while a
+ * trap mounted by a later interaction does not.
  */
 
 const FOCUSABLE_SELECTOR =
@@ -16,6 +29,19 @@ const FOCUSABLE_SELECTOR =
 
 /** Open dialog tokens in mount order — the last entry is the fallback top. */
 const openDialogs: symbol[] = []
+
+/**
+ * True while still inside the synchronous effect flush that last moved an
+ * initial focus (see the module docblock). Cleared on the next microtask.
+ */
+let initialFocusThisFlush = false
+
+function claimInitialFocus(): void {
+  initialFocusThisFlush = true
+  queueMicrotask(() => {
+    initialFocusThisFlush = false
+  })
+}
 
 export interface FocusTrapOptions {
   /** Whether the dialog is currently shown. */
@@ -43,8 +69,10 @@ export function useFocusTrap(options: FocusTrapOptions): void {
 
     // Initial focus lands on the first focusable element (or the panel
     // itself when the content has none). A dialog mounted INSIDE another
-    // dialog (nested portals: ConfirmDialog over SettingsModal) focuses
-    // first in effect order — the outer one must not steal it back.
+    // dialog IN THE SAME COMMIT (nested portals: ConfirmDialog over
+    // SettingsModal) focuses first in effect order — the outer one must not
+    // steal it back. A dialog opened by a later interaction takes the focus
+    // normally (audit E3: the quick switcher over the open drawer).
     const panel = panelRef.current
     const active = document.activeElement
     const focusInsideAnotherDialog =
@@ -53,9 +81,10 @@ export function useFocusTrap(options: FocusTrapOptions): void {
       panel !== null &&
       !panel.contains(active) &&
       active.closest('[role="dialog"]') !== null
-    if (!focusInsideAnotherDialog) {
+    if (!focusInsideAnotherDialog || !initialFocusThisFlush) {
       const firstFocusable = panel?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
       ;(firstFocusable ?? panel)?.focus()
+      claimInitialFocus()
     }
 
     // Esc and the Tab trap only act when the focus lives inside THIS panel;

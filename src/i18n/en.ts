@@ -483,6 +483,17 @@ export const en = {
   'chat.switcherEmpty':
     'No open rooms or direct messages yet — join one from the sidebar (Ctrl/Cmd+B).',
 
+  /**
+   * Audit E3 — the Ctrl/Cmd+K quick switcher modal: the dialog's accessible
+   * name, the filter input's accessible name and placeholder, and the
+   * no-match empty state ({query} carries the trimmed filter text). With
+   * nothing open at all, the empty state reuses `chat.switcherEmpty`.
+   */
+  'chat.quickSwitcherLabel': 'Quick switcher',
+  'chat.quickSwitcherInputAria': 'Filter rooms and direct messages',
+  'chat.quickSwitcherPlaceholder': 'Filter rooms and messages…',
+  'chat.quickSwitcherNoMatch': 'No rooms or messages match "{query}"',
+
   /** Issue #41 — share affordance: button accessible name, the Web Share
    * sheet title ({name} is the room name; 'gritos' is the brand, kept) and
    * the clipboard-fallback feedback. */
@@ -816,6 +827,21 @@ export const en = {
    */
   'slash.helpEscapeHint':
     'To send a text that starts with "/", prefix a backslash: \\/hello sends "/hello".',
+
+  /**
+   * Audit E3 — the /help overlay's keyboard-shortcuts block, documenting the
+   * navigation layer (sidebar toggle, quick switcher, room cycling). The key
+   * combos are literal chrome in both locales (the `chat.toggleSidebarTitle`
+   * precedent — a key name is not prose); only the descriptions translate.
+   */
+  'slash.helpShortcutsTitle': 'Keyboard shortcuts',
+  'slash.shortcutSidebarKey': 'Ctrl/Cmd+B',
+  'slash.shortcutSidebarDesc': 'Show or hide the sidebar',
+  'slash.shortcutSwitcherKey': 'Ctrl/Cmd+K',
+  'slash.shortcutSwitcherDesc':
+    'Open the quick switcher and jump to any open room or direct message',
+  'slash.shortcutCycleKey': 'Alt+↑/↓',
+  'slash.shortcutCycleDesc': 'Cycle through your open rooms',
 
   /** /clear — ConfirmDialog: what is (and is not) destroyed. */
   'slash.clearDialogTitle': 'Clear local history',
