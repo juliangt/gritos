@@ -8,6 +8,7 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
 import { WarningIcon } from '../common/icons'
+import { showUndoToast } from '../common/undoToastStore'
 import { tPlural, useT } from '../../i18n/index'
 
 /*
@@ -31,7 +32,9 @@ const SELECTED_ROW_CLASSES =
  * 'Mute' (local mute keyed by the identity fingerprint, with a
  * confirm when the peer has an open DM channel — muting also ignores its
  * future DMs) or 'Unmute' while muted. The menu closes
- * on Esc, outside clicks and after any action. Issue #22 (TOFU): peers
+ * on Esc, outside clicks and after any action. Audit D2 — every mute
+ * (direct or dialog-confirmed) lands on the shared undo toast; its Undo
+ * unmutes by fingerprint. Issue #22 (TOFU): peers
  * whose DM channel is flagged `keyChanged` show the pinned first-seen
  * fingerprint (tooltip and copy) plus a visible rotation warning.
  */
@@ -114,7 +117,22 @@ export function PeerList({ room }: { room: Room | null }) {
     setConfirmMutePeer(null)
     const fingerprint = displayedFingerprint(peer)
     if (fingerprint === null) return
-    muteFromUi(fingerprint, peer.nickname)
+    if (!muteFromUi(fingerprint, peer.nickname)) return
+    // Audit D2 — the same undo toast the message rows show, fed by BOTH
+    // paths that land here: the direct menu entry and the DM-channel
+    // confirmation (its dialog stays as-is; confirming is a mute like any
+    // other, so it gets the same feedback + undo). Undo unmutes by the
+    // same fingerprint. The toast names the peer the way the row does
+    // (the disambiguated display name). A failed mute (malformed
+    // fingerprint, full list) shows no toast — nothing happened.
+    showUndoToast({
+      message: t('common.mutedToast', {
+        nickname: disambiguatedNickname(peer.nickname, peer.id, room.peers),
+      }),
+      onUndo: () => {
+        unmuteFromUi(fingerprint)
+      },
+    })
   }
 
   // Muting a peer with an open DM channel also ignores its future DMs
