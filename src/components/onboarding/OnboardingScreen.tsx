@@ -2,6 +2,9 @@ import { useRef, useState, type FormEvent } from 'react'
 import { NicknameInput } from './NicknameInput'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { Spinner } from '../common/Spinner'
+import { StyledSelect } from '../common/StyledSelect'
+import { BrandMark } from '../common/BrandMark'
 import { generateNickname, isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
@@ -11,40 +14,9 @@ import { setLanguagePreference, useT, type LanguageSetting } from '../../i18n/in
 import { LANGUAGE_OPTIONS, THEME_OPTIONS } from '../settings/appearanceOptions'
 
 /**
- * The app mark (audit G1): the favicon artwork (public/favicon.svg) inlined
- * byte-for-byte so the onboarding mark costs no extra request and resolves
- * under any deploy subpath (the build's `./` base). It is deliberately NOT
- * a member of the shared icon set (icons.tsx house rules: monochrome
- * 20×20 stroke glyphs) — this is brand artwork with its own fixed palette.
- * public/favicon.svg stays the source of truth; keep the two in sync.
- */
-function AppMark() {
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      width={48}
-      height={48}
-      aria-hidden="true"
-      focusable="false"
-      className="shrink-0"
-    >
-      <rect width="32" height="32" rx="7" fill="#1c1917" />
-      <path
-        d="M8 7h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8.6l-4.7 4.3A1 1 0 0 1 9 24.6V21H8a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"
-        fill="#fafaf9"
-      />
-      <path
-        d="M16 9.6c.9 0 1.63.77 1.53 1.68l-.5 4.35a1.04 1.04 0 0 1-2.06 0l-.5-4.35c-.1-.91.63-1.68 1.53-1.68Z"
-        fill="#1c1917"
-      />
-      <circle cx="16" cy="17.9" r="1.35" fill="#1c1917" />
-    </svg>
-  )
-}
-
-/**
  * First-visit onboarding (RF-01, spec §10.2): centered screen over the
- * theme background with the favicon mark, the typographic logo, the
+ * theme background with the favicon mark (the shared BrandMark, audit
+ * G1 — extracted for reuse by C9), the typographic logo, the
  * nickname field with the random-nickname helper, the 'Surprise me'
  * generator and the 'Enter →' action. Entering persists the identity
  * profile and — when `autoJoinLobby` is on — joins #lobby, which becomes
@@ -67,6 +39,10 @@ function AppMark() {
  * - while the identity generates, Enter flips to a disabled 'Entering…'
  *   label and a ref guard backs the `entering` state so a re-entrant
  *   submit in the same batch cannot double-create the identity.
+ * - Audit H5 — the busy label carries the shared G4 Spinner (aria-hidden;
+ *   the label carries the state, the D17 idiom): the enter sequence spans
+ *   keypair generation, the vault write and the auto-join round-trips, so
+ *   the wait is user-noticeable.
  */
 export function OnboardingScreen() {
   const t = useT()
@@ -152,37 +128,39 @@ export function OnboardingScreen() {
       {/* Audit G1 — quick appearance controls before entering: the same
           language options (issue #119) and theme choices (RF-07/RF-10) as
           Settings → Appearance, each through its existing write path.
-          Native selects stay keyboard-accessible with no extra code; the
-          `top-safe-4` corner rides the same notch inset as the column. */}
+          Native selects stay keyboard-accessible with no extra code (D16:
+          through the shared themed chrome — native semantics kept, OS
+          artwork stripped); the `top-safe-4` corner rides the same notch
+          inset as the column. */}
       <div className="absolute right-4 top-safe-4 flex items-center gap-2">
-        <select
+        <StyledSelect
           aria-label={t('settings.languageLabel')}
           value={language}
           onChange={(event) => setLanguagePreference(event.target.value as LanguageSetting)}
-          className="min-h-10 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-xs focus:border-accent"
+          className="text-xs"
         >
           {LANGUAGE_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
               {option.labelKey === null ? option.label : t(option.labelKey)}
             </option>
           ))}
-        </select>
-        <select
+        </StyledSelect>
+        <StyledSelect
           aria-label={t('settings.themeLabel')}
           value={theme}
           onChange={(event) => setSettings({ theme: event.target.value as ThemeChoice })}
-          className="min-h-10 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-xs focus:border-accent"
+          className="text-xs"
         >
           {THEME_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
               {t(option.labelKey)}
             </option>
           ))}
-        </select>
+        </StyledSelect>
       </div>
 
       <div className="flex flex-col items-center gap-3">
-        <AppMark />
+        <BrandMark />
         <h1 className="text-5xl font-bold tracking-tight">gritos</h1>
         <p className="max-w-md text-center text-sm text-muted">{t('onboarding.tagline')}</p>
       </div>
@@ -221,7 +199,16 @@ export function OnboardingScreen() {
             disabled={entering}
             className={buttonStyle('primary', 'ml-auto px-4 py-2 text-sm') + ` ${ACTION_AREA}`}
           >
-            {entering ? t('onboarding.enteringButton') : t('onboarding.enterButton')}
+            {entering ? (
+              // Audit H5 — the D17 busy idiom: shared Spinner (aria-hidden)
+              // + the state label on top of the disabled dim.
+              <span className="flex items-center gap-1.5">
+                <Spinner className="h-3 w-3 shrink-0 border-current" />
+                {t('onboarding.enteringButton')}
+              </span>
+            ) : (
+              t('onboarding.enterButton')
+            )}
           </button>
         </div>
         {autoJoinLobby && (

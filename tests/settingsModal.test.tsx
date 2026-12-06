@@ -655,12 +655,17 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     expect(toggle).toBeEnabled()
     unmount()
 
-    // Denied: the explanatory line, toggle disabled, button disabled.
+    // Denied (audit F6): not a dead end — the hint is the honest line PLUS
+    // the actionable cross-browser guidance (WHERE to look: the address-bar
+    // padlock / site-settings icon; no external link, since no canonical
+    // stable settings URL exists). Toggle and request button stay disabled.
     stubNotification('denied')
     render(<SettingsModal open onClose={() => {}} />)
     openTab('Privacy')
     expect(
-      screen.getByText('Permission denied. Enable it from the browser settings.'),
+      screen.getByText(
+        'Permission denied. Open the padlock or site-settings icon in the address bar and allow notifications there.',
+      ),
     ).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Desktop notifications' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Allow notifications' })).toBeDisabled()
@@ -1315,5 +1320,144 @@ describe('nickname change — Appearance → Profile (RF-01/RF-07, audit F2)', (
     expect(input).toHaveValue('zorro-bravo')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+  })
+})
+
+describe('Busy states on long actions (audit H5)', () => {
+  it('Regenerate identity swaps to the spinner busy state while the keypair regenerates', async () => {
+    stubNotification('granted')
+    // A real session with a persisted identity (like after onboarding), so
+    // regenerateSessionIdentity runs past its no-session guard.
+    const { createSessionIdentity, exportIdentityJwks, persistIdentity } =
+      await import('../src/lib/crypto/identity')
+    const session = await createSessionIdentity('zorro-bravo')
+    const { pubJwk, privJwk } = await exportIdentityJwks(session.keypair)
+    await persistIdentity({
+      nickname: 'zorro-bravo',
+      fingerprint: session.identity.fingerprint,
+      createdAt: session.identity.createdAt,
+      pubJwk,
+      privJwk,
+    })
+    await manager.joinRoom('lobby')
+    const fingerprintBefore = useAppStore.getState().identity?.fingerprint
+
+    // Hold the FIRST keypair generation of the regeneration open (the same
+    // ECDH `generateKey` gate the onboarding G1/H5 suite uses).
+    const subtle = crypto.subtle
+    const realGenerateKey = subtle.generateKey.bind(subtle)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const spy = vi
+      .spyOn(subtle, 'generateKey')
+      .mockImplementation(
+        (...args: Parameters<typeof realGenerateKey>) =>
+          realGenerateKey(...args).then((keypair) => gate.then(() => keypair)),
+      )
+
+    try {
+      renderModal()
+      openTab('Privacy')
+      fireEvent.click(screen.getByRole('button', { name: 'Regenerate identity' }))
+      fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+      // The dialog is gone; the trigger holds the D17 busy idiom: disabled,
+      // relabeled, shared Spinner (aria-hidden) riding the label.
+      expect(screen.queryByRole('dialog', { name: 'Regenerate identity' })).not.toBeInTheDocument()
+      const busy = screen.getByRole('button', { name: 'Regenerating…' })
+      expect(busy).toBeDisabled()
+      const spinner = busy.querySelector('span[aria-hidden="true"]')
+      expect(spinner).not.toBeNull()
+      expect(spinner).toHaveClass('motion-safe:animate-spin')
+      expect(screen.queryByRole('button', { name: 'Regenerate identity' })).not.toBeInTheDocument()
+
+      release()
+      await waitFor(() => {
+        expect(useAppStore.getState().identity?.fingerprint).not.toBe(fingerprintBefore)
+      })
+      // The resting label (and enabled state) come back once the await ends.
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Regenerate identity' })).toBeEnabled()
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('the transport-identity reset holds the spinner busy state until the record clears and the reload fires', async () => {
+    stubNotification('granted')
+    installFakeIndexedDB()
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+
+    renderModal()
+    openTab('Privacy')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset transport identity' }))
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    // The dialog is gone; the trigger holds the D17 busy idiom while the
+    // IndexedDB clear runs (the fake settles on microtasks, so the
+    // synchronous assertion lands inside the busy window deterministically).
+    expect(
+      screen.queryByRole('dialog', { name: 'Reset transport identity' }),
+    ).not.toBeInTheDocument()
+    const busy = screen.getByRole('button', { name: 'Resetting…' })
+    expect(busy).toBeDisabled()
+    const spinner = busy.querySelector('span[aria-hidden="true"]')
+    expect(spinner).not.toBeNull()
+    expect(spinner).toHaveClass('motion-safe:animate-spin')
+
+    // The reset ends in the reload, and the resting label comes back (the
+    // finally runs before the reload call — the stub no-ops it).
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Reset transport identity' })).toBeEnabled()
+    })
+  })
+
+  it('Reconnect all holds the spinner busy state for the whole leave→rejoin sweep', async () => {
+    // A connected room (the F3 joinConnectedRoom recipe), so the sweep goes
+    // through the consent dialog.
+    const connection = await manager.joinRoom('lobby')
+    fake.rooms[0].peerJoin('peer-1')
+    expect(useAppStore.getState().rooms[connection.roomId]?.status).toBe('connected')
+    const firstRoom = fake.rooms[0]
+
+    // Hold the sweep's FIRST step (the fake leave) open until the busy
+    // assertions have run.
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    firstRoom.leave.mockImplementationOnce(() => gate)
+
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect all' }))
+    // Something is live: the F3 consent dialog comes first.
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    // D17 busy idiom on the demoted secondary button: disabled, relabeled,
+    // shared Spinner riding the label.
+    expect(screen.queryByRole('dialog', { name: 'Reconnect all' })).not.toBeInTheDocument()
+    const busy = screen.getByRole('button', { name: 'Reconnecting…' })
+    expect(busy).toBeDisabled()
+    const spinner = busy.querySelector('span[aria-hidden="true"]')
+    expect(spinner).not.toBeNull()
+    expect(spinner).toHaveClass('motion-safe:animate-spin')
+
+    // The gate doubles as the double-submit probe: a second click while busy
+    // must not start a second sweep (the leave runs exactly once).
+    fireEvent.click(busy)
+    expect(firstRoom.leave).toHaveBeenCalledTimes(1)
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+
+    release()
+    await waitFor(() => expect(fake.joinRoomFn).toHaveBeenCalledTimes(2))
+    expect(firstRoom.leave).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Reconnect all' })).toBeEnabled()
+    })
   })
 })

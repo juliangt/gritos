@@ -1,12 +1,23 @@
-import { useCallback, useEffect, useRef, useState, useLayoutEffect, type FormEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useLayoutEffect,
+  type FormEvent,
+} from 'react'
 import { CHAR_COUNTER_FROM, TYPING_IDLE_STOP_MS, TYPING_SIGNAL_THROTTLE_MS } from '../../lib/feed'
 import { MAX_MESSAGE_TTL_S, MAX_PLAINTEXT_LENGTH, MIN_MESSAGE_TTL_S } from '../../lib/p2p/protocol'
 import { t, useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
+import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
+import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { StyledSelect } from '../common/StyledSelect'
 import { FileSendDialog } from './FileSendDialog'
 import { CloseIcon } from '../common/icons'
 import {
@@ -23,6 +34,15 @@ import {
 
 /** Visible textarea height: about 6 text lines (RF-03). */
 const MAX_TEXTAREA_HEIGHT_PX = 144
+
+/**
+ * Audit D14 — the JS twin of the composer hint span's `hidden sm:inline`
+ * (Tailwind's 640 px `sm` edge, the B-batch responsive vocabulary). The
+ * hint disappears under it, so the placeholder switches there too: keep
+ * this query and the span's classes in sync (the truthfulness contract is
+ * pinned in tests/chatInput.test.tsx).
+ */
+const MARKDOWN_HINT_QUERY = '(min-width: 640px)'
 
 /**
  * Issue #96 — per-message expiry choices (seconds). The edges track the
@@ -51,6 +71,15 @@ const SLASH_LISTBOX_ID = 'slash-command-listbox'
 const SLASH_OPTION_ID_PREFIX = 'slash-command-option'
 
 /**
+ * Audit D13 — DOM id of the mention-candidate listbox and id prefix of one
+ * mention option. Same ARIA plumbing as the slash popup (a textarea-driven
+ * combobox), separate ids so `aria-controls`/`aria-activedescendant` always
+ * name the popup that is actually open.
+ */
+const MENTION_LISTBOX_ID = 'mention-listbox'
+const MENTION_OPTION_ID_PREFIX = 'mention-option'
+
+/**
  * Shape of a value while the verb token is being typed: a leading '/' and
  * no whitespace yet. This is what makes the popup a verb picker: it opens
  * on '/' (and '/n', '/h'…), stays open while the verb completes and closes
@@ -58,6 +87,16 @@ const SLASH_OPTION_ID_PREFIX = 'slash-command-option'
  * matches — the value starts with the backslash, not the slash.
  */
 const SLASH_TOKEN_PATTERN = /^\/\S*$/
+
+/**
+ * Audit D13 — shape of the text before the caret while an @-token is being
+ * typed: an '@' at a TOKEN START (the value's beginning or right after
+ * whitespace — never mid-word, so `mail@host` stays plain text) followed by
+ * a partial nick with no whitespace yet, anchored at the caret. Tested
+ * against `value.slice(0, caret)`: the token is whatever is being typed,
+ * not a value the caret has already left.
+ */
+const MENTION_TOKEN_PATTERN = /(^|\s)@(\S*)$/
 
 /**
  * M3 — composer context for a DM view (RF-04).
@@ -97,6 +136,11 @@ export interface DmComposerContext {
  * Shift+Enter breaks the line, 4000-character limit with a counter visible
  * from 3800 (sending blocked above the limit). Typing signals are
  * throttled to 1/s while composing and stop on send, blur or 2 s of idle.
+ * Audit D15 — the persisted `composerEnter` preference (Settings →
+ * Appearance) can swap the plain Enter: in 'newline' mode Enter breaks the
+ * line and sending happens via Ctrl/Cmd+Enter or the Send button (the
+ * helper line names them; Shift+Enter keeps breaking the line in both
+ * modes and the slash/mention popups keep picking on Enter in both).
  * Rooms queue locally while `searching`/`error` — audit D12 dropped the
  * composer's queue note (the state already lives in the header status line
  * and in the per-row queued markers); a disconnected DM is hard-blocked
@@ -133,6 +177,21 @@ export interface DmComposerContext {
  * path is sendDm/sendManualDm: /me sends a DM there, while room-scoped
  * commands (/leave, /clear) naturally answer with the executor's
  * NO_ACTIVE_ROOM_TEXT line in the focused feed.
+ *
+ * Audit D13 — `@` mention autocomplete: while an @-token is being typed
+ * (an '@' at a token start — value beginning or after whitespace, never
+ * mid-word — followed by a partial nick, anchored at the caret) a second
+ * inline popup lists the conversation roster's nicknames (the room's peers,
+ * deduplicated, or the DM peer's nick; never the user's own — the /dm
+ * precedent) filtered by case-insensitive prefix. Rendering, positioning,
+ * the ARIA combobox plumbing and the keyboard model are the slash popup's
+ * exact contract: ↑ ↓ cycle with wraparound, Enter/Tab insert the completed
+ * `@nick ` (one trailing space; PLAIN composer text — the mention chips
+ * render per the existing markdown highlighting and the wire format is
+ * untouched), Esc dismisses (typing re-opens), a token with no matches
+ * opens nothing. The combobox role rides the same A12 gating as the slash
+ * popup: only an actually-open popup (either one) turns the textarea into
+ * a combobox naming its listbox.
  */
 export function ChatInput(props: {
   room?: Room
@@ -147,6 +206,24 @@ export function ChatInput(props: {
   // Issue #119 — locale subscription: rendered strings (TTL labels, the
   // slash popup chrome, hints) resolve through `t` (live snapshot).
   const t = useT()
+  // Audit D15 — the persisted Enter-mode pick (Settings → Appearance):
+  // 'send' keeps the untouched Enter-sends behavior; 'newline' turns a
+  // plain Enter into the line break, leaving Ctrl/Cmd+Enter and the Send
+  // button as the send paths. Read live: flipping the preference applies
+  // to the very next keystroke, no reload.
+  const composerEnter = useSettingsStore((state) => state.settings.composerEnter)
+  // Audit D14 — placeholder truthfulness: the Markdown hint below the input
+  // is `hidden sm:inline`, so on viewports under the 640 px `sm` edge it is
+  // invisible and the placeholder must not advertise Markdown either — it
+  // never advertises what the screen does not show (see MARKDOWN_HINT_QUERY
+  // for the sync contract). `useMediaQuery`'s jsdom/SSR fallback (false)
+  // lands on the honest plain copy. Markdown itself still renders on
+  // phones — only the hint is gone — so the wide placeholder keeps the
+  // advertising. Audit D15 — the same span is the one that swaps to the
+  // newline-mode send hint, so the advertising keys on the Markdown hint
+  // being the content actually rendered, not merely on the viewport.
+  const markdownHintVisible = useMediaQuery(MARKDOWN_HINT_QUERY)
+  const markdownHintShown = markdownHintVisible && composerEnter === 'send'
   const [value, setValue] = useState('')
   // Issue #96 — the TTL pick is component state on purpose: it persists
   // across consecutive sends (one decision covers a burst of expiring
@@ -159,6 +236,17 @@ export function ChatInput(props: {
   // Issue #99 — Esc closes the popup; typing re-opens it. Separated from
   // the value-shape so closing is explicit user intent, not a side effect.
   const [slashDismissed, setSlashDismissed] = useState(false)
+  // Audit D13 — the mention popup's twin dismissal flag (same contract as
+  // slashDismissed: Esc closes, typing re-opens).
+  const [mentionDismissed, setMentionDismissed] = useState(false)
+  // Audit D13 — the caret position at the last change event. The @-token is
+  // anchored at the caret (the slash token can only sit at position 0, so
+  // it needs no caret tracking). Component STATE on purpose — the react-
+  // hooks rules forbid reading a ref during render, and the token (and the
+  // popup derived from it) is a render-level fact. It never causes an extra
+  // render: every caret write rides a value write (the same onChange
+  // commit), so React batches them into one pass.
+  const [caret, setCaret] = useState(0)
   // Issue #99 — transient inline hint for a rejected submit (unknown verb,
   // parse-level error). Static role="status" region: appears on submit,
   // cleared on the next edit, a successful send or an Esc with the popup
@@ -208,6 +296,39 @@ export function ChatInput(props: {
     : []
   const slashOpen = !slashDismissed && slashCandidates.length > 0
   const activeCandidate = slashOpen ? slashCandidates[activeIndex] : undefined
+
+  // Audit D13 — the mention roster: the nicknames of the CURRENT
+  // conversation — the room's peers (deduplicated: two peers announcing the
+  // same nick share one completion; empty nicknames are dropped) or the DM
+  // peer's nick. The own nickname is never a candidate (the /dm precedent,
+  // spec §10.7: the user themselves is never a candidate). Memoized so a
+  // re-render without a roster change does not rebuild the Set.
+  const mentionRoster = useMemo(() => {
+    if (room !== undefined) {
+      const nicks = new Set<string>()
+      for (const peer of room.peers) if (peer.nickname !== '') nicks.add(peer.nickname)
+      return [...nicks]
+    }
+    const peerNick = dm?.peerNick
+    return peerNick !== undefined && peerNick !== '' ? [peerNick] : []
+  }, [room, dm])
+
+  // Audit D13 — the @-mention popup: while an @-token is being typed (see
+  // MENTION_TOKEN_PATTERN) the roster filters by case-insensitive prefix —
+  // a bare '@' offers everyone, '@lu' narrows to luna-cauta, and a token
+  // with no matches (or no popup-worthy token at all) closes the popup.
+  // The mention and slash popups are mutually exclusive by construction
+  // (a '/'-token value never matches the @-token shape), but every shared
+  // consumer below keys on the slash popup first, defensively.
+  const mentionToken = MENTION_TOKEN_PATTERN.exec(value.slice(0, caret))
+  const mentionMatches =
+    mentionToken === null
+      ? []
+      : mentionRoster.filter((nick) => nick.toLowerCase().startsWith(mentionToken[2].toLowerCase()))
+  const mentionOpen = !mentionDismissed && mentionToken !== null && mentionMatches.length > 0
+  const activeMentionIndex =
+    mentionOpen && mentionMatches.length > 0 ? Math.min(activeIndex, mentionMatches.length - 1) : 0
+  const activeMention = mentionOpen ? mentionMatches[activeMentionIndex] : undefined
 
   const resizeTextarea = useCallback(() => {
     const element = textareaRef.current
@@ -357,6 +478,34 @@ export function ChatInput(props: {
     requestAnimationFrame(resizeTextarea)
   }
 
+  /**
+   * Audit D13 — a mention pick: the @-token under the caret ('@' + the
+   * partial nick) is replaced with the completed `@nick ` — one trailing
+   * space closes the token and dismisses the popup. PLAIN composer text:
+   * the mention chips render through the existing markdown highlighting and
+   * the wire format is untouched (nothing but the composer's value
+   * changes). Text after the caret survives (the token is replaced, not the
+   * rest of the line), and the caret lands after the inserted space via the
+   * pendingCaretRef promise (the same mechanism as a slash pick).
+   */
+  const insertMention = (nick: string) => {
+    const caretNow = Math.min(caret, value.length)
+    const before = value.slice(0, caretNow)
+    const match = MENTION_TOKEN_PATTERN.exec(before)
+    if (match === null) return
+    const tokenStart = before.length - match[2].length - 1 // the '@'
+    const caretAfter = tokenStart + 1 + nick.length + 1
+    const filled = `${value.slice(0, tokenStart)}@${nick} ${value.slice(caretNow)}`
+    setValue(filled)
+    // The state caret follows the promise the pendingCaretRef effect
+    // applies to the DOM: without it the (stale) pre-insert caret would
+    // keep matching the old token prefix and the popup would stay open.
+    setCaret(caretAfter)
+    setHint(null)
+    pendingCaretRef.current = caretAfter
+    requestAnimationFrame(resizeTextarea)
+  }
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     submit()
@@ -426,28 +575,86 @@ export function ChatInput(props: {
             ))}
           </ul>
         )}
+        {mentionOpen && (
+          /* Audit D13 — the @-mention popup: the slash popup's rendering
+             pattern verbatim (floating above the composer, C2 elevation,
+             options never focusable so the textarea keeps the focus), fed
+             by the conversation roster. Mutually exclusive with the slash
+             popup by construction. */
+          <ul
+            id={MENTION_LISTBOX_ID}
+            role="listbox"
+            aria-label={t('chat.mentionPopupLabel')}
+            className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface py-1 shadow-elevated-md"
+          >
+            {mentionMatches.map((nick, index) => (
+              <li
+                key={nick}
+                id={`${MENTION_OPTION_ID_PREFIX}-${index}`}
+                role="option"
+                aria-selected={index === activeMentionIndex}
+                onMouseEnter={() => setActiveIndex(index)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => insertMention(nick)}
+                className={`flex cursor-pointer items-center gap-0.5 px-3 py-1.5 text-sm ${
+                  index === activeMentionIndex ? 'bg-bg' : ''
+                }`}
+              >
+                {/* The '@' echo is chrome (muted); the nick itself is the
+                    completion's data. Plain composer text goes out — the
+                    chip styling happens at render, per the highlighting. */}
+                <span className="text-muted">@</span>
+                <span className="font-medium text-text">{nick}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           ref={textareaRef}
           rows={1}
           aria-label={t('chat.messageAria')}
-          placeholder={t('chat.messagePlaceholder')}
+          // Audit D14 — the placeholder matches what the device shows: the
+          // «(Markdown)» advertising only while the Markdown hint span is
+          // visible (≥640 px) AND is the content actually rendered (audit
+          // D15: in newline mode the span swaps to the send hint, so the
+          // plain copy runs there too); the plain copy under it.
+          placeholder={t(markdownHintShown ? 'chat.messagePlaceholder' : 'chat.messagePlaceholderPlain')}
           value={value}
           disabled={blocked}
           // Issue #99 — ARIA combobox pattern for the slash popup: the
           // textarea keeps the focus and announces the active candidate
           // through aria-activedescendant (the options are never focusable).
-          role="combobox"
-          aria-expanded={slashOpen}
-          aria-controls={slashOpen ? SLASH_LISTBOX_ID : undefined}
-          aria-activedescendant={
-            activeCandidate === undefined
-              ? undefined
-              : `${SLASH_OPTION_ID_PREFIX}-${activeCandidate.verb}`
+          // Audit A12 — the pattern is honest only while a popup is
+          // actually open (the code's own gating: a `/`-token value with
+          // candidates and no Esc dismissal). Audit D13 — the mention
+          // popup rides the SAME gating: either open popup turns the
+          // textarea into a combobox naming ITS listbox, and at rest —
+          // plain text, an empty composer, a dismissed token or a
+          // candidate-less token — the textarea announces as a plain
+          // textarea, never as a phantom collapsed combobox; the popup keys
+          // are gated on the same open conditions, so the keyboard contract
+          // is unchanged.
+          role={slashOpen || mentionOpen ? 'combobox' : undefined}
+          aria-expanded={(slashOpen || mentionOpen) || undefined}
+          aria-controls={
+            slashOpen ? SLASH_LISTBOX_ID : mentionOpen ? MENTION_LISTBOX_ID : undefined
           }
-          aria-autocomplete="list"
+          aria-activedescendant={
+            activeCandidate !== undefined
+              ? `${SLASH_OPTION_ID_PREFIX}-${activeCandidate.verb}`
+              : mentionOpen
+                ? `${MENTION_OPTION_ID_PREFIX}-${activeMentionIndex}`
+                : undefined
+          }
+          aria-autocomplete={slashOpen || mentionOpen ? 'list' : undefined}
           onChange={(event) => {
             setValue(event.target.value)
+            // Audit D13 — the caret rides every edit (the @-token is
+            // anchored at it); jsdom-independent: real browsers report the
+            // fresh caret here too.
+            setCaret(event.target.selectionStart)
             setSlashDismissed(false)
+            setMentionDismissed(false)
             setActiveIndex(0)
             setHint(null)
             resizeTextarea()
@@ -456,9 +663,29 @@ export function ChatInput(props: {
           onBlur={stopTypingSignal}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              // Audit D15 — the composerEnter preference gates the plain
+              // Enter. In 'newline' mode a bare Enter (no Ctrl/Cmd, no
+              // Shift, no open popup) falls through to the textarea's
+              // native line break: sending waits for Ctrl/Cmd+Enter, the
+              // Send button or a popup pick. Everything else keeps the
+              // exact pre-D15 bindings: the default 'send' mode sends,
+              // Shift+Enter breaks the line in BOTH modes (it never enters
+              // this branch), Ctrl/Cmd+Enter sends in both modes, and an
+              // open slash/mention popup keeps picking on Enter in both
+              // modes (the D13/A12 popup precedence wins over the mode).
+              const newlineThrough =
+                composerEnter === 'newline' &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                activeCandidate === undefined &&
+                activeMention === undefined
+              if (newlineThrough) return
               event.preventDefault()
-              // Popup open: Enter picks the active candidate, never sends.
+              // Popup open: Enter picks the active candidate, never sends
+              // (the slash popup wins if both states were somehow live —
+              // they are mutually exclusive by construction).
               if (activeCandidate !== undefined) selectCandidate(activeCandidate)
+              else if (activeMention !== undefined) insertMention(activeMention)
               else submit()
               return
             }
@@ -486,6 +713,33 @@ export function ChatInput(props: {
                   setSlashDismissed(true)
                   return
               }
+            } else if (activeMention !== undefined) {
+              // Audit D13 — the mention popup's keyboard model, the slash
+              // popup's exact contract: ↑ ↓ cycle with wraparound, Enter
+              // and Tab insert (Shift+Tab keeps its focus-move meaning),
+              // Esc dismisses (typing re-opens).
+              switch (event.key) {
+                case 'ArrowDown':
+                  event.preventDefault()
+                  setActiveIndex((index) => (index + 1) % mentionMatches.length)
+                  return
+                case 'ArrowUp':
+                  event.preventDefault()
+                  setActiveIndex(
+                    (index) => (index - 1 + mentionMatches.length) % mentionMatches.length,
+                  )
+                  return
+                case 'Tab':
+                  if (!event.shiftKey) {
+                    event.preventDefault()
+                    insertMention(activeMention)
+                  }
+                  return
+                case 'Escape':
+                  event.preventDefault()
+                  setMentionDismissed(true)
+                  return
+              }
             } else if (event.key === 'Escape') {
               // Popup already closed: a second Esc clears a stale hint.
               setHint(null)
@@ -498,17 +752,37 @@ export function ChatInput(props: {
             Send button at 28 px and the TTL select / Attach at 26 px. The
             fonts stay as they are — only the clickable box grows, and the
             bar keeps its single row (items-center). */}
-        <div className="flex items-center gap-3 text-xs text-muted">
-          <span className="hidden sm:inline">{t('chat.markdownHint')}</span>
+        {/* Audit I5 — on phones the bar may wrap: the DM status spans below
+            take their own full-width last row (`max-sm:order-last
+            max-sm:basis-full`, the B1/B2 idiom) because their Spanish copy
+            (the ~150-char disconnected hint, the 62-char legacy notice)
+            squeezed into a ~140 px column between Attach and Send, clipping
+            the TTL select down to its bare chevron. At ≥640 px the bar is
+            the untouched single row. */}
+        <div className="flex items-center gap-3 text-xs text-muted max-sm:flex-wrap">
+          {/* Audit D15 — the helper line swaps its copy with the Enter-mode
+              pick: 'send' keeps the Markdown tips; 'newline' names the send
+              paths (Ctrl/Cmd+Enter, and the always-visible Send button)
+              instead — without it a newline-mode composer would give no
+              visible clue of how to send. The span keeps its `hidden
+              sm:inline` scoping (phones keep the Send button as the always
+              visible affordance), so the placeholder's D14 advertising keys
+              on the CONTENT rendered (markdownHintShown), not the viewport
+              alone. */}
+          <span className="hidden sm:inline">
+            {composerEnter === 'send' ? t('chat.markdownHint') : t('chat.enterNewlineHint')}
+          </span>
           {/* Issue #96 — native select (keyboard-operable by construction);
             hard-blocked together with the composer on a disconnected or
-            legacy DM peer, still usable while a room is queueing. */}
-          <select
+            legacy DM peer, still usable while a room is queueing. Audit
+            D16 — the themed StyledSelect chrome (native semantics kept,
+            OS artwork stripped); the text size stays this bar's `text-xs`. */}
+          <StyledSelect
             aria-label={t('common.ttlSelectLabel')}
             value={ttlDraft}
             disabled={blocked}
             onChange={(event) => setTtlDraft(event.target.value)}
-            className="min-h-10 rounded-md border border-border-strong bg-surface px-1 py-1 text-xs focus:border-accent disabled:opacity-50"
+            className="text-xs"
           >
             <option value="">{t('common.noExpiryLabel')}</option>
             {TTL_CHOICES.map((seconds) => (
@@ -516,7 +790,7 @@ export function ChatInput(props: {
                 {ttlChoiceLabel(seconds)}
               </option>
             ))}
-          </select>
+          </StyledSelect>
           {ttlDraft !== '' && (
             /* Audit D7 (P1) — the expiry pick silently persisted across
                sends, indicated only by this small native select. While an
@@ -570,11 +844,14 @@ export function ChatInput(props: {
               and their reconnect path is the blob wizard, not this seam. */}
           {disconnected &&
             (dm?.manual === true ? (
-              <span className="text-accent" role="status">
+              <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
                 {t('dm.peerDisconnected')}
               </span>
             ) : (
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-accent" role="status">
+              <span
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 text-accent max-sm:order-last max-sm:basis-full"
+                role="status"
+              >
                 {t('dm.disconnectedHint')}
                 {onOpenContact !== undefined && (
                   <button
@@ -588,7 +865,7 @@ export function ChatInput(props: {
               </span>
             ))}
           {legacyPeer && (
-            <span className="text-accent" role="status">
+            <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
               {t('dm.legacyPeer')}
             </span>
           )}

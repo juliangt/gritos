@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { type Peer, type Room, useAppStore } from '../../stores/useAppStore'
 import { canonicalFingerprint } from '../../lib/crypto/dm'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { disambiguatedNickname } from '../../lib/nickname'
+import { renderInPortal, useAnchoredPopover } from '../../hooks/useAnchoredPopover'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { ConfirmDialog } from '../common/ConfirmDialog'
@@ -25,6 +26,15 @@ const SELECTED_ROW_CLASSES =
   'before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-accent before:content-[""]'
 
 /**
+ * Audit E8 — the open peer menu renders through a portal into document.body
+ * (`renderInPortal`, the shared anchored-popover route), so it escapes the
+ * sidebar's `overflow-y-auto` scroll container: absolutely positioned inside
+ * it, a long peer list could clip the menu or demand scrolling to reach its
+ * items (the Modal/toast precedent — the only other portal consumers in the
+ * app).
+ */
+
+/**
  * *Pares* section (RF-06): peers of the active view with nickname and
  * latency mark (audit A8 LatencyMark: solid dot good/mid/poor, hollow ring
  * no-data — the textual band + ms ride the mark's accessible name, and the
@@ -42,7 +52,29 @@ const SELECTED_ROW_CLASSES =
  * denied clipboard — previously swallowed silently — shows the honest
  * warning toast instead (`common.copyFailed`). Issue #22 (TOFU): peers
  * whose DM channel is flagged `keyChanged` show the pinned first-seen
- * fingerprint (tooltip and copy) plus a visible rotation warning.
+ * fingerprint (copy) plus a visible rotation warning.
+ *
+ * Audit A7 (P2) — the menu gets the full keyboard model: opening moves the
+ * focus to its first item, ArrowDown/ArrowUp cycle the items (wrapping at
+ * both ends, the RoomSwitcher convention) and Esc closes AND returns the
+ * focus to the trigger button, so keyboard users do not fall to <body>
+ * (outside clicks close without stealing the focus from wherever the user
+ * clicked). The row tooltip shows the FULL nickname — the nickname is the
+ * content that truncates, and the fingerprint keeps its own surfaces (the
+ * DM header's verifiable display and the menu's copy action).
+ *
+ * Audit E8 (P3) — the open menu renders in a portal at document.body,
+ * anchored to the trigger with fixed positioning from its
+ * `getBoundingClientRect()` at open time: it used to be absolutely
+ * positioned INSIDE the sidebar's `overflow-y-auto` list wrapper, so a long
+ * peer list could clip it or demand scrolling to reach its items. Scroll
+ * (anywhere, capture phase) or a viewport resize while it is open closes
+ * the menu — the anchor is stale by then. Audit G8 — that whole anchor
+ * contract (portal, fixed anchor, Esc/outside/scroll dismissals, the A7
+ * focus-on-open and Esc focus-return hands) is extracted into the shared
+ * `hooks/useAnchoredPopover` so the join popover rides the exact same
+ * behavior; the menu keeps only its row-specific bits (the arrow cycling
+ * below, the per-row trigger).
  */
 export function PeerList({ room }: { room: Room | null }) {
   const t = useT()
@@ -50,28 +82,51 @@ export function PeerList({ room }: { room: Room | null }) {
   // Issue #95 — peer waiting for the mute confirmation (open DM channel).
   const [confirmMutePeer, setConfirmMutePeer] = useState<Peer | null>(null)
   const sectionRef = useRef<HTMLElement>(null)
+  // Audit A7 — the trigger that opened the menu (Esc hands the focus back
+  // to it), and the open menu's own element (item focus + arrow cycling —
+  // the hook's popoverRef).
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  // Audit E8/G8 — the shared anchored-floating-surface contract: portal +
+  // fixed anchor + the dismissal set + the focus hands (jsdom rects are
+  // all-zero, which is harmless — the suites assert behavior, not
+  // coordinates). The names carry the E8 originals (menuRef/menuPos).
+  const { popoverRef: menuRef, pos: menuPos, openAt: anchorMenuAt } = useAnchoredPopover({
+    open: menuPeerId !== null,
+    onClose: () => setMenuPeerId(null),
+    insideRefs: [sectionRef],
+    returnFocusRef: triggerRef,
+    focusOnOpen: true,
+  })
   const { openDm, muteFromUi, unmuteFromUi } = useRoomManager()
   const dms = useAppStore((state) => state.dms)
   const mutedFingerprints = useSettingsStore((state) => state.settings.mutedFingerprints)
 
-  // Menu closes on Esc and on any click outside the section (§10.1).
-  useEffect(() => {
-    if (menuPeerId === null) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuPeerId(null)
-    }
-    const onPointerDown = (event: MouseEvent) => {
-      if (sectionRef.current !== null && !sectionRef.current.contains(event.target as Node)) {
-        setMenuPeerId(null)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    document.addEventListener('mousedown', onPointerDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      document.removeEventListener('mousedown', onPointerDown)
-    }
-  }, [menuPeerId])
+  // Audit A7/E8 — the dismissal contract (Esc with focus return, outside
+  // pointer-down, scroll/resize) and the focus-on-open hand live in the
+  // shared `useAnchoredPopover` above since audit G8.
+
+  // Audit A7 — menu arrows, the RoomSwitcher convention: focus walks the
+  // items cyclically, wrapping at both ends. The menu div receives the
+  // event bubbled from whichever item holds the focus.
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ??
+        [],
+    )
+    if (items.length === 0) return
+    event.preventDefault()
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
+    const nextIndex =
+      currentIndex === -1
+        ? event.key === 'ArrowDown'
+          ? 0
+          : items.length - 1
+        : event.key === 'ArrowDown'
+          ? (currentIndex + 1) % items.length
+          : (currentIndex - 1 + items.length) % items.length
+    items[nextIndex]?.focus({ preventScroll: true })
+  }
 
   if (room === null) return null
 
@@ -174,7 +229,9 @@ export function PeerList({ room }: { room: Room | null }) {
         {tPlural('sidebar.peerCount', room.peers.length)}
       </h2>
       {room.peers.length === 0 && (
-        <p className="text-xs text-muted">{t('sidebar.emptyPeers')}</p>
+        // Audit C7 — the same 14px helper tier as the other sidebar
+        // empty-state helpers.
+        <p className="text-sm text-muted">{t('sidebar.emptyPeers')}</p>
       )}
       <ul className="flex flex-col">
         {room.peers.map((peer) => {
@@ -182,15 +239,33 @@ export function PeerList({ room }: { room: Room | null }) {
           const fingerprint = displayedFingerprint(peer)
           const keyChanged = dms[peer.id]?.keyChanged === true
           return (
-            <li key={peer.id} className="relative flex flex-col">
+            <li key={peer.id} className="flex flex-col">
               <button
                 type="button"
-                onClick={() => setMenuPeerId((current) => (current === peer.id ? null : peer.id))}
+                onClick={(event) => {
+                  // Audit A7 — remembered so Esc can hand the focus back to
+                  // this exact trigger (deterministic even where a click
+                  // leaves the button unfocused, e.g. Safari).
+                  const trigger = event.currentTarget
+                  triggerRef.current = trigger
+                  // Audit E8/G8 — anchor the portal to THIS trigger via the
+                  // shared hook (the old in-row `left-2 top-7` offsets,
+                  // measured from the row's viewport position: +8 px inset,
+                  // +2 px gap).
+                  anchorMenuAt(trigger)
+                  setMenuPeerId((current) => (current === peer.id ? null : peer.id))
+                }}
                 aria-expanded={menuPeerId === peer.id}
+                aria-haspopup="menu"
                 className={`relative flex items-center gap-1.5 truncate rounded-md px-1.5 py-1 text-left hover:bg-bg ${
                   menuPeerId === peer.id ? SELECTED_ROW_CLASSES : ''
                 }`}
-                title={fingerprint ?? undefined}
+                // Audit A7 — the tooltip reveals what truncates: the FULL
+                // nickname (the old fingerprint tooltip answered a question
+                // the row never asked). The fingerprint keeps its own
+                // surfaces: the DM header's verifiable display and the
+                // menu's copy action below.
+                title={displayName}
               >
                 {/* Audit A8 — shape-coded mark, focusable so the state + ms
                     in its accessible name/title are keyboard-reachable. */}
@@ -210,60 +285,68 @@ export function PeerList({ room }: { room: Room | null }) {
                   </span>
                 )}
               </button>
-              {menuPeerId === peer.id && (
-                <div
-                  role="menu"
-                  aria-label={t('sidebar.peerActionsLabel', { nickname: displayName })}
-                  className="absolute left-2 top-7 z-10 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md"
-                >
-                  {keyChanged && (
-                    // Audit C8 — security alert speaks in danger, not accent.
-                    <p role="alert" className="px-2 py-1 text-danger">
-                      {t('dm.keyChangedWarning')}
-                    </p>
-                  )}
-                  {/* Audit A5 — the §10.1 menu items were ~24 px rows;
+              {menuPeerId === peer.id &&
+                renderInPortal(
+                  <div
+                    style={{ position: 'fixed', top: menuPos.top, left: menuPos.left }}
+                    className="z-10"
+                  >
+                    <div
+                      ref={menuRef}
+                      role="menu"
+                      aria-label={t('sidebar.peerActionsLabel', { nickname: displayName })}
+                      onKeyDown={onMenuKeyDown}
+                      className="flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md"
+                    >
+                      {keyChanged && (
+                        // Audit C8 — security alert speaks in danger, not accent.
+                        <p role="alert" className="px-2 py-1 text-danger">
+                          {t('dm.keyChangedWarning')}
+                        </p>
+                      )}
+                      {/* Audit A5 — the §10.1 menu items were ~24 px rows;
                       ACTION_AREA raises each to the 40 px floor. */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => startDm(peer)}
-                    className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
-                  >
-                    {t('dm.directMessageAction')}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={fingerprint === null}
-                    onClick={() => copyFingerprint(peer)}
-                    className={`rounded-md px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
-                  >
-                    {t('dm.copyFingerprint')}
-                  </button>
-                  {isPeerMuted(peer) ? (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={fingerprint === null}
-                      onClick={() => unmutePeer(peer)}
-                      className={`rounded-md px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
-                    >
-                      {t('common.unmute')}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={fingerprint === null}
-                      onClick={() => requestMute(peer)}
-                      className={`rounded-md px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
-                    >
-                      {t('common.mute')}
-                    </button>
-                  )}
-                </div>
-              )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => startDm(peer)}
+                        className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+                      >
+                        {t('dm.directMessageAction')}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={fingerprint === null}
+                        onClick={() => copyFingerprint(peer)}
+                        className={`rounded-md px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
+                      >
+                        {t('dm.copyFingerprint')}
+                      </button>
+                      {isPeerMuted(peer) ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={fingerprint === null}
+                          onClick={() => unmutePeer(peer)}
+                          className={`rounded-md px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
+                        >
+                          {t('common.unmute')}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={fingerprint === null}
+                          onClick={() => requestMute(peer)}
+                          className={`rounded-md px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
+                        >
+                          {t('common.mute')}
+                        </button>
+                      )}
+                    </div>
+                  </div>,
+                )}
             </li>
           )
         })}

@@ -2,18 +2,25 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { SelfInfo } from '@trystero-p2p/nostr'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import { useToastStore } from '../src/components/common/toastStore'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
-import { joinRoom, resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
+import { deriveRoomId } from '../src/lib/crypto/hashes'
+import {
+  joinRoom,
+  resetManagerForTests,
+  setJoinRoomFactory,
+  type TrysteroJoinRoom,
+} from '../src/lib/p2p/roomManager'
 import { ROOMS_STORAGE_KEY } from '../src/lib/recentRooms'
-import { ENCRYPTED_ROOM_HINT } from '../src/lib/rooms'
+import { ROOM_SEARCH_THRESHOLD, ENCRYPTED_ROOM_HINT } from '../src/lib/rooms'
 import { useAppStore, type Message, type Peer, type Room } from '../src/stores/useAppStore'
-import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
 import { useUiStore } from '../src/stores/useUiStore'
-import { installFakeTrystero } from './fakeTrystero'
+import { FakeTrysteroRoom, installFakeTrystero } from './fakeTrystero'
 
 // Real timers: vitest fake timers swallow Node's webcrypto under jsdom and
 // several flows here create identities/join rooms.
@@ -284,9 +291,9 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(state.activeView).toEqual({ kind: 'room', id: joined?.id })
   })
 
-  // RF-02's at-cap OFFER to leave an active room and join the new one is
-  // planned (audit E7) and does not exist yet — what ships today is the
-  // manual Leave button pinned here, plus the cap rejection pinned above.
+  // The manual Leave button stays pinned here (audit B7's consent contract
+  // lives on it); RF-02's at-cap OFFER to leave an active room and join the
+  // new one SHIPS since audit E7 and is pinned by the suite below.
   it('leaves an active room via its own Leave button (RF-02)', async () => {
     const connection = await joinRoom('dev')
     render(<Sidebar />)
@@ -305,9 +312,10 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     fireEvent.click(screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement)
     const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
     expect(menu).toBeInTheDocument()
-    // Audit C2 — the menu floats over the sidebar (absolute, z-10), so it
-    // carries the md elevation token and the strong border token; the old
-    // hairline sat at ≈1.15:1 against the surface it overlays.
+    // Audit C2 — the menu floats over the sidebar (E8: portaled to body,
+    // fixed, z-10), so it carries the md elevation token and the strong
+    // border token; the old hairline sat at ≈1.15:1 against the surface it
+    // overlays.
     expect(menu).toHaveClass('shadow-elevated-md', 'border-border-strong')
     const directMessage = screen.getByRole('menuitem', { name: 'Direct message' })
     expect(directMessage).toBeEnabled()
@@ -322,13 +330,85 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('peer menu closes on Escape (§10.1)', () => {
+  it('peer menu closes on Escape and returns the focus to the trigger (§10.1, audit A7)', () => {
     seedStore()
     render(<Sidebar />)
-    fireEvent.click(screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement)
+    const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
+    fireEvent.click(trigger)
     expect(screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    // Audit A7 — the dismissal hands the focus back to the trigger instead
+    // of letting it fall to <body>.
+    expect(trigger).toHaveFocus()
+  })
+
+  it('peer menu closes on a pointer-down outside the section (§10.1)', () => {
+    seedStore()
+    render(<Sidebar />)
+    const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
+    fireEvent.click(trigger)
+    expect(screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })).toBeInTheDocument()
+
+    fireEvent.mouseDown(document.body)
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('the open peer menu portals out of the sidebar scroll container (audit E8)', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement)
+
+    const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
+    // Audit E8 — the menu used to be absolutely positioned INSIDE the
+    // sidebar's `overflow-y-auto` list wrapper, so a long peer list could
+    // clip it or demand scrolling to reach its items. Portaled to
+    // document.body, it is no longer a descendant of that scroll container
+    // (nor of the Peers section itself).
+    const scrollable = screen.getByRole('region', { name: 'Peers' }).closest('.overflow-y-auto')
+    expect(scrollable).not.toBeNull()
+    expect(scrollable?.contains(menu)).toBe(false)
+    // It lives directly under the portal target (body), floated by a fixed
+    // wrapper anchored to the trigger — outside every clipping context.
+    expect(menu.parentElement).toHaveStyle({ position: 'fixed' })
+    expect(menu.parentElement?.parentElement).toBe(document.body)
+  })
+
+  it('peer menu opens with the focus on its first item and cycles it with the arrow keys (audit A7)', () => {
+    seedStore()
+    // The peer under test gets a fingerprint so every one of its menu items
+    // is enabled (the copy and mute entries disable without one) and the
+    // cycle visits three actionable items: Direct message, Copy
+    // fingerprint, Mute.
+    const store = useAppStore.getState()
+    store.updatePeer('room-lobby', 'peer-aaaa3f1', { fingerprint: 'A31F 09BC 77D2 4E5A' })
+    render(<Sidebar />)
+    const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
+    // Audit A7 — the trigger announces the popover it owns, like the
+    // account menu and the room switcher.
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    fireEvent.click(trigger)
+
+    const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'))
+    expect(items).toHaveLength(3)
+    // Opening moves the focus into the menu, to the first item.
+    expect(document.activeElement).toBe(items[0])
+    expect(items[0]).toHaveTextContent('Direct message')
+
+    // ArrowDown walks forward, wrapping at the end; ArrowUp walks back,
+    // wrapping at the start.
+    fireEvent.keyDown(items[0], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[1])
+    fireEvent.keyDown(items[1], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[2])
+    fireEvent.keyDown(items[2], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[0])
+    fireEvent.keyDown(items[0], { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items[2])
+    fireEvent.keyDown(items[2], { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items[1])
   })
 
   it('marks peers with a changed key and displays the pinned fingerprint (issue #22)', () => {
@@ -343,10 +423,13 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
 
     // Visible ⚠ marker on the peer entry.
     expect(screen.getByLabelText('fingerprint changed')).toBeInTheDocument()
-    // The tooltip carries the pinned fingerprint, not the rotated one.
+    // Audit A7 — the row tooltip reveals what truncates: the FULL nickname,
+    // never the fingerprint. The pinned fingerprint keeps its own surfaces:
+    // the DM header display (dmHeaderFingerprint/tofu suites) and the
+    // menu's copy action.
     expect(screen.getByText('luna-cauta·a3f1').closest('button')).toHaveAttribute(
       'title',
-      'A31F 09BC 77D2 4E5A',
+      'luna-cauta·a3f1',
     )
 
     // The menu shows the rotation warning.
@@ -442,6 +525,599 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(dmRow).toHaveClass('font-semibold')
     expect(dmRow).toHaveClass(...accentBar)
     expect(roomRow).not.toHaveClass('before:bg-accent')
+  })
+})
+
+describe('At-cap leave & join offer (audit E7)', () => {
+  /**
+   * Audit E7 (umbrella #166, #286) — a capped join used to dead-end in the
+   * "Active room limit reached (N)" string (RF-02's offer clause was marked
+   * planned by K3). The popover now lists the active rooms under the notice
+   * with a 'Leave & join' button each: leave that room, then join the
+   * pending one sequentially — the typed name AND password carry through,
+   * and a suggested/recents rejection carries the attempted name (issue #87
+   * path). The B7 consent rides along (message-bearing rooms ask first),
+   * the in-flight row reuses the D17 busy pattern (pinned while the leave
+   * has already dropped the room from the store), and failure surfaces
+   * through the same alert line, where the offer list yields — the slot is
+   * free, so the typed join can simply be retried with Join.
+   */
+
+  /** Two real joins against the fake swarm, capped at two. */
+  async function joinToCap(): Promise<{ lobby: string; dev: string }> {
+    useSettingsStore.getState().setSettings({ maxActiveRooms: 2 })
+    const lobby = await joinRoom('lobby')
+    const dev = await joinRoom('dev')
+    return { lobby: lobby.roomId, dev: dev.roomId }
+  }
+
+  /** Opens the popover, submits `name` (with the optional password) at the
+   * cap and waits for the exact notice. */
+  async function capSubmit(name: string, password?: string): Promise<void> {
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+    fireEvent.change(screen.getByLabelText('Room name'), { target: { value: name } })
+    if (password !== undefined) {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Encrypted room' }))
+      fireEvent.change(screen.getByLabelText('Room password'), { target: { value: password } })
+    }
+    fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Active room limit reached (2)')
+  }
+
+  it('a capped submit shows the offer list naming every active room', async () => {
+    await joinToCap()
+    await capSubmit('tercera')
+
+    expect(screen.getByText('Leave one of your active rooms to join #tercera:')).toBeInTheDocument()
+    // One row per active room (scoped to the offer: the Active list renders
+    // the same '#name' tokens), each button naming BOTH rooms.
+    const offer = screen
+      .getByText('Leave one of your active rooms to join #tercera:')
+      .closest('div')
+    expect(offer).not.toBeNull()
+    expect(within(offer as HTMLElement).getByText('#lobby')).toBeInTheDocument()
+    expect(within(offer as HTMLElement).getByText('#dev')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join tercera' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Leave dev and join tercera' })).toBeEnabled()
+    // The offer is an offer: nothing joined, nothing left.
+    expect(Object.keys(useAppStore.getState().rooms)).toHaveLength(2)
+  })
+
+  it('Leave & join leaves the active room and joins the typed room in one step', async () => {
+    const { lobby } = await joinToCap()
+    await capSubmit('tercera')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+
+    await waitFor(() => {
+      const state = useAppStore.getState()
+      const joined = Object.values(state.rooms).find((roomEntry) => roomEntry.name === 'tercera')
+      expect(joined).toBeDefined()
+      expect(state.rooms[lobby]).toBeUndefined()
+      expect(Object.keys(state.rooms)).toHaveLength(2) // the cap still holds
+      expect(state.activeView).toEqual({ kind: 'room', id: joined?.id })
+    })
+    // Success closes the popover and clears the stale cap notice with it.
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Active room limit reached (2)')).not.toBeInTheDocument()
+  })
+
+  it('the typed password carries through the swap (RF-05)', async () => {
+    await joinToCap()
+    await capSubmit('tercera', 'clave-secreta')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+
+    // The swap's swarm keyed on the password-derived roomId (third join:
+    // the capped attempt never reached the factory) and the room is marked
+    // hasPassword — the offer carried the typed password through.
+    const expectedRoomId = await deriveRoomId('tercera', 'clave-secreta')
+    await waitFor(() => {
+      expect(useAppStore.getState().rooms[expectedRoomId]?.hasPassword).toBe(true)
+    })
+    expect(fake.configs[2]?.roomId).toBe(expectedRoomId)
+  })
+
+  it('a message-bearing room asks the B7 confirmation before the swap', async () => {
+    const { lobby } = await joinToCap()
+    useAppStore.getState().appendMessage(lobby, {
+      id: 'm-1',
+      roomId: lobby,
+      authorId: 'peer-aaaa3f1',
+      authorNick: 'luna-cauta',
+      text: 'only copy lives in memory',
+      ts: Date.now(),
+      encrypted: false,
+      status: 'delivered',
+      kind: 'user',
+    })
+    await capSubmit('tercera')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+    // The B7 pair: history-loss consent BEFORE anything is left.
+    expect(screen.getByRole('dialog', { name: 'Leave lobby?' })).toBeInTheDocument()
+    expect(useAppStore.getState().rooms[lobby]).toBeDefined()
+
+    // Cancel keeps everything: dialog closed, popover with its offer intact.
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'Leave lobby?' })).getByRole('button', {
+        name: 'Cancel',
+      }),
+    )
+    expect(screen.queryByRole('dialog', { name: 'Leave lobby?' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join tercera' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+    expect(screen.getByRole('dialog', { name: 'Leave lobby?' })).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    await waitFor(() => {
+      const state = useAppStore.getState()
+      expect(state.rooms[lobby]).toBeUndefined()
+      expect(Object.values(state.rooms).some((roomEntry) => roomEntry.name === 'tercera')).toBe(
+        true,
+      )
+    })
+  })
+
+  it('the consent dialog shields the portaled popover from the outside-close (audit G8)', async () => {
+    const { lobby } = await joinToCap()
+    useAppStore.getState().appendMessage(lobby, {
+      id: 'm-1',
+      roomId: lobby,
+      authorId: 'peer-aaaa3f1',
+      authorNick: 'luna-cauta',
+      text: 'only copy lives in memory',
+      ts: Date.now(),
+      encrypted: false,
+      status: 'delivered',
+      kind: 'user',
+    })
+    await capSubmit('tercera')
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+    const dialog = screen.getByRole('dialog', { name: 'Leave lobby?' })
+
+    // Audit G8 — the popover now portals to body, and the dialog portals
+    // there too. A pointer-down INSIDE the dialog flow (the modal overlay,
+    // which covers the whole screen while it is up) belongs to that flow —
+    // its own Esc/backdrop contract governs — never to an outside dismissal
+    // of the popover underneath: the offer row stays live beneath it.
+    fireEvent.mouseDown(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('dialog', { name: 'Leave lobby?' })).toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join tercera' })).toBeEnabled()
+
+    // The dialog's own backdrop contract keeps working WITH the popover up:
+    // a backdrop press cancels the dialog and still spares the popover.
+    fireEvent.mouseDown(screen.getByRole('dialog', { name: 'Leave lobby?' }).parentElement!)
+    expect(screen.queryByRole('dialog', { name: 'Leave lobby?' })).not.toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join tercera' })).toBeEnabled()
+  })
+
+  it('a failed swap surfaces the join error and the offer yields to it', async () => {
+    const { lobby, dev } = await joinToCap()
+    await capSubmit('tercera')
+    setJoinRoomFactory(
+      vi.fn((): FakeTrysteroRoom => {
+        throw new Error('boom — the swarm refused the join')
+      }) as unknown as TrysteroJoinRoom,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+
+    // The manager's error surfaces verbatim in the same alert line. Wait for
+    // the TEXT (not the alert role, which the stale cap notice already
+    // satisfies): the assertion must not resolve before the swap's async
+    // chain has settled — an early abort here would let the swap's join
+    // register its connection during the NEXT test and steal a cap slot.
+    await screen.findByText('boom — the swarm refused the join')
+    expect(screen.getByRole('alert')).toHaveTextContent('boom — the swarm refused the join')
+    // ...the consented leave stands, the other room stays...
+    expect(useAppStore.getState().rooms[lobby]).toBeUndefined()
+    expect(useAppStore.getState().rooms[dev]).toBeDefined()
+    // ...and the offer list yields to the non-cap error: the slot is free,
+    // so the typed join can simply be retried with Join.
+    expect(
+      screen.queryByText('Leave one of your active rooms to join #tercera:'),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Join' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Leaving & joining…' })).not.toBeInTheDocument()
+  })
+
+  it('the swap gives busy feedback and cannot double-fire (D17 pattern)', async () => {
+    await joinToCap()
+    await capSubmit('tercera')
+    // A room whose getSelf stays pending: holds the swap inside the join so
+    // the in-flight row is observable (the passwordRoomsUi D17 helper).
+    const room = new FakeTrysteroRoom('room-tercera')
+    let release: () => void = () => {}
+    const pendingSelf = new Promise<SelfInfo>((resolve) => {
+      release = () => resolve(room.selfInfo)
+    })
+    vi.spyOn(room, 'getSelf').mockReturnValue(pendingSelf)
+    const factory = vi.fn(() => room)
+    setJoinRoomFactory(factory as unknown as TrysteroJoinRoom)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join tercera' }))
+
+    // The leave landed (the store dropped lobby) but the join holds: the
+    // pinned busy row keeps the wait visible with the captured name.
+    await waitFor(() => expect(factory).toHaveBeenCalledTimes(1))
+    const busyRow = screen.getByRole('button', { name: 'Leaving & joining…' })
+    expect(busyRow).toBeDisabled()
+    // The G4 spinner rides as decoration; the label carries the state.
+    expect(busyRow.querySelector('span[aria-hidden="true"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Leave dev and join tercera' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Join' })).toBeDisabled()
+    // Double-fire is impossible while the sequence runs.
+    fireEvent.click(screen.getByRole('button', { name: 'Leaving & joining…' }))
+    expect(factory).toHaveBeenCalledTimes(1)
+
+    release()
+    await waitFor(() => {
+      expect(
+        Object.values(useAppStore.getState().rooms).some(
+          (roomEntry) => roomEntry.name === 'tercera',
+        ),
+      ).toBe(true)
+    })
+    expect(screen.queryByRole('button', { name: 'Leaving & joining…' })).not.toBeInTheDocument()
+  })
+
+  it('a suggested-room rejection offers the swap with the attempted name', async () => {
+    const { lobby } = await joinToCap()
+    render(<Sidebar />)
+
+    // The suggested-room path runs through Sidebar.joinByName (issue #87):
+    // the popover opens with the cap notice AND the offer, and its rows
+    // join the SUGGESTED room (a public join — no password exists there).
+    fireEvent.click(screen.getByRole('button', { name: '#general' }))
+    expect(await screen.findByText('Active room limit reached (2)')).toBeInTheDocument()
+    expect(screen.getByText('Leave one of your active rooms to join #general:')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Leave lobby and join general' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave lobby and join general' }))
+
+    await waitFor(() => {
+      const state = useAppStore.getState()
+      const joined = Object.values(state.rooms).find((roomEntry) => roomEntry.name === 'general')
+      expect(joined).toBeDefined()
+      expect(state.rooms[lobby]).toBeUndefined()
+      expect(state.activeView).toEqual({ kind: 'room', id: joined?.id })
+    })
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Unread row emphasis (audit E6)', () => {
+  /**
+   * Audit E6 (umbrella #166) — read vs unread rows used to differ only by
+   * the count pill. The emphasis is class-level and derived: an unread row
+   * carries `font-semibold text-text` (bold, the high-contrast text token —
+   * never muted), a read row keeps the inherited 400 weight, and the A4
+   * selected treatment (bold + 3px accent bar) layers on top without
+   * clashing. A mention marker is deliberately absent: the store carries no
+   * per-conversation mention flag (mention detection lives behind the
+   * manager's RF-09 notification seam only), so there is nothing honest to
+   * render — the marker stays documented as planned, not shipped.
+   */
+  it('an unread background room is bold full-contrast; read rows stay plain', () => {
+    const store = useAppStore.getState()
+    store.setActiveView({ kind: 'room', id: 'room-lobby' })
+    store.upsertRoom(room({ unread: 0 })) // selected, fully read
+    store.upsertRoom(room({ id: 'room-dev', name: 'dev', status: 'searching', unread: 3 }))
+    store.upsertRoom(room({ id: 'room-general', name: 'general', unread: 0 })) // read, background
+    render(<Sidebar />)
+
+    const selectedRow = screen.getByText('#lobby').closest('button') as HTMLElement
+    const unreadRow = screen.getByText('#dev').closest('button') as HTMLElement
+    const readRow = screen.getByText('#general').closest('button') as HTMLElement
+
+    // The pending conversation stands out beyond the pill: bold + the
+    // high-contrast text token (the AA duty rides the existing tokens —
+    // no new colors), without stealing the selection's accent bar.
+    expect(unreadRow).toHaveClass('font-semibold')
+    expect(unreadRow).toHaveClass('text-text')
+    expect(unreadRow).not.toHaveClass('text-muted')
+    expect(unreadRow).not.toHaveClass('before:bg-accent')
+
+    // A read, unselected row stays at the inherited weight with no color
+    // override at all.
+    expect(readRow).not.toHaveClass('font-semibold')
+    expect(readRow).not.toHaveClass('text-text')
+    expect(readRow).not.toHaveClass('text-muted')
+    expect(readRow).not.toHaveClass('before:bg-accent')
+
+    // The selected row keeps its A4 treatment (bold + accent bar) — bold
+    // alone no longer implies unread.
+    expect(selectedRow).toHaveClass('font-semibold')
+    expect(selectedRow).toHaveClass('before:bg-accent')
+  })
+
+  it('emphasis is derived from unread: opening the room un-bolds it in the same write', () => {
+    const store = useAppStore.getState()
+    store.setActiveView({ kind: 'room', id: 'room-lobby' })
+    store.upsertRoom(room({ unread: 0 }))
+    store.upsertRoom(room({ id: 'room-dev', name: 'dev', status: 'searching', unread: 3 }))
+    render(<Sidebar />)
+
+    const devRow = screen.getByText('#dev').closest('button') as HTMLElement
+    expect(devRow).toHaveClass('font-semibold', 'text-text')
+    expect(screen.getByLabelText('3 unread')).toBeInTheDocument()
+
+    // Opening the room is ONE store write (setActiveView, RF-02): the badge
+    // drains and the emphasis falls away with it — the pill, the H3 cues
+    // and the bold text all read the same `unread`, so they cannot drift.
+    fireEvent.click(devRow)
+    expect(useAppStore.getState().rooms['room-dev']?.unread).toBe(0)
+    expect(screen.queryByLabelText('3 unread')).not.toBeInTheDocument()
+    // The A4 selected treatment takes over (bold + accent bar); the E6
+    // explicit text token belongs to the unread branch alone.
+    expect(devRow).toHaveClass('font-semibold')
+    expect(devRow).toHaveClass('before:bg-accent')
+    expect(devRow).not.toHaveClass('text-text')
+  })
+
+  it('an unread DM channel gets the same emphasis until it is opened', () => {
+    seedStore()
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-bbbb9c2', 'zorro-bravo', 'B31F 09BC 77D2 4E5A')
+    store.appendDmMessage('peer-bbbb9c2', {
+      id: 'dm-1',
+      roomId: 'dm:peer-bbbb9c2',
+      authorId: 'peer-bbbb9c2',
+      authorNick: 'zorro-bravo',
+      text: 'psst',
+      ts: Date.now(),
+      encrypted: false,
+      status: 'delivered',
+      kind: 'user',
+    })
+    render(<Sidebar />)
+
+    const dmRow = screen.getByText('zorro-bravo').closest('button') as HTMLElement
+    expect(dmRow).toHaveClass('font-semibold')
+    expect(dmRow).toHaveClass('text-text')
+    expect(dmRow).not.toHaveClass('before:bg-accent')
+
+    fireEvent.click(dmRow)
+    expect(useAppStore.getState().dms['peer-bbbb9c2']?.unread).toBe(0)
+    // Selected now: the A4 pair (bold + accent bar) replaces the unread one.
+    expect(dmRow).toHaveClass('font-semibold')
+    expect(dmRow).toHaveClass('before:bg-accent')
+  })
+
+  it('suggested and recent rows keep the muted vocabulary — emphasis never leaks there', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    // Non-conversation rows (Suggested/Recents) are the muted tier by
+    // design (A4); E6 only promotes real conversations.
+    const suggestedRow = screen.getByRole('button', { name: '#general' })
+    expect(suggestedRow).toHaveClass('text-muted')
+    expect(suggestedRow).not.toHaveClass('font-semibold')
+    expect(suggestedRow).not.toHaveClass('text-text')
+  })
+})
+
+describe('Suggested rooms disclosure (audit E10)', () => {
+  /**
+   * Audit E10 (umbrella #166, #286) — the fixed `#lobby`-family rows sat
+   * above Recents with no way to put them away. The section heading is now
+   * a disclosure (the G7 pill's rotating-chevron idiom, ARIA APG pattern:
+   * a button inside the h2, `aria-expanded` carries the state) whose
+   * open/collapsed choice is the PERSISTED `showSuggestedRooms` setting —
+   * one field inside `gritos:settings` (spec §8.2's single record), so it
+   * survives reloads and dies with the panic wipe like every other
+   * preference. The section only renders while at least one suggestion is
+   * joinable (the pre-existing rule), so the disclosure exists only when
+   * there is something to collapse.
+   */
+  const TOGGLE_NAME = 'Show or hide suggested rooms'
+
+  beforeEach(() => {
+    // The module-level app store has no reset helper (the emptyStates
+    // precedent): clear it so earlier describes' joined rooms cannot
+    // shrink the Suggested list this block asserts against.
+    useAppStore.setState({ activeView: null, rooms: {}, dms: {}, manualDms: {}, recentRooms: [] })
+  })
+
+  it('the heading disclosure collapses the Suggested rows and persists the choice', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    const toggle = screen.getByRole('button', { name: TOGGLE_NAME })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('region', { name: 'Suggested rooms' }).textContent).toContain(
+      '#general',
+    )
+
+    fireEvent.click(toggle)
+
+    // Collapsed: the rows are gone, the heading stays re-openable with the
+    // state flipped, and the write landed in the persisted record.
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('region', { name: 'Suggested rooms' }).textContent).not.toContain(
+      '#general',
+    )
+    expect(useSettingsStore.getState().settings.showSuggestedRooms).toBe(false)
+    const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+      showSuggestedRooms: boolean
+    }
+    expect(stored.showSuggestedRooms).toBe(false)
+  })
+
+  it('a persisted collapsed choice mounts the section already collapsed and re-opens', () => {
+    seedStore()
+    useSettingsStore.getState().setSettings({ showSuggestedRooms: false })
+    render(<Sidebar />)
+
+    expect(
+      screen.getByRole('region', { name: 'Suggested rooms' }).textContent,
+    ).not.toContain('#general')
+    expect(screen.getByRole('button', { name: TOGGLE_NAME })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+
+    // The disclosure is a toggle, not a one-way hide: clicking brings the
+    // rows back and flips the persisted choice with it.
+    fireEvent.click(screen.getByRole('button', { name: TOGGLE_NAME }))
+    expect(screen.getByRole('region', { name: 'Suggested rooms' }).textContent).toContain(
+      '#general',
+    )
+    expect(useSettingsStore.getState().settings.showSuggestedRooms).toBe(true)
+  })
+
+  it('the G7 idiom: the collapsed heading carries the plain chevron, expanded rotates it', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    const toggle = screen.getByRole('button', { name: TOGGLE_NAME })
+    const chevron = toggle.querySelector('svg')
+    expect(chevron).not.toBeNull()
+    expect(chevron?.getAttribute('aria-hidden')).toBe('true')
+    expect(toggle.querySelector('svg.transition-transform')).not.toBeNull()
+    expect(toggle.querySelector('svg.rotate-180')).not.toBeNull() // expanded default
+
+    fireEvent.click(toggle)
+    expect(toggle.querySelector('svg.rotate-180')).toBeNull() // collapsed: plain chevron
+  })
+
+  it('no disclosure when every suggestion is already active', () => {
+    const store = useAppStore.getState()
+    for (const name of ['lobby', 'general', 'dev', 'random']) {
+      store.upsertRoom(room({ id: `room-${name}`, name }))
+    }
+    render(<Sidebar />)
+
+    // The pre-existing rule stands: nothing joinable → no section, and so
+    // nothing to collapse either.
+    expect(screen.queryByRole('region', { name: 'Suggested rooms' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: TOGGLE_NAME })).not.toBeInTheDocument()
+  })
+})
+
+describe('Room search filter (audit E10)', () => {
+  /**
+   * Audit E10 (umbrella #166, #286) — the rooms section had no way to find
+   * a row once the lists grew. A dumb client-side filter renders at the
+   * top of the section ONLY when the user-grown rows (active + recents)
+   * exceed `ROOM_SEARCH_THRESHOLD` (8, lib/rooms): below it the plain scan
+   * beats typing and the input never renders. It filters Active, Suggested
+   * and Recent rows by case-insensitive substring (one leading `#`
+   * stripped — the E3 quick-switcher convention), Esc clears, sections
+   * with zero matches stand down while a query is active, and a query
+   * matching nothing gets one muted line (the quick-switcher wording,
+   * scoped to rooms). The query is transient component state — never
+   * persisted; a threshold crossing below clears it for free.
+   */
+  const SEARCH_ARIA = 'Filter rooms'
+
+  beforeEach(() => {
+    // Same store reset as the disclosure block: the row counts under the
+    // threshold are exact assertions here, so earlier describes' leftover
+    // joins must not count into them.
+    useAppStore.setState({ activeView: null, rooms: {}, dms: {}, manualDms: {}, recentRooms: [] })
+  })
+
+  /** 5 active rooms + 5 visible recents = 10 user-grown rows (> 8). */
+  function seedLongList(): void {
+    const store = useAppStore.getState()
+    const active = ['alpha', 'bravo', 'charlie', 'delta', 'lobby']
+    store.setActiveView({ kind: 'room', id: 'room-alpha' })
+    for (const name of active) {
+      store.upsertRoom(room({ id: `room-${name}`, name }))
+    }
+    store.setRecentRooms(['eco', 'foxtrot', 'golf', 'hotel', 'india'])
+  }
+
+  it('never renders below the threshold — the short sidebar stays a plain scan', () => {
+    seedStore() // 2 active + 1 visible recent = 3 rows
+    render(<Sidebar />)
+    expect(screen.queryByLabelText(SEARCH_ARIA)).not.toBeInTheDocument()
+    expect(2 + 1).toBeLessThanOrEqual(ROOM_SEARCH_THRESHOLD)
+  })
+
+  it('renders past the threshold and filters every section by substring', () => {
+    seedLongList()
+    render(<Sidebar />)
+    expect(screen.getByLabelText(SEARCH_ARIA)).toBeInTheDocument()
+
+    // Case-insensitive substring over the room name: 'ALP' finds only
+    // #alpha ('alp' is its prefix); every other section empties out.
+    fireEvent.change(screen.getByLabelText(SEARCH_ARIA), { target: { value: 'ALP' } })
+
+    expect(screen.getByText('#alpha')).toBeInTheDocument()
+    expect(screen.queryByText('#bravo')).not.toBeInTheDocument()
+    expect(screen.queryByText('#eco')).not.toBeInTheDocument()
+    // Nothing suggested matches 'alp' → the whole Suggested section hides.
+    expect(screen.queryByRole('region', { name: 'Suggested rooms' })).not.toBeInTheDocument()
+    // No recent matches 'alp' → the section stands down with its rows.
+    expect(screen.queryByRole('region', { name: 'Recent rooms' })).not.toBeInTheDocument()
+  })
+
+  it('a leading # in the query is stripped (the E3 quick-switcher convention)', () => {
+    seedLongList()
+    render(<Sidebar />)
+    fireEvent.change(screen.getByLabelText(SEARCH_ARIA), { target: { value: '#golf' } })
+
+    expect(screen.getByText('#golf')).toBeInTheDocument()
+    expect(screen.queryByText('#alpha')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Recent rooms' }).textContent).not.toContain('#eco')
+  })
+
+  it('Esc clears the query and restores every row', () => {
+    seedLongList()
+    render(<Sidebar />)
+    const input = screen.getByLabelText(SEARCH_ARIA)
+    fireEvent.change(input, { target: { value: 'bravo' } })
+    expect(screen.queryByText('#alpha')).not.toBeInTheDocument()
+
+    fireEvent.keyDown(input, { key: 'Escape' })
+
+    expect(input).toHaveValue('')
+    expect(screen.getByText('#alpha')).toBeInTheDocument()
+    expect(screen.getByText('#india')).toBeInTheDocument()
+  })
+
+  it('a query matching nothing shows the single no-match line (the helpers stand down)', () => {
+    seedLongList()
+    render(<Sidebar />)
+    fireEvent.change(screen.getByLabelText(SEARCH_ARIA), { target: { value: 'zzzz' } })
+
+    expect(screen.getByText('No rooms match "zzzz"')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Active rooms' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Recent rooms' })).not.toBeInTheDocument()
+    // The no-match line replaces, never stacks on, the empty-active helper.
+    expect(screen.queryByText('No active rooms yet.')).not.toBeInTheDocument()
+  })
+
+  it('dropping under the threshold clears a stale query with the input', () => {
+    seedLongList()
+    render(<Sidebar />)
+    const input = screen.getByLabelText(SEARCH_ARIA)
+    fireEvent.change(input, { target: { value: 'bravo' } })
+    expect(screen.queryByText('#alpha')).not.toBeInTheDocument()
+
+    // Leave rooms down to 3 user-grown rows: the input unmounts and the
+    // stale filter must not outlive it. The writes ride act() so the
+    // store subscriptions flush before the assertions.
+    act(() => {
+      for (const name of ['charlie', 'delta']) {
+        const target = Object.values(useAppStore.getState().rooms).find(
+          (roomEntry) => roomEntry.name === name,
+        )
+        if (target !== undefined) useAppStore.getState().removeRoom(target.id)
+      }
+      useAppStore.getState().setRecentRooms([])
+    })
+
+    expect(screen.queryByLabelText(SEARCH_ARIA)).not.toBeInTheDocument()
+    expect(screen.getByText('#alpha')).toBeInTheDocument()
   })
 })
 
@@ -813,5 +1489,132 @@ describe('Sidebar identity footer (audit E4)', () => {
     expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'warning')
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('Fingerprint copied.')).not.toBeInTheDocument()
+  })
+})
+
+describe('Anchored join popover (audit G8)', () => {
+  /**
+   * Audit G8 (umbrella #166, #286) — the join popover used to expand INLINE
+   * under the + Join trigger, pushing the whole sidebar content down. It now
+   * renders through the E8 anchored-popover contract, extracted into
+   * hooks/useAnchoredPopover and shared with the peer menu: portaled to
+   * body, fixed under the trigger, closed by Esc (focus back to the
+   * trigger, A7), by any scroll/resize while open, and by a pointer-down
+   * beyond the trigger and the popover itself. Everything already pinned
+   * keeps working unchanged: the trigger still toggles, the issue #99
+   * executor seam still opens it prefilled, and the E7 offer, D17 busy and
+   * error-alert behaviors live inside untouched (their suites run above and
+   * in passwordRoomsUi.test.tsx).
+   */
+
+  it('the open popover portals out of the sidebar scroll container, anchored to the trigger', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+
+    const form = screen.getByRole('form', { name: 'Join by name' })
+    // No longer a descendant of the sidebar's `overflow-y-auto` wrapper:
+    // opening it cannot push the sidebar content down (the G8 complaint),
+    // and no list growth can clip it.
+    const scrollable = screen
+      .getByRole('region', { name: 'Active rooms' })
+      .closest('.overflow-y-auto')
+    expect(scrollable).not.toBeNull()
+    expect(scrollable?.contains(form)).toBe(false)
+    // It lives directly under the portal target (body), floated by a fixed
+    // wrapper — the E8 anchor discipline shared with the peer menu.
+    expect(form.parentElement).toHaveStyle({ position: 'fixed' })
+    expect(form.parentElement?.parentElement).toBe(document.body)
+    // The trigger announces the popover it owns (the account-menu idiom).
+    const trigger = screen.getByRole('button', { name: '+ Join' })
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+  })
+
+  it('closes on Escape and hands the focus back to the + Join trigger (RNF-05, audit A7)', () => {
+    seedStore()
+    render(<Sidebar />)
+    const trigger = screen.getByRole('button', { name: '+ Join' })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+    // A7 — the dismissal hands the focus back to the trigger instead of
+    // letting it fall to <body>.
+    expect(trigger).toHaveFocus()
+  })
+
+  it('clicking + Join again toggles the popover closed (pre-G8 behavior)', () => {
+    seedStore()
+    render(<Sidebar />)
+    const trigger = screen.getByRole('button', { name: '+ Join' })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.click(trigger)
+
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+  })
+
+  it('closes on a pointer-down outside the trigger and the popover, never on one inside', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+    const form = screen.getByRole('form', { name: 'Join by name' })
+
+    // The popover counts as inside (typing, picking an offer row).
+    fireEvent.mouseDown(form)
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+    // The trigger counts as inside too: its own click toggle stays the one
+    // handler for it (a mousedown-outside close would fight the toggle and
+    // re-open the popover on every click).
+    fireEvent.mouseDown(screen.getByRole('button', { name: '+ Join' }))
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+  })
+
+  it('closes when anything scrolls while open — the fixed anchor is stale (audit E8)', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.scroll(window)
+
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+  })
+
+  it('a scroll scoped to the popover itself does not close it (the E7 list scrolls internally)', () => {
+    seedStore()
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
+    const form = screen.getByRole('form', { name: 'Join by name' })
+
+    // G8 — the offer list caps at a max-height and scrolls internally; a
+    // scroll whose target lives inside the popover moves no anchor.
+    fireEvent.scroll(form)
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+  })
+
+  it('still opens prefilled from the /room executor seam and clears it on close (issue #99)', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    // No click exists on this path — the anchor effect measures the trigger
+    // whenever the seam opens the form.
+    act(() => {
+      useUiStore.getState().openJoinPopover('micasa')
+    })
+    expect(screen.getByLabelText('Room name')).toHaveValue('micasa')
+    expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
+    expect(useUiStore.getState().joinPopoverName).toBeNull()
+    expect(screen.getByRole('button', { name: '+ Join' })).toHaveFocus()
   })
 })

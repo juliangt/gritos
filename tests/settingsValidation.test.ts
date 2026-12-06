@@ -120,6 +120,21 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     expect(normalizeSettings({ globalDm: false }, FALLBACK).globalDm).toBe(false)
   })
 
+  it('defaults the Suggested disclosure to expanded and coerces it by type only (audit E10)', () => {
+    // Absent or hostile → the documented default: true (the untouched
+    // sidebar — collapsing is the user's explicit, persisted choice).
+    expect(DEFAULT_SETTINGS.showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({}, FALLBACK).showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({ showSuggestedRooms: 1 }, FALLBACK).showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({ showSuggestedRooms: 'no' }, FALLBACK).showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({ showSuggestedRooms: null }, FALLBACK).showSuggestedRooms).toBe(true)
+    // Only a real boolean survives, in either direction.
+    expect(normalizeSettings({ showSuggestedRooms: true }, FALLBACK).showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({ showSuggestedRooms: false }, FALLBACK).showSuggestedRooms).toBe(
+      false,
+    )
+  })
+
   it('allows only the real theme enum', () => {
     expect(normalizeSettings({ theme: 'purple' }, FALLBACK).theme).toBe('system')
     expect(normalizeSettings({ theme: 42 }, FALLBACK).theme).toBe('system')
@@ -141,6 +156,40 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     expect(normalizeSettings({ language: 42 }, FALLBACK).language).toBe('auto')
     expect(normalizeSettings({ language: null }, FALLBACK).language).toBe('auto')
     expect(normalizeSettings({ language: true }, FALLBACK).language).toBe('auto')
+  })
+
+  it('accepts only the text-size enum and falls back to medium (audit C10)', () => {
+    // Absent or hostile → the documented default: 'm' (the untouched
+    // Tailwind text scale). Same enum pass as `theme`/`language`.
+    expect(DEFAULT_SETTINGS.textSize).toBe('m')
+    expect(normalizeSettings({}, FALLBACK).textSize).toBe('m')
+    // The three valid values survive verbatim.
+    expect(normalizeSettings({ textSize: 's' }, FALLBACK).textSize).toBe('s')
+    expect(normalizeSettings({ textSize: 'm' }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: 'l' }, FALLBACK).textSize).toBe('l')
+    // Anything else — unknown string, wrong type — falls back.
+    expect(normalizeSettings({ textSize: 'xl' }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: 'SMALL' }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: 42 }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: null }, FALLBACK).textSize).toBe('m')
+    expect(normalizeSettings({ textSize: true }, FALLBACK).textSize).toBe('m')
+  })
+
+  it('accepts only the composer-Enter enum and falls back to send (audit D15)', () => {
+    // Absent or hostile → the documented default: 'send' (the untouched
+    // Enter-sends behavior — an upgrade never silently rewrites the
+    // composer). Same enum pass as `theme`/`language`/`textSize`.
+    expect(DEFAULT_SETTINGS.composerEnter).toBe('send')
+    expect(normalizeSettings({}, FALLBACK).composerEnter).toBe('send')
+    // The two valid values survive verbatim.
+    expect(normalizeSettings({ composerEnter: 'send' }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: 'newline' }, FALLBACK).composerEnter).toBe('newline')
+    // Anything else — unknown string, wrong type — falls back.
+    expect(normalizeSettings({ composerEnter: 'break' }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: 'NEWLINE' }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: 42 }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: null }, FALLBACK).composerEnter).toBe('send')
+    expect(normalizeSettings({ composerEnter: true }, FALLBACK).composerEnter).toBe('send')
   })
 
   it('keeps only well-formed wss:// trackers', () => {
@@ -252,6 +301,9 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
       shareHistory: true,
       globalDm: true,
       language: 'es',
+      textSize: 's',
+      composerEnter: 'newline',
+      showSuggestedRooms: false,
     }
     expect(normalizeSettings(valid, FALLBACK)).toEqual(valid)
   })

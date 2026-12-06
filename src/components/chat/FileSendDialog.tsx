@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Modal } from '../common/Modal'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { StyledSelect } from '../common/StyledSelect'
 import { formatFileSize } from '../../lib/fileSize'
 import { useT } from '../../i18n/index'
 import { fileRecipientDmText, fileRefusalText } from '../settings/messages'
@@ -133,18 +134,20 @@ export function FileSendDialog(props: {
       ) : noPeers ? (
         <p className="mt-2 text-xs text-accent">{t('files.noPeers')}</p>
       ) : (
-        <select
+        // Audit D16 — the themed StyledSelect chrome (native semantics
+        // kept, OS artwork stripped); layout classes ride the wrapper.
+        <StyledSelect
           aria-label={t('files.recipientLabel')}
           value={peerId ?? ''}
           onChange={(event) => setPeerId(event.target.value)}
-          className="mt-2 min-h-10 w-full rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
+          className="mt-2 w-full text-sm"
         >
           {props.peers?.map((peer) => (
             <option key={peer.id} value={peer.id}>
               {peer.nickname}
             </option>
           ))}
-        </select>
+        </StyledSelect>
       )}
 
       {refusal !== null && (

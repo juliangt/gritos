@@ -79,14 +79,15 @@ The user can be connected to **several rooms at once**. Joining a room does not 
 
 **Acceptance**
 
-- Suggested rooms visible: `#lobby`, `#general`, `#dev`, `#random`; a click joins (if there is room).
+- Suggested rooms visible: `#lobby`, `#general`, `#dev`, `#random`; a click joins (if there is room). Audit E10: the section heading is a disclosure (the G7 pill's rotating chevron) whose collapsed choice persists as 8.1's `showSuggestedRooms` (default: visible), and once the user-grown rows (active + recents) exceed 8 a client-side filter input renders at the top of the rooms section — case-insensitive substring over the room name with one leading `#` ignored, `Esc` clears, sections with zero matches stand down behind one muted "no match" line, and the input renders never below that threshold (the query is transient, never persisted).
 - Join by free name: normalization `trim + lowercase + whitespace→'-'`, only `[a-z0-9_-]`, length 1–32. Invalid name → inline error message, no error modal.
-- Simultaneous active-room limit: configurable (1–6, default 4). An attempt above the limit → the join is refused with the "Active room limit reached (N)" notice, surfaced verbatim in the join popover, the deep-link recovery form and the `/room` local lines; no room opens, and freeing a slot is manual (a room's own "Leave" control, then retry).
-- At the limit, the UI offering to leave an active room to join the new one in a single step is **planned, not shipped** (audit E7): today a capped join only shows the notice above (roadmap 12.9).
+- Simultaneous active-room limit: configurable (1–6, default 4). An attempt above the limit → the join is refused with the "Active room limit reached (N)" notice, surfaced verbatim in the join popover, the deep-link recovery form and the `/room` local lines; no room opens.
+- At the limit, the UI offers to leave an active room to join the new one in a single step — **implemented** (audit E7; roadmap 12.9): the join popover lists the active rooms under the notice, each row with a "Leave & join" button that leaves that room and joins the pending one sequentially (the typed name/password carry through; a suggested/recent join rejected from the sidebar is offered too). A room whose feed still holds messages asks the B7 leave confirmation first, success closes the popover with the new room focused, and failure surfaces through the same notice line.
 - Each active room shows its own connection state (section 10.3), peer count included (audit E1: once, inside the status text).
 - "Leave room" closes its connection (frees the mesh) and removes it from the list; optionally it is recorded under Recents.
 - Recent-rooms list (names only, never content) when `rememberRooms` is on; a click rejoins the room. Password-room names are never recorded and an earlier entry is purged when joining with a password (issue #31).
 - Switching the active room does not interrupt the other connections; messages arriving in non-active rooms raise their unread badge.
+- Audit E6 — unread is emphasized beyond the badge: a row with pending messages renders bold, full-contrast text (`font-semibold` + the `text` token, never muted; DM channels too, RF-04), and opening the conversation drops the emphasis in the same write that clears the badge. The selected row keeps its accent-bar treatment (audit A4); Suggested/Recents stay muted. A distinct marker for conversations that mentioned the own nickname is **planned, not shipped**: the store carries no per-conversation mention flag — mention detection lives only behind the notification seam (RF-09, §10.5), so there is nothing to render yet.
 
 ### RF-03 · Room messaging
 
@@ -94,7 +95,7 @@ Sending and receiving text in real time in the active room.
 
 **Acceptance**
 
-- Multiline input: `Enter` sends, `Shift+Enter` inserts a line break; the field grows up to 6 lines.
+- Multiline input: `Enter` sends, `Shift+Enter` inserts a line break; the field grows up to 6 lines. Audit D15: Settings → Appearance can flip `Enter` to insert the line break instead (8.1's `composerEnter: 'newline'`, for Shift-less touch keyboards) — sending then happens via `Ctrl/Cmd+Enter` or the Send button, `Shift+Enter` keeps its break in both modes, and the slash/mention popups keep picking on `Enter` in both modes (10.7).
 - Maximum message length: 4000 characters; the UI indicates it and blocks sending above it.
 - **Limited and safe** Markdown rendering: `**bold**`, `*italic*`, `` `code` ``, ``` blocks, `[text](https://…)` with `http`/`https` schemes only, line breaks. **No raw HTML** (everything is escaped) and no images/video (D3).
 - Mentions: the text `@nickname` highlighted when it matches (case-insensitively, word-bounded) your own nickname or that of present peers.
@@ -164,6 +165,8 @@ A modal with three tabs. Every change is saved to `localStorage` instantly.
 **Appearance**
 
 - Theme: Light / Dark / System (default System).
+- Text size: Small / Medium / Large (default Medium; audit C10) — re-scales the UI text live through the `data-textsize` attribute on <html> (8.1's `textSize`), without a reload and without moving the touch/text floors.
+- Composer Enter key: Enter sends (default) / Enter inserts a line break (audit D15) — 8.1's `composerEnter`; the newline choice makes Ctrl/Cmd+Enter or the Send button the send paths (RF-03), applied without a reload.
 - Initial sidebar collapsed state (remembered).
 
 ### RF-08 · Panic button
@@ -346,6 +349,9 @@ interface Settings {
   shareHistory: boolean // issue #102 — opt-in history gossip (the "Share my recent history with late joiners" toggle of Settings → Privacy): only when true may an explicit `hist-req` request (7.1) be answered with at most the last 50 chat messages of that room held in memory (never DMs or system lines, 7.3). Default: false — silence by default. Lives inside gritos:settings (8.2), so the panic button wipes it
   globalDm: boolean // issue #105 — opt-in global DM channel (12.5): joining the well-known signal swarm and admitting fingerprint knocks (the "Global DM channel" toggle of Settings → Privacy). Default: false — off; joining exposes IP, fingerprint and nickname to the swarm (9.5), so turning it on is a visible privacy decision, never a silent one. Lives inside gritos:settings (8.2), so the panic button wipes it; turning it off leaves the swarm ON THE SPOT and destroys its in-memory state and its channels (12.5)
   language: 'en' | 'es' | 'auto' // issue #119 — UI language (10.10). Default: 'auto' follows the browser (Spanish when navigator.language starts with "es", English otherwise); an explicit 'en'/'es' wins over the browser. Validated by normalizeSettings like every other field (any other value falls back to the default) and persisted inside gritos:settings (8.2) — no sixth localStorage key, so the panic button wipes it with the rest
+  textSize: 's' | 'm' | 'l' // audit C10 (polish, #166) — UI text size. Default: 'm' leaves the Tailwind text scale untouched; 's'/'l' re-scale the `--text-*` theme variables through a `data-textsize` attribute on <html> (src/styles/index.css) applied live by useTextSize, so the feed/composer text grows or shrinks while the spacing-derived floors (the ≥40 px hit areas of audit A5 and the 12 px `text-xs` floor pinned at Small, audits A10/C7) stay pixel-exact. Validated by normalizeSettings (any other value falls back to 'm') and persisted inside gritos:settings (8.2), wiped by the panic button with the rest
+  composerEnter: 'send' | 'newline' // audit D15 (polish, #166) — composer Enter-key behavior. Default: 'send' is the untouched RF-03 path (Enter sends, Shift+Enter inserts the line break); 'newline' serves the Shift-less touch keyboards: plain Enter inserts the line break and sending happens via Ctrl/Cmd+Enter or the Send button (ChatInput applies it live to the very next keystroke, and its helper line names the send paths; the slash/mention popups keep picking on Enter in both modes, 10.7). Validated by normalizeSettings (any other value falls back to 'send') and persisted inside gritos:settings (8.2), wiped by the panic button with the rest
+  showSuggestedRooms: boolean // audit E10 (polish, #166) — the sidebar's Suggested-section disclosure (10.1). Default: true, the untouched sidebar; collapsing the section through its heading's chevron persists false inside gritos:settings (8.2), wiped by the panic button with the rest, and normalizeSettings accepts only a real boolean (anything else falls back to true). Presentation-only companion, deliberately NOT a setting: the rooms-section filter input (RF-02) renders only while the active + recent rows exceed ROOM_SEARCH_THRESHOLD (8) and its query is transient component state — never persisted
 }
 
 interface Identity {
@@ -534,7 +540,7 @@ Aesthetic: minimalist, fast, clean. Moderate information density, system sans ty
 
 - **Collapsible sidebar** (a button and the `Ctrl/Cmd+B` shortcut; on mobile it is a _drawer_).
   - The _Active_ section: connected rooms with unread badge and status dot.
-  - The _Suggested_ and _Recent_ sections (when `rememberRooms`).
+  - The _Suggested_ and _Recent_ sections (when `rememberRooms`). Audit E10: the Suggested heading is a disclosure whose collapsed choice persists (8.1's `showSuggestedRooms`), and past 8 active+recent rows a room filter input appears above the sections (RF-02).
   - The **+ Join** button: a popover with name (and optional password).
   - The _Peers_ section of the active view: nickname, latency dot, click → menu (Direct message / Copy fingerprint / Mute).
 - **Main area**: header (name with `#`, 🔒 when applicable, connection status — the peer count renders once, inside the status text (10.3, audit E1) — share and QR invite (section 10.8), settings), feed, input bar.
@@ -602,7 +608,7 @@ A 100 % client-side feature: no protocol change whatsoever (section 7 stays inta
 Cross-cutting guarantees:
 
 - **An unknown verb is never sent**: `/foo …` produces only the local "Unknown command — /help" line — no literal text with `/` reaches the network by accident. To send a message that starts with `/` there is the escape documented in `/help`: `\/hello` sends "/hello" (the backslash is removed on send).
-- **Keyboard autocomplete (RNF-05)**: when typing `/`, the composer opens a candidate popup with the ARIA combobox pattern — the textarea is `role="combobox"`, the list `role="listbox"` with `aria-activedescendant`, options never focusable: focus never leaves the textarea; `↑ ↓ Enter Esc` govern the list, and a verb with no candidates opens no popup.
+- **Keyboard autocomplete (RNF-05)**: when typing `/`, the composer opens a candidate popup with the ARIA combobox pattern — while the popup is open the textarea is `role="combobox"`, the list `role="listbox"` with `aria-activedescendant` announcing the active candidate, options never focusable: focus never leaves the textarea; `↑ ↓ Enter Esc` govern the list, and a verb with no candidates opens no popup. The combobox role rides the popup's own gating (audit A12): at rest — plain text, an empty composer, a dismissed token or a candidate-less verb — the textarea announces as a plain textarea, never as a collapsed combobox. Audit D13 — the same pattern covers the composer's second popup: typing an `@` at a token start (beginning of the text or right after whitespace, never mid-word) followed by a partial nick opens a mention-suggestion popup listing the current conversation's roster nicknames — the room's peers or the DM peer, never the user themselves — filtered by case-insensitive prefix, with identical combobox mechanics and keyboard model: `↑ ↓` cycle, `Enter`/`Tab` insert the completed `@nick ` as plain composer text (one trailing space; the wire format is untouched — the chips render per the existing highlighting), `Esc` dismisses, a token with no matches opens nothing. Only an actually-open popup (either one) turns the textarea into a combobox.
 - **Every command is operable with the keyboard alone**, from opening the popup to execution.
 
 ### 10.8 Room sharing and QR invite code (issues #41 and #100)
@@ -651,7 +657,7 @@ The "QR" button (issue #100) opens a popover that encodes **exactly that same li
 6. i18n and editable/deletable messages.
 7. Forward secrecy in DMs (issue #25; design note in 12.1): **the minimum is implemented** (issue #93) — per-session ephemeral DM keys (9.2); the complete solution remains future work: _prekeys_ + _double ratchet_ (the issue's phase B).
 8. DMs with no shared room via manual peer connection (issue #97; design note in 12.2): **implemented** — copy/paste signaling with literally zero infrastructure; complementary to item 3 (the global signaling channel), also already implemented.
-9. At the active-room cap, a one-step "leave an active room to join the new one" offer in the join popover (RF-02; audit E7): **planned, not implemented** — today a capped join is refused with the "Active room limit reached (N)" notice alone, and freeing a slot is a manual two-step (leave from the room's sidebar control, then retry the join).
+9. At the active-room cap, a one-step "leave an active room to join the new one" offer in the join popover (RF-02; audit E7): **implemented** — a capped join shows the "Active room limit reached (N)" notice with the active rooms listed under it, each row offering "Leave & join": the chosen room is left and the pending join (the typed name/password, or the suggested/recent name rejected from the sidebar) runs sequentially, awaiting the leave before re-checking the cap; a room holding messages asks the B7 leave confirmation first, the in-flight row shows the D17 busy pattern (spinner + "Leaving & joining…"), success closes the popover with the new room focused and failure surfaces the manager error line.
 
 ### 12.1 Design note: forward secrecy in DMs (issue #25)
 

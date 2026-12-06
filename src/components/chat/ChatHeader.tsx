@@ -115,13 +115,15 @@ export function ChatHeader(props: {
       {props.showSwitcher === true && <RoomSwitcher />}
 
       {props.room === null ? (
-        <h1 className="text-sm font-semibold">gritos</h1>
+        <h1 className="text-base font-semibold">gritos</h1>
       ) : (
         <>
           {/* Audit B1 — the title shares row 1 only with fixed-size buttons,
               so `min-w-0 truncate` under real width pressure still leaves a
-              readable name: the status text is the element that yields. */}
-          <h1 className="min-w-0 truncate text-sm font-semibold">
+              readable name: the status text is the element that yields.
+              Audit C7 — the title sits at the top of the type scale
+              (16px/600) instead of sharing the 14px body size. */}
+          <h1 className="min-w-0 truncate text-base font-semibold">
             #{props.room.name}
             {props.room.hasPassword && (
               <span

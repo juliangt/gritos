@@ -87,6 +87,38 @@ describe('Accessibility (RNF-05)', () => {
     expect(dms.queryByRole('list')).not.toBeInTheDocument()
   })
 
+  it('message-row icon-only affordances carry accessible names (audit D13)', () => {
+    // The row action buttons are icon-only (glyph SVGs): each must speak
+    // its purpose through an accessible name — the reaction opener, the
+    // D13 copy action and the coarse-pointer ⋯ trigger.
+    render(
+      <MessageFeed
+        messages={[
+          {
+            id: 'm0',
+            roomId: 'room-lobby',
+            authorId: 'peer-1',
+            authorNick: 'luna-cauta',
+            text: 'hola',
+            ts: 1_760_000_000_000,
+            encrypted: false,
+            status: 'delivered',
+            kind: 'user',
+          },
+        ]}
+        peers={[peer('peer-1', 'luna-cauta')]}
+        fifoTrimmed={false}
+        expiredCount={0}
+        recoveredCount={0}
+        ariaLabel="feed"
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: 'React' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Message actions' })).toBeInTheDocument()
+  })
+
   it('the join popover closes with Esc', () => {
     seedSidebar()
     render(<Sidebar />)

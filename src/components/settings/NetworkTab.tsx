@@ -5,6 +5,8 @@ import { useRoomManager } from '../../hooks/useRoomManager'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { Spinner } from '../common/Spinner'
+import { StyledSelect } from '../common/StyledSelect'
 import { CloseIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import { Toggle } from './Toggle'
@@ -24,7 +26,10 @@ import { Toggle } from './Toggle'
  * uncommitted draft edits while live. Audit F4: switching a row's type
  * select swaps ONLY the URL's scheme prefix (the typed host:port survives),
  * and the credentials toggle renders only while a TURN row actually exists
- * — its stored setting is never touched while it is hidden.
+ * — its stored setting is never touched while it is hidden. Audit H5: the
+ * Reconnect-all button holds the shared Spinner + 'Reconnecting…' busy state
+ * for the whole leave→rejoin sweep (it awaits reconnectAll through the hook
+ * seam now, and the early return gates double-submits from either path).
  */
 
 /** wss:// scheme + something after it. */
@@ -114,6 +119,11 @@ export function NetworkTab() {
       Object.values(state.manualDms).some((channel) => channel.available),
   )
   const [reconnectConfirmOpen, setReconnectConfirmOpen] = useState(false)
+  // Audit H5 — the sweep in flight: leave→rejoin runs sequentially for EVERY
+  // room (password rooms re-derive their key through the 600k-iteration
+  // PBKDF2), so the button holds the shared busy state until reconnectAll
+  // resolves. Also the double-submit gate for both call paths.
+  const [reconnecting, setReconnecting] = useState(false)
 
   // Draft lists: valid values commit to the store on every change; invalid
   // ones stay in the draft and surface the inline error instead.
@@ -212,13 +222,26 @@ export function NetworkTab() {
     return Number.parseInt(maxRoomsDraft, 10) !== settings.maxActiveRooms
   }, [trackerDraft, iceDraft, maxRoomsDraft, settings])
 
+  // Audit H5 — the awaited sweep: the button stays in the busy state until
+  // the whole leave→rejoin sequence resolves, whatever path started it.
+  const runReconnectAll = async (): Promise<void> => {
+    if (reconnecting) return
+    setReconnecting(true)
+    try {
+      await reconnectAll()
+    } finally {
+      setReconnecting(false)
+    }
+  }
+
   // Audit F3 — the B7 consent pattern: with something live, Reconnect-all
   // opens the shared ConfirmDialog first (cancel/Esc/backdrop abort); with
   // nothing live it acts immediately — no pointless dialog. The manager call
   // itself is untouched.
   const requestReconnectAll = (): void => {
+    if (reconnecting) return
     if (hasLiveConnections) setReconnectConfirmOpen(true)
-    else void reconnectAll()
+    else void runReconnectAll()
   }
 
   return (
@@ -276,7 +299,9 @@ export function NetworkTab() {
         {iceDraft.map((row, index) => (
           <div key={index} className="flex flex-col gap-1 rounded-lg border border-border p-2">
             <div className="flex items-center gap-1">
-              <select
+              {/* Audit D16 — the themed StyledSelect chrome (native
+                  semantics kept, OS artwork stripped). */}
+              <StyledSelect
                 value={row.kind}
                 aria-label={t('settings.iceTypeRowLabel', { index: index + 1 })}
                 onChange={(event) => {
@@ -285,11 +310,11 @@ export function NetworkTab() {
                   // user typed survives the switch verbatim.
                   updateIceRow(index, { kind, url: swapIceScheme(row.url, kind) })
                 }}
-                className="min-h-10 rounded-md border border-border-strong bg-surface px-1 py-1 text-xs"
+                className="text-xs"
               >
                 <option value="stun">{t('settings.stunOption')}</option>
                 <option value="turn">{t('settings.turnOption')}</option>
-              </select>
+              </StyledSelect>
               <input
                 type="text"
                 value={row.url}
@@ -402,13 +427,23 @@ export function NetworkTab() {
         )}
         {/* Audits C4 + F3 — the demoted Reconnect-all: a disruptive bulk
             action, not a primary CTA. The shared secondary variant carries
-            the complete hover/press/disabled state set. */}
+            the complete hover/press/disabled state set. Audit H5 — while the
+            sweep runs, the D17 busy idiom (Spinner aria-hidden + state label)
+            rides the disabled dim. */}
         <button
           type="button"
           onClick={requestReconnectAll}
+          disabled={reconnecting}
           className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
         >
-          {t('settings.reconnectAll')}
+          {reconnecting ? (
+            <span className="flex items-center gap-1.5">
+              <Spinner className="h-3 w-3 shrink-0 border-current" />
+              {t('settings.reconnectingBusy')}
+            </span>
+          ) : (
+            t('settings.reconnectAll')
+          )}
         </button>
       </div>
 
@@ -423,7 +458,7 @@ export function NetworkTab() {
         confirmLabel={t('settings.reconnectConfirm')}
         onConfirm={() => {
           setReconnectConfirmOpen(false)
-          void reconnectAll()
+          void runReconnectAll()
         }}
         onCancel={() => setReconnectConfirmOpen(false)}
       />

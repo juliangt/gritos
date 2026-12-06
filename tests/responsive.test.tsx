@@ -8,6 +8,7 @@ import { resetManagerForTests } from '../src/lib/p2p/roomManager'
 import { useAppStore, type Identity } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { installFakeTrystero } from './fakeTrystero'
+import faviconSvg from '../public/favicon.svg?raw'
 
 /**
  * Responsive check for the drawer layout (M6, RNF-05/plan §4; audit B8):
@@ -133,6 +134,27 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     const shell = view.container.querySelector('.h-dvh')
     expect(shell, 'the ChatLayout root keeps the h-dvh shell sizing').toBeInTheDocument()
     expect(shell).toHaveClass('overflow-hidden')
+  })
+
+  it('the drawer header row anchors the brand mark beside the ✕ (audit C9)', async () => {
+    await renderMobileApp()
+    const drawer = openDrawer()
+    // The only 32×32 artwork inside the drawer is the BrandMark (the icon
+    // set is monochrome 20×20 glyphs); it anchors the B6 header row's left
+    // edge, decorative, while the ✕ keeps the right one.
+    const mark = drawer.querySelector('svg[viewBox="0 0 32 32"]')
+    expect(mark, 'the drawer header row carries the BrandMark').not.toBeNull()
+    expect(mark).toHaveAttribute('width', '20')
+    expect(mark).toHaveAttribute('height', '20')
+    expect(mark).toHaveAttribute('aria-hidden', 'true')
+    const row = (mark as Element).parentElement as HTMLElement
+    expect(within(row).getByRole('button', { name: 'Close sidebar' })).toBeInTheDocument()
+    // Byte-faithful to the shipped favicon (the G1 onboarding pin's rule):
+    // the bubble path — the first `d` attribute in the source file —
+    // matches it exactly (the raw import reads the file verbatim).
+    const faviconBubble = /d="([^"]+)"/.exec(faviconSvg)?.[1] ?? ''
+    expect(faviconBubble).not.toBe('')
+    expect(mark?.querySelector('path')?.getAttribute('d')).toBe(faviconBubble)
   })
 
   it('keeps the header, composer and drawer clear of display cutouts (audit B5)', async () => {

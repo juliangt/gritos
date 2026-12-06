@@ -198,6 +198,22 @@ export function ArrowDownIcon(props: IconProps) {
 }
 
 /**
+ * Dropdown chevron (audit D16): the affordance the OS-native select arrow
+ * used to provide, drawn here so the styled select can strip the UA chrome
+ * (`appearance-none`) without losing the "this opens a list" cue.
+ * Decoration only — StyledSelect renders it `aria-hidden` (IconBase) and
+ * `pointer-events-none`; the native <select> announces itself, so the
+ * chevron must stay out of the accessibility tree.
+ */
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5.5 8 10 12.5 14.5 8" />
+    </IconBase>
+  )
+}
+
+/**
  * Self-destructing message (audit D7): stopwatch glyph — a top stem, a body
  * circle and a hand pointing at twelve. Decoration only: the badge that
  * renders it carries its own aria-label/title with the localized expiry
@@ -232,8 +248,8 @@ export function LinkIcon(props: IconProps) {
 /**
  * Global DM channel marker (audit I3): a globe glyph for the channels
  * backed by the opt-in signal swarm (§12.5), replacing the frozen English
- * text marker «(global)». Decoration only: the DmChannelMark badge that
- * renders it carries the translated accessible name and tooltip.
+ * text marker «(global)». Decoration only: the DmChannelMark badge that renders it
+ * carries the translated accessible name and tooltip.
  */
 export function GlobeIcon(props: IconProps) {
   return (
@@ -241,6 +257,51 @@ export function GlobeIcon(props: IconProps) {
       <circle cx="10" cy="10" r="7.25" />
       <ellipse cx="10" cy="10" rx="3.25" ry="7.25" />
       <path d="M2.75 10h14.5" />
+    </IconBase>
+  )
+}
+
+/**
+ * Copy-message action (audit D13): the classic copy glyph — a front sheet
+ * overlapping a back sheet's top-left corner. Decoration only: the row
+ * affordance and the touch-menu entry that render it carry their own
+ * localized aria-label/title (`common.copyMessage`).
+ */
+export function CopyIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="7.5" y="7.5" width="9.5" height="9.5" rx="1.5" />
+      <path d="M12.5 4.75H4.75a1.5 1.5 0 0 0-1.5 1.5v8.25" />
+    </IconBase>
+  )
+}
+
+/**
+ * Password show action (audit G8): an eye — almond outline plus pupil.
+ * Decoration only: the toggle that renders it carries the localized action
+ * label (`sidebar.showPasswordAria`).
+ */
+export function EyeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M2.25 10C4.4 6.6 7 4.9 10 4.9s5.6 1.7 7.75 5.1C15.6 13.4 13 15.1 10 15.1S4.4 13.4 2.25 10Z" />
+      <circle cx="10" cy="10" r="2.5" />
+    </IconBase>
+  )
+}
+
+/**
+ * Password hide action (audit G8): the same eye with a corner-to-corner
+ * slash — the field is currently in plain text and the tap will hide it.
+ * Decoration only: the toggle that renders it carries the localized action
+ * label (`sidebar.hidePasswordAria`).
+ */
+export function EyeOffIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M2.25 10C4.4 6.6 7 4.9 10 4.9s5.6 1.7 7.75 5.1C15.6 13.4 13 15.1 10 15.1S4.4 13.4 2.25 10Z" />
+      <circle cx="10" cy="10" r="2.5" />
+      <path d="m3.5 3.5 13 13" />
     </IconBase>
   )
 }

@@ -2,7 +2,7 @@ import { useEffect, memo, useRef, useState } from 'react'
 import { MarkdownRenderer } from '../../lib/markdown/render'
 import { authorColor } from '../../lib/color'
 import { disambiguatedNickname } from '../../lib/nickname'
-import { formatTimeHHMM } from '../../lib/feed'
+import { formatFullDateTime, formatTimeHHMM } from '../../lib/feed'
 import {
   getRoomSelfPeerId,
   getSelfPeerId,
@@ -16,6 +16,7 @@ import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import {
   CheckIcon,
+  CopyIcon,
   DoubleCheckIcon,
   EllipsisIcon,
   MutedSpeakerIcon,
@@ -23,7 +24,7 @@ import {
   TimerIcon,
 } from '../common/icons'
 import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
-import { showUndoToast } from '../common/toastStore'
+import { showToast, showUndoToast } from '../common/toastStore'
 import type { Message, Peer } from '../../stores/useAppStore'
 
 /** One aggregated chip: a whitelisted emoji and the peerIds reacting with it. */
@@ -189,6 +190,25 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * stale flag. Room-only by construction: DM echoes append only after a
  * successful directed send, so DM rows never carry the flag.
  *
+ * Audit A11 (P3) — the bare HH:MM timestamp is ambiguous across days: the
+ * `<time>` element now carries a `title` with the full local date-time
+ * (`lib/feed.ts` `formatFullDateTime`, deterministic digit arithmetic —
+ * deliberately no `Intl`, the i18n runtime's no-locale-format rule stands),
+ * so hovering the timestamp disambiguates the day. One shared element serves
+ * both row shapes; the visible HH:MM itself is untouched.
+ *
+ * Audit D13 (P2) — copy-message: every user row gains a copy affordance on
+ * BOTH per-row surfaces — a hover/focus-within-revealed inline button (the
+ * shared CopyIcon, D1's reveal vocabulary; on own rows it rides the D4
+ * trailing meta cluster) and, on coarse pointers, a «Copy message» entry in
+ * the ⋯ menu (which therefore now renders on every user row: copying needs
+ * neither a swarm nor a fingerprint, so a manual-channel row without
+ * reactions/mute still gets its menu). The clipboard receives the body's
+ * RAW markdown source (`message.text`, what the wire carried), never the
+ * rendered HTML, and the shared H2 toast confirms («Copied») or honestly
+ * reports a denied clipboard (`common.copyFailed`) — the Sidebar/DmHeader
+ * pattern. System lines keep no affordances.
+ *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
  * rendered slightly dimmed (an opacity step, the system lines' muted
@@ -331,6 +351,23 @@ export const MessageItem = memo(function MessageItem(props: {
   }
   const barVisible = reactionsOffered && (hovered || pinned)
 
+  // Audit D13 (P2) — copy-message: the clipboard receives the body's RAW
+  // markdown source (`message.text` — the same string the wire carried),
+  // never the rendered HTML. Feedback rides the shared H2 toast: success
+  // «Copied», honest warning on a denied clipboard — the exact
+  // Sidebar/DmHeader/PeerList pattern. Available on EVERY user row (own and
+  // others', any channel kind): copying needs no swarm and no fingerprint.
+  const copyMessage = () => {
+    void navigator.clipboard
+      ?.writeText(props.message.text)
+      .then(() => {
+        showToast({ kind: 'success', message: t('common.copied') })
+      })
+      .catch(() => {
+        showToast({ kind: 'warning', message: t('common.copyFailed') })
+      })
+  }
+
   // Audit D4 — the row chrome that BOTH row shapes render, extracted once:
   // other-author rows keep every piece on the author line, own rows carry
   // the same elements on the body's trailing meta cluster — identical JSX,
@@ -339,7 +376,16 @@ export const MessageItem = memo(function MessageItem(props: {
   // renders them in exactly one branch; they are plain elements, so the
   // memo contract is untouched.)
   const timeEl = (
-    <time dateTime={new Date(props.message.ts).toISOString()} className="text-muted">
+    // Audit A11 (P3) — the visible HH:MM is ambiguous across days; the
+    // native tooltip carries the full local date-time (deterministic, no
+    // Intl — the locale-neutral format rule stands). The same element rides
+    // both row shapes (author line / D4 meta cluster), so one title covers
+    // every message timestamp.
+    <time
+      dateTime={new Date(props.message.ts).toISOString()}
+      title={formatFullDateTime(props.message.ts)}
+      className="text-muted"
+    >
       {formatTimeHHMM(props.message.ts)}
     </time>
   )
@@ -386,74 +432,87 @@ export const MessageItem = memo(function MessageItem(props: {
   // and the ordinary ✓/✓✓ receipt returns. A delivered status always wins
   // over a stale flag: a peer can only receipt a message it received.
   const queuedReceipt = props.message.queued === true && props.message.status !== 'delivered'
-  const touchTrigger =
-    (reactionsOffered || muteAuthor !== null) && (
-      /* Audit D1 — the coarse-pointer path: a small muted ⋯ trigger next
-          to the timestamp (subtle but discoverable), shown ONLY on coarse
-          pointers — where the hover reveal above cannot exist — and
-          opening a per-row menu with the SAME actions, labels and store
-          calls as the inline buttons (PeerList menu pattern: Esc and
-          outside-pointer-down dismissal via the row effect, closes after
-          an action). The wrapper span hides with the trigger on fine
-          pointers, so no stray flex gap remains on desktop rows. Anchor
-          mirrors the row alignment: own rows grow the menu leftward. */
-      <span className="relative hidden pointer-coarse:inline-flex">
-        <button
-          type="button"
+  const touchTrigger = (
+    /* Audit D1 — the coarse-pointer path: a small muted ⋯ trigger next
+        to the timestamp (subtle but discoverable), shown ONLY on coarse
+        pointers — where the hover reveal above cannot exist — and
+        opening a per-row menu with the SAME actions, labels and store
+        calls as the inline buttons (PeerList menu pattern: Esc and
+        outside-pointer-down dismissal via the row effect, closes after
+        an action). The wrapper span hides with the trigger on fine
+        pointers, so no stray flex gap remains on desktop rows. Anchor
+        mirrors the row alignment: own rows grow the menu leftward.
+        Audit D13 — the trigger now renders on EVERY user row: the copy
+        action is unconditional (no swarm, no fingerprint needed), so the
+        menu always carries at least that entry. */
+    <span className="relative hidden pointer-coarse:inline-flex">
+      <button
+        type="button"
+        aria-label={t('common.messageActions')}
+        title={t('common.messageActions')}
+        aria-expanded={menuOpen}
+        onClick={() => setMenuOpen((open) => !open)}
+        className={
+          buttonStyle(
+            'ghost',
+            'hidden px-0.5 text-muted hover:text-text pointer-coarse:inline-flex',
+          ) + ` ${INLINE_HIT_AREA}`
+        }
+      >
+        {/* Audit C1 — the ⋯ glyph is the shared EllipsisIcon. */}
+        <EllipsisIcon size={14} />
+      </button>
+      {menuOpen && (
+        <div
+          role="menu"
           aria-label={t('common.messageActions')}
-          title={t('common.messageActions')}
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((open) => !open)}
-          className={
-            buttonStyle(
-              'ghost',
-              'hidden px-0.5 text-muted hover:text-text pointer-coarse:inline-flex',
-            ) + ` ${INLINE_HIT_AREA}`
-          }
+          className={`absolute top-full z-10 mt-1 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md ${
+            own ? 'right-0' : 'left-0'
+          }`}
         >
-          {/* Audit C1 — the ⋯ glyph is the shared EllipsisIcon. */}
-          <EllipsisIcon size={14} />
-        </button>
-        {menuOpen && (
-          <div
-            role="menu"
-            aria-label={t('common.messageActions')}
-            className={`absolute top-full z-10 mt-1 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md ${
-              own ? 'right-0' : 'left-0'
-            }`}
+          {reactionsOffered && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                // The SAME bar the opener pins (click → bar → pick
+                // becomes menu → bar → pick, one code path).
+                setPinned(true)
+              }}
+              className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+            >
+              {t('common.reactionAdd')}
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false)
+              copyMessage()
+            }}
+            className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
           >
-            {reactionsOffered && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false)
-                  // The SAME bar the opener pins (click → bar → pick
-                  // becomes menu → bar → pick, one code path).
-                  setPinned(true)
-                }}
-                className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
-              >
-                {t('common.reactionAdd')}
-              </button>
-            )}
-            {muteAuthor !== null && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false)
-                  muteAuthor()
-                }}
-                className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
-              >
-                {muteAuthorAction(displayName)}
-              </button>
-            )}
-          </div>
-        )}
-      </span>
-    )
+            {t('common.copyMessage')}
+          </button>
+          {muteAuthor !== null && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                muteAuthor()
+              }}
+              className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+            >
+              {muteAuthorAction(displayName)}
+            </button>
+          )}
+        </div>
+      )}
+    </span>
+  )
   const reactionOpener =
     reactionsOffered && (
       <button
@@ -494,6 +553,25 @@ export const MessageItem = memo(function MessageItem(props: {
         <MutedSpeakerIcon size={14} />
       </button>
     )
+  // Audit D13 (P2) — the fine-pointer copy affordance: the same hover/
+  // focus-within reveal, ghost styling and inline hit area as the 🙂/🔇
+  // row buttons, offered on every user row (own rows carry it in the D4
+  // trailing meta cluster). The touch menu above exposes the same action
+  // on coarse pointers.
+  const copyButton = (
+    <button
+      type="button"
+      aria-label={t('common.copyMessage')}
+      title={t('common.copyMessage')}
+      onClick={copyMessage}
+      className={
+        buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+        ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
+      }
+    >
+      <CopyIcon size={14} />
+    </button>
+  )
 
   return (
     <div
@@ -543,6 +621,7 @@ export const MessageItem = memo(function MessageItem(props: {
           {recoveredBadge}
           {touchTrigger}
           {reactionOpener}
+          {copyButton}
           {muteButton}
         </div>
       )}
@@ -609,6 +688,7 @@ export const MessageItem = memo(function MessageItem(props: {
             {recoveredBadge}
             {touchTrigger}
             {reactionOpener}
+            {copyButton}
           </span>
         )}
       </div>

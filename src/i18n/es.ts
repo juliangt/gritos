@@ -84,6 +84,11 @@ export const es: Translations = {
 
   'common.continue': 'Continuar',
   'common.join': 'Unirse',
+  // Auditoría D17 — etiqueta de «ocupado» del botón de unirse del popover:
+  // visible con el spinner compartido mientras corre la unión (las salas
+  // con contraseña pagan aquí la derivación PBKDF2, una espera que el
+  // usuario nota).
+  'common.joining': 'Uniéndose…',
   'common.send': 'Enviar',
   'common.settings': 'Ajustes',
   'common.dismissNotice': 'Descartar el aviso',
@@ -124,6 +129,12 @@ export const es: Translations = {
   'common.reactionsRow': 'Reacciones',
   'common.reactQuickPick': 'Reaccionar con {emo}',
   'common.messageActions': 'Acciones del mensaje',
+
+  // Auditoría D13 — nombre accesible/tooltip de la acción de copia de la
+  // fila y su entrada en el menú táctil: copia la fuente markdown del
+  // cuerpo del mensaje (sin el HTML renderizado); el par de avisos
+  // common.copied/common.copyFailed confirma el resultado.
+  'common.copyMessage': 'Copiar el mensaje',
 
   'common.updateAvailable': 'Nueva versión disponible',
   'common.updateReload': 'Recargar',
@@ -234,7 +245,14 @@ export const es: Translations = {
   'settings.allowNotifications': 'Permitir notificaciones',
   'settings.permissionGranted': 'Permiso concedido.',
   'settings.permissionDefault': 'Permiso no solicitado.',
-  'settings.permissionDenied': 'Permiso denegado. Actívalo en la configuración del navegador.',
+  /** Audit F6 — tuteo: el aviso sigue siendo honesto y ahora dice DÓNDE
+   * mirar (el candado o el icono de configuración del sitio en la barra de
+   * direcciones, la vía que todos los navegadores exponen para los permisos
+   * por sitio). Sin enlace externo a propósito: las URLs `chrome://`/
+   * `about:` no se pueden abrir desde una página y los enlaces profundos a
+   * las páginas de soporte caducan y dependen del idioma. */
+  'settings.permissionDenied':
+    'Permiso denegado. Abre el candado o el icono de configuración del sitio en la barra de direcciones y permite allí las notificaciones.',
   'settings.permissionUnsupported': 'Tu navegador no admite notificaciones.',
   'settings.rememberRoomsLabel': 'Recordar las salas recientes',
 
@@ -256,6 +274,8 @@ export const es: Translations = {
   'settings.regenerateDialogBody':
     'Se generará un nuevo par de claves: tu huella cambiará y los canales DM con tus pares dejarán de coincidir. ¿Continuar?',
   'settings.regenerateConfirm': 'Regenerar',
+  // Audit H5 — busy label while regeneration runs (D17 idiom).
+  'settings.regeneratingBusy': 'Regenerando…',
 
   /**
    * Privacy tab — the transport-identity reset (issue #154): clears the
@@ -270,6 +290,8 @@ export const es: Translations = {
   'settings.transportIdentityDialogBody':
     'Se borrará la clave de firma de transporte guardada en este navegador y la app se recargará: las salas y el canal de señalización te verán como un par nuevo. ¿Continuar?',
   'settings.transportIdentityConfirm': 'Restablecer',
+  // Audit H5 — busy label while the record clears, before the reload.
+  'settings.transportResetBusy': 'Restableciendo…',
 
   'settings.autoJoinLobbyLabel': 'Unirse a #lobby automáticamente al iniciar',
   'settings.customTrackersHeading': 'Relays personalizados',
@@ -294,6 +316,8 @@ export const es: Translations = {
 
   'settings.maxActiveRoomsLabel': 'Límite de salas activas',
   'settings.reconnectAll': 'Reconectar todo',
+  // Audit H5 — busy label while the leave→rejoin sweep runs (D17 idiom).
+  'settings.reconnectingBusy': 'Reconectando…',
   // Audit F3 — the reconnect-all confirmation (while any room/DM is
   // connected) and the pending-changes notice for uncommitted draft edits.
   'settings.reconnectConfirm': 'Reconectar',
@@ -306,6 +330,25 @@ export const es: Translations = {
   'settings.themeDark': 'Oscuro',
   'settings.themeSystem': 'Sistema',
   'settings.collapseSidebarLabel': 'Contraer la barra lateral al iniciar',
+
+  // Audit C10 — the text-size radio group (Settings → Appearance): labels
+  // only; the persisted TextSizeChoice VALUES 's'/'m'/'l' are data, never
+  // translated. The steps re-scale the UI text via the `data-textsize`
+  // attribute on <html>; Medium is the default scale.
+  'settings.textSizeLabel': 'Tamaño del texto',
+  'settings.textSizeSmall': 'Pequeño',
+  'settings.textSizeMedium': 'Mediano',
+  'settings.textSizeLarge': 'Grande',
+
+  // Auditoría D15 — el grupo de radios de la tecla Intro del compositor
+  // (Ajustes → Apariencia): solo etiquetas; los valores persistidos
+  // ComposerEnterChoice ('send'/'newline') son datos, nunca se traducen.
+  // 'send' es el comportamiento intacto (Intro envía); 'newline' da un
+  // salto de línea plano a los teclados táctiles sin Mayús, con
+  // Ctrl/Cmd+Intro o el botón Enviar como vías de envío.
+  'settings.composerEnterLabel': 'Tecla Intro',
+  'settings.composerEnterSend': 'Enviar el mensaje',
+  'settings.composerEnterNewline': 'Insertar un salto de línea',
 
   // Issue #119 — the UI-language picker: only the label and the 'Auto'
   // option translate; 'English'/'Español' are literal endonyms in both
@@ -412,7 +455,32 @@ export const es: Translations = {
   'chat.composerLabel': 'Mensaje',
   'chat.messageAria': 'Escribe un mensaje',
   'chat.messagePlaceholder': 'Mensaje (Markdown)…',
+  // Audit D14 — the narrow-viewport placeholder: under Tailwind's 640 px
+  // `sm` edge the composer's Markdown hint span is hidden (`hidden
+  // sm:inline`), so the placeholder must not advertise Markdown there
+  // either — it never advertises what the screen does not show. ChatInput
+  // switches between this and `chat.messagePlaceholder` through the
+  // breakpoint-matched useMediaQuery hook.
+  'chat.messagePlaceholderPlain': 'Mensaje…',
   'chat.markdownHint': '**negrita** · *cursiva* · `código`',
+  // Auditoría D15 — la línea de ayuda del compositor en el modo Intro
+  // «salto de línea»: nombra las vías de envío (Ctrl/Cmd+Intro y el botón
+  // Enviar, siempre visible) que sustituyen a Intro plano. Se renderiza en
+  // el mismo span `hidden sm:inline` que normalmente muestra
+  // `chat.markdownHint`.
+  'chat.enterNewlineHint': 'Ctrl/Cmd+Intro envía · Mayús+Intro añade un salto de línea',
+
+  // Auditoría D13 — nombre accesible del popup de menciones del compositor
+  // (el segundo listbox en línea: el patrón del popup de comandos sobre el
+  // roster de la conversación — los pares de la sala o el par del DM; nunca
+  // el apodo propio).
+  'chat.mentionPopupLabel': 'Sugerencias de menciones',
+
+  // Audit D14 — accessible name and tooltip of a code block's copy button:
+  // the clipboard receives the block's raw source (what the wire carried),
+  // and the shared H2 toast confirms (`common.copied`) or honestly reports
+  // a denied clipboard (`common.copyFailed`) — the copy-message pattern.
+  'chat.copyCode': 'Copiar código',
 
   'chat.joinWithPasswordLabel': 'Unirse con contraseña',
   'chat.passwordJoinPrompt': 'Si la sala tiene contraseña, únete con ella:',
@@ -482,8 +550,7 @@ export const es: Translations = {
   'feed.emptyRoomShareCta': 'Compartir enlace',
   'feed.emptyRoomQrCta': 'Ver código QR',
   'feed.emptyDm': 'Aún no hay mensajes. Escribe el primero.',
-  'feed.emptyDmList':
-    'Aún no hay mensajes directos. Abre el menú de un par para iniciar una conversación cifrada.',
+  'feed.emptyDmList': 'Aún no hay mensajes directos. Abre el menú de un par para iniciar una.',
   'feed.emptyRecents': 'Aún no hay salas recientes.',
 
   'feed.joinLine': '— {nickname} se ha unido —',
@@ -588,6 +655,15 @@ export const es: Translations = {
   'sidebar.emptyActive': 'Aún no hay salas activas.',
   'sidebar.suggestedRoomsLabel': 'Salas sugeridas',
   'sidebar.suggestedHeading': 'Sugeridas',
+  // Audit E10 — the Suggested section's disclosure (the heading button's
+  // accessible name; the state rides `aria-expanded` and the choice
+  // persists as `showSuggestedRooms`) and the growing-list filter (label +
+  // placeholder; the ellipsis follows copy-style rule 6). `{query}` in the
+  // empty line is the user's raw text.
+  'sidebar.suggestedToggleAria': 'Mostrar u ocultar las salas sugeridas',
+  'sidebar.roomSearchAria': 'Filtrar salas',
+  'sidebar.roomSearchPlaceholder': 'Filtrar salas…',
+  'sidebar.roomSearchEmpty': 'Ninguna sala coincide con "{query}"',
   'sidebar.recentRoomsLabel': 'Salas recientes',
   'sidebar.recentHeading': 'Recientes',
   'sidebar.leaveRoom': 'Abandonar {name}',
@@ -623,6 +699,23 @@ export const es: Translations = {
   'sidebar.encryptedRoomText': '🔒 Sala cifrada',
   'sidebar.roomPasswordAria': 'Contraseña de la sala',
   'sidebar.roomPasswordPlaceholder': 'Contraseña de la sala',
+  // Auditoría G8 — el botón ojo de mostrar/ocultar la contraseña: el nombre
+  // accesible (y el tooltip) enuncia la ACCIÓN del toque y cambia con la
+  // visibilidad del campo.
+  'sidebar.showPasswordAria': 'Mostrar contraseña',
+  'sidebar.hidePasswordAria': 'Ocultar contraseña',
+
+  // Auditoría E7 (RF-02) — al alcanzar el límite de salas activas, el
+  // popover ofrece el intercambio en un solo paso debajo del aviso: la
+  // línea de ayuda nombra la sala pendiente ({name} es un token de
+  // protocolo ya normalizado, de ahí la '#' pegada al placeholder), cada
+  // fila de sala activa lleva el botón «Dejar y entrar» (verbo primero,
+  // docs/copy-style.md, regla 2) y su nombre accesible nombra AMBAS salas.
+  // Tuteo («Abandona», «Dejando y entrando…»).
+  'sidebar.leaveJoinHint': 'Abandona una de tus salas activas para entrar en #{name}:',
+  'sidebar.leaveJoin': 'Dejar y entrar',
+  'sidebar.leaveJoinAria': 'Dejar la sala {room} y entrar en {name}',
+  'sidebar.leaveJoinBusy': 'Dejando y entrando…',
 
   // -------------------------------------------------------------------------
   // slash — slash-command docs and local feedback/error lines (issue #99).

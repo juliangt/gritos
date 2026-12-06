@@ -21,6 +21,17 @@ import {
 /** Spec RF-02 / §10.1 — suggested rooms offered in the sidebar. */
 export const SUGGESTED_ROOMS: readonly string[] = ['lobby', 'general', 'dev', 'random']
 
+/**
+ * Audit E10 (P3, umbrella #166) — the sidebar's room-filter input renders
+ * only when the user's OWN room rows (active + recent, the lists that grow
+ * with use) exceed this count. 8 = the default full sidebar (4 suggestions
+ * + the + Join entry) plus a handful of real rooms: below it a plain scan
+ * beats typing; at 9+ rows the filter earns its row. Presentation-only —
+ * it gates no data, so it is deliberately NOT persisted (unlike the E10
+ * Suggested disclosure, which is a preference).
+ */
+export const ROOM_SEARCH_THRESHOLD = 8
+
 /** RF-02 — inline validation message for a non-normalizable room name.
  * Legacy shim (module-load resolution; see the module docblock). */
 export const INVALID_ROOM_NAME_TEXT = t('settings.invalidRoomName')

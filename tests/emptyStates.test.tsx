@@ -20,6 +20,7 @@ import { QR_DIALOG_LABEL } from '../src/components/settings/messages'
 import { useAppStore, type Identity, type Message } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { installFakeTrystero } from './fakeTrystero'
+import faviconSvg from '../public/favicon.svg?raw'
 
 beforeEach(() => {
   localStorage.clear()
@@ -324,7 +325,9 @@ describe('Audit D11 — empty room call to action', () => {
  * (self-contained, so it cannot fight the sidebar's instance and works
  * whatever the sidebar is doing — collapsed or drawer closed) and the
  * sidebar's suggested rooms as secondary buttons that join directly through
- * the same `joinRoomFocused` seam RoomList's suggestion rows fire.
+ * the same `joinRoomFocused` seam RoomList's suggestion rows fire. Audit
+ * C9 adds the decorative BrandMark (40 px, favicon-faithful) above the
+ * hint — the brand's surface when nothing is focused yet.
  */
 describe('Audit E9 — actionable no-active-room state', () => {
   const HINT = t('chat.noActiveRoomHint')
@@ -356,6 +359,27 @@ describe('Audit E9 — actionable no-active-room state', () => {
     // Touch-appropriate copy: the empty-state main must not mention any
     // keyboard shortcut (the old hint's Ctrl/Cmd+B).
     expect(screen.getByRole('main').textContent).not.toMatch(/Ctrl|Cmd|⌘/)
+  })
+
+  it('carries the decorative brand mark above the hint, byte-faithful to the favicon (audit C9)', () => {
+    render(<App />)
+    // The empty state's only svg is the BrandMark (the popover is closed);
+    // it sits inside the main, before the hint.
+    const empty = screen.getByRole('main')
+    const mark = empty.querySelector('svg')
+    expect(mark).not.toBeNull()
+    expect(empty.firstElementChild).toBe(mark)
+    expect(mark).toHaveAttribute('viewBox', '0 0 32 32')
+    expect(mark).toHaveAttribute('width', '40')
+    expect(mark).toHaveAttribute('height', '40')
+    expect(mark).toHaveAttribute('aria-hidden', 'true')
+    // The artwork must stay byte-faithful to the shipped favicon (the G1
+    // onboarding pin's rule): the bubble path — the first `d` attribute in
+    // the source file — matches it exactly (the raw import reads the file
+    // verbatim).
+    const faviconBubble = /d="([^"]+)"/.exec(faviconSvg)?.[1] ?? ''
+    expect(faviconBubble).not.toBe('')
+    expect(mark?.querySelector('path')?.getAttribute('d')).toBe(faviconBubble)
   })
 
   it('the «Join a room» CTA opens the inline join affordance', () => {

@@ -6,6 +6,7 @@ import { JoinRoomPopover } from './JoinRoomPopover'
 import { useAppStore } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useUiStore } from '../../stores/useUiStore'
+import { renderInPortal, useAnchoredPopover } from '../../hooks/useAnchoredPopover'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -148,6 +149,11 @@ export function Sidebar(props: {
   const recentRooms = useAppStore((state) => state.recentRooms)
   const activeView = useAppStore((state) => state.activeView)
   const rememberRooms = useSettingsStore((state) => state.settings.rememberRooms)
+  // Audit E10 — the Suggested disclosure's state lives in the persisted
+  // settings (the C10/D15 precedent: one field inside `gritos:settings`,
+  // spec §8.2's single record); the toggle is ONE setSettings write.
+  const showSuggestions = useSettingsStore((state) => state.settings.showSuggestedRooms)
+  const setSettings = useSettingsStore((state) => state.setSettings)
   // Issue #99 — /room on a room that may need a password (or any executor
   // path) opens this popover prefilled through the ui-store seam; the local
   // toggle keeps working as before. Either source opens the same form, and
@@ -160,6 +166,10 @@ export function Sidebar(props: {
   // Last joinByName rejection; rendered inside the open popover (issue #87),
   // so it is always set together with joinOpen and cleared on close/success.
   const [joinError, setJoinError] = useState<string | null>(null)
+  // Audit E7 — the name of THAT rejected join (a suggested or recents
+  // click), so a cap rejection inside the popover can offer 'Leave & join'
+  // with a known target. Same lifecycle as joinError.
+  const [joinAttemptName, setJoinAttemptName] = useState<string | null>(null)
   const joinFormOpen = joinOpen || joinPopoverName !== null
 
   const roomList = Object.values(rooms)
@@ -186,13 +196,43 @@ export function Sidebar(props: {
     const { roomId, error } = await joinRoomFocused(name)
     if (error !== null) {
       setJoinError(error)
+      setJoinAttemptName(name)
       setJoinOpen(true)
       return
     }
     setJoinError(null)
+    setJoinAttemptName(null)
     setJoinOpen(false)
     if (roomId !== null) props.onRoomOpened?.()
   }
+
+  /** Closes the join popover and clears everything set with it. */
+  const closeJoinForm = () => {
+    setJoinOpen(false)
+    setJoinError(null)
+    setJoinAttemptName(null)
+    closeJoinPopover()
+  }
+
+  // Audit G8 — the popover no longer expands inline (that pushed the whole
+  // sidebar content down): it renders through the shared anchored-popover
+  // contract (the E8 peer-menu machinery, hooks/useAnchoredPopover),
+  // portaled to body and floated under the + Join trigger. The trigger
+  // counts as "inside" for the outside-close, so its own click toggle stays
+  // the one handler for it, and Esc hands the focus back to it (A7).
+  const joinTriggerRef = useRef<HTMLButtonElement>(null)
+  const { popoverRef: joinPopoverRef, pos: joinPos, openAt: anchorJoinAt } = useAnchoredPopover({
+    open: joinFormOpen,
+    onClose: closeJoinForm,
+    insideRefs: [joinTriggerRef],
+    returnFocusRef: joinTriggerRef,
+  })
+  // Anchor on EVERY open path: the trigger click and the ui-store executor
+  // seam (issue #99 opens the popover without any click to measure). The
+  // anchor callback is stable, so this runs on open transitions only.
+  useEffect(() => {
+    if (joinFormOpen && joinTriggerRef.current !== null) anchorJoinAt(joinTriggerRef.current)
+  }, [joinFormOpen, anchorJoinAt])
 
   return (
     // Audit E4 — the root is now a flex column (no scroll of its own): the
@@ -205,43 +245,58 @@ export function Sidebar(props: {
           rooms={roomList}
           recentRooms={recentRooms}
           showRecents={rememberRooms}
+          showSuggestions={showSuggestions}
           activeRoomId={activeRoomId}
           onOpenRoom={openRoom}
           onLeaveRoom={(roomId) => leaveRoom(roomId)}
           onJoinByName={(name) => void joinByName(name)}
+          onToggleSuggestions={() => setSettings({ showSuggestedRooms: !showSuggestions })}
         />
 
         <div className="flex flex-col gap-2">
           {/* Audit C4 — the '[+ Join]' entry is the secondary variant (a
-              standalone control, not a list row). */}
+              standalone control, not a list row). Audit G8 — the trigger
+              announces the floating form it owns and carries the anchor ref
+              the portaled popover hangs from. */}
           <button
             type="button"
+            ref={joinTriggerRef}
             onClick={() => setJoinOpen((open) => !open)}
             aria-expanded={joinFormOpen}
+            aria-haspopup="dialog"
             className={buttonStyle('secondary', 'px-2 py-1.5 text-left text-sm font-medium') + ` ${ACTION_AREA}`}
           >
             {t('sidebar.joinEntry')}
           </button>
-          {joinFormOpen && (
-            <JoinRoomPopover
-              // Issue #87: a rejected joinByName (e.g. the RF-02 cap) surfaces
-              // inside this popover; onJoined/onDismiss clear it with it.
-              // Issue #99: an executor request prefills the name.
-              initialName={joinPopoverName ?? undefined}
-              managerError={joinError}
-              onJoined={() => {
-                setJoinOpen(false)
-                setJoinError(null)
-                closeJoinPopover()
-                props.onRoomOpened?.()
-              }}
-              onDismiss={() => {
-                setJoinOpen(false)
-                setJoinError(null)
-                closeJoinPopover()
-              }}
-            />
-          )}
+          {joinFormOpen &&
+            // Audit G8 — portaled to body, fixed under the trigger (the E8
+            // anchor discipline shared with the peer menu): opening it can
+            // no longer push the sidebar content down, and no sidebar scroll
+            // container can clip it. The wrapper is the sidebar's inner
+            // width (w-64 minus its padding) so the form keeps its size.
+            renderInPortal(
+              <div
+                ref={joinPopoverRef}
+                style={{ position: 'fixed', top: joinPos.top, left: joinPos.left }}
+                className="z-10 w-[232px]"
+              >
+                <JoinRoomPopover
+                  // Issue #87: a rejected joinByName (e.g. the RF-02 cap) surfaces
+                  // inside this popover; onJoined/onDismiss clear it with it.
+                  // Issue #99: an executor request prefills the name.
+                  // Audit E7: the rejected join's name rides along, so a cap
+                  // rejection can offer 'Leave & join' with a known target.
+                  initialName={joinPopoverName ?? undefined}
+                  managerError={joinError}
+                  attemptedName={joinAttemptName ?? undefined}
+                  onJoined={() => {
+                    closeJoinForm()
+                    props.onRoomOpened?.()
+                  }}
+                  onDismiss={closeJoinForm}
+                />
+              </div>,
+            )}
         </div>
 
         <PeerList room={activeRoom} />

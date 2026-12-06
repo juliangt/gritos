@@ -183,6 +183,18 @@ describe('totalUnread (pure)', () => {
   it('is zero on a fresh state', () => {
     expect(totalUnread(useAppStore.getState())).toBe(0)
   })
+
+  it('reads the single field the E6 sidebar emphasis derives from (audit E6)', () => {
+    // Audit E6 — the unread row emphasis (bold `text-text` in
+    // RoomList/DmList) and the count pill are presentation over the SAME
+    // `unread` field this cue sum reads: there is no parallel emphasis
+    // state, so draining a conversation retires the title badge, the pill
+    // and the bold text in one store write.
+    useAppStore.setState({ rooms: { r1: makeRoom({ unread: 2 }) } })
+    expect(totalUnread(useAppStore.getState())).toBe(2)
+    useAppStore.setState({ rooms: { r1: makeRoom({ unread: 0 }) } })
+    expect(totalUnread(useAppStore.getState())).toBe(0)
+  })
 })
 
 describe('unreadTitle (pure)', () => {

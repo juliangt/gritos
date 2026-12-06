@@ -50,7 +50,11 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
 
   it('shows the app mark: the favicon artwork inlined at 48px, decorative (audit G1)', () => {
     const { container } = render(<OnboardingScreen />)
-    const mark = container.querySelector('main svg')
+    // Audit D16 — the G1 quick pickers now render through StyledSelect,
+    // whose decorative chevron svgs (20×20) sit BEFORE the brand column in
+    // the DOM, so the mark is addressed by its own 48 px rendering instead
+    // of document order.
+    const mark = container.querySelector('main svg[width="48"]')
     expect(mark).not.toBeNull()
     expect(mark).toHaveAttribute('viewBox', '0 0 32 32')
     expect(mark).toHaveAttribute('width', '48')
@@ -150,7 +154,7 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     expect(input().value).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
   })
 
-  it('shows a disabled "Entering…" submit while the identity generates, refusing double-submits (audit G1)', async () => {
+  it('shows a disabled "Entering…" submit with the shared spinner while the identity generates, refusing double-submits (audits G1 + H5)', async () => {
     render(<OnboardingScreen />)
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
 
@@ -177,6 +181,11 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
       // same flush is a no-op (the ref guard backs the React state).
       const busy = screen.getByRole('button', { name: 'Entering…' })
       expect(busy).toBeDisabled()
+      // Audit H5 — the D17 busy idiom: the shared G4 Spinner (aria-hidden)
+      // rides the state label inside the disabled button.
+      const spinner = busy.querySelector('span[aria-hidden="true"]')
+      expect(spinner).not.toBeNull()
+      expect(spinner).toHaveClass('motion-safe:animate-spin')
       submitForm()
       expect(screen.getByRole('button', { name: 'Entering…' })).toBeDisabled()
       expect(screen.queryByRole('button', { name: 'Enter →' })).not.toBeInTheDocument()

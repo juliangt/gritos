@@ -148,4 +148,87 @@ describe('settings persistence (spec §8.2)', () => {
     const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
     expect(freshStore.getState().settings.language).toBe('es')
   })
+
+  it('persists and rehydrates the UI text size (audit C10)', async () => {
+    // 'm' (the untouched Tailwind scale) rides `gritos:settings` from the
+    // start, like every other field.
+    expect(useSettingsStore.getState().settings.textSize).toBe('m')
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { textSize: string })
+        .textSize,
+    ).toBe('m')
+
+    useSettingsStore.getState().setSettings({ textSize: 'l' })
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { textSize: string })
+        .textSize,
+    ).toBe('l')
+
+    // A reload restores the persisted size — useTextSize then applies the
+    // data-textsize attribute before the first paint (hooks/useTextSize).
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.textSize).toBe('l')
+  })
+
+  it('persists and rehydrates the composer Enter mode (audit D15)', async () => {
+    // 'send' (the untouched Enter-sends behavior) rides `gritos:settings`
+    // from the start, like every other field.
+    expect(useSettingsStore.getState().settings.composerEnter).toBe('send')
+    expect(
+      (
+        JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+          composerEnter: string
+        }
+      ).composerEnter,
+    ).toBe('send')
+
+    useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
+    expect(
+      (
+        JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+          composerEnter: string
+        }
+      ).composerEnter,
+    ).toBe('newline')
+
+    // A reload restores the persisted pick — ChatInput then applies it to
+    // the very next keystroke, no reload needed.
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.composerEnter).toBe('newline')
+  })
+
+  it('persists and rehydrates the Suggested-section disclosure (audit E10)', async () => {
+    // true (the untouched sidebar) rides `gritos:settings` from the start,
+    // like every other field.
+    expect(useSettingsStore.getState().settings.showSuggestedRooms).toBe(true)
+    expect(
+      (
+        JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+          showSuggestedRooms: boolean
+        }
+      ).showSuggestedRooms,
+    ).toBe(true)
+
+    // The disclosure's collapse is ONE setSettings write — same single-key
+    // record, no new `gritos:*` key.
+    useSettingsStore.getState().setSettings({ showSuggestedRooms: false })
+    expect(
+      (
+        JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+          showSuggestedRooms: boolean
+        }
+      ).showSuggestedRooms,
+    ).toBe(false)
+    expect(Object.keys(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string))).toContain(
+      'showSuggestedRooms',
+    )
+
+    // A reload restores the collapsed choice — the sidebar then mounts with
+    // the Suggested rows already hidden.
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.showSuggestedRooms).toBe(false)
+  })
 })

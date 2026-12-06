@@ -41,6 +41,17 @@ describe('settings store defaults (spec §8.1)', () => {
       // Issue #119 — 'auto' follows the browser language (Spanish for es*,
       // English otherwise); 'en'/'es' pin the locale.
       language: 'auto',
+      // Audit C10 — 'm' is the untouched Tailwind text scale; 's'/'l'
+      // re-scale the `--text-*` variables via the data-textsize attribute.
+      textSize: 'm',
+      // Audit D15 — 'send' is the untouched RF-03 behavior (Enter sends,
+      // Shift+Enter breaks the line); 'newline' swaps plain Enter to a
+      // line break, with Ctrl/Cmd+Enter and the Send button as the send
+      // paths.
+      composerEnter: 'send',
+      // Audit E10 — the Suggested section starts expanded: the untouched
+      // sidebar; collapsing it is the user's explicit, persisted choice.
+      showSuggestedRooms: true,
     })
   })
 

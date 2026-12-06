@@ -1,4 +1,4 @@
-import type { ThemeChoice } from '../../stores/useAppStore'
+import type { ComposerEnterChoice, TextSizeChoice, ThemeChoice } from '../../stores/useAppStore'
 import type { LanguageSetting, TranslationKey } from '../../i18n/index'
 
 /**
@@ -17,6 +17,31 @@ export const THEME_OPTIONS: { value: ThemeChoice; labelKey: TranslationKey }[] =
   { value: 'light', labelKey: 'settings.themeLight' },
   { value: 'dark', labelKey: 'settings.themeDark' },
   { value: 'system', labelKey: 'settings.themeSystem' },
+]
+
+/**
+ * Audit C10 — the text-size picker options (Small/Medium/Large) in tab
+ * order: the persisted TextSizeChoice VALUES ('s'/'m'/'l') with labels
+ * through the `settings.textSize*` keys. The tab writes them through the
+ * settings store (`setSettings({ textSize })`, the same write path as
+ * theme) and `useTextSize` applies the `data-textsize` attribute live.
+ */
+export const TEXT_SIZE_OPTIONS: { value: TextSizeChoice; labelKey: TranslationKey }[] = [
+  { value: 's', labelKey: 'settings.textSizeSmall' },
+  { value: 'm', labelKey: 'settings.textSizeMedium' },
+  { value: 'l', labelKey: 'settings.textSizeLarge' },
+]
+
+/**
+ * Audit D15 — the composer Enter-key options in persisted-value order: the
+ * ComposerEnterChoice VALUES ('send'/'newline') with labels through the
+ * `settings.composerEnter*` keys. The tab writes them through the settings
+ * store (`setSettings({ composerEnter })`, the same write path as theme)
+ * and ChatInput applies the pick to its very next keystroke (no reload).
+ */
+export const COMPOSER_ENTER_OPTIONS: { value: ComposerEnterChoice; labelKey: TranslationKey }[] = [
+  { value: 'send', labelKey: 'settings.composerEnterSend' },
+  { value: 'newline', labelKey: 'settings.composerEnterNewline' },
 ]
 
 /**

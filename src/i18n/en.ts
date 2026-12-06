@@ -88,6 +88,10 @@ export const en = {
   /** Shared chrome reused across surfaces (phase 3 inline-literal harvest). */
   'common.continue': 'Continue',
   'common.join': 'Join',
+  /** Audit D17 — the JoinRoomPopover submit button's busy label: shown with
+   * the shared Spinner while the join runs (password rooms pay the PBKDF2
+   * derivation here, so the wait is user-noticeable). */
+  'common.joining': 'Joining…',
   'common.send': 'Send',
   /** The settings entry: ChatHeader/DmHeader ⚙ aria + title and the modal's
    * accessible name and heading — one wording everywhere. */
@@ -162,6 +166,12 @@ export const en = {
    * row and the accessible name of the per-row menu it opens: the same
    * actions the hover-revealed inline buttons offer on fine pointers. */
   'common.messageActions': 'Message actions',
+  /**
+   * Audit D13 — accessible name/tooltip of the row copy affordance and its
+   * touch-menu entry: copies the message body's RAW markdown source, with
+   * the `common.copied`/`common.copyFailed` toast pair as feedback.
+   */
+  'common.copyMessage': 'Copy message',
 
   /**
    * Issue #104 — the service-worker update toast (App-level, bottom corner):
@@ -348,7 +358,15 @@ export const en = {
   'settings.allowNotifications': 'Allow notifications',
   'settings.permissionGranted': 'Permission granted.',
   'settings.permissionDefault': 'Permission not requested.',
-  'settings.permissionDenied': 'Permission denied. Enable it from the browser settings.',
+  /** Audit F6 — the denied hint stays honest AND becomes actionable: it
+   * names WHERE to look (the address-bar padlock or site-settings icon,
+   * which every major browser uses for per-site permissions — Chrome's is
+   * the tune icon since v117). Deliberately no external link: `chrome://`/
+   * `about:` settings URLs cannot be opened from a page, vendor support
+   * deep links rot and are per-locale, and the repo ships no served help
+   * surface (`docs/` is in-repo only). */
+  'settings.permissionDenied':
+    'Permission denied. Open the padlock or site-settings icon in the address bar and allow notifications there.',
   'settings.permissionUnsupported': 'Your browser does not support notifications.',
   /** Privacy tab — remember-recents toggle. */
   'settings.rememberRoomsLabel': 'Remember recent rooms',
@@ -376,6 +394,8 @@ export const en = {
   'settings.regenerateDialogBody':
     'A new key pair will be generated: your fingerprint will change and the DM channels with your peers will stop matching. Continue?',
   'settings.regenerateConfirm': 'Regenerate',
+  /** Audit H5 — busy label while regeneration runs (D17 idiom). */
+  'settings.regeneratingBusy': 'Regenerating…',
 
   /**
    * Privacy tab — the transport-identity reset (issue #154): clears the
@@ -390,6 +410,8 @@ export const en = {
   'settings.transportIdentityDialogBody':
     'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signaling channel will see you as a new peer. Continue?',
   'settings.transportIdentityConfirm': 'Reset',
+  /** Audit H5 — busy label while the record clears, before the reload. */
+  'settings.transportResetBusy': 'Resetting…',
 
   /** Network tab — auto-join (RF-02) and the custom-relay list. */
   'settings.autoJoinLobbyLabel': 'Auto-join #lobby on start',
@@ -422,6 +444,8 @@ export const en = {
   /** Network tab — the 1–6 active-room cap and the reconnect-all action. */
   'settings.maxActiveRoomsLabel': 'Active room limit',
   'settings.reconnectAll': 'Reconnect all',
+  /** Audit H5 — busy label while the leave→rejoin sweep runs (D17 idiom). */
+  'settings.reconnectingBusy': 'Reconnecting…',
   /** Audit F3 — the reconnect-all confirmation (shown while any room/DM is
    * connected; the title and confirm button reuse `settings.reconnectAll`/
    * `settings.reconnectConfirm`) and the pending-changes notice for
@@ -438,6 +462,25 @@ export const en = {
   'settings.themeDark': 'Dark',
   'settings.themeSystem': 'System',
   'settings.collapseSidebarLabel': 'Collapse sidebar on start',
+
+  /** Appearance tab — the text-size radio group (audit C10, umbrella
+   * #166): labels only; the persisted TextSizeChoice VALUES 's'/'m'/'l'
+   * are data, never translated. The steps re-scale the UI text via the
+   * `data-textsize` attribute on <html>; Medium is the default scale. */
+  'settings.textSizeLabel': 'Text size',
+  'settings.textSizeSmall': 'Small',
+  'settings.textSizeMedium': 'Medium',
+  'settings.textSizeLarge': 'Large',
+
+  /** Appearance tab — the composer Enter-key radio group (audit D15,
+   * umbrella #166): labels only; the persisted ComposerEnterChoice VALUES
+   * 'send'/'newline' are data, never translated. 'send' is the untouched
+   * Enter-sends behavior; 'newline' gives Shift-less touch keyboards a
+   * plain line break, with Ctrl/Cmd+Enter or the Send button as the send
+   * paths. */
+  'settings.composerEnterLabel': 'Enter key',
+  'settings.composerEnterSend': 'Send message',
+  'settings.composerEnterNewline': 'Insert a line break',
 
   /** Appearance tab — the UI-language picker (issue #119). 'English' and
    * 'Español' are endonyms: they render in their own language under every
@@ -595,7 +638,38 @@ export const en = {
   'chat.composerLabel': 'Message',
   'chat.messageAria': 'Write a message',
   'chat.messagePlaceholder': 'Message (Markdown)…',
+  /**
+   * Audit D14 — the narrow-viewport placeholder: under Tailwind's 640 px
+   * `sm` edge the composer's Markdown hint span is hidden (`hidden
+   * sm:inline`), so the placeholder must not advertise Markdown there
+   * either — it never advertises what the screen does not show. ChatInput
+   * switches between this and `chat.messagePlaceholder` through the
+   * breakpoint-matched useMediaQuery hook.
+   */
+  'chat.messagePlaceholderPlain': 'Message…',
   'chat.markdownHint': '**bold** · *italic* · `code`',
+  /**
+   * Audit D15 — the composer's helper line in the 'newline' Enter mode:
+   * names the send paths (Ctrl/Cmd+Enter, plus the always-visible Send
+   * button) that replace plain Enter. Rendered in the same `hidden
+   * sm:inline` span that normally shows `chat.markdownHint`.
+   */
+  'chat.enterNewlineHint': 'Ctrl/Cmd+Enter sends · Shift+Enter adds a line break',
+
+  /**
+   * Audit D13 — accessible name of the composer's @-mention popup (the
+   * second inline listbox: the slash-popup pattern over the conversation
+   * roster — the room's peers or the DM peer; never the user's own nick).
+   */
+  'chat.mentionPopupLabel': 'Mention suggestions',
+
+  /**
+   * Audit D14 — accessible name and tooltip of a code block's copy button:
+   * the clipboard receives the block's raw source (what the wire carried),
+   * and the shared H2 toast confirms (`common.copied`) or honestly reports
+   * a denied clipboard (`common.copyFailed`) — the copy-message pattern.
+   */
+  'chat.copyCode': 'Copy code',
 
   /** Password-recovery offer over a not-found room (issue #41, RF-05). */
   'chat.joinWithPasswordLabel': 'Join with password',
@@ -705,9 +779,10 @@ export const en = {
   'feed.emptyRoomQrCta': 'Show QR',
   /** Empty DM feed (RF-04): the conversation exists but has no messages yet. */
   'feed.emptyDm': 'No messages yet. Write the first one.',
-  /** Empty *Direct messages* section (RF-04): no open DM channels. */
-  'feed.emptyDmList':
-    'No direct messages yet. Open a peer’s menu to start an encrypted conversation.',
+  /** Empty *Direct messages* section (RF-04): no open DM channels. Audit
+   * C7 — short helper sentence, so it wraps to two lines in the 256px
+   * sidebar instead of three. */
+  'feed.emptyDmList': 'No direct messages yet. Open a peer’s menu to start one.',
   /** Empty *Recents* section (RF-02): nothing remembered yet. */
   'feed.emptyRecents': 'No recent rooms yet.',
 
@@ -869,6 +944,19 @@ export const en = {
   'sidebar.emptyActive': 'No active rooms yet.',
   'sidebar.suggestedRoomsLabel': 'Suggested rooms',
   'sidebar.suggestedHeading': 'Suggested',
+  /**
+   * Audit E10 — the Suggested section's disclosure: the heading button's
+   * accessible name (the visible "Suggested" stays as the label text; the
+   * expanded/collapsed state rides `aria-expanded`, and the choice
+   * persists as the `showSuggestedRooms` setting).
+   */
+  'sidebar.suggestedToggleAria': 'Show or hide suggested rooms',
+  /** Audit E10 — the growing-list filter input (label + placeholder). The
+   * ellipsis follows copy-style rule 6: a truncated picker, not a progress
+   * state. `{query}` in the empty line is the user's raw text. */
+  'sidebar.roomSearchAria': 'Filter rooms',
+  'sidebar.roomSearchPlaceholder': 'Filter rooms…',
+  'sidebar.roomSearchEmpty': 'No rooms match "{query}"',
   'sidebar.recentRoomsLabel': 'Recent rooms',
   'sidebar.recentHeading': 'Recent',
   /** Per-row ✕ control: aria and tooltip share the template ({name} is the
@@ -924,6 +1012,23 @@ export const en = {
   'sidebar.encryptedRoomText': '🔒 Encrypted room',
   'sidebar.roomPasswordAria': 'Room password',
   'sidebar.roomPasswordPlaceholder': 'Room password',
+  /** Audit G8 — the password field's show/hide eye toggle: the accessible
+   * name (and tooltip) states the ACTION the tap performs, flipping with the
+   * field's visibility. */
+  'sidebar.showPasswordAria': 'Show password',
+  'sidebar.hidePasswordAria': 'Hide password',
+
+  /** Audit E7 (RF-02) — at the active-room cap the popover offers the
+   * one-step swap under the cap notice: the helper line names the pending
+   * room ({name} is a normalized protocol token, hence the '#' glued to
+   * the placeholder), each active-room row carries the 'Leave & join'
+   * button (verb-first, docs/copy-style.md rule 2) and its accessible name
+   * names BOTH rooms — the one left and the one joined. The busy label
+   * follows the D17 pattern: the ellipsis marks the in-progress swap. */
+  'sidebar.leaveJoinHint': 'Leave one of your active rooms to join #{name}:',
+  'sidebar.leaveJoin': 'Leave & join',
+  'sidebar.leaveJoinAria': 'Leave {room} and join {name}',
+  'sidebar.leaveJoinBusy': 'Leaving & joining…',
 
   // -------------------------------------------------------------------------
   // slash — slash-command docs and local feedback/error lines (issue #99).

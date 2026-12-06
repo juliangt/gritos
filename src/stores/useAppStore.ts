@@ -13,6 +13,18 @@ import { REACT_EMOJIS, type ReactEmoji } from '../lib/p2p/protocol'
 
 export type ThemeChoice = 'light' | 'dark' | 'system'
 
+/** Audit C10 — the UI text-size steps: Small / Medium / Large. */
+export type TextSizeChoice = 's' | 'm' | 'l'
+
+/**
+ * Audit D15 — what the composer's Enter key does. 'send' (the default) is
+ * the untouched behavior: Enter sends, Shift+Enter breaks the line.
+ * 'newline' flips it for touch keyboards where Shift is unavailable:
+ * plain Enter breaks the line and sending happens via Ctrl/Cmd+Enter or
+ * the Send button.
+ */
+export type ComposerEnterChoice = 'send' | 'newline'
+
 export interface Settings {
   /** Join #lobby automatically on start. Default: true */
   autoJoinLobby: boolean
@@ -74,6 +86,44 @@ export interface Settings {
    * button like the rest of the record. Default: 'auto'.
    */
   language: LanguageSetting
+  /**
+   * Audit C10 (P3, umbrella #166) — UI text size. 'm' (the default) leaves
+   * the Tailwind text scale untouched; 's'/'l' re-scale the `--text-*`
+   * theme variables through the `data-textsize` attribute on <html>
+   * (styles/index.css), so every `text-*` utility grows or shrinks while
+   * the rem-based spacing utilities — the ≥40 px hit-area floors (audit A5)
+   * and the 12 px `text-xs` floor kept at 's' — stay exact. Applied live by
+   * useTextSize (src/hooks/useTextSize.ts). Rides inside `gritos:settings`
+   * (spec §8.2) and is wiped by the panic button like the rest of the
+   * record. Default: 'm'.
+   */
+  textSize: TextSizeChoice
+  /**
+   * Audit D15 (P3, umbrella #166) — composer Enter-key behavior. 'send'
+   * (the default) is the untouched RF-03 path: Enter sends and
+   * Shift+Enter inserts the line break. 'newline' serves the touch
+   * keyboards where Shift is hard to reach: plain Enter inserts the line
+   * break and sending happens via Ctrl/Cmd+Enter or the Send button; the
+   * slash/mention popups keep picking on Enter in both modes (the A12/D13
+   * gating wins). Applied live by ChatInput's keydown (no reload), and in
+   * 'newline' mode the composer's helper line names the send path. Rides
+   * inside `gritos:settings` (spec §8.2) and is wiped by the panic button
+   * like the rest of the record. Default: 'send'.
+   */
+  composerEnter: ComposerEnterChoice
+  /**
+   * Audit E10 (P3, umbrella #166) — whether the sidebar's *Suggested* rooms
+   * section is expanded. The section heading is a disclosure (the G7 pill's
+   * rotating-chevron idiom): collapsing it hides the fixed `#lobby`-family
+   * rows for users whose own rooms outgrew the suggestions, and the choice
+   * persists across reloads instead of being a session-only whim. The
+   * section itself only renders while at least one suggestion is not an
+   * active room (pre-existing rule), so the disclosure appears only when
+   * there is something to collapse. Rides inside `gritos:settings`
+   * (spec §8.2: no sixth localStorage key) and is wiped by the panic button
+   * like the rest of the record. Default: true — the untouched sidebar.
+   */
+  showSuggestedRooms: boolean
 }
 
 export interface Identity {

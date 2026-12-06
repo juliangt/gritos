@@ -1,9 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { normalizeRoomName } from '../../lib/p2p/roomManager'
-import { ACTION_AREA } from '../common/hitArea'
+import { MAX_ACTIVE_ROOMS, MIN_ACTIVE_ROOMS } from '../../lib/validateSettings'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { Spinner } from '../common/Spinner'
+import { ConfirmDialog } from '../common/ConfirmDialog'
+import { EyeIcon, EyeOffIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import { useRoomManager } from '../../hooks/useRoomManager'
+import { useAppStore, type Room } from '../../stores/useAppStore'
 
 /**
  * '[+ Unirse]' popover (RF-02/RF-05): free-name join with live normalization
@@ -20,6 +25,50 @@ import { useRoomManager } from '../../hooks/useRoomManager'
  * heuristic exhausts (lib/rooms roomStatusText). Esc dismisses the popover
  * when an onDismiss handler exists (RNF-05). `initialName` prefills the
  * field (issue #41: the deep-link password recovery form).
+ *
+ * Audit D17 — the submit gives visible busy feedback while the join runs:
+ * password rooms spend a user-noticeable PBKDF2 derivation inside `submit`,
+ * so the button swaps to the shared G4 Spinner + 'Joining…' on top of its
+ * disabled dim. The same `busy` flag gates re-entrant submits (an early
+ * return before any manager call), so the join can never double-fire;
+ * failure restores the resting button under the error line, success hands
+ * the roomId to onJoined and the popover closes.
+ *
+ * Audit E7 (RF-02) — a cap rejection no longer dead-ends in the error
+ * string: when the surfaced message IS the manager's `RoomLimitError`
+ * rendering (matched exactly against the single-sourced
+ * `errors.roomLimitReached` template for every legal cap — settings clamp
+ * to MIN..MAX_ACTIVE_ROOMS — so the check is locale-consistent), the
+ * popover offers the spec's one-step swap under the notice: the active
+ * rooms listed with a 'Leave & join' button each, which leaves that room
+ * and joins the pending one SEQUENTIALLY (the manager's leaveRoom is
+ * awaited before joinRoomFocused re-checks the cap). The pending room is
+ * the typed name/password after the popover's own capped submit, or the
+ * `attemptedName` the sidebar hands over when a suggested/recent join was
+ * rejected outside (issue #87 path — that join carries no password). A room
+ * whose feed still holds messages asks the B7 leave confirmation first
+ * (the swap destroys its history just like the ✕ control does); the busy
+ * row reuses the D17 pattern (spinner + 'Leaving & joining…', every row
+ * disabled) for the async sequence. Success closes the popover through
+ * onJoined (joinRoomFocused already focused the new room); failure
+ * surfaces through the same alert line. If the list cannot render honestly
+ * (zero active rooms cannot happen at the cap — `maxActiveRooms ≥ 1` and
+ * every connection upserts a store room — or the pending room is unknown),
+ * the plain error string stays as the fallback.
+ *
+ * Audit G8 — two details. The password field gains a show/hide toggle (the
+ * eye / slashed-eye ghost button at the row's end): `type` flips
+ * password/text so the browser only renders the secret when asked, and the
+ * accessible name states the ACTION ("Show password" / "Hide password",
+ * i18n'd, en/es compile-enforced) with the row holding the A5 40 px floor.
+ * The sidebar renders THIS component through the shared anchored-popover
+ * contract (hooks/useAnchoredPopover — Sidebar owns the anchor, the portal
+ * and the dismissals); the two standalone ChatLayout mounts (the deep-link
+ * recovery form and the no-active-room empty state) stay inline — they are
+ * page content, not sidebar floats. The E7 offer list caps at a max-height
+ * and scrolls internally (the shared hook ignores scrolls scoped to the
+ * popover itself), so a big cap cannot stretch the popover past the
+ * viewport.
  */
 export function JoinRoomPopover(props: {
   /** Called with the joined roomId; joinRoomFocused already focuses it. */
@@ -34,15 +83,42 @@ export function JoinRoomPopover(props: {
    * the cap re-derives the same message).
    */
   managerError?: string | null
+  /**
+   * Audit E7 — the name of the join rejected OUTSIDE the popover (the
+   * sidebar's suggested/recents click), so a cap rejection on that path
+   * can offer 'Leave & join' with a known target too (public join, no
+   * password exists there).
+   */
+  attemptedName?: string
 }) {
   const t = useT()
   const [name, setName] = useState(props.initialName ?? '')
   const [encrypted, setEncrypted] = useState(false)
   const [password, setPassword] = useState('')
+  // Audit G8 — the password field's visibility (the eye toggle): false
+  // renders `type="password"`, true `type="text"`. Independent of `password`
+  // itself, so a flip never touches what is typed.
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const { joinRoomFocused } = useRoomManager()
+  // Audit E7 — the pending room to swap in after the popover's own submit
+  // hit the cap (name already normalized; password only for the encrypted
+  // toggle). Null unless the LAST own error was the cap error.
+  const [typedTarget, setTypedTarget] = useState<{ name: string; password?: string } | null>(null)
+  // The swap in flight: id + name of the room being left (drives the busy
+  // row). The name is captured at click time because the leave drops the
+  // room from the store mid-sequence — the busy row must survive it (the
+  // D17 contract: the wait stays visible until the whole sequence ends).
+  // Null = no swap running.
+  const [swapRoom, setSwapRoom] = useState<{ id: string; name: string } | null>(null)
+  // B7 consent — id of the room whose 'Leave & join' was tapped while its
+  // feed still holds messages; the ConfirmDialog holds the swap until it
+  // resolves. Null = no dialog.
+  const [confirmSwapId, setConfirmSwapId] = useState<string | null>(null)
+  const { joinRoomFocused, leaveRoom } = useRoomManager()
   const managerError = props.managerError ?? null
+  const rooms = useAppStore((state) => state.rooms)
+  const activeRooms = Object.values(rooms)
 
   const onDismiss = props.onDismiss
   // RNF-05 — Esc closes the popover (the Modal, the peer menu and the mobile
@@ -59,15 +135,68 @@ export function JoinRoomPopover(props: {
   // Live normalization preview: '#my-room' while typing, '—' when invalid.
   const normalized = normalizeRoomName(name)
 
+  // Audit E7 — cap-rejection detection: the RoomLimitError message is the
+  // single-sourced `errors.roomLimitReached` template resolved through `t`
+  // AT THROW TIME inside the manager. Matching the surfaced string against
+  // the live template for every legal cap (settings clamp to
+  // MIN..MAX_ACTIVE_ROOMS) is exact — no other error can collide — and
+  // locale-consistent, with no new seam through the manager's return type.
+  const isRoomCapError = (message: string): boolean => {
+    for (let count = MIN_ACTIVE_ROOMS; count <= MAX_ACTIVE_ROOMS; count += 1) {
+      if (message === t('errors.roomLimitReached', { count })) return true
+    }
+    return false
+  }
+
+  // The alert line keeps the local-error precedence (`error ?? managerError`);
+  // the offer reads the same winner, so the list can never contradict the
+  // message above it.
+  const displayError = error ?? managerError
+  const capError = displayError !== null && isRoomCapError(displayError) ? displayError : null
+
+  // The room a 'Leave & join' row swaps in. Same precedence as the alert:
+  // the popover's own capped submit swaps in the typed name/password; a cap
+  // rejection raised outside (managerError) swaps in the attempted
+  // suggested/recents name (a public join — no password exists there).
+  const attempted =
+    props.attemptedName !== undefined ? normalizeRoomName(props.attemptedName) : null
+  const leaveJoinTarget =
+    capError === null
+      ? null
+      : error !== null
+        ? typedTarget
+        : attempted !== null
+          ? { name: attempted, password: undefined }
+          : null
+
+  // The B7 pair: a swap targeting a room that still holds messages must ask
+  // before destroying its history, exactly like the list's ✕ control.
+  const confirmSwapRoom =
+    confirmSwapId !== null ? activeRooms.find((room) => room.id === confirmSwapId) : undefined
+
+  // The offer rows: the live active rooms, plus the in-flight room pinned
+  // while its leave has already removed it from the store but the join is
+  // still running (otherwise the busy feedback would vanish mid-sequence).
+  const swapRows: { id: string; name: string; swapping: boolean }[] = activeRooms.map((room) => ({
+    id: room.id,
+    name: room.name,
+    swapping: swapRoom?.id === room.id,
+  }))
+  if (swapRoom !== null && swapRows.every((row) => row.id !== swapRoom.id)) {
+    swapRows.push({ id: swapRoom.id, name: swapRoom.name, swapping: true })
+  }
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (busy) return
+    if (busy || swapRoom !== null) return
     if (normalized === null) {
       setError(t('settings.invalidRoomName'))
+      setTypedTarget(null)
       return
     }
     if (encrypted && password === '') {
       setError(t('settings.emptyRoomPassword'))
+      setTypedTarget(null)
       return
     }
     setBusy(true)
@@ -78,9 +207,54 @@ export function JoinRoomPopover(props: {
     setBusy(false)
     if (joinError !== null) {
       setError(joinError)
+      // Audit E7 — remember what the capped submit was trying to join, so
+      // the offer rows can carry the typed name/password through the swap.
+      setTypedTarget(
+        isRoomCapError(joinError)
+          ? { name: normalized, password: encrypted ? password : undefined }
+          : null,
+      )
       return
     }
     if (roomId !== null) props.onJoined?.(roomId)
+  }
+
+  // Audit E7 — the sequential swap: leave frees the slot (the manager
+  // deletes the connection before its first await, but the await keeps the
+  // store writes ordered — the same leave→join discipline reconnectAll
+  // uses), then the pending join runs through the same focused join the
+  // submit uses. Success hands the roomId to onJoined (popover closes,
+  // room focused); failure surfaces through the existing alert path, where
+  // the offer list yields to the non-cap error — the slot is free, so the
+  // typed join can simply be retried.
+  const runSwap = async (
+    room: { id: string; name: string },
+    target: { name: string; password?: string },
+  ) => {
+    if (busy || swapRoom !== null) return
+    setSwapRoom(room)
+    await leaveRoom(room.id)
+    const { roomId: joinedId, error: joinError } = await joinRoomFocused(
+      target.name,
+      target.password,
+    )
+    setSwapRoom(null)
+    if (joinError !== null) {
+      setError(joinError)
+      return
+    }
+    if (joinedId !== null) props.onJoined?.(joinedId)
+  }
+
+  const requestSwap = (room: Room, target: { name: string; password?: string }) => {
+    if (busy || swapRoom !== null) return
+    // B7 — the swap's leave is as destructive as the list's ✕: a room that
+    // still holds messages asks first, an empty one swaps immediately.
+    if (room.messages.length > 0) {
+      setConfirmSwapId(room.id)
+      return
+    }
+    void runSwap(room, target)
   }
 
   return (
@@ -127,18 +301,39 @@ export function JoinRoomPopover(props: {
       </label>
       {encrypted && (
         <>
-          <input
-            aria-label={t('sidebar.roomPasswordAria')}
-            type="password"
-            placeholder={t('sidebar.roomPasswordPlaceholder')}
-            spellCheck={false}
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value)
-              setError(null)
-            }}
-            className="w-full rounded-md border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
-          />
+          {/* Audit G8 — the password row: the field plus the show/hide eye
+              toggle (the glyph swaps with the state and is aria-hidden
+              decoration; the accessible name — and tooltip — state the
+              ACTION, flipping with the visibility, and `type` flips
+              password/text so the browser never renders the secret unless
+              asked). The row holds the A5 40 px floor (min-h-10), like the
+              checkbox row above, with the toggle carrying the shared
+              HIT_AREA box. */}
+          <div className="flex min-h-10 items-center gap-1">
+            <input
+              aria-label={t('sidebar.roomPasswordAria')}
+              type={showPassword ? 'text' : 'password'}
+              placeholder={t('sidebar.roomPasswordPlaceholder')}
+              spellCheck={false}
+              value={password}
+              onChange={(event) => {
+                setPassword(event.target.value)
+                setError(null)
+              }}
+              className="min-w-0 flex-1 rounded-md border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((shown) => !shown)}
+              aria-label={
+                showPassword ? t('sidebar.hidePasswordAria') : t('sidebar.showPasswordAria')
+              }
+              title={showPassword ? t('sidebar.hidePasswordAria') : t('sidebar.showPasswordAria')}
+              className={buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`}
+            >
+              {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+            </button>
+          </div>
           <p className="text-xs text-muted">{t('settings.encryptedRoomHint')}</p>
         </>
       )}
@@ -147,15 +342,80 @@ export function JoinRoomPopover(props: {
           {error ?? managerError}
         </p>
       )}
+      {/* Audit E7 — the RF-02 one-step offer: under a cap rejection, each
+          active room gets a 'Leave & join' row (room name + the swap
+          button, whose accessible name names BOTH rooms). Rendered only
+          when the offer can be honest: a known pending room AND at least
+          one active room (zero cannot happen at the cap — maxActiveRooms
+          ≥ 1 and every connection upserts a store room — but if state was
+          mutated underneath us the plain error string above stays as the
+          fallback). The busy row swaps to the D17 pattern (spinner + state
+          label); every row and the submit disable for the whole sequence. */}
+      {capError !== null && leaveJoinTarget !== null && activeRooms.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="text-xs text-muted">
+            {t('sidebar.leaveJoinHint', { name: leaveJoinTarget.name })}
+          </p>
+          {/* Audit G8 — the list caps at a max-height and scrolls
+              internally, so a high cap cannot stretch the popover past the
+              viewport (the anchored popover ignores scrolls scoped to
+              itself, so this scroller never trips the close-on-scroll). */}
+          <ul className="flex max-h-40 flex-col overflow-y-auto">
+            {swapRows.map((row) => (
+              <li key={row.id} className="flex items-center gap-1">
+                <span className="min-w-0 flex-1 truncate font-mono text-xs">#{row.name}</span>
+                <button
+                  type="button"
+                  disabled={busy || swapRoom !== null}
+                  aria-label={
+                    row.swapping
+                      ? undefined
+                      : t('sidebar.leaveJoinAria', {
+                          room: row.name,
+                          name: leaveJoinTarget.name,
+                        })
+                  }
+                  onClick={() => {
+                    const room = activeRooms.find((candidate) => candidate.id === row.id)
+                    if (room !== undefined) requestSwap(room, leaveJoinTarget)
+                  }}
+                  className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
+                >
+                  {row.swapping ? (
+                    <span className="flex items-center gap-1.5">
+                      <Spinner className="h-3 w-3 shrink-0 border-current" />
+                      {t('sidebar.leaveJoinBusy')}
+                    </span>
+                  ) : (
+                    t('sidebar.leaveJoin')
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="flex items-center gap-2">
         {/* Audit C4 — both actions from the shared variants (primary had no
-            active state and the cancel none at all before). */}
+            active state and the cancel none at all before). Audit D17 — the
+            busy swap: the G4 spinner (aria-hidden; the label carries the
+            state) + 'Joining…' ride the disabled dim, and the early return
+            on `busy` in submit keeps double-submits from reaching the
+            manager. Audit E7 — the submit also rests while a Leave & join
+            sequence runs. */}
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || swapRoom !== null}
           className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
         >
-          {t('common.join')}
+          {busy ? (
+            <span className="flex items-center gap-1.5">
+              <Spinner className="h-3 w-3 shrink-0 border-current" />
+              {t('common.joining')}
+            </span>
+          ) : (
+            t('common.join')
+          )}
         </button>
         {props.onDismiss !== undefined && (
           <button
@@ -167,6 +427,27 @@ export function JoinRoomPopover(props: {
           </button>
         )}
       </div>
+      {/* Audit E7 — B7 consent rides along: the swap's leave destroys the
+          chosen room's in-memory history exactly like the ✕ control, so a
+          room holding messages asks first (the dialog's Esc is captured by
+          the Modal, so it never dismisses the popover underneath). Cancel
+          keeps the popover with its error and the offer list intact; the
+          pending room vanishing while open closes the dialog (RoomList's
+          contract). */}
+      {confirmSwapRoom !== undefined && leaveJoinTarget !== null && (
+        <ConfirmDialog
+          open
+          title={t('sidebar.leaveConfirmTitle', { name: confirmSwapRoom.name })}
+          body={t('sidebar.leaveConfirmBody')}
+          confirmLabel={t('sidebar.leaveJoin')}
+          danger
+          onConfirm={() => {
+            setConfirmSwapId(null)
+            void runSwap(confirmSwapRoom, leaveJoinTarget)
+          }}
+          onCancel={() => setConfirmSwapId(null)}
+        />
+      )}
     </form>
   )
 }
