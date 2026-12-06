@@ -381,3 +381,53 @@ describe('reaction hit areas (audit A5)', () => {
     expect(chip).toHaveClass('text-xs')
   })
 })
+
+describe('reaction bar overlay (audit D3)', () => {
+  it('renders the bar out of flow — opening it shifts no row layout', () => {
+    renderFeed([makeMessage()])
+    const row = screen.getByText('hola 0').closest('.group') as HTMLElement
+    const rowClassesBefore = row.className
+
+    fireEvent.click(screen.getByRole('button', { name: REACTION_ADD_LABEL }))
+    const bar = screen.getByRole('group', { name: REACTION_BAR_LABEL })
+
+    // The measured D3 evidence: an in-flow bar pushed every later message
+    // down 24 px on open and the feed jittered under the pointer. The fix
+    // is structural — the row root is the `relative` positioning context
+    // and the bar hangs `absolute` below it (`top-full`, above its static
+    // siblings via z-10), so it is NOT a flow child: its mount/unmount
+    // cannot change any row's height. jsdom cannot measure layout, so the
+    // classes are the pin (established pattern).
+    expect(row).toHaveClass('relative')
+    expect(bar).toHaveClass('absolute', 'top-full', 'z-10')
+    // Pinned positively: the row's own class list is byte-identical with
+    // the bar open — no layout-affecting class toggles on open/close.
+    expect(row.className).toBe(rowClassesBefore)
+  })
+
+  it('gets the C2 floating-panel treatment and the C6-guarded fade', () => {
+    renderFeed([makeMessage({ authorId: 'self' })])
+    fireEvent.click(screen.getByRole('button', { name: REACTION_ADD_LABEL }))
+
+    // The bar overlays content now, so it wears the same floating-panel
+    // vocabulary as D1's touch menu, and its entrance rides the reduced-
+    // motion-guarded fade class (C6: resolves to nothing under `reduce`).
+    const bar = screen.getByRole('group', { name: REACTION_BAR_LABEL })
+    expect(bar).toHaveClass('shadow-elevated-md')
+    expect(bar).toHaveClass('bg-surface', 'border-border-strong')
+    expect(bar).toHaveClass('gritos-fade-in')
+    // Anchored to the action side, mirroring the row alignment like the D1
+    // menu: an own row grows the bar leftward from its bubble's edge.
+    expect(bar).toHaveClass('right-0')
+    expect(bar).not.toHaveClass('left-0')
+  })
+
+  it('anchors to the left on other-author rows', () => {
+    renderFeed([makeMessage()])
+    fireEvent.click(screen.getByRole('button', { name: REACTION_ADD_LABEL }))
+
+    const bar = screen.getByRole('group', { name: REACTION_BAR_LABEL })
+    expect(bar).toHaveClass('left-0')
+    expect(bar).not.toHaveClass('right-0')
+  })
+})
