@@ -30,8 +30,19 @@ import { clearRoomHash, parseContactHash, parseRoomHash } from '../../lib/shareL
 import { joinRoom, requestHistory } from '../../lib/p2p/roomManager'
 import { dmFeedLabel } from '../../lib/feed'
 
-/** Spec §10.1 — at this width the sidebar becomes an overlay drawer. */
-const MOBILE_QUERY = '(max-width: 768px)'
+/**
+ * Spec §10.1 — when this matches, the sidebar becomes an overlay drawer.
+ * Audit B8: a single width breakpoint handed landscape phones (e.g. 844×390)
+ * the desktop layout — a persistent 256 px sidebar on a 390 px-tall screen.
+ * The drawer now applies when the viewport is EITHER narrow OR short (one
+ * comma-separated query, so `useMediaQuery` stays a single subscription).
+ * 960 px is the audit's suggested width ceiling — every phone and portrait
+ * tablet falls under it while it stays below Tailwind's 1024 px `lg` tier,
+ * leaving the desktop shell a real window; 500 px of height covers every
+ * landscape-phone height plus half-screened desktop windows. Desktop
+ * (≥961 px wide AND ≥501 px tall) renders the unchanged persistent aside.
+ */
+const MOBILE_QUERY = '(max-width: 960px), (max-height: 500px)'
 
 /** Invisible mount that runs the RF-06 ping/pong loop of ONE active room. */
 function RoomLatencyLoop(props: { roomId: string }) {
@@ -41,7 +52,8 @@ function RoomLatencyLoop(props: { roomId: string }) {
 
 /**
  * Chat shell (spec §10.1): collapsible sidebar (persisted collapse state
- * under `gritos:ui`, Ctrl/Cmd+B shortcut, overlay drawer ≤768 px) around
+ * under `gritos:ui`, Ctrl/Cmd+B shortcut, overlay drawer on narrow/short
+ * viewports) around
  * the main area — header, feed, typing bar and composer. The active view is
  * either a room or a 1:1 DM (RF-04): the DM view reuses the same feed,
  * typing bar and composer with the fingerprint header. Switching views
