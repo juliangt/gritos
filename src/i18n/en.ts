@@ -475,13 +475,18 @@ export const en = {
    */
   'chat.statusErrorShort': 'Connection problem',
 
-  /** Composer (RF-03): form/textarea accessible names, the visible hint and
-   * the queue note; the counter (`{length}/{cap}`) stays literal data. */
+  /** Composer (RF-03): form/textarea accessible names and the markdown
+   * hint; the counter (`{length}/{cap}`) stays literal data. Audit D12 —
+   * `chat.queuedHint` ('Queued until connected…') was removed together with
+   * its render: one static note had to cover a healthy empty room, the
+   * connecting-with-peers handshake and a real network error, and read as a
+   * permanent error in the first. The state already lives in the header
+   * status line, the feed's empty-state narrative (D11) and the per-row
+   * queued markers (D9); the DM disconnected/legacy hints keep their accent. */
   'chat.composerLabel': 'Message',
   'chat.messageAria': 'Write a message',
   'chat.messagePlaceholder': 'Message (Markdown)…',
   'chat.markdownHint': '**bold** · *italic* · `code`',
-  'chat.queuedHint': 'Queued until connected…',
 
   /** Password-recovery offer over a not-found room (issue #41, RF-05). */
   'chat.joinWithPasswordLabel': 'Join with password',
