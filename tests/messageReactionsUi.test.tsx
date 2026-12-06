@@ -431,3 +431,51 @@ describe('reaction bar overlay (audit D3)', () => {
     expect(bar).not.toHaveClass('right-0')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Audit D4 — own rows drop the (always-you) nickname and ride the time +
+// receipt as one atomic meta cluster INLINE at the trailing edge of the
+// body. The D1 affordances must survive that restructure on own rows: same
+// classes, same labels, same bar anchor.
+// ---------------------------------------------------------------------------
+
+describe('own-row reactions after the D4 restructure', () => {
+  it('the hover-revealed opener keeps its D1 classes and opens the bar on own rows', () => {
+    renderFeed([makeMessage({ authorId: 'self' })])
+
+    // No nickname on own rows (audit D4) — and the opener still carries the
+    // full D1 vocabulary (hover/focus reveal, coarse-pointer drop).
+    expect(screen.queryByText('yo-propio')).not.toBeInTheDocument()
+    const opener = screen.getByRole('button', { name: REACTION_ADD_LABEL })
+    expect(opener).toHaveClass('opacity-0', 'group-hover:opacity-100')
+    expect(opener).toHaveClass('pointer-coarse:hidden')
+
+    fireEvent.click(opener)
+    expect(screen.getByRole('group', { name: REACTION_BAR_LABEL })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'React with 🎉' }))
+    expect(toggleReaction).toHaveBeenCalledWith('room-1', 'm0', '🎉')
+  })
+
+  it('the touch trigger rides the own-row meta cluster and pins the same bar', () => {
+    renderFeed([makeMessage({ authorId: 'self' })])
+
+    // The ⋯ trigger sits INSIDE the body's trailing meta cluster — the same
+    // atomic nowrap span that carries the time and the receipt.
+    const meta = screen.getByLabelText('delivered').parentElement as HTMLElement
+    expect(meta).toHaveClass('whitespace-nowrap')
+    const trigger = within(meta).getByRole('button', { name: MESSAGE_ACTIONS_LABEL })
+    expect(trigger).toHaveClass('hidden', 'pointer-coarse:inline-flex')
+
+    fireEvent.click(trigger)
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    // Own rows offer no Mute entry (their author has no fingerprint to key).
+    expect(within(menu).queryByRole('menuitem', { name: /Mute @/ })).not.toBeInTheDocument()
+    fireEvent.click(within(menu).getByRole('menuitem', { name: REACTION_ADD_LABEL }))
+    // The menu closed into the SAME bar, still anchored right-0 on own rows.
+    const bar = screen.getByRole('group', { name: REACTION_BAR_LABEL })
+    expect(bar).toHaveClass('right-0')
+
+    fireEvent.click(screen.getByRole('button', { name: 'React with 🎉' }))
+    expect(toggleReaction).toHaveBeenCalledWith('room-1', 'm0', '🎉')
+  })
+})

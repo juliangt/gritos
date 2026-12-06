@@ -1,6 +1,6 @@
 import { useEffect, memo, useRef, useState } from 'react'
 import { MarkdownRenderer } from '../../lib/markdown/render'
-import { authorColor, selfColor } from '../../lib/color'
+import { authorColor } from '../../lib/color'
 import { disambiguatedNickname } from '../../lib/nickname'
 import { formatTimeHHMM } from '../../lib/feed'
 import {
@@ -137,6 +137,20 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * Esc / outside-pointer-down / focus-leave dismissal, closes after an
  * action). The reaction bar's open/close behavior is unchanged (audit D3
  * moved it out of flow — it now overlays the feed with zero shift).
+ *
+ * Audit D4 (P1) — an own message used to take three visual lines (measured
+ * ≈55 px vs ≈39 px for others' one-line rows: nickname + HH:MM, body, then
+ * the receipt marker on its own line). Own rows now skip the author line
+ * entirely — the nickname is always you — and the HH:MM + ✓/✓✓ receipt
+ * render as ONE atomic meta cluster INLINE at the trailing edge of the
+ * body: a short own message is a single visual line, and a wrapped body
+ * flows the cluster naturally after the last word (`inline-flex` keeps it
+ * in the text flow; it only ever wraps AS A WHOLE — never splitting the
+ * time from the receipt — thanks to `whitespace-nowrap`). The D1 row
+ * actions (⋯ trigger + 🙂 opener) and the recovered badge ride the same
+ * cluster on own rows with their exact classes and labels, and the
+ * reaction bar keeps its row-root `top-full right-0` anchor. Other-author
+ * rows are untouched (grouping is D5).
  *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
@@ -278,6 +292,140 @@ export const MessageItem = memo(function MessageItem(props: {
   }
   const barVisible = reactionsOffered && (hovered || pinned)
 
+  // Audit D4 — the row chrome that BOTH row shapes render, extracted once:
+  // other-author rows keep every piece on the author line, own rows carry
+  // the same elements on the body's trailing meta cluster — identical JSX,
+  // accessible labels and classes, so D1's hover reveal, the touch menu and
+  // the provenance badge behave exactly the same on either shape. (Each row
+  // renders them in exactly one branch; they are plain elements, so the
+  // memo contract is untouched.)
+  const timeEl = (
+    <time dateTime={new Date(props.message.ts).toISOString()} className="text-muted">
+      {formatTimeHHMM(props.message.ts)}
+    </time>
+  )
+  const recoveredBadge =
+    props.message.recovered === true ? (
+      // Issue #153 — visible provenance marker: a recovered row's author
+      // attribution (`from`/`nick`) is whatever the sharing peer declared,
+      // so the row must never pass as an ordinary row of the peer it names.
+      // The badge rides the separator's provenance labeling.
+      <span
+        className="shrink-0 rounded-full border border-border px-1 text-xs text-muted"
+        title={t('feed.recoveredRowNote')}
+      >
+        {t('feed.recoveredRowBadge')}
+      </span>
+    ) : null
+  const touchTrigger =
+    (reactionsOffered || muteAuthor !== null) && (
+      /* Audit D1 — the coarse-pointer path: a small muted ⋯ trigger next
+          to the timestamp (subtle but discoverable), shown ONLY on coarse
+          pointers — where the hover reveal above cannot exist — and
+          opening a per-row menu with the SAME actions, labels and store
+          calls as the inline buttons (PeerList menu pattern: Esc and
+          outside-pointer-down dismissal via the row effect, closes after
+          an action). The wrapper span hides with the trigger on fine
+          pointers, so no stray flex gap remains on desktop rows. Anchor
+          mirrors the row alignment: own rows grow the menu leftward. */
+      <span className="relative hidden pointer-coarse:inline-flex">
+        <button
+          type="button"
+          aria-label={t('common.messageActions')}
+          title={t('common.messageActions')}
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+          className={
+            buttonStyle(
+              'ghost',
+              'hidden px-0.5 text-muted hover:text-text pointer-coarse:inline-flex',
+            ) + ` ${INLINE_HIT_AREA}`
+          }
+        >
+          {/* Audit C1 — the ⋯ glyph is the shared EllipsisIcon. */}
+          <EllipsisIcon size={14} />
+        </button>
+        {menuOpen && (
+          <div
+            role="menu"
+            aria-label={t('common.messageActions')}
+            className={`absolute top-full z-10 mt-1 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md ${
+              own ? 'right-0' : 'left-0'
+            }`}
+          >
+            {reactionsOffered && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false)
+                  // The SAME bar the opener pins (click → bar → pick
+                  // becomes menu → bar → pick, one code path).
+                  setPinned(true)
+                }}
+                className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+              >
+                {t('common.reactionAdd')}
+              </button>
+            )}
+            {muteAuthor !== null && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false)
+                  muteAuthor()
+                }}
+                className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+              >
+                {muteAuthorAction(displayName)}
+              </button>
+            )}
+          </div>
+        )}
+      </span>
+    )
+  const reactionOpener =
+    reactionsOffered && (
+      <button
+        type="button"
+        aria-label={t('common.reactionAdd')}
+        title={t('common.reactionAdd')}
+        // Click AND focus both open (never toggle: focus fires before
+        // click on mouse activation, so a toggle would close instantly).
+        onClick={() => setPinned(true)}
+        onFocus={() => setPinned(true)}
+        // Audit C4 — ghost (transparent; the feed sits on bg-bg, so the
+        // variant's hover fill is a no-op here and the hover:text-text
+        // cue stays the visible feedback), with A5's inline hit area.
+        // Audit D1 — hover/focus-within reveal (HOVER_REVEAL), dropped
+        // on coarse pointers in favor of the ⋯ menu above.
+        className={
+          buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+          ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
+        }
+      >
+        {/* Audit C1 — the opener glyph becomes the SmileIcon; the emojis
+            INSIDE the bar/chips are reaction values (content) and stay. */}
+        <SmileIcon size={14} />
+      </button>
+    )
+  const muteButton =
+    muteAuthor !== null && (
+      <button
+        type="button"
+        aria-label={muteAuthorAction(displayName)}
+        title={muteAuthorAction(displayName)}
+        onClick={muteAuthor}
+        className={
+          buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+          ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
+        }
+      >
+        <MutedSpeakerIcon size={14} />
+      </button>
+    )
+
   return (
     <div
       ref={rowRef}
@@ -303,137 +451,25 @@ export const MessageItem = memo(function MessageItem(props: {
         }
       }}
     >
-      <div className="flex items-baseline gap-2 text-xs">
-        <span
-          className="font-semibold"
-          // Audit A1 — the own nickname wears the accent token (selfColor),
-          // every other author a fixed AA-checked palette entry (both are
-          // CSS var() references; the theme flips the token underneath).
-          style={{ color: own ? selfColor() : authorColor(props.message.authorId) }}
-        >
-          {displayName}
-        </span>
-        <time dateTime={new Date(props.message.ts).toISOString()} className="text-muted">
-          {formatTimeHHMM(props.message.ts)}
-        </time>
-        {props.message.recovered === true && (
-          // Issue #153 — visible provenance marker: a recovered row's author
-          // attribution (`from`/`nick`) is whatever the sharing peer declared,
-          // so the row must never pass as an ordinary row of the peer it
-          // names. The badge rides the separator's provenance labeling.
-          <span
-            className="shrink-0 rounded-full border border-border px-1 text-xs text-muted"
-            title={t('feed.recoveredRowNote')}
-          >
-            {t('feed.recoveredRowBadge')}
+      {/* Audit D4 — the author line renders ONLY on other-author rows: an
+          own row is always you, so its nickname slot — and with it the
+          whole line, since the time moved inline into the body below — is
+          not rendered at all (an emptied flex line would still take
+          vertical space). Audit A1 — every other author wears a fixed
+          AA-checked palette entry (a CSS var() reference; the theme flips
+          the token underneath). */}
+      {!own && (
+        <div className="flex items-baseline gap-2 text-xs">
+          <span className="font-semibold" style={{ color: authorColor(props.message.authorId) }}>
+            {displayName}
           </span>
-        )}
-        {/* Audit D1 — the coarse-pointer path: a small muted ⋯ trigger next
-            to the timestamp (subtle but discoverable), shown ONLY on coarse
-            pointers — where the hover reveal above cannot exist — and
-            opening a per-row menu with the SAME actions, labels and store
-            calls as the inline buttons (PeerList menu pattern: Esc and
-            outside-pointer-down dismissal via the row effect, closes after
-            an action). The wrapper span hides with the trigger on fine
-            pointers, so no stray flex gap remains on desktop rows. Anchor
-            mirrors the row alignment: own rows grow the menu leftward. */}
-        {(reactionsOffered || muteAuthor !== null) && (
-          <span className="relative hidden pointer-coarse:inline-flex">
-            <button
-              type="button"
-              aria-label={t('common.messageActions')}
-              title={t('common.messageActions')}
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((open) => !open)}
-              className={
-                buttonStyle(
-                  'ghost',
-                  'hidden px-0.5 text-muted hover:text-text pointer-coarse:inline-flex',
-                ) + ` ${INLINE_HIT_AREA}`
-              }
-            >
-              {/* Audit C1 — the ⋯ glyph is the shared EllipsisIcon. */}
-              <EllipsisIcon size={14} />
-            </button>
-            {menuOpen && (
-              <div
-                role="menu"
-                aria-label={t('common.messageActions')}
-                className={`absolute top-full z-10 mt-1 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md ${
-                  own ? 'right-0' : 'left-0'
-                }`}
-              >
-                {reactionsOffered && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      // The SAME bar the opener pins (click → bar → pick
-                      // becomes menu → bar → pick, one code path).
-                      setPinned(true)
-                    }}
-                    className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
-                  >
-                    {t('common.reactionAdd')}
-                  </button>
-                )}
-                {muteAuthor !== null && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      muteAuthor()
-                    }}
-                    className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
-                  >
-                    {muteAuthorAction(displayName)}
-                  </button>
-                )}
-              </div>
-            )}
-          </span>
-        )}
-        {reactionsOffered && (
-          <button
-            type="button"
-            aria-label={t('common.reactionAdd')}
-            title={t('common.reactionAdd')}
-            // Click AND focus both open (never toggle: focus fires before
-            // click on mouse activation, so a toggle would close instantly).
-            onClick={() => setPinned(true)}
-            onFocus={() => setPinned(true)}
-            // Audit C4 — ghost (transparent; the feed sits on bg-bg, so the
-            // variant's hover fill is a no-op here and the hover:text-text
-            // cue stays the visible feedback), with A5's inline hit area.
-            // Audit D1 — hover/focus-within reveal (HOVER_REVEAL), dropped
-            // on coarse pointers in favor of the ⋯ menu above.
-            className={
-              buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
-              ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
-            }
-          >
-            {/* Audit C1 — the opener glyph becomes the SmileIcon; the emojis
-                INSIDE the bar/chips are reaction values (content) and stay. */}
-            <SmileIcon size={14} />
-          </button>
-        )}
-        {muteAuthor !== null && (
-          <button
-            type="button"
-            aria-label={muteAuthorAction(displayName)}
-            title={muteAuthorAction(displayName)}
-            onClick={muteAuthor}
-            className={
-              buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
-              ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
-            }
-          >
-            <MutedSpeakerIcon size={14} />
-          </button>
-        )}
-      </div>
+          {timeEl}
+          {recoveredBadge}
+          {touchTrigger}
+          {reactionOpener}
+          {muteButton}
+        </div>
+      )}
       <div className="max-w-[85%] break-words text-sm leading-relaxed">
         {props.message.isAction === true ? (
           // Issue #99 — /me rendering convention: the italic "*nick action*"
@@ -446,13 +482,49 @@ export const MessageItem = memo(function MessageItem(props: {
         ) : (
           <MarkdownRenderer text={props.message.text} mentions={props.mentionCandidates} />
         )}
+        {own && (
+          /* Audit D4 — the own row's trailing meta: HH:MM + the ✓/✓✓
+             receipt (plus the D1 chrome and the provenance badge) as ONE
+             atomic cluster riding the body's inline flow. A short own
+             message renders body text → time → receipt on a single visual
+             line; a wrapped body flows the cluster naturally after the
+             last word — `inline-flex` keeps it a single inline-level box
+             that only ever wraps AS A WHOLE (never splitting the time from
+             the receipt; `whitespace-nowrap` keeps it non-wrapping
+             internally), and `items-baseline` keeps the muted text-xs
+             glyphs on the body text's baseline. */
+          <span className="ml-2 inline-flex items-baseline gap-1 whitespace-nowrap text-xs text-muted">
+            {timeEl}
+            <span
+              className="text-xs text-muted"
+              aria-label={
+                props.message.status === 'delivered'
+                  ? t('chat.receiptDelivered')
+                  : t('chat.receiptPending')
+              }
+            >
+              {/* Audit C1 — the ✓/✓✓ receipt glyphs are Check/DoubleCheck
+                  icons (aria-hidden); the span's aria-label keeps speaking
+                  the state. */}
+              {props.message.status === 'delivered' ? (
+                <DoubleCheckIcon size={12} />
+              ) : (
+                <CheckIcon size={12} />
+              )}
+            </span>
+            {recoveredBadge}
+            {touchTrigger}
+            {reactionOpener}
+          </span>
+        )}
       </div>
       {barVisible && (
         /* Audit D3 (P1) — the bar used to render in flow under the bubble:
          * opening it on hover pushed every later message down 24 px and the
          * feed jittered while the pointer moved. It now hangs OUT of flow:
          * the row root is the `relative` positioning context and this bar is
-         * `absolute` at `top-full` (below the row's chips and receipt), so
+         * `absolute` at `top-full` (below the row's chips and its trailing
+         * meta), so
          * opening and closing it cannot change any row's height — it simply
          * overlays the rows underneath (z-10 paints it above its static
          * siblings). It anchors to the action side, mirroring the row
@@ -524,24 +596,6 @@ export const MessageItem = memo(function MessageItem(props: {
             )
           })}
         </div>
-      )}
-      {own && (
-        <span
-          className="text-xs text-muted"
-          aria-label={
-            props.message.status === 'delivered'
-              ? t('chat.receiptDelivered')
-              : t('chat.receiptPending')
-          }
-        >
-          {/* Audit C1 — the ✓/✓✓ receipt glyphs become Check/DoubleCheck icons
-              (aria-hidden); the span's aria-label keeps speaking the state. */}
-          {props.message.status === 'delivered' ? (
-            <DoubleCheckIcon size={12} />
-          ) : (
-            <CheckIcon size={12} />
-          )}
-        </span>
       )}
     </div>
   )
