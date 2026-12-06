@@ -170,6 +170,23 @@ export function EllipsisIcon(props: IconProps) {
   )
 }
 
+/**
+ * Room switcher trigger (audit E2): the '#' room motif — two slanted
+ * strokes crossed by two horizontal bars. It stands for the hidden
+ * sidebar's room list when the collapsed desktop header needs a compact
+ * switcher (the ☰ toggle next to it owns the sidebar itself).
+ */
+export function HashIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M8 3.5 6.5 16.5" />
+      <path d="M13.5 3.5 12 16.5" />
+      <path d="M4 7.5h12.5" />
+      <path d="M3.5 12.5H16" />
+    </IconBase>
+  )
+}
+
 /** Jump to the newest messages (the ↓ of the frozen RF-03 label): arrow down. */
 export function ArrowDownIcon(props: IconProps) {
   return (

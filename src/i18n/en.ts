@@ -470,6 +470,19 @@ export const en = {
   'chat.toggleSidebarAria': 'Show or hide the sidebar',
   'chat.toggleSidebarTitle': 'Show or hide the sidebar (Ctrl/Cmd+B)',
 
+  /**
+   * Audit E2 — the compact header room switcher, rendered only while the
+   * desktop sidebar is collapsed. The trigger's accessible name and
+   * tooltip (the aggregated unread total is appended at render time
+   * through the shared `common.unreadCount` plural pair), the menu's
+   * accessible label and the menu's empty state (no active rooms or DM
+   * channels to switch to).
+   */
+  'chat.switcherTriggerAria': 'Switch room or direct message',
+  'chat.switcherMenuLabel': 'Rooms and direct messages',
+  'chat.switcherEmpty':
+    'No open rooms or direct messages yet — join one from the sidebar (Ctrl/Cmd+B).',
+
   /** Issue #41 — share affordance: button accessible name, the Web Share
    * sheet title ({name} is the room name; 'gritos' is the brand, kept) and
    * the clipboard-fallback feedback. */

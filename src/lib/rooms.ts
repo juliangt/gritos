@@ -11,7 +11,12 @@
  */
 
 import { t } from '../i18n/index'
-import { connectionStatusText, type Room } from '../stores/useAppStore'
+import {
+  connectionStatusText,
+  type AppState,
+  type DmChannel,
+  type Room,
+} from '../stores/useAppStore'
 
 /** Spec RF-02 / §10.1 — suggested rooms offered in the sidebar. */
 export const SUGGESTED_ROOMS: readonly string[] = ['lobby', 'general', 'dev', 'random']
@@ -89,4 +94,22 @@ export function roomStatusText(
     return t('chat.statusErrorShort')
   }
   return connectionStatusText(room.status, room.peers.length)
+}
+
+/**
+ * Audit E2 — the room/DM listing seam of the header room switcher: every
+ * active room plus every open DM channel (room-backed first, manual after —
+ * the exact order the Sidebar/DmList pair renders). Pure, so the switcher's
+ * menu stays a thin view over the same store slices the sidebar reads, and
+ * audit E3's quick switcher can reuse the same listing without re-deriving
+ * it (kept out of the component file per the module docblock above).
+ */
+export function switcherEntries(state: Pick<AppState, 'rooms' | 'dms' | 'manualDms'>): {
+  rooms: Room[]
+  dms: DmChannel[]
+} {
+  return {
+    rooms: Object.values(state.rooms),
+    dms: [...Object.values(state.dms), ...Object.values(state.manualDms)],
+  }
 }

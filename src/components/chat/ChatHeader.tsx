@@ -8,6 +8,7 @@ import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { SettingsModal } from '../settings/SettingsModal'
 import { QrSharePopover } from './QrSharePopover'
+import { RoomSwitcher } from './RoomSwitcher'
 import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
 
 /**
@@ -57,12 +58,21 @@ import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
  * MessageFeed) the header's buttons drive it; standalone renders fall back
  * to the header's own hook instance — identical behavior either way, the
  * share/toast logic itself exists only in the hook.
+ *
+ * Audit E2 — with the desktop sidebar collapsed there is no room switcher
+ * and no unread visibility outside the sidebar, so the header renders the
+ * compact `RoomSwitcher` right after the ☰ toggle. The caller owns the
+ * scope (ChatLayout passes `!isMobile && sidebarCollapsed`), so on mobile
+ * — where the ☰ opens the drawer and B1's two-row layout rules — the
+ * switcher never renders at all.
  */
 export function ChatHeader(props: {
   room: Room | null
   onToggleSidebar: () => void
   /** Audit D11 — the shared seam; omitted → the header's own instance. */
   share?: RoomShare
+  /** Audit E2 — desktop + collapsed sidebar only; omitted → never rendered. */
+  showSwitcher?: boolean
 }) {
   const t = useT()
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -90,6 +100,11 @@ export function ChatHeader(props: {
       >
         <MenuIcon />
       </button>
+
+      {/* Audit E2 — the collapsed-sidebar room switcher sits directly after
+          the ☰ toggle; the caller scopes it to desktop + collapsed, so the
+          B1 phone rows and the mobile drawer never see it. */}
+      {props.showSwitcher === true && <RoomSwitcher />}
 
       {props.room === null ? (
         <h1 className="text-sm font-semibold">gritos</h1>
