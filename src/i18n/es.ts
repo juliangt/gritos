@@ -101,6 +101,13 @@ export const es: Translations = {
   'common.ttl5Minutes': '5 minutos',
   'common.ttl1Hour': '1 hora',
 
+  // Audit D7 (P1) — chip de caducidad armada en el compositor: visible
+  // junto al select mientras hay una caducidad elegida; {choice} reutiliza
+  // la MISMA etiqueta de la opción elegida (claves common.ttl*), y la ✕
+  // devuelve el select al valor por defecto («Sin caducidad»).
+  'common.ttlChipLabel': 'Caducidad: {choice}',
+  'common.ttlChipDismiss': 'Quitar la caducidad del mensaje',
+
   'common.reactionAdd': 'Reaccionar',
   'common.reactionBar': 'Reacciones rápidas',
   'common.reactionsRow': 'Reacciones',
@@ -325,6 +332,12 @@ export const es: Translations = {
   'feed.recoveredRowBadge': 'recuperado',
   'feed.recoveredRowNote':
     'Repetido desde el historial compartido por un par: la atribución de autor no está verificada',
+
+  // Audit D7 (P1) — pista del temporizador en las filas con `expiresAt`:
+  // aria-label y title (tooltip) de la marca, con la hora local absoluta de
+  // la caducidad (mismo formato HH:MM que la hora de la fila; sin cuenta
+  // atrás). El icono es el TimerIcon aria-hidden.
+  'feed.ttlRowHint': 'Desaparece a las {time}',
 
   'feed.emptyRoom': 'Comparte el nombre de la sala para que otros se unan.',
   'feed.emptyDm': 'Aún no hay mensajes. Escribe el primero.',

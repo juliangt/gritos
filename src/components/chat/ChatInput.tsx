@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState, useLayoutEffect, type FormEvent } from 'react'
 import { CHAR_COUNTER_FROM, TYPING_IDLE_STOP_MS, TYPING_SIGNAL_THROTTLE_MS } from '../../lib/feed'
 import { MAX_MESSAGE_TTL_S, MAX_PLAINTEXT_LENGTH, MIN_MESSAGE_TTL_S } from '../../lib/p2p/protocol'
-import { useT } from '../../i18n/index'
+import { t, useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
-import { ACTION_AREA } from '../common/hitArea'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { FileSendDialog } from './FileSendDialog'
+import { CloseIcon } from '../common/icons'
 import {
   SLASH_COMMANDS,
   parseSlashCommand,
@@ -30,6 +31,18 @@ const MAX_TEXTAREA_HEIGHT_PX = 144
  * module-level label would freeze the boot locale).
  */
 const TTL_CHOICES = [MIN_MESSAGE_TTL_S, 300, MAX_MESSAGE_TTL_S] as const
+
+/**
+ * The localized label of one TTL choice — the select's option copy. Audit
+ * D7: the armed-expiry chip renders the SAME function, so the chip and the
+ * option for the picked value can never disagree. Locale-live: resolves
+ * through `t` on every call.
+ */
+function ttlChoiceLabel(seconds: number): string {
+  if (seconds === MIN_MESSAGE_TTL_S) return t('common.ttl30Seconds')
+  if (seconds === MAX_MESSAGE_TTL_S) return t('common.ttl1Hour')
+  return t('common.ttl5Minutes')
+}
 
 /** DOM id of the slash-candidate listbox (the textarea's aria-controls target). */
 const SLASH_LISTBOX_ID = 'slash-command-listbox'
@@ -89,7 +102,12 @@ export interface DmComposerContext {
  * (v1-build) peer with the issue #93 hint. A memory-only TTL selector (issue
  * #96) rides every send in both modes: it defaults to 'No expiry' and stays
  * on the picked value across consecutive sends until changed — never
- * persisted, so a reload resets it.
+ * persisted, so a reload resets it. Audit D7 (P1) — that armed pick used to
+ * be visible only as the small native select's changed option: while an
+ * expiry is armed a visible accent chip rides beside the select (the
+ * picked option's localized label + an ✕ that resets the select to 'No
+ * expiry'), staying on the composer bar's single row. Presentation only —
+ * TTL semantics, the sweep hook and the select's options are untouched.
  *
  * Issue #99 (Phase 3) — slash commands: while the value is a lone '/token'
  * an inline candidate popup (ARIA combobox pattern) lists the verbs from
@@ -480,14 +498,36 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
             <option value="">{t('common.noExpiryLabel')}</option>
             {TTL_CHOICES.map((seconds) => (
               <option key={seconds} value={seconds}>
-                {seconds === MIN_MESSAGE_TTL_S
-                  ? t('common.ttl30Seconds')
-                  : seconds === MAX_MESSAGE_TTL_S
-                    ? t('common.ttl1Hour')
-                    : t('common.ttl5Minutes')}
+                {ttlChoiceLabel(seconds)}
               </option>
             ))}
           </select>
+          {ttlDraft !== '' && (
+            /* Audit D7 (P1) — the expiry pick silently persisted across
+               sends, indicated only by this small native select. While an
+               expiry is armed (non-default), a visible accent chip (the C8
+               accent border/text vocabulary) rides BESIDE the select: the
+               localized label reuses the picked option's exact copy, and
+               the ✕ (C4 ghost + A5 hit area) resets the select to the
+               default. Layout stays on the bar's single row: the chip is
+               `min-h-10` — the same floor the select already sets — and
+               flex keeps everything on one line (items-center). */
+            <span className="inline-flex min-h-10 items-center gap-0.5 rounded-full border border-accent py-0.5 pl-2.5 pr-1 text-xs text-accent">
+              <span>{t('common.ttlChipLabel', { choice: ttlChoiceLabel(Number(ttlDraft)) })}</span>
+              <button
+                type="button"
+                aria-label={t('common.ttlChipDismiss')}
+                title={t('common.ttlChipDismiss')}
+                onClick={() => setTtlDraft('')}
+                className={
+                  buttonStyle('ghost', 'rounded-full px-1 text-accent hover:text-text') +
+                  ` ${HIT_AREA}`
+                }
+              >
+                <CloseIcon size={12} />
+              </button>
+            </span>
+          )}
           {/* Issue #103 phase 4 — the attachment entry: opens the pre-send
             dialog with the file picker, the encryption notice and the
             recipient scope. Blocked with the composer on a disconnected or

@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MessageFeed } from '../src/components/chat/MessageFeed'
+import { formatTimeHHMM } from '../src/lib/feed'
 import { getSelfPeerId } from '../src/lib/p2p/roomManager'
 import { MESSAGE_CAP, type Message, type Peer } from '../src/stores/useAppStore'
 import { useAppStore } from '../src/stores/useAppStore'
@@ -671,6 +672,83 @@ describe('MessageItem own-row structure (audit D4)', () => {
     expect(authorLine.querySelector('time')).not.toBeNull()
     // And others' rows never render the receipt marker.
     expect(screen.queryByLabelText('delivered')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit D7 (P1) — self-destructing messages were invisible as such: a row
+// carrying `expiresAt` now renders a small timer badge right after the
+// HH:MM — inside the D4 trailing meta cluster on own rows, on the author
+// line for others' — with the localized hint (aria-label + title) and the
+// expiry's absolute local HH:MM. Non-TTL rows render no badge. TTL
+// semantics (the sweep, the store) are untouched: presentation only.
+// ---------------------------------------------------------------------------
+
+describe('MessageItem TTL badge (audit D7)', () => {
+  const TTL_TS = 1_760_000_500_000
+
+  function feedProps() {
+    return {
+      peers: [],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  function row(overrides: Partial<Message> = {}): Message {
+    return { ...makeMessages(1)[0]!, ...overrides }
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    useAppStore.setState({
+      identity: { nickname: 'yo-propio', fingerprint: 'A31F 09BC', createdAt: 0 },
+    })
+  })
+
+  afterEach(cleanup)
+
+  it('a TTL row shows the timer badge with the localized hint (aria-label + title)', () => {
+    render(<MessageFeed {...feedProps()} messages={[row({ expiresAt: TTL_TS })]} />)
+
+    const hint = `Disappears at ${formatTimeHHMM(TTL_TS)}`
+    const badge = screen.getByLabelText(hint)
+    expect(badge).toHaveAttribute('title', hint)
+    // The visible glyph is the aria-hidden TimerIcon (C1); the span speaks.
+    expect(badge.querySelector('svg')).not.toBeNull()
+    expect(badge.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('a non-TTL row renders no badge', () => {
+    render(<MessageFeed {...feedProps()} messages={[row()]} />)
+
+    expect(screen.queryByLabelText(/^Disappears/)).not.toBeInTheDocument()
+    expect(screen.queryByTitle(/^Disappears/)).not.toBeInTheDocument()
+  })
+
+  it('own rows carry the badge inside the D4 cluster, others on the author line', () => {
+    const hint = `Disappears at ${formatTimeHHMM(TTL_TS)}`
+    const { rerender } = render(
+      <MessageFeed {...feedProps()} messages={[row({ authorId: 'self', expiresAt: TTL_TS })]} />,
+    )
+
+    // Own row: the badge sits INSIDE the D4 inline meta cluster — right
+    // after the time, before the receipt — never on a separate line.
+    const ownBadge = screen.getByLabelText(hint)
+    const meta = ownBadge.parentElement as HTMLElement
+    expect(meta).toHaveClass('inline-flex', 'whitespace-nowrap')
+    expect(meta.querySelector('time')!.nextElementSibling).toBe(ownBadge)
+    expect(within(meta).getByLabelText('delivered')).toBeInTheDocument()
+
+    // Others' row: the badge rides the author line, right after the HH:MM.
+    rerender(<MessageFeed {...feedProps()} messages={[row({ expiresAt: TTL_TS })]} />)
+    const badge = screen.getByLabelText(hint)
+    const authorLine = badge.parentElement as HTMLElement
+    expect(authorLine.querySelector('time')!.nextElementSibling).toBe(badge)
+    expect(within(authorLine).getByText('luna-cauta')).toBeInTheDocument()
   })
 })
 

@@ -125,6 +125,18 @@ export const en = {
   'common.ttl1Hour': '1 hour',
 
   /**
+   * Audit D7 (P1) — the composer's armed-expiry chip: while a non-default
+   * expiry pick is armed, a visible accent chip rides beside the select so
+   * the silent persistence of the choice is no longer the only signal. The
+   * chip label renders the picked option's EXACT copy ({choice} ← the same
+   * `common.ttl*` label the select's option uses, resolved at render time),
+   * and the ✕ resets the select to the 'No expiry' default.
+   */
+  'common.ttlChipLabel': 'Expiry: {choice}',
+  /** Accessible name and tooltip of the chip's ✕ (resets the select). */
+  'common.ttlChipDismiss': 'Clear the message expiry',
+
+  /**
    * Issue #98 — message reactions (MessageItem quick-pick bar and aggregated
    * chips row). All English wording shared by components and tests.
    */
@@ -506,6 +518,16 @@ export const en = {
   'feed.recoveredRowBadge': 'recovered',
   'feed.recoveredRowNote':
     'Replayed from a peer’s shared history: the author attribution is unverified',
+
+  /**
+   * Audit D7 (P1) — the timer badge on a row carrying `expiresAt`: the
+   * span's aria-label and title (tooltip + accessible description) state
+   * WHEN the message will vanish — the expiry's absolute local HH:MM, the
+   * same clock render as the row time ({time} stays literal data). The
+   * icon inside is the aria-hidden TimerIcon; no countdown (the audit's
+   * optional extra) is built here.
+   */
+  'feed.ttlRowHint': 'Disappears at {time}',
 
   // Empty states (M6, spec §10.4 — discrete).
   /** Empty room feed: invites sharing the room name (RF-02). */
