@@ -22,16 +22,26 @@ import { useSettingsStore } from '../src/stores/useSettingsStore'
  * permission granted AND settings.notifications on AND document.hidden;
  * the two triggers are room mentions and incoming DMs; click focuses the
  * window and navigates to the origin view. The Notification API is stubbed.
+ *
+ * Audit H3: the stub captures the full options object so the per-
+ * conversation icon/tag/renotify visual contract is pinned too.
  */
+
+interface CapturedNotificationOptions {
+  body?: string
+  icon?: string
+  tag?: string
+  renotify?: boolean
+}
 
 class FakeNotification {
   static permission = 'granted'
   static instances: FakeNotification[] = []
   onclick: (() => void) | null = null
   title: string
-  options?: { body?: string }
+  options?: CapturedNotificationOptions
 
-  constructor(title: string, options?: { body?: string }) {
+  constructor(title: string, options?: CapturedNotificationOptions) {
     this.title = title
     this.options = options
     FakeNotification.instances.push(this)
@@ -119,7 +129,14 @@ describe('notifyIncomingDm (full M5 gate)', () => {
     expect(notifyIncomingDm(dm)).toBe(true)
     expect(FakeNotification.instances).toHaveLength(1)
     expect(FakeNotification.instances[0]?.title).toBe('gritos — DM from luna-cauta')
-    expect(FakeNotification.instances[0]?.options?.body).toBe('luna-cauta: you there?')
+    // Audit H3 — icon, per-conversation tag and re-alerting travel with
+    // every notification.
+    expect(FakeNotification.instances[0]?.options).toEqual({
+      body: 'luna-cauta: you there?',
+      icon: './icons/icon-192.png',
+      tag: 'peer-1',
+      renotify: true,
+    })
   })
 
   it('does not fire for a visible tab', () => {
@@ -185,7 +202,14 @@ describe('notifyMention (RF-09 room trigger)', () => {
     expect(notifyMention(mention)).toBe(true)
     expect(FakeNotification.instances).toHaveLength(1)
     expect(FakeNotification.instances[0]?.title).toBe('gritos — mention in #general')
-    expect(FakeNotification.instances[0]?.options?.body).toBe('zorro-bravo: hola @luna-cauta')
+    // Audit H3 — the mention stacks under its room's tag, like DMs do
+    // under the peer key.
+    expect(FakeNotification.instances[0]?.options).toEqual({
+      body: 'zorro-bravo: hola @luna-cauta',
+      icon: './icons/icon-192.png',
+      tag: 'room-1',
+      renotify: true,
+    })
   })
 
   it('does not fire for a visible tab, toggle off or denied permission', () => {

@@ -571,8 +571,11 @@ Audit E1 — the status area states each fact once. The peer count is not a sepa
 
 - Title: "gritos — mention in #general" or "gritos — DM from moon-wary".
 - Body: "fox-bold: hello @you…". Click → focus + opening of the originating view.
+- Every notification carries the PWA icon (`icons/icon-192.png`, the manifest's install icon) and a per-conversation `tag` — the room id or the DM conversation key — with `renotify: true`, so alerts stack per conversation and a same-conversation re-alert re-alerts instead of replacing silently (audit H3).
 
 Issue #119: the titles and bodies localize with the app locale at fire time (§10.10) — only the "gritos — " prefix and the `#{room}`/`{nick}` protocol pieces stay literal in every locale.
+
+Audit H3 — visible-but-unfocused cues: OS notifications only fire while the tab is hidden (RF-09), so a visible window that lost focus gets two passive cues instead, driven by the total unread across rooms and DM channels (`useUnreadCues`, mounted at App level). While the window is unfocused and unread is pending, the document title becomes "(N) " + the base title (e.g. "(3) gritos — serverless p2p chat"), restored on the window `focus` event, when the unread drains, or on unmount; opening a conversation clears its unread (RF-02/RF-04), so any surviving unread is by construction outside the view being read. The same rule overlays the favicon with an accent dot: the first `<link rel="icon">`'s icon is redrawn onto a canvas with the dot and the href swapped for the data URL, and the original href is restored when the cue clears. The favicon badge is fully guarded — no canvas, a failed icon load, or a tainted/failed SVG rasterization silently skips the badge and keeps the plain favicon. No notification sound is added, deliberately: it is an extra surface that needs its own opt-in design (a settings toggle), and the OS already plays its own alert.
 
 ### 10.6 Themes
 
