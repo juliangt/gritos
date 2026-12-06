@@ -88,6 +88,10 @@ export const en = {
   /** Shared chrome reused across surfaces (phase 3 inline-literal harvest). */
   'common.continue': 'Continue',
   'common.join': 'Join',
+  /** Audit D17 — the JoinRoomPopover submit button's busy label: shown with
+   * the shared Spinner while the join runs (password rooms pay the PBKDF2
+   * derivation here, so the wait is user-noticeable). */
+  'common.joining': 'Joining…',
   'common.send': 'Send',
   /** The settings entry: ChatHeader/DmHeader ⚙ aria + title and the modal's
    * accessible name and heading — one wording everywhere. */

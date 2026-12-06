@@ -84,6 +84,11 @@ export const es: Translations = {
 
   'common.continue': 'Continuar',
   'common.join': 'Unirse',
+  // Auditoría D17 — etiqueta de «ocupado» del botón de unirse del popover:
+  // visible con el spinner compartido mientras corre la unión (las salas
+  // con contraseña pagan aquí la derivación PBKDF2, una espera que el
+  // usuario nota).
+  'common.joining': 'Uniéndose…',
   'common.send': 'Enviar',
   'common.settings': 'Ajustes',
   'common.dismissNotice': 'Descartar el aviso',

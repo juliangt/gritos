@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { normalizeRoomName } from '../../lib/p2p/roomManager'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { Spinner } from '../common/Spinner'
 import { useT } from '../../i18n/index'
 import { useRoomManager } from '../../hooks/useRoomManager'
 
@@ -20,6 +21,14 @@ import { useRoomManager } from '../../hooks/useRoomManager'
  * heuristic exhausts (lib/rooms roomStatusText). Esc dismisses the popover
  * when an onDismiss handler exists (RNF-05). `initialName` prefills the
  * field (issue #41: the deep-link password recovery form).
+ *
+ * Audit D17 — the submit gives visible busy feedback while the join runs:
+ * password rooms spend a user-noticeable PBKDF2 derivation inside `submit`,
+ * so the button swaps to the shared G4 Spinner + 'Joining…' on top of its
+ * disabled dim. The same `busy` flag gates re-entrant submits (an early
+ * return before any manager call), so the join can never double-fire;
+ * failure restores the resting button under the error line, success hands
+ * the roomId to onJoined and the popover closes.
  */
 export function JoinRoomPopover(props: {
   /** Called with the joined roomId; joinRoomFocused already focuses it. */
@@ -149,13 +158,24 @@ export function JoinRoomPopover(props: {
       )}
       <div className="flex items-center gap-2">
         {/* Audit C4 — both actions from the shared variants (primary had no
-            active state and the cancel none at all before). */}
+            active state and the cancel none at all before). Audit D17 — the
+            busy swap: the G4 spinner (aria-hidden; the label carries the
+            state) + 'Joining…' ride the disabled dim, and the early return
+            on `busy` in submit keeps double-submits from reaching the
+            manager. */}
         <button
           type="submit"
           disabled={busy}
           className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
         >
-          {t('common.join')}
+          {busy ? (
+            <span className="flex items-center gap-1.5">
+              <Spinner className="h-3 w-3 shrink-0 border-current" />
+              {t('common.joining')}
+            </span>
+          ) : (
+            t('common.join')
+          )}
         </button>
         {props.onDismiss !== undefined && (
           <button

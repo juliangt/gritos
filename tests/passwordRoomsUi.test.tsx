@@ -3,6 +3,7 @@ import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { SelfInfo } from '@trystero-p2p/nostr'
 import { JoinRoomPopover } from '../src/components/sidebar/JoinRoomPopover'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
 import { MessageFeed } from '../src/components/chat/MessageFeed'
@@ -14,9 +15,13 @@ import {
   EMPTY_ROOM_PASSWORD_TEXT,
   ENCRYPTED_ROOM_HINT,
 } from '../src/lib/rooms'
-import { resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
+import {
+  resetManagerForTests,
+  setJoinRoomFactory,
+  type TrysteroJoinRoom,
+} from '../src/lib/p2p/roomManager'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
-import { installFakeTrystero } from './fakeTrystero'
+import { FakeTrysteroRoom, installFakeTrystero } from './fakeTrystero'
 
 /**
  * M4 UI (RF-05): the join popover's 'Encrypted room' toggle and password
@@ -125,6 +130,93 @@ describe('JoinRoomPopover — encrypted room toggle (RF-05)', () => {
       expect(onJoined).toHaveBeenCalledWith(expectedRoomId)
     })
     expect(useAppStore.getState().rooms[expectedRoomId]?.hasPassword).toBe(false)
+  })
+})
+
+describe('JoinRoomPopover — join busy feedback (audit D17)', () => {
+  /**
+   * A room whose `getSelf` stays pending until the test releases it: the
+   * manager calls the factory synchronously and then awaits `getSelf`, so
+   * holding THAT promise holds the whole join — the exact window where the
+   * popover's `busy` state (and the PBKDF2 wait it stands for) is visible.
+   */
+  function gatedJoinRoom() {
+    const room = new FakeTrysteroRoom('room-x')
+    let release: () => void = () => {}
+    const pendingSelf = new Promise<SelfInfo>((resolve) => {
+      release = () => resolve(room.selfInfo)
+    })
+    vi.spyOn(room, 'getSelf').mockReturnValue(pendingSelf)
+    return { room, release }
+  }
+
+  it('swaps the submit to spinner + "Joining…" (disabled) while the join runs, and double-submit never reaches the manager', async () => {
+    const onJoined = vi.fn()
+    const { room, release } = gatedJoinRoom()
+    const factory = vi.fn(() => room)
+    setJoinRoomFactory(factory as unknown as TrysteroJoinRoom)
+    render(<JoinRoomPopover onJoined={onJoined} />)
+
+    fireEvent.change(screen.getByLabelText('Room name'), {
+      target: { value: 'secreta' },
+    })
+    fireEvent.click(screen.getByLabelText('Encrypted room'))
+    fireEvent.change(screen.getByLabelText('Room password'), {
+      target: { value: 'clave-secreta' },
+    })
+    fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))
+
+    // The busy window: the factory already ran (the join is inside
+    // joinRoomFocused) but the gated getSelf keeps it pending.
+    await waitFor(() => expect(factory).toHaveBeenCalledTimes(1))
+    const joining = screen.getByRole('button', { name: 'Joining…' })
+    expect(joining).toBeDisabled()
+    // The G4 spinner rides inside the button as decoration; the label —
+    // the button's accessible name — carries the state for screen readers.
+    expect(joining.querySelector('span[aria-hidden="true"]')).not.toBeNull()
+
+    // Double-submit is impossible: the busy gate returns before any manager
+    // call, so the re-fired submit leaves the factory count at one.
+    fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))
+    expect(factory).toHaveBeenCalledTimes(1)
+
+    // Success clears the feedback: onJoined fires (the parent then closes
+    // the popover — pinned by the sidebar suite) and the resting button is
+    // back, enabled, under its 'Join' label.
+    release()
+    const expectedRoomId = await deriveRoomId('secreta', 'clave-secreta')
+    await waitFor(() => expect(onJoined).toHaveBeenCalledWith(expectedRoomId))
+    expect(useAppStore.getState().rooms[expectedRoomId]?.hasPassword).toBe(true)
+    expect(screen.getByRole('button', { name: 'Join' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Joining…' })).not.toBeInTheDocument()
+  })
+
+  it('a failed join restores the resting enabled button under the error line', async () => {
+    const onJoined = vi.fn()
+    const factory = vi.fn((): FakeTrysteroRoom => {
+      throw new Error('boom — the swarm refused the join')
+    })
+    setJoinRoomFactory(factory as unknown as TrysteroJoinRoom)
+    render(<JoinRoomPopover onJoined={onJoined} />)
+
+    fireEvent.change(screen.getByLabelText('Room name'), {
+      target: { value: 'secreta' },
+    })
+    fireEvent.click(screen.getByLabelText('Encrypted room'))
+    fireEvent.change(screen.getByLabelText('Room password'), {
+      target: { value: 'clave-secreta' },
+    })
+    fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))
+
+    // The manager's error message surfaces verbatim (joinFocused returns
+    // error.message; the popover prints it as the alert) and the busy
+    // state is fully gone — no spinner, no disabled button.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'boom — the swarm refused the join',
+    )
+    expect(onJoined).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Join' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Joining…' })).not.toBeInTheDocument()
   })
 })
 
