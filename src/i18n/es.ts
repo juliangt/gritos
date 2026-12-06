@@ -175,6 +175,16 @@ export const es: Translations = {
 
   'settings.identityKeyAtRestNote':
     'Tu clave privada se guarda cifrada en este navegador: la clave que la descifra vive en IndexedDB y nada viaja por la red. Aun así, si algo compromete por completo este origen (una extensión maliciosa, malware en tu equipo) podría usar esa clave para suplantarte.',
+  /**
+   * Privacy tab — the degraded-storage notice (issue #155): shown only
+   * while the persisted identity record holds the private key UNENCRYPTED
+   * (a transient IndexedDB failure fell back to plaintext storage and the
+   * record has not been re-wrapped yet). The recovery is automatic on the
+   * next start with working browser storage; the notice clears once the
+   * record is wrapped again.
+   */
+  'settings.identityPlaintextNotice':
+    'Ahora mismo tu clave privada está guardada SIN CIFRAR en este navegador: el almacenamiento cifrado (IndexedDB) no estaba disponible la última vez que se guardó, así que un compromiso total de este origen podría leerla. La app la cifrará de nuevo automáticamente la próxima vez que se inicie con el almacenamiento del navegador funcionando.',
   'settings.regenerateHint':
     'Genera un nuevo par de claves ECDH: tu huella cambiará para todos tus pares.',
   'settings.regenerateIdentity': 'Regenerar la identidad',

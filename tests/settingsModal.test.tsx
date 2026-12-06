@@ -17,6 +17,13 @@ import {
   TURN_CREDENTIAL_STORAGE_HINT,
 } from '../src/components/settings/messages'
 import { en } from '../src/i18n/en'
+import {
+  createSessionIdentity,
+  exportIdentityJwks,
+  loadIdentity,
+  restoreSessionIdentity,
+} from '../src/lib/crypto/identity'
+import { resetKeyVaultForTests } from '../src/lib/crypto/keyVault'
 import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
 import { useUiStore } from '../src/stores/useUiStore'
 import { useAppStore, INITIAL_APP_STATE } from '../src/stores/useAppStore'
@@ -511,6 +518,44 @@ describe('Privacy tab (RF-07/RF-08)', () => {
 
     expect(identities.has('gritos-app-v1')).toBe(true)
     expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('warns while the identity key is stored unencrypted and clears once it is re-wrapped (issue #155)', async () => {
+    // A REAL keypair, degraded: a transient vault failure wrote the private
+    // JWK as a v0 passthrough envelope (the plaintext JWK inside `plain`).
+    const session = await createSessionIdentity('luna-cauta')
+    const { pubJwk, privJwk } = await exportIdentityJwks(session.keypair)
+    localStorage.setItem(
+      'gritos:identity',
+      JSON.stringify({
+        nickname: 'luna-cauta',
+        fingerprint: session.identity.fingerprint,
+        createdAt: session.identity.createdAt,
+        pubJwk,
+        priv: JSON.stringify({ v: 0, plain: JSON.stringify(privJwk) }),
+      }),
+    )
+
+    renderModal()
+    openTab('Privacy')
+    expect(screen.getByText(en['settings.identityPlaintextNotice'])).toBeInTheDocument()
+    cleanup()
+
+    // The recovery: with a usable vault, the session restore re-wraps the
+    // record to a v1 envelope (reported as migrated)...
+    installFakeIndexedDB()
+    resetKeyVaultForTests()
+    const restored = await restoreSessionIdentity(loadIdentity() as NonNullable<
+      ReturnType<typeof loadIdentity>
+    >)
+    expect(restored.migrated).toBe(true)
+
+    // ...and the notice is gone: it keys on the stored envelope shape, so
+    // it survives reloads while the plaintext record is in effect and
+    // disappears exactly when the record is wrapped again.
+    renderModal()
+    openTab('Privacy')
+    expect(screen.queryByText(en['settings.identityPlaintextNotice'])).not.toBeInTheDocument()
   })
 })
 

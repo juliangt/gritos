@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  isPassthroughEnvelope,
   resetKeyVaultForTests,
   unwrapPrivateKey,
   wipeKeyVault,
@@ -139,6 +140,26 @@ describe('unwrapPrivateKey rejects for malformed envelopes', () => {
     await expect(unwrapPrivateKey(JSON.stringify({ v: 0 }))).rejects.toThrow(
       'malformed v0 envelope',
     )
+  })
+})
+
+describe('isPassthroughEnvelope (issue #155 — the observable degraded shape)', () => {
+  it('is true exactly for v0 passthrough envelopes, the plaintext-at-rest shape', async () => {
+    vi.stubGlobal('indexedDB', undefined)
+    const degraded = await wrapPrivateKey(PRIV_JWK_JSON)
+    expect(isPassthroughEnvelope(degraded)).toBe(true)
+    expect(isPassthroughEnvelope(JSON.stringify({ v: 0, plain: '{}' }))).toBe(true)
+  })
+
+  it('is false for wrapped envelopes, other versions, garbage and non-JSON', async () => {
+    installFakeIndexedDB()
+    const wrapped = await wrapPrivateKey(PRIV_JWK_JSON)
+    expect(isPassthroughEnvelope(wrapped)).toBe(false)
+    expect(isPassthroughEnvelope(JSON.stringify({ v: 1, iv: 'aa', ct: 'bb' }))).toBe(false)
+    expect(isPassthroughEnvelope(JSON.stringify({ v: 9, plain: PRIV_JWK_JSON }))).toBe(false)
+    expect(isPassthroughEnvelope('not json')).toBe(false)
+    expect(isPassthroughEnvelope('null')).toBe(false)
+    expect(isPassthroughEnvelope('')).toBe(false)
   })
 })
 

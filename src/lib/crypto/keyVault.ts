@@ -11,13 +11,22 @@
  *   where IndexedDB is unavailable or fails to open (some embedded webviews,
  *   hardening extensions, certain private modes). Storage then behaves
  *   exactly like pre-#24 builds: plaintext at rest, the bar is NOT raised.
- *   Recovery is intentional: the app keeps working where IDB is missing.
+ *   The fallback keeps the app alive where IDB is missing; it is never
+ *   permanent by accident (issue #155): the persistence layer re-wraps a v0
+ *   envelope into v1 on the next write with a usable vault (the session
+ *   restore does it at every start), and while a v0 record is in effect the
+ *   Settings → Privacy tab shows a visible notice derived from the envelope
+ *   shape itself (`isPassthroughEnvelope`) — so the degraded state survives
+ *   reloads and disappears exactly when the record is wrapped again.
  *
  * Failure policy: vault errors (missing IndexedDB, failed open, corrupted or
  * unwrappable envelope) never crash the caller — `wrapPrivateKey` degrades
  * to a v0 envelope and `unwrapPrivateKey` rejects, which the persistence
  * layer turns into the regular re-keying migration path (a fresh keypair,
- * a new fingerprint).
+ * a new fingerprint). "Vault unavailable" and "the vault answered but the
+ * encryption itself failed" deliberately degrade to the SAME v0 shape: both
+ * mean the key just landed on disk in the clear, which is the fact the
+ * indicator must report — the cause is not user-actionable.
  */
 
 /** IndexedDB database / store / record holding the wrapping key. */
@@ -66,6 +75,23 @@ function fromBase64(text: string): Uint8Array<ArrayBuffer> {
 
 function passthroughEnvelope(privJwkJson: string): string {
   return JSON.stringify({ v: 0, plain: privJwkJson } satisfies PassthroughEnvelope)
+}
+
+/**
+ * True when the envelope string is the v0 passthrough form — i.e. the
+ * private key it carries sits on disk UNENCRYPTED (issue #155). Pure shape
+ * inspection: no vault, no crypto, safe on any input (garbage and other
+ * versions return false). This is the observable fact the degraded-storage
+ * notice keys on, so it survives reloads and never drifts from what is
+ * actually stored.
+ */
+export function isPassthroughEnvelope(envelope: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(envelope)
+    return parsed !== null && typeof parsed === 'object' && (parsed as { v?: unknown }).v === 0
+  } catch {
+    return false
+  }
 }
 
 // ---------------------------------------------------------------------------
