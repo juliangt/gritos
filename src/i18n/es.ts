@@ -371,6 +371,9 @@ export const es: Translations = {
   'sidebar.recentRoomsLabel': 'Salas recientes',
   'sidebar.recentHeading': 'Recientes',
   'sidebar.leaveRoom': 'Abandonar {name}',
+  'sidebar.leaveConfirmTitle': '¿Abandonar {name}?',
+  'sidebar.leaveConfirmBody':
+    'Esta sala tiene mensajes: al abandonarla se borra su historial de este dispositivo. Podrás volver a unirte más tarde, pero los mensajes se habrán perdido.',
 
   'sidebar.peersSectionLabel': 'Pares',
   'sidebar.peerCountOne': 'Par ({count})',

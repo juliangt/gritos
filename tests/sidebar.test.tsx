@@ -7,7 +7,7 @@ import { Sidebar } from '../src/components/sidebar/Sidebar'
 import { joinRoom, resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
 import { ROOMS_STORAGE_KEY } from '../src/lib/recentRooms'
 import { ENCRYPTED_ROOM_HINT } from '../src/lib/rooms'
-import { useAppStore, type Peer, type Room } from '../src/stores/useAppStore'
+import { useAppStore, type Message, type Peer, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { installFakeTrystero } from './fakeTrystero'
 
@@ -535,5 +535,92 @@ describe('RoomList leave ✕ hit area (audit A5)', () => {
       'inline-flex',
       'items-center',
     )
+  })
+})
+
+describe('RoomList leave ✕ visibility and confirmation (audit B7)', () => {
+  // Leaving destroys the room's in-memory history, so a room that still
+  // holds messages must ask before acting; an empty room has nothing to
+  // lose and leaves immediately.
+  function roomMessage(roomId: string, id: string): Message {
+    return {
+      id,
+      roomId,
+      authorId: 'peer-aaaa3f1',
+      authorNick: 'luna-cauta',
+      text: 'only copy lives in memory',
+      ts: Date.now(),
+      encrypted: false,
+      status: 'delivered',
+      kind: 'user',
+    }
+  }
+
+  it('pins the leave ✕ visible on coarse pointers while desktop keeps the hover-reveal', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    const leave = screen.getByRole('button', { name: 'Leave lobby' })
+    // Audit B7 — `opacity-0` until hover/focus hides a still-tappable
+    // destructive control on touch (no hover there): the v4 media-query
+    // variant forces opacity 1 under `@media (pointer: coarse)`.
+    expect(leave).toHaveClass('pointer-coarse:opacity-100')
+    // Desktop may keep the hover-reveal: the base classes are untouched.
+    expect(leave).toHaveClass('opacity-0', 'group-hover:opacity-100', 'focus-visible:opacity-100')
+  })
+
+  it('an empty room leaves immediately without any dialog', async () => {
+    const connection = await joinRoom('dev')
+    render(<Sidebar />)
+    expect(useAppStore.getState().rooms[connection.roomId]?.messages).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave dev' }))
+
+    await waitFor(() => {
+      expect(useAppStore.getState().rooms[connection.roomId]).toBeUndefined()
+    })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('a room with messages asks for confirmation before anything is left', async () => {
+    const connection = await joinRoom('dev')
+    useAppStore.getState().appendMessage(connection.roomId, roomMessage(connection.roomId, 'm-1'))
+    render(<Sidebar />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave dev' }))
+
+    // The dialog discloses the history loss; the room is untouched until it
+    // resolves.
+    expect(screen.getByRole('dialog', { name: 'Leave dev?' })).toBeInTheDocument()
+    expect(useAppStore.getState().rooms[connection.roomId]).toBeDefined()
+  })
+
+  it('confirming the dialog leaves the room and closes it', async () => {
+    const connection = await joinRoom('dev')
+    useAppStore.getState().appendMessage(connection.roomId, roomMessage(connection.roomId, 'm-1'))
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Leave dev' }))
+    expect(screen.getByRole('dialog', { name: 'Leave dev?' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    await waitFor(() => {
+      expect(useAppStore.getState().rooms[connection.roomId]).toBeUndefined()
+    })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('canceling keeps the room with its history intact', async () => {
+    const connection = await joinRoom('dev')
+    useAppStore.getState().appendMessage(connection.roomId, roomMessage(connection.roomId, 'm-1'))
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Leave dev' }))
+    expect(screen.getByRole('dialog', { name: 'Leave dev?' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(useAppStore.getState().rooms[connection.roomId]).toBeDefined()
+    expect(useAppStore.getState().rooms[connection.roomId]?.messages).toHaveLength(1)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

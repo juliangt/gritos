@@ -594,6 +594,13 @@ export const en = {
   /** Per-row ✕ control: aria and tooltip share the template ({name} is the
    * room name — a protocol token, never translated). */
   'sidebar.leaveRoom': 'Leave {name}',
+  /** Audit B7 — ConfirmDialog shown by the RoomList when the ✕ targets a
+   * room that still holds messages (leaving destroys its in-memory history
+   * with no undo; empty rooms leave without it). The confirm button reuses
+   * `sidebar.leaveRoom` verbatim. */
+  'sidebar.leaveConfirmTitle': 'Leave {name}?',
+  'sidebar.leaveConfirmBody':
+    'This room has messages: leaving clears its history from this device. You can rejoin later, but the messages will be gone.',
 
   /** Peers section: accessible name, count heading (tPlural pair) and the
    * empty state. */
