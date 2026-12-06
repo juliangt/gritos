@@ -93,8 +93,9 @@ export const en = {
   /** The ✕ dismiss control of the network banners (aria + title, ×2 spots). */
   'common.dismissNotice': 'Dismiss the notice',
   /** The 🔒 marker on a password room (RoomList row, ChatHeader title,
-   * JoinRoomPopover toggle): accessible name and tooltip. */
-  'common.encryptedRoomAria': 'encrypted room',
+   * JoinRoomPopover toggle): accessible name and tooltip. Audit I2 —
+   * sentence case (docs/copy-style.md rule 1). */
+  'common.encryptedRoomAria': 'Encrypted room',
   'common.encryptedRoomTitle': 'Password-protected room',
   /** Onboarding + settings nickname fields: the label and the field's
    * accessible name are the same wording (one key). */
@@ -283,10 +284,13 @@ export const en = {
   'settings.historyAskLabel': 'Request recent messages',
   /** The offer text (exact issue string). */
   'settings.historyAskText': 'Ask the room for the latest messages?',
-  /** Confirm button: dispatches one hist-req (n = 50). */
+  /** Confirm button: dispatches one hist-req (n = 50). Verb-first, it names
+   * the action being confirmed. */
   'settings.historyAskConfirm': 'Ask',
-  /** Dismiss button: declines the offer for this join (memory-only). */
-  'settings.historyAskDismiss': 'No',
+  /** Dismiss button: declines the offer for this join (memory-only).
+   * Audit I2 — the shared consent verb `common.decline`, not a bare "No"
+   * (docs/copy-style.md rule 2). */
+  'settings.historyAskDismiss': 'Decline',
 
   /** Join form (RF-02/RF-05): inline validation, the encrypted-room hint
    * (issue #31: a password room's name is never saved in this browser) and
@@ -828,8 +832,10 @@ export const en = {
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------
 
-  /** '[+ Join]' entry button (brackets are UI chrome, kept verbatim). */
-  'sidebar.joinEntry': '[+ Join]',
+  /** '+ Join' entry button. Audit I2 — the '[+ Join]' bracket chrome is
+   * gone: the plain '+ ' affordance, sentence case after it, matching the
+   * '+ Invite' / '+ Contact' siblings (docs/copy-style.md rule 3). */
+  'sidebar.joinEntry': '+ Join',
 
   /** Room sections: accessible names, headings and the empty state. */
   'sidebar.activeRoomsLabel': 'Active rooms',
@@ -887,7 +893,9 @@ export const en = {
   'sidebar.roomNameAria': 'Room name',
   'sidebar.roomNamePlaceholder': 'room-name',
   'sidebar.joinPreview': 'You will join',
-  'sidebar.encryptedRoomText': '🔒 encrypted room',
+  /** Visible checkbox text (the accessible name is `common.encryptedRoomAria`).
+   * Audit I2 — sentence case. */
+  'sidebar.encryptedRoomText': '🔒 Encrypted room',
   'sidebar.roomPasswordAria': 'Room password',
   'sidebar.roomPasswordPlaceholder': 'Room password',
 
@@ -1119,13 +1127,16 @@ export const en = {
   // exchange. The «(no room)» marker is spec-frozen (stays literal English).
   // -------------------------------------------------------------------------
 
-  /** Sidebar DM section entry button (visible text and accessible name). */
-  'wizard.inviteEntry': '+ invite',
+  /** Sidebar DM section entry button (visible text and accessible name).
+   * Audit I2 — sentence case, the '+ Join' sibling pattern (rule 3). */
+  'wizard.inviteEntry': '+ Invite',
   /** Tooltip of the sidebar entry button. */
   'wizard.inviteEntryTitle':
     'Start a direct conversation without relays by exchanging invitations',
-  /** Relay-error banner shortcut (visible text and accessible name). */
-  'wizard.bannerShortcut': 'or connect without relays',
+  /** Relay-error banner shortcut (visible text and accessible name).
+   * Audit I2 — it renders as its own button (not inline in a sentence), so
+   * it is capitalized (docs/copy-style.md rule 4). */
+  'wizard.bannerShortcut': 'Or connect without relays',
   /** DmList marker on manual channels (spec §12.2: «(no room)») — stays literal. */
   'wizard.noRoomMarker': '(no room)',
   /** Tooltip explaining the DmList marker. */
@@ -1226,7 +1237,7 @@ export const en = {
 
   // -------------------------------------------------------------------------
   // contact — the global-DM contact flow (issue #105, spec §12.5): the
-  // Privacy opt-in toggle, the DmList «+ contact» entry, the «My contact»
+  // Privacy opt-in toggle, the DmList «+ Contact» entry, the «My contact»
   // share screen (fingerprint + QR via the #100 machinery) and the «Contact
   // by fingerprint» knock flow, plus the inbound consent card. The «(global)»
   // marker is spec-frozen (§12.5, stays literal English).
@@ -1237,14 +1248,14 @@ export const en = {
   /**
    * Privacy tab — the honest §9.5 disclosure under the toggle: what joining
    * exposes, what the off-by-default mitigation means, and that leaving is
-   * instant. Also the hint that explains where the «+ contact» entries come
+   * instant. Also the hint that explains where the «+ Contact» entries come
    * from while the setting is off.
    */
   'contact.toggleHint':
-    'Opt-in: turning it on puts you in a public, well-known swarm where every peer with the setting active can see your IP, your fingerprint and your nickname, and knock you by fingerprint to open a DM with you. Off by default; turning it off leaves the swarm instantly and closes its channels. The sidebar’s ‘+ contact’ entries only appear while the channel is active.',
+    'Opt-in: turning it on puts you in a public, well-known swarm where every peer with the setting active can see your IP, your fingerprint and your nickname, and knock you by fingerprint to open a DM with you. Off by default; turning it off leaves the swarm instantly and closes its channels. The sidebar’s ‘+ Contact’ entries only appear while the channel is active.',
 
-  /** Sidebar DM section entry (visible text and accessible name), sibling of «+ invite». */
-  'contact.entry': '+ contact',
+  /** Sidebar DM section entry (visible text and accessible name), sibling of «+ Invite». */
+  'contact.entry': '+ Contact',
   /** Tooltip of the sidebar entry button. */
   'contact.entryTitle':
     'Share your fingerprint (‘My contact’) or knock another peer by fingerprint (‘Contact by fingerprint’)',
@@ -1360,8 +1371,9 @@ export const en = {
   /** The pitch under the typographic logo. */
   'onboarding.tagline':
     'No server, no accounts: your messages travel directly between browsers and disappear on reload.',
-  /** The form's accessible name (historically lowercase — kept verbatim). */
-  'onboarding.formAria': 'enter',
+  /** The form's accessible name. Audit I2 — a real label, not the old
+   * lowercase 'enter' (docs/copy-style.md rules 1–2). */
+  'onboarding.formAria': 'Enter the room',
   /** The nickname field: label (shared `common.yourNickname` for the visible
    * label) and the example placeholder. */
   'onboarding.nicknamePlaceholder': 'e.g. zorro-bravo',

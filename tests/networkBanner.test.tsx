@@ -133,7 +133,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     // container, so under 640 px they land on their own row below the
     // text (the ✕ dismiss stays the trailing element).
     const openSettings = screen.getByRole('button', { name: 'Open settings' })
-    const manualDm = screen.getByRole('button', { name: 'or connect without relays' })
+    const manualDm = screen.getByRole('button', { name: 'Or connect without relays' })
     const dismiss = screen.getByRole('button', { name: 'Dismiss the notice' })
     for (const button of [openSettings, manualDm, dismiss]) {
       expect(button.parentElement).toBe(banner)
@@ -170,7 +170,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
     // The two text actions grow tall enough to tap, and a long secondary
     // label may wrap inside the button — layout only, the strings are
     // pinned and untouched.
-    for (const name of ['Open settings', 'or connect without relays']) {
+    for (const name of ['Open settings', 'Or connect without relays']) {
       const button = screen.getByRole('button', { name })
       expect(button).toHaveClass('max-sm:min-h-10', 'max-sm:whitespace-normal')
     }
@@ -211,7 +211,7 @@ describe('Network error banner — mobile layout (audit B2)', () => {
       banner,
       messageGroup as HTMLElement,
       screen.getByRole('button', { name: 'Open settings' }),
-      screen.getByRole('button', { name: 'or connect without relays' }),
+      screen.getByRole('button', { name: 'Or connect without relays' }),
       screen.getByRole('button', { name: 'Dismiss the notice' }),
     ]) {
       expect([...el.classList].some((className) => className.startsWith('sm:'))).toBe(false)

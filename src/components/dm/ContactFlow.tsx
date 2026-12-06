@@ -21,7 +21,7 @@ import {
 
 /**
  * Issue #105 phase 3 (spec §12.5) — the contact flow behind the DmList's
- * «+ contacto» entry (the manual-wizard entry precedent: one sidebar entry
+ * «+ Contacto» entry (the manual-wizard entry precedent: one sidebar entry
  * opening one dialog with a pick screen). Two flows:
  *
  * "My contact": the own fingerprint in the 8×4 display form, copyable

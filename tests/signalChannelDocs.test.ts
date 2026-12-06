@@ -143,7 +143,7 @@ describe('global signal channel design note (issue #105)', () => {
     expect(spec).toContain('**Status: implemented (issue #105).**')
     expect(spec).toContain('the swarm manager in `lib/p2p/signalChannel.ts`')
     expect(spec).toContain('the `DmTransport` interface in `lib/p2p/dmTransport.ts`')
-    expect(spec).toContain('the "+ contact" entry of `DmList`')
+    expect(spec).toContain('the "+ Contact" entry of `DmList`')
     expect(spec).toContain('"My contact"')
     expect(spec).toContain('"Contact by fingerprint"')
   })

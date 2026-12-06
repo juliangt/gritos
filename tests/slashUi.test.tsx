@@ -164,12 +164,12 @@ describe('Sidebar join-popover prefill (/room password flow seam)', () => {
     expect(screen.queryByLabelText('Room name')).not.toBeInTheDocument()
   })
 
-  it('the manual [+ Join] toggle and the seam share one popover', () => {
+  it('the manual + Join toggle and the seam share one popover', () => {
     useUiStore.getState().openJoinPopover('desde-comando')
     render(<Sidebar />)
     // Toggling the button keeps the form open (the seam still holds the name)
     // and dismissing from the form clears both sources.
-    fireEvent.click(screen.getByRole('button', { name: '[+ Join]' }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
     expect(screen.getByLabelText('Room name')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(useUiStore.getState().joinPopoverName).toBeNull()

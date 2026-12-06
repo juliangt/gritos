@@ -19,7 +19,7 @@ import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { installFakeTrystero } from './fakeTrystero'
 
 /**
- * M4 UI (RF-05): the join popover's 'encrypted room' toggle and password
+ * M4 UI (RF-05): the join popover's 'Encrypted room' toggle and password
  * field, the not-found status text in the room header, the 🔒 indicators
  * and the encrypted-placeholder feed rendering.
  */
@@ -64,13 +64,13 @@ describe('JoinRoomPopover — encrypted room toggle (RF-05)', () => {
     expect(screen.queryByLabelText('Room password')).not.toBeInTheDocument()
     expect(screen.queryByText(ENCRYPTED_ROOM_HINT)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByLabelText('encrypted room'))
+    fireEvent.click(screen.getByLabelText('Encrypted room'))
     expect(screen.getByLabelText('Room password')).toBeEnabled()
     expect(screen.getByText(ENCRYPTED_ROOM_HINT)).toHaveTextContent(
       'Whoever lacks the password will not find this room.',
     )
 
-    fireEvent.click(screen.getByLabelText('encrypted room'))
+    fireEvent.click(screen.getByLabelText('Encrypted room'))
     expect(screen.queryByLabelText('Room password')).not.toBeInTheDocument()
   })
 
@@ -80,7 +80,7 @@ describe('JoinRoomPopover — encrypted room toggle (RF-05)', () => {
     fireEvent.change(screen.getByLabelText('Room name'), {
       target: { value: 'secreta' },
     })
-    fireEvent.click(screen.getByLabelText('encrypted room'))
+    fireEvent.click(screen.getByLabelText('Encrypted room'))
     fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))
 
     expect(screen.getByRole('alert')).toHaveTextContent(EMPTY_ROOM_PASSWORD_TEXT)
@@ -94,7 +94,7 @@ describe('JoinRoomPopover — encrypted room toggle (RF-05)', () => {
     fireEvent.change(screen.getByLabelText('Room name'), {
       target: { value: 'Mi Sala' },
     })
-    fireEvent.click(screen.getByLabelText('encrypted room'))
+    fireEvent.click(screen.getByLabelText('Encrypted room'))
     fireEvent.change(screen.getByLabelText('Room password'), {
       target: { value: 'clave-secreta' },
     })
@@ -138,14 +138,14 @@ describe('🔒 indicators and not-found status (RF-05)', () => {
     )
     // Audit C1 — the lock is the shared LockIcon inside the role="img"
     // span; query by the accessible name, not the old emoji glyph.
-    expect(screen.getByRole('img', { name: 'encrypted room' })).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'encrypted room' }).querySelector('svg')).not.toBeNull()
+    expect(screen.getByRole('img', { name: 'Encrypted room' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Encrypted room' }).querySelector('svg')).not.toBeNull()
     expect(screen.getByText(/#secreta/)).toBeInTheDocument()
   })
 
   it('ChatHeader keeps the plain name for public rooms', () => {
     render(<ChatHeader room={room({ id: 'room-x', name: 'lobby' })} onToggleSidebar={vi.fn()} />)
-    expect(screen.queryByRole('img', { name: 'encrypted room' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'Encrypted room' })).not.toBeInTheDocument()
   })
 
   it('a password room that exhausts the heuristic shows the single not-found message', () => {
@@ -201,8 +201,8 @@ describe('🔒 indicators and not-found status (RF-05)', () => {
       />,
     )
     // Audit C1 — the icon is aria-hidden; assert by the span's role/name.
-    expect(screen.getByRole('img', { name: 'encrypted room' })).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'encrypted room' }).querySelector('svg')).not.toBeNull()
+    expect(screen.getByRole('img', { name: 'Encrypted room' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Encrypted room' }).querySelector('svg')).not.toBeNull()
   })
 })
 

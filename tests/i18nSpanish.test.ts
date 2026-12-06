@@ -114,7 +114,7 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
 
   it('pins the global-swarm exposure disclosure (#105, §12.5)', () => {
     expect(es['contact.toggleHint']).toBe(
-      'Activación voluntaria: al activarlo entras en un enjambre público y bien conocido donde cada par con la opción activada puede ver tu IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Desactivado por defecto; desactivarlo abandona el enjambre al instante y cierra sus canales. Las entradas «+ contacto» de la barra lateral solo aparecen mientras el canal está activo.',
+      'Activación voluntaria: al activarlo entras en un enjambre público y bien conocido donde cada par con la opción activada puede ver tu IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Desactivado por defecto; desactivarlo abandona el enjambre al instante y cierra sus canales. Las entradas «+ Contacto» de la barra lateral solo aparecen mientras el canal está activo.',
     )
   })
 

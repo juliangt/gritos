@@ -24,10 +24,10 @@ const SELECTED_ROW_CLASSES =
  * history lives in memory) with a disconnected marker. With no channels the
  * section stays visible with a discrete empty state (M6) so the entry point
  * to DMs is discoverable. Issue #97 (§12.2): the header carries the
- * "+ invite" entry to the manual-connection wizard, and trackerless
+ * "+ Invite" entry to the manual-connection wizard, and trackerless
  * manual channels (room-backed rooms untouched) list with the "(no room)"
  * marker. Issue #105 (§12.5): signal-swarm channels list with the sibling
- * «(global)» marker, and the header carries the "+ contact" entry to the
+ * «(global)» marker, and the header carries the "+ Contact" entry to the
  * contact flow — visible ONLY while the global-DM opt-in (`Settings.globalDm`)
  * is on, with the enabling toggle reachable from the entry's hint in
  * Settings → Privacy.
@@ -51,7 +51,7 @@ export function DmList(props: {
         <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
           {t('sidebar.dmSectionLabel')}
         </h2>
-        {/* Audit A5 — the '+ contact'/'+ invite' entries measured ~20 px
+        {/* Audit A5 — the '+ Contact'/'+ Invite' entries measured ~20 px
             tall; ACTION_AREA raises both to the ≥40 px hit-area floor. */}
         <span className="flex shrink-0 items-center gap-1">
           {globalDm && props.onOpenContact !== undefined && (

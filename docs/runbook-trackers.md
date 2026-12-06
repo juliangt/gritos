@@ -53,7 +53,7 @@ A healthy relay answers with at least an `["EOSE", "test"]` frame — the reques
 
 ## The zero-infrastructure path: DM via manual invite
 
-Without reachable relays there is no discovery, but a 1:1 DM is still possible: the manual invite wizard — "+ invite" in the direct-messages section, or the shortcut on the banner itself ("or connect without relays") — establishes a direct channel by exchanging two invite blobs copy/paste with the other person, over whatever channel you already share (email, another messenger…). It is signaling with literally zero infrastructure: neither relays nor a server take part in the handshake, and the encryption and the fingerprint verification are the same as in any DM (spec §12.2).
+Without reachable relays there is no discovery, but a 1:1 DM is still possible: the manual invite wizard — "+ Invite" in the direct-messages section, or the shortcut on the banner itself ("Or connect without relays") — establishes a direct channel by exchanging two invite blobs copy/paste with the other person, over whatever channel you already share (email, another messenger…). It is signaling with literally zero infrastructure: neither relays nor a server take part in the handshake, and the encryption and the fingerprint verification are the same as in any DM (spec §12.2).
 
 ## Reminder
 

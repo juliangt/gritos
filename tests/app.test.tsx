@@ -192,12 +192,12 @@ describe('Issue #102 phase 3 — history request card (integration)', () => {
     expect(useAppStore.getState().rooms[roomId]?.historyAskDismissed).toBe(true)
   })
 
-  it('[No] dismisses per room: a fresh empty room offers again, the dismissed one stays quiet', async () => {
+  it('[Decline] dismisses per room: a fresh empty room offers again, the dismissed one stays quiet', async () => {
     const { roomId: lobbyRoomId, room: lobby } = await renderLobby()
     act(() => {
       lobby.peerJoin('peer-1')
     })
-    fireEvent.click(screen.getByRole('button', { name: 'No' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
     expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
 
     // Another empty room joined later gets its own offer (per-room state)

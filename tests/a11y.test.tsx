@@ -90,7 +90,7 @@ describe('Accessibility (RNF-05)', () => {
   it('the join popover closes with Esc', () => {
     seedSidebar()
     render(<Sidebar />)
-    fireEvent.click(screen.getByRole('button', { name: '[+ Join]' }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
     expect(screen.getByRole('form', { name: 'Join by name' })).toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: 'Escape' })

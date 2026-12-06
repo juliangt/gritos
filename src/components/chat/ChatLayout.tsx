@@ -186,7 +186,7 @@ export function ChatLayout() {
   const manualDms = useAppStore((state) => state.manualDms)
   const [drawerOpen, setDrawerOpen] = useState(false)
   // Issue #97 — the manual-DM wizard is layout-level state: both entry
-  // points (sidebar "+ invite", tracker-error banner shortcut) flip it
+  // points (sidebar "+ Invite", tracker-error banner shortcut) flip it
   // and the modal renders once, over everything.
   const [manualWizardOpen, setManualWizardOpen] = useState(false)
   // Audit E3 — the Ctrl/Cmd+K quick switcher is layout-level state like the
@@ -270,7 +270,7 @@ export function ChatLayout() {
       })
   }, [])
 
-  // Issue #105 — toggle off MID-FLOW: the «+ contacto» entry hides (the
+  // Issue #105 — toggle off MID-FLOW: the «+ Contacto» entry hides (the
   // DmList reads the setting), the consent cards clear (their component
   // remounts through the key below) and an open contact dialog closes —
   // with the swarm gone its knock could never resolve. Only a true→false

@@ -196,7 +196,7 @@ describe('RoomSwitcher menu (audit E2)', () => {
     expect(within(devRow).getByRole('img', { name: 'looking for people' })).toBeInTheDocument()
 
     const secretRow = within(menu).getByRole('menuitem', { name: /#secret/ })
-    expect(within(secretRow).getByRole('img', { name: 'encrypted room' })).toBeInTheDocument()
+    expect(within(secretRow).getByRole('img', { name: 'Encrypted room' })).toBeInTheDocument()
     // Zero-unread rows render no badge pill (the shared Badge).
     expect(within(secretRow).queryByText(/^0$/)).not.toBeInTheDocument()
 

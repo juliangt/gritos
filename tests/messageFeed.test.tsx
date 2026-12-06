@@ -529,10 +529,10 @@ describe('MessageFeed history-request card (issue #102 phase 3)', () => {
     expect(screen.getByRole('region', { name: 'Request recent messages' })).toBeInTheDocument()
     expect(screen.getByText('Ask the room for the latest messages?')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'No' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Decline' })).toBeInTheDocument()
   })
 
-  it('routes [Ask] to onAsk and [No] to onDismiss', () => {
+  it('routes [Ask] to onAsk and [Decline] to onDismiss', () => {
     const onAsk = vi.fn()
     const onDismiss = vi.fn()
     render(
@@ -551,7 +551,7 @@ describe('MessageFeed history-request card (issue #102 phase 3)', () => {
     expect(onAsk).toHaveBeenCalledTimes(1)
     expect(onDismiss).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'No' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
     expect(onDismiss).toHaveBeenCalledTimes(1)
     expect(onAsk).toHaveBeenCalledTimes(1) // the tap already happened
   })

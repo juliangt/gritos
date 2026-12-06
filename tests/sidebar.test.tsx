@@ -82,7 +82,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(screen.getByText('#dev')).toBeInTheDocument()
     // Audit C1 — the lock is the shared LockIcon inside the role="img"
     // span; the glyph itself is aria-hidden decoration now.
-    expect(screen.getByRole('img', { name: 'encrypted room' })).toBeInTheDocument() // lock on dev
+    expect(screen.getByRole('img', { name: 'Encrypted room' })).toBeInTheDocument() // lock on dev
   })
 
   it('hides suggested rooms that are already active and shows the rest', () => {
@@ -155,15 +155,15 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
   it('opens the join popover with live normalization preview and the password behind the toggle', async () => {
     seedStore()
     render(<Sidebar />)
-    fireEvent.click(screen.getByRole('button', { name: '[+ Join]' }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
 
     const nameField = screen.getByLabelText('Room name')
     fireEvent.change(nameField, { target: { value: 'Mi Sala' } })
     expect(screen.getByText(/You will join/)).toBeInTheDocument()
     expect(screen.getByText('#mi-sala')).toBeInTheDocument()
-    // M4 (RF-05): the password field only exists once 'encrypted room' is on.
+    // M4 (RF-05): the password field only exists once 'Encrypted room' is on.
     expect(screen.queryByLabelText('Room password')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'encrypted room' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Encrypted room' }))
     expect(screen.getByLabelText('Room password')).toBeEnabled()
     // Issue #31 — the hint also discloses that the name is never saved here.
     expect(screen.getByText(ENCRYPTED_ROOM_HINT)).toHaveTextContent(
@@ -185,7 +185,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     await joinRoom('dev')
     render(<Sidebar />)
 
-    fireEvent.click(screen.getByRole('button', { name: '[+ Join]' }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
     fireEvent.change(screen.getByLabelText('Room name'), {
       target: { value: 'tercera' },
     })
@@ -260,7 +260,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
 
     const activas = screen.getByRole('region', { name: 'Active rooms' })
     expect(activas.textContent).toContain('#secreta')
-    expect(screen.getByRole('img', { name: 'encrypted room' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Encrypted room' })).toBeInTheDocument()
     // The name is session-only: absent from Recent and from `gritos:rooms`
     // (the section only shows its empty state at this point).
     expect(screen.getByRole('region', { name: 'Recent rooms' }).textContent).not.toContain(
@@ -559,20 +559,20 @@ describe('RoomList leave ✕ hit area (audit A5)', () => {
   })
 
   it('the sidebar entry buttons clear the 40 px floor (audit A5)', () => {
-    // The '+ contact' entry rides the global-DM opt-in (Settings → Privacy).
+    // The '+ Contact' entry rides the global-DM opt-in (Settings → Privacy).
     useSettingsStore.getState().setSettings({ globalDm: true })
     render(<Sidebar onOpenManualDm={vi.fn()} onOpenContact={vi.fn()} />)
 
-    // The '+ contact'/'+ invite' entries measured ~20 px tall.
-    for (const name of ['+ contact', '+ invite']) {
+    // The '+ Contact'/'+ Invite' entries measured ~20 px tall.
+    for (const name of ['+ Contact', '+ Invite']) {
       expect(screen.getByRole('button', { name })).toHaveClass(
         'min-h-10',
         'inline-flex',
         'items-center',
       )
     }
-    // The '[+ Join]' entry measured ~34 px tall.
-    expect(screen.getByRole('button', { name: '[+ Join]' })).toHaveClass(
+    // The '+ Join' entry measured ~34 px tall.
+    expect(screen.getByRole('button', { name: '+ Join' })).toHaveClass(
       'min-h-10',
       'inline-flex',
       'items-center',

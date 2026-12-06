@@ -81,7 +81,8 @@ export const es: Translations = {
   'common.send': 'Enviar',
   'common.settings': 'Ajustes',
   'common.dismissNotice': 'Descartar el aviso',
-  'common.encryptedRoomAria': 'sala cifrada',
+  // Auditoría I2 — mayúscula inicial (docs/copy-style.md, regla 1).
+  'common.encryptedRoomAria': 'Sala cifrada',
   'common.encryptedRoomTitle': 'Sala protegida con contraseña',
   'common.yourNickname': 'Tu apodo',
 
@@ -178,8 +179,10 @@ export const es: Translations = {
 
   'settings.historyAskLabel': 'Pedir mensajes recientes',
   'settings.historyAskText': '¿Pedir a la sala los últimos mensajes?',
+  // Auditoría I2 — el rechazo usa el verbo compartido `common.decline`
+  // («Rechazar»), no un «No» pelado (docs/copy-style.md, regla 2).
   'settings.historyAskConfirm': 'Pedir',
-  'settings.historyAskDismiss': 'No',
+  'settings.historyAskDismiss': 'Rechazar',
 
   'settings.invalidRoomName':
     'Solo letras minúsculas, números, guiones y guiones bajos (1–32 caracteres)',
@@ -549,7 +552,9 @@ export const es: Translations = {
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------
 
-  'sidebar.joinEntry': '[+ Unirse]',
+  // Auditoría I2 — sin corchetes; prefijo «+ » y mayúscula inicial, como los
+  // hermanos «+ Invitación» / «+ Contacto» (docs/copy-style.md, regla 3).
+  'sidebar.joinEntry': '+ Unirse',
 
   'sidebar.activeRoomsLabel': 'Salas activas',
   'sidebar.activeHeading': 'Activas',
@@ -588,7 +593,7 @@ export const es: Translations = {
   'sidebar.roomNameAria': 'Nombre de la sala',
   'sidebar.roomNamePlaceholder': 'nombre-sala',
   'sidebar.joinPreview': 'Te unirás a',
-  'sidebar.encryptedRoomText': '🔒 sala cifrada',
+  'sidebar.encryptedRoomText': '🔒 Sala cifrada',
   'sidebar.roomPasswordAria': 'Contraseña de la sala',
   'sidebar.roomPasswordPlaceholder': 'Contraseña de la sala',
 
@@ -748,10 +753,13 @@ export const es: Translations = {
   // «(no room)» marker is spec-frozen (stays literal English in both locales).
   // -------------------------------------------------------------------------
 
-  'wizard.inviteEntry': '+ invitación',
+  // Auditoría I2 — mayúscula inicial, el patrón del hermano «+ Unirse».
+  'wizard.inviteEntry': '+ Invitación',
   'wizard.inviteEntryTitle':
     'Inicia una conversación directa sin relays intercambiando invitaciones',
-  'wizard.bannerShortcut': 'o conéctate sin relays',
+  // Auditoría I2 — es un botón propio, no fragmento de frase: mayúscula
+  // inicial (docs/copy-style.md, regla 4).
+  'wizard.bannerShortcut': 'O conéctate sin relays',
   'wizard.noRoomMarker': '(no room)',
   'wizard.noRoomTitle': 'Conversación creada manualmente mediante invitación, sin sala',
 
@@ -830,9 +838,9 @@ export const es: Translations = {
 
   'contact.toggleLabel': 'Canal DM global',
   'contact.toggleHint':
-    'Activación voluntaria: al activarlo entras en un enjambre público y bien conocido donde cada par con la opción activada puede ver tu IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Desactivado por defecto; desactivarlo abandona el enjambre al instante y cierra sus canales. Las entradas «+ contacto» de la barra lateral solo aparecen mientras el canal está activo.',
+    'Activación voluntaria: al activarlo entras en un enjambre público y bien conocido donde cada par con la opción activada puede ver tu IP, tu huella y tu apodo, y solicitarte contacto por huella para abrir un DM contigo. Desactivado por defecto; desactivarlo abandona el enjambre al instante y cierra sus canales. Las entradas «+ Contacto» de la barra lateral solo aparecen mientras el canal está activo.',
 
-  'contact.entry': '+ contacto',
+  'contact.entry': '+ Contacto',
   'contact.entryTitle':
     'Comparte tu huella («Mi contacto») o solicita el contacto de otro par mediante su huella («Contacto por huella»)',
 
@@ -912,7 +920,9 @@ export const es: Translations = {
 
   'onboarding.tagline':
     'Sin servidores ni cuentas: tus mensajes viajan directamente entre navegadores y desaparecen al recargar.',
-  'onboarding.formAria': 'entrar',
+  // Auditoría I2 — nombre accesible real, no el antiguo «entrar» en
+  // minúsculas (docs/copy-style.md, reglas 1–2).
+  'onboarding.formAria': 'Entrar en la sala',
   'onboarding.nicknamePlaceholder': 'p. ej. zorro-bravo',
   // Auditoría G1 — la ayuda bajo el campo: un envío vacío genera un apodo
   // aleatorio (aceptación RF-01).
