@@ -610,6 +610,15 @@ export const en = {
   'chat.composerLabel': 'Message',
   'chat.messageAria': 'Write a message',
   'chat.messagePlaceholder': 'Message (Markdown)…',
+  /**
+   * Audit D14 — the narrow-viewport placeholder: under Tailwind's 640 px
+   * `sm` edge the composer's Markdown hint span is hidden (`hidden
+   * sm:inline`), so the placeholder must not advertise Markdown there
+   * either — it never advertises what the screen does not show. ChatInput
+   * switches between this and `chat.messagePlaceholder` through the
+   * breakpoint-matched useMediaQuery hook.
+   */
+  'chat.messagePlaceholderPlain': 'Message…',
   'chat.markdownHint': '**bold** · *italic* · `code`',
 
   /**
@@ -618,6 +627,14 @@ export const en = {
    * roster — the room's peers or the DM peer; never the user's own nick).
    */
   'chat.mentionPopupLabel': 'Mention suggestions',
+
+  /**
+   * Audit D14 — accessible name and tooltip of a code block's copy button:
+   * the clipboard receives the block's raw source (what the wire carried),
+   * and the shared H2 toast confirms (`common.copied`) or honestly reports
+   * a denied clipboard (`common.copyFailed`) — the copy-message pattern.
+   */
+  'chat.copyCode': 'Copy code',
 
   /** Password-recovery offer over a not-found room (issue #41, RF-05). */
   'chat.joinWithPasswordLabel': 'Join with password',

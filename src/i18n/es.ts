@@ -427,6 +427,13 @@ export const es: Translations = {
   'chat.composerLabel': 'Mensaje',
   'chat.messageAria': 'Escribe un mensaje',
   'chat.messagePlaceholder': 'Mensaje (Markdown)…',
+  // Audit D14 — the narrow-viewport placeholder: under Tailwind's 640 px
+  // `sm` edge the composer's Markdown hint span is hidden (`hidden
+  // sm:inline`), so the placeholder must not advertise Markdown there
+  // either — it never advertises what the screen does not show. ChatInput
+  // switches between this and `chat.messagePlaceholder` through the
+  // breakpoint-matched useMediaQuery hook.
+  'chat.messagePlaceholderPlain': 'Mensaje…',
   'chat.markdownHint': '**negrita** · *cursiva* · `código`',
 
   // Auditoría D13 — nombre accesible del popup de menciones del compositor
@@ -434,6 +441,12 @@ export const es: Translations = {
   // roster de la conversación — los pares de la sala o el par del DM; nunca
   // el apodo propio).
   'chat.mentionPopupLabel': 'Sugerencias de menciones',
+
+  // Audit D14 — accessible name and tooltip of a code block's copy button:
+  // the clipboard receives the block's raw source (what the wire carried),
+  // and the shared H2 toast confirms (`common.copied`) or honestly reports
+  // a denied clipboard (`common.copyFailed`) — the copy-message pattern.
+  'chat.copyCode': 'Copiar código',
 
   'chat.joinWithPasswordLabel': 'Unirse con contraseña',
   'chat.passwordJoinPrompt': 'Si la sala tiene contraseña, únete con ella:',

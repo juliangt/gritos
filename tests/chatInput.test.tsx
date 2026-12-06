@@ -906,3 +906,50 @@ describe('ChatInput hit areas (audit A5)', () => {
     expect(textarea()).toHaveClass('min-h-10')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Audit D14 — honest placeholder: the composer's Markdown hint span is
+// `hidden sm:inline` (Tailwind's 640 px `sm` edge, the B-batch responsive
+// vocabulary), so the placeholder advertises «(Markdown)» only where the
+// hint is actually visible; under the edge it drops the advertising — the
+// placeholder never advertises what the screen does not show. The JS side
+// is the breakpoint-matched useMediaQuery subscription; these tests pin
+// BOTH sides of the sync contract (the query string the hook subscribes to
+// and the span's classes) plus the resulting copy per viewport.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput honest placeholder (audit D14)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('advertises Markdown at ≥640 px, where the hint span is visible', () => {
+    const realMatchMedia = window.matchMedia.bind(window)
+    const queries: string[] = []
+    vi.stubGlobal('matchMedia', (query: string) => {
+      queries.push(query)
+      return { ...realMatchMedia(query), matches: query === '(min-width: 640px)' }
+    })
+    render(<ChatInput room={makeRoom()} />)
+
+    // The JS twin subscribes to EXACTLY the hint's breakpoint — the sync
+    // contract with the span's `hidden sm:inline` below.
+    expect(queries).toContain('(min-width: 640px)')
+    expect(textarea()).toHaveAttribute('placeholder', 'Message (Markdown)…')
+  })
+
+  it('under 640 px the placeholder drops the Markdown advertising', () => {
+    // dom-setup's stub answers matches:false for every query — the narrow
+    // path (useMediaQuery's jsdom/SSR fallback lands on the same copy).
+    render(<ChatInput room={makeRoom()} />)
+
+    const placeholder = textarea().getAttribute('placeholder')
+    expect(placeholder).toBe('Message…')
+    expect(placeholder).not.toContain('Markdown')
+  })
+
+  it('the hint span itself stays scoped to ≥640 px (hidden sm:inline)', () => {
+    render(<ChatInput room={makeRoom()} />)
+    expect(screen.getByText('**bold** · *italic* · `code`')).toHaveClass('hidden', 'sm:inline')
+  })
+})

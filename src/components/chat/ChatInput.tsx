@@ -13,6 +13,7 @@ import { t, useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
+import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { FileSendDialog } from './FileSendDialog'
@@ -31,6 +32,15 @@ import {
 
 /** Visible textarea height: about 6 text lines (RF-03). */
 const MAX_TEXTAREA_HEIGHT_PX = 144
+
+/**
+ * Audit D14 — the JS twin of the composer hint span's `hidden sm:inline`
+ * (Tailwind's 640 px `sm` edge, the B-batch responsive vocabulary). The
+ * hint disappears under it, so the placeholder switches there too: keep
+ * this query and the span's classes in sync (the truthfulness contract is
+ * pinned in tests/chatInput.test.tsx).
+ */
+const MARKDOWN_HINT_QUERY = '(min-width: 640px)'
 
 /**
  * Issue #96 — per-message expiry choices (seconds). The edges track the
@@ -189,6 +199,15 @@ export function ChatInput(props: {
   // Issue #119 — locale subscription: rendered strings (TTL labels, the
   // slash popup chrome, hints) resolve through `t` (live snapshot).
   const t = useT()
+  // Audit D14 — placeholder truthfulness: the Markdown hint below the input
+  // is `hidden sm:inline`, so on viewports under the 640 px `sm` edge it is
+  // invisible and the placeholder must not advertise Markdown either — it
+  // never advertises what the screen does not show (see MARKDOWN_HINT_QUERY
+  // for the sync contract). `useMediaQuery`'s jsdom/SSR fallback (false)
+  // lands on the honest plain copy. Markdown itself still renders on
+  // phones — only the hint is gone — so the wide placeholder keeps the
+  // advertising.
+  const markdownHintVisible = useMediaQuery(MARKDOWN_HINT_QUERY)
   const [value, setValue] = useState('')
   // Issue #96 — the TTL pick is component state on purpose: it persists
   // across consecutive sends (one decision covers a burst of expiring
@@ -578,7 +597,12 @@ export function ChatInput(props: {
           ref={textareaRef}
           rows={1}
           aria-label={t('chat.messageAria')}
-          placeholder={t('chat.messagePlaceholder')}
+          // Audit D14 — the placeholder matches what the device shows: the
+          // «(Markdown)» advertising only while the hint span is visible
+          // (≥640 px); the plain copy under it.
+          placeholder={t(
+            markdownHintVisible ? 'chat.messagePlaceholder' : 'chat.messagePlaceholderPlain',
+          )}
           value={value}
           disabled={blocked}
           // Issue #99 — ARIA combobox pattern for the slash popup: the

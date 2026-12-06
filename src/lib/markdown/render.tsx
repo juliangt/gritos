@@ -1,5 +1,9 @@
 import { useMemo, type ReactNode } from 'react'
 import { parseMarkdown, type InlineToken, type MarkdownBlock } from './parse'
+import { useT } from '../../i18n/index'
+import { showToast } from '../../components/common/toastStore'
+import { CopyIcon } from '../../components/common/icons'
+import { buttonStyle } from '../../components/common/buttonStyles'
 
 /**
  * Safe Markdown-subset renderer — RF-03 (plan §6.1 XSS suite). Consumes the
@@ -13,6 +17,70 @@ export interface MarkdownRendererProps {
   text: string
   /** Nicknames (own + present peers) whose @mentions get highlighted. */
   mentions?: readonly string[]
+}
+
+/**
+ * Audit D14 — the A5 inline hit-area expansion (MessageItem's local
+ * precedent): the small glyph button's absolutely-positioned `before`
+ * pseudo-element grows the clickable box to ≥40×40 px (12 px on every
+ * side) with zero layout impact — the same small-overlap allowance the
+ * audit grants the sidebar leave ✕. NO leading `relative` on purpose:
+ * this button is itself `absolute` (a positioned element is already the
+ * containing block for its pseudo), and Tailwind emits `.relative` after
+ * `.absolute`, so the MessageItem twin's leading `relative` would defeat
+ * the top-right anchoring.
+ */
+const CODE_COPY_HIT_AREA = 'before:absolute before:-inset-3 before:content-[""]'
+
+/**
+ * Audit D14 — one fenced code block with its copy affordance: a small
+ * persistent ghost icon button (the shared CopyIcon, D13's glyph) in the
+ * block's top-right corner. The clipboard receives the block's RAW source
+ * (`block.code` — the exact string the wire carried), never rendered text,
+ * and the shared H2 toast confirms («Copied») or honestly reports a denied
+ * clipboard (`common.copyFailed`) — the D13 copy-message /
+ * Sidebar/DmHeader pattern. Persistent rather than hover-revealed on
+ * purpose: code blocks are rare in a feed (no chrome-noise argument) and
+ * touch — where text selection is hardest and hover does not exist — is
+ * exactly where copying pays off. The button rides a wrapper around the
+ * (horizontally scrolling) `pre` instead of inside it, so a wide block
+ * scrolled right cannot carry the button out of view and the `pre`'s
+ * content stays pure code (no affordance nested in the reading flow);
+ * copying moves no focus, so reading is never disturbed.
+ */
+function CodeBlock({ code }: { code: string }) {
+  // Issue #119 — locale subscription: the accessible name/tooltip and the
+  // toast copy resolve through `t` (live snapshot).
+  const t = useT()
+  const copy = () => {
+    void navigator.clipboard
+      ?.writeText(code)
+      .then(() => {
+        showToast({ kind: 'success', message: t('common.copied') })
+      })
+      .catch(() => {
+        showToast({ kind: 'warning', message: t('common.copyFailed') })
+      })
+  }
+  return (
+    <div className="relative my-1">
+      <pre className="overflow-x-auto rounded-lg border border-border bg-fill-subtle p-2 font-mono text-xs">
+        <code>{code}</code>
+      </pre>
+      <button
+        type="button"
+        aria-label={t('chat.copyCode')}
+        title={t('chat.copyCode')}
+        onClick={copy}
+        className={
+          buttonStyle('ghost', 'absolute right-1 top-1 px-0.5 text-muted hover:text-text') +
+          ` ${CODE_COPY_HIT_AREA}`
+        }
+      >
+        <CopyIcon size={14} />
+      </button>
+    </div>
+  )
 }
 
 function renderInlineToken(token: InlineToken, keyPrefix: string): ReactNode {
@@ -73,14 +141,10 @@ function renderInlineToken(token: InlineToken, keyPrefix: string): ReactNode {
 
 function renderBlock(block: MarkdownBlock, blockIndex: number): ReactNode {
   if (block.type === 'codeBlock') {
-    return (
-      <pre
-        key={`block-${blockIndex}`}
-        className="my-1 overflow-x-auto rounded-lg border border-border bg-fill-subtle p-2 font-mono text-xs"
-      >
-        <code>{block.code}</code>
-      </pre>
-    )
+    // Audit D14 — the copy affordance lives in the CodeBlock component
+    // (hooks for the locale + the toast seam); the visual classes and the
+    // `my-1` rhythm are unchanged, only relocated onto the wrapper.
+    return <CodeBlock key={`block-${blockIndex}`} code={block.code} />
   }
   return (
     <span key={`block-${blockIndex}`}>

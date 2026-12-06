@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen, type RenderResult } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, type RenderResult } from '@testing-library/react'
 import { MarkdownRenderer } from '../src/lib/markdown/render'
 import { isSafeLinkUrl, parseInline, parseMarkdown } from '../src/lib/markdown/parse'
+import { FeedbackToast } from '../src/components/common/FeedbackToast'
+import { useToastStore } from '../src/components/common/toastStore'
 
 function renderText(text: string, mentions: readonly string[] = []): RenderResult {
   return render(<MarkdownRenderer text={text} mentions={mentions} />)
@@ -248,5 +250,105 @@ describe('parseMarkdown blocks', () => {
   it('keeps unknown syntax as text tokens', () => {
     const tokens = parseInline('1 < 2 && 3 > 2 ~ approx')
     expect(tokens).toEqual([{ type: 'text', value: '1 < 2 && 3 > 2 ~ approx' }])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit D14 — the code block's copy affordance: a persistent ghost icon
+// button (the shared CopyIcon, D13's glyph) in the block's top-right corner
+// writes the block's RAW source to the clipboard and confirms on the shared
+// H2 toast (success «Copied», honest warning on a denied clipboard) — the
+// D13 copy-message pattern. Paragraph blocks render no affordance.
+// ---------------------------------------------------------------------------
+
+function stubClipboard(writeText: ReturnType<typeof vi.fn>): void {
+  Object.defineProperty(window.navigator, 'clipboard', {
+    value: { writeText },
+    configurable: true,
+  })
+}
+
+describe('code block copy button (audit D14)', () => {
+  // The toast store is module-level and keeps the latest payload even with
+  // no renderer mounted: clear it so no stale toast leaks between tests.
+  beforeEach(() => {
+    useToastStore.getState().dismiss()
+  })
+
+  afterEach(() => {
+    useToastStore.getState().dismiss()
+  })
+
+  it('renders one persistent copy button per code block and none for plain prose', () => {
+    renderText('```\nfirst block\n```\nmid prose\n```\nsecond block\n```')
+    expect(screen.getAllByRole('button', { name: 'Copy code' })).toHaveLength(2)
+
+    // Paragraph-only content: no affordance anywhere.
+    const prose = render(<MarkdownRenderer text="just words" />)
+    expect(prose.container.querySelectorAll('button')).toHaveLength(0)
+  })
+
+  it('copies the block RAW source — not the surrounding prose — and toasts «Copied»', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    render(
+      <>
+        <MarkdownRenderer text={'before\n```\nconst x = 1\nline two\n```\nafter'} />
+        <FeedbackToast />
+      </>,
+    )
+
+    // A5 inline hit area: the glyph stays small, the clickable box grows
+    // (≥40×40 px via the absolutely-positioned before pseudo-element).
+    // The button itself is `absolute` (top-right anchor) and must NOT carry
+    // the MessageItem twin's leading `relative` — Tailwind emits `.relative`
+    // after `.absolute`, so it would defeat the anchoring (computed position
+    // would fall back to in-flow).
+    const copy = screen.getByRole('button', { name: 'Copy code' })
+    expect(copy).toHaveClass('before:-inset-3', 'before:absolute', 'absolute', 'right-1', 'top-1')
+    expect(copy).not.toHaveClass('relative')
+    fireEvent.click(copy)
+
+    // The RAW block source — never the rendered text, never the prose.
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith('const x = 1\nline two')
+    const toast = await screen.findByText('Copied')
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'success')
+  })
+
+  it('a denied clipboard shows the honest warning toast', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    stubClipboard(writeText)
+    render(
+      <>
+        <MarkdownRenderer text={'```\ncode\n```'} />
+        <FeedbackToast />
+      </>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code' }))
+
+    const toast = await screen.findByText('Copy failed — the browser blocked clipboard access.')
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'warning')
+    expect(screen.queryByText('Copied')).not.toBeInTheDocument()
+  })
+
+  it('the button rides beside the pre, never inside it (the reading flow stays pure)', () => {
+    const { container } = renderText('```\ncode line\n```')
+
+    const pre = screen.getByText('code line').closest('pre')
+    expect(pre).toBeInTheDocument()
+    // The affordance is a SIBLING of the horizontally scrolling pre — a
+    // wide block scrolled right cannot carry it out of view — and the pre
+    // nests no button: its content stays pure code, and clicking the copy
+    // never selects or disturbs it (clipboard writes move no focus).
+    expect(pre!.querySelector('button')).toBeNull()
+    expect(container.querySelector('button')).toBe(pre!.nextElementSibling)
+    // Layout rhythm and the block's visual vocabulary are unchanged (they
+    // moved from the pre onto the positioning wrapper).
+    expect(container.firstElementChild).toHaveClass('relative', 'my-1')
+    expect(pre).toHaveClass('bg-fill-subtle', 'border-border', 'overflow-x-auto')
+    // The raw code stays the pre's whole text (the icon button adds none).
+    expect(container.textContent).toBe('code line')
   })
 })
