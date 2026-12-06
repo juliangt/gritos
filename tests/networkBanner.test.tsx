@@ -101,3 +101,118 @@ describe('Network error banner (RNF-07)', () => {
     expect(screen.getByRole('status')).toBeInTheDocument()
   })
 })
+
+describe('Network error banner — mobile layout (audit B2)', () => {
+  // jsdom has no viewport, so the ≤640 px branch is asserted through the
+  // Tailwind classes that implement it (the chatHeaderMobile.test.tsx
+  // precedent): the audit measured the single non-wrapping row squeezing
+  // the pinned §10.3 text into a 17 px column between the `shrink-0`
+  // buttons on a 375 px phone. The fix stacks the banner on phones while
+  // every new class is scoped to `max-sm:` so ≥640 px keeps the exact
+  // pre-B2 single row.
+
+  it('stacks on phones: full-width message row above a separate action row', () => {
+    seed([room('r1', 'lobby', { status: 'error' })])
+    render(<NetworkErrorBanner onOpenManualDm={vi.fn()} />)
+
+    const banner = screen.getByRole('status')
+    expect(banner).toHaveClass('max-sm:flex-wrap')
+
+    // Row 1: the message group (dot + §10.3 text) spans the whole banner
+    // width on phones.
+    const text = screen.getByText(
+      'No tracker access — check your connection or configure alternative trackers',
+    )
+    const messageGroup = text.closest('div')
+    expect(messageGroup).not.toBeNull()
+    expect(messageGroup?.parentElement).toBe(banner)
+    expect(messageGroup).toHaveClass('min-w-0', 'flex-1')
+    expect(messageGroup).toHaveClass('max-sm:basis-full')
+
+    // Row 2: the action buttons are siblings in the same wrapping flex
+    // container, so under 640 px they land on their own row below the
+    // text (the ✕ dismiss stays the trailing element).
+    const openSettings = screen.getByRole('button', { name: 'Open settings' })
+    const manualDm = screen.getByRole('button', { name: 'or connect without trackers' })
+    const dismiss = screen.getByRole('button', { name: 'Dismiss the notice' })
+    for (const button of [openSettings, manualDm, dismiss]) {
+      expect(button.parentElement).toBe(banner)
+    }
+  })
+
+  it('the pinned text is never squeezed: no truncate, the message row owns the width', () => {
+    seed([room('r1', 'lobby', { status: 'error' })])
+    render(<NetworkErrorBanner />)
+
+    const text = screen.getByText(
+      'No tracker access — check your connection or configure alternative trackers',
+    )
+    // The text keeps the grow-and-shrink pair: on its own full-width row it
+    // renders at banner width instead of surviving next to the buttons.
+    expect(text).toHaveClass('min-w-0', 'flex-1')
+    expect(text).not.toHaveClass('truncate')
+  })
+
+  it('grows ≥40 px hit areas on phones: square dismiss ✕, tall action buttons', () => {
+    seed([room('r1', 'lobby', { status: 'error' })])
+    render(<NetworkErrorBanner onOpenManualDm={vi.fn()} />)
+
+    const dismiss = screen.getByRole('button', { name: 'Dismiss the notice' })
+    // min-h-10/min-w-10 = 40 px, phones only (max-sm:), flex-centered
+    // around the unchanged ✕ glyph; desktop keeps the compact px-1 control.
+    expect(dismiss).toHaveClass('max-sm:min-h-10', 'max-sm:min-w-10')
+    expect(dismiss).toHaveClass('max-sm:inline-flex', 'max-sm:items-center', 'max-sm:justify-center')
+    expect(dismiss).toHaveClass('px-1')
+    expect(dismiss).toHaveTextContent('✕')
+
+    // The two text actions grow tall enough to tap, and a long secondary
+    // label may wrap inside the button — layout only, the strings are
+    // pinned and untouched.
+    for (const name of ['Open settings', 'or connect without trackers']) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toHaveClass('max-sm:min-h-10', 'max-sm:whitespace-normal')
+    }
+  })
+
+  it('the insecure-context notice dismiss keeps the same phone hit area', () => {
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true })
+    try {
+      render(<NetworkErrorBanner />)
+
+      const dismiss = screen.getByRole('button', { name: 'Dismiss the notice' })
+      expect(dismiss).toHaveClass('max-sm:min-h-10', 'max-sm:min-w-10')
+    } finally {
+      // dom-setup defaults to the browser-realistic `true`; restore it so
+      // the insecure-context banner stays out of the other suites.
+      Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true })
+    }
+  })
+
+  it('desktop (≥640 px) keeps the single-row layout: no unprefixed sm: overrides', () => {
+    seed([room('r1', 'lobby', { status: 'error' })])
+    render(<NetworkErrorBanner onOpenManualDm={vi.fn()} />)
+
+    // The base classes ARE the desktop layout: `flex items-center gap-2`
+    // (no bare `flex-wrap`) with the message as a plain `flex-1` child.
+    const banner = screen.getByRole('status')
+    expect(banner).toHaveClass('flex', 'items-center', 'gap-2')
+    expect(banner).not.toHaveClass('flex-wrap')
+
+    const messageGroup = screen
+      .getByText('No tracker access — check your connection or configure alternative trackers')
+      .closest('div')
+    expect(messageGroup).toHaveClass('flex-1')
+
+    // Every B2 class is `max-sm:`-scoped: no element carries an unprefixed
+    // `sm:` variant, so ≥640 px renders the exact pre-B2 class list.
+    for (const el of [
+      banner,
+      messageGroup as HTMLElement,
+      screen.getByRole('button', { name: 'Open settings' }),
+      screen.getByRole('button', { name: 'or connect without trackers' }),
+      screen.getByRole('button', { name: 'Dismiss the notice' }),
+    ]) {
+      expect([...el.classList].some((className) => className.startsWith('sm:'))).toBe(false)
+    }
+  })
+})

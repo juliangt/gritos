@@ -5,6 +5,24 @@ import { StatusDot } from '../common/StatusDot'
 import { useT } from '../../i18n/index'
 
 /**
+ * Audit B2 — phone touch targets: the ✕ dismiss controls keep their small
+ * glyph and grow a ≥40×40 px hit area under 640 px (min-width/height + flex
+ * centering around the glyph, never a bigger glyph). Desktop keeps the
+ * compact control.
+ */
+const MOBILE_HIT_AREA =
+  'max-sm:inline-flex max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-center'
+
+/**
+ * Audit B2 — the two text actions on the error banner grow ≥40 px tall on
+ * phones, and a long label (the secondary 'or connect without trackers'
+ * shortcut) may wrap inside the button — a layout-only relief, the i18n
+ * strings stay pinned.
+ */
+const MOBILE_ACTION_AREA =
+  'max-sm:inline-flex max-sm:min-h-10 max-sm:items-center max-sm:whitespace-normal'
+
+/**
  * Network error banner (RNF-07 — never an indistinguishable silence):
  * rendered at the top of the chat area while ANY active room sits in the
  * `error` state (tracker heuristic exhausted, §10.3). Non-blocking: it
@@ -17,6 +35,14 @@ import { useT } from '../../i18n/index'
  * outside a secure context (plain HTTP on a LAN IP) Web Crypto and WebRTC
  * are unavailable, ChatLayout skips the #lobby auto-join up front instead
  * of letting it reject silently, and this banner explains why.
+ *
+ * Audit B2 — under 640 px the single non-wrapping row squeezed the pinned
+ * §10.3 text into a sliver between the `shrink-0` buttons (a 17 px column
+ * over 11 lines on a 375 px phone), so the banner stacks: the message group
+ * (dot + text) takes a full-width row (`max-sm:basis-full`) and the actions
+ * wrap to their own row below it, the ✕ dismiss trailing with a ≥40 px hit
+ * area. Every new behavior is scoped to `max-sm:`, so at ≥640 px the single
+ * row renders with the exact pre-B2 class list.
  */
 
 /** Fine selector: erroring room ids as a primitive (comma-joined). */
@@ -79,7 +105,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
             onClick={() => setContextNoticeDismissed(true)}
             aria-label={t('common.dismissNotice')}
             title={t('common.dismissNotice')}
-            className="shrink-0 rounded px-1 text-muted hover:text-text"
+            className={`shrink-0 rounded px-1 text-muted hover:text-text ${MOBILE_HIT_AREA}`}
           >
             ✕
           </button>
@@ -89,14 +115,21 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
         <div
           role="status"
           aria-label={t('chat.networkStatusAria')}
-          className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2 text-xs"
+          className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2 text-xs max-sm:flex-wrap"
         >
-          <StatusDot status="error" />
-          <p className="min-w-0 flex-1 text-muted">{t('chat.networkErrorBanner')}</p>
+          {/* Audit B2 — the message group owns a full row on phones
+              (`max-sm:basis-full`), so the pinned §10.3 text keeps a
+              readable width while the actions wrap to their own row below.
+              At ≥640 px the group behaves exactly like the old direct
+              flex-1 message (`flex min-w-0 flex-1 items-center gap-2`). */}
+          <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full">
+            <StatusDot status="error" />
+            <p className="min-w-0 flex-1 text-muted">{t('chat.networkErrorBanner')}</p>
+          </div>
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="shrink-0 rounded border border-border px-2 py-1 font-medium hover:border-accent"
+            className={`shrink-0 rounded border border-border px-2 py-1 font-medium hover:border-accent ${MOBILE_ACTION_AREA}`}
           >
             {t('chat.openSettings')}
           </button>
@@ -105,7 +138,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
               type="button"
               onClick={props.onOpenManualDm}
               title={t('wizard.inviteEntryTitle')}
-              className="shrink-0 rounded border border-border px-2 py-1 font-medium hover:border-accent"
+              className={`shrink-0 rounded border border-border px-2 py-1 font-medium hover:border-accent ${MOBILE_ACTION_AREA}`}
             >
               {t('wizard.bannerShortcut')}
             </button>
@@ -115,7 +148,7 @@ export function NetworkErrorBanner(props: { onOpenManualDm?: () => void }) {
             onClick={dismiss}
             aria-label={t('common.dismissNotice')}
             title={t('common.dismissNotice')}
-            className="shrink-0 rounded px-1 text-muted hover:text-text"
+            className={`shrink-0 rounded px-1 text-muted hover:text-text ${MOBILE_HIT_AREA}`}
           >
             ✕
           </button>
