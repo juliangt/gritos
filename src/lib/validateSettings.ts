@@ -41,7 +41,9 @@
  * anything else falls back to 'm' (the default Tailwind scale). Audit D15:
  * the composer's Enter mode joins the same enum pass — only 'send'/'newline'
  * survive verbatim, anything else falls back to 'send' (the untouched
- * Enter-sends behavior).
+ * Enter-sends behavior). Audit E10: the sidebar's Suggested-section
+ * disclosure joins the boolean pass like `notifications`/`rememberRooms` —
+ * type-checked, defaulting to expanded (the untouched sidebar).
  */
 
 import { canonicalFingerprint } from './crypto/dm'
@@ -327,5 +329,12 @@ export function normalizeSettings(raw: unknown, fallback: Settings): Settings {
     composerEnter: COMPOSER_ENTER_MODES.includes(record.composerEnter as ComposerEnterChoice)
       ? (record.composerEnter as ComposerEnterChoice)
       : fallback.composerEnter,
+    // Audit E10 — same boolean pass as `notifications`/`rememberRooms`:
+    // type-checked, defaulting to true (the Suggested section starts
+    // expanded — the untouched sidebar).
+    showSuggestedRooms:
+      typeof record.showSuggestedRooms === 'boolean'
+        ? record.showSuggestedRooms
+        : fallback.showSuggestedRooms,
   }
 }

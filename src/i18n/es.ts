@@ -642,6 +642,15 @@ export const es: Translations = {
   'sidebar.emptyActive': 'Aún no hay salas activas.',
   'sidebar.suggestedRoomsLabel': 'Salas sugeridas',
   'sidebar.suggestedHeading': 'Sugeridas',
+  // Audit E10 — the Suggested section's disclosure (the heading button's
+  // accessible name; the state rides `aria-expanded` and the choice
+  // persists as `showSuggestedRooms`) and the growing-list filter (label +
+  // placeholder; the ellipsis follows copy-style rule 6). `{query}` in the
+  // empty line is the user's raw text.
+  'sidebar.suggestedToggleAria': 'Mostrar u ocultar las salas sugeridas',
+  'sidebar.roomSearchAria': 'Filtrar salas',
+  'sidebar.roomSearchPlaceholder': 'Filtrar salas…',
+  'sidebar.roomSearchEmpty': 'Ninguna sala coincide con "{query}"',
   'sidebar.recentRoomsLabel': 'Salas recientes',
   'sidebar.recentHeading': 'Recientes',
   'sidebar.leaveRoom': 'Abandonar {name}',

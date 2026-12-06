@@ -930,6 +930,19 @@ export const en = {
   'sidebar.emptyActive': 'No active rooms yet.',
   'sidebar.suggestedRoomsLabel': 'Suggested rooms',
   'sidebar.suggestedHeading': 'Suggested',
+  /**
+   * Audit E10 — the Suggested section's disclosure: the heading button's
+   * accessible name (the visible "Suggested" stays as the label text; the
+   * expanded/collapsed state rides `aria-expanded`, and the choice
+   * persists as the `showSuggestedRooms` setting).
+   */
+  'sidebar.suggestedToggleAria': 'Show or hide suggested rooms',
+  /** Audit E10 — the growing-list filter input (label + placeholder). The
+   * ellipsis follows copy-style rule 6: a truncated picker, not a progress
+   * state. `{query}` in the empty line is the user's raw text. */
+  'sidebar.roomSearchAria': 'Filter rooms',
+  'sidebar.roomSearchPlaceholder': 'Filter rooms…',
+  'sidebar.roomSearchEmpty': 'No rooms match "{query}"',
   'sidebar.recentRoomsLabel': 'Recent rooms',
   'sidebar.recentHeading': 'Recent',
   /** Per-row ✕ control: aria and tooltip share the template ({name} is the

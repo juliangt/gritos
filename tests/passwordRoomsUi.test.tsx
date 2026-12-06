@@ -286,10 +286,12 @@ describe('🔒 indicators and not-found status (RF-05)', () => {
         rooms={[room({ id: 'room-x', name: 'secreta', hasPassword: true })]}
         recentRooms={[]}
         showRecents={false}
+        showSuggestions
         activeRoomId={null}
         onOpenRoom={vi.fn()}
         onLeaveRoom={vi.fn()}
         onJoinByName={vi.fn()}
+        onToggleSuggestions={vi.fn()}
       />,
     )
     // Audit C1 — the icon is aria-hidden; assert by the span's role/name.

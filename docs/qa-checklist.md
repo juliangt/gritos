@@ -477,3 +477,31 @@ tests/sidebar.test.tsx (audit-E7 suite) and tests/leaveJoinDocs.test.ts.
 | QA-E7-4   | With the room cap reached, click a SUGGESTED room (or a recents row)                                        | The popover opens with the cap notice (issue #87) AND the offer list; its "Leave & join" rows join the SUGGESTED room (accessible names "Leave <room> and join <suggested>"); confirming one leaves the chosen room and joins the suggested one, popover closed                            |           |         |
 | QA-E7-5   | Make the swap's join fail (e.g. block the network/relay after the offer is showing) and tap "Leave & join"   | The chosen room is left (the loss already consented), the join failure surfaces verbatim in the same alert line and the offer list yields to it — the slot is free now, so the typed join can simply be retried with the Join button (the typed name stays in the field); the popover stays open and every button rests (no stuck busy state) |           |         |
 | QA-E7-6   | Compare the offer against the pre-E7 surfaces                                                               | The plain "Leave" ✕ controls, the /room cap line and the deep-link recovery form keep their exact behavior; the offer only appears while the cap notice is the popover's alert (editing the name clears it with the error)                                                                 |           |         |
+
+## Audit E10 — hideable suggested rooms and growing-list room search
+
+Umbrella #166 / #286. The suggested rooms (`#lobby #general #dev #random`)
+sat fixed above "Recent" with no way to put them away, and the rooms lists
+had no search once they grew. Conservative polish scope: the Suggested
+section's heading becomes a disclosure (the G7 pill's rotating-chevron
+idiom — a button inside the h2, `aria-expanded` carries the state) whose
+collapsed choice persists inside the single `gritos:settings` record
+(8.1's `showSuggestedRooms`, default true — the untouched sidebar), and a
+client-side filter input renders at the top of the rooms section ONLY when
+the user-grown rows (active + recents) exceed `ROOM_SEARCH_THRESHOLD` (8,
+lib/rooms): case-insensitive substring over the room name, one leading `#`
+ignored (the E3 quick-switcher convention), `Esc` clears, sections with
+zero matches stand down behind one muted "no match" line. The query is
+transient component state — never persisted — and a threshold crossing
+below clears it with the input. The audit's two-width/rail sidebar proposal
+is deliberately NOT shipped: layout surgery with low polish value against
+the existing B6 collapse (Ctrl/Cmd+B) and the mobile drawer — revisit if
+asked. Pinned by the automated suites (sidebar.test.tsx disclosure +
+filter blocks; settingsPersistence / settingsValidation for the record).
+
+| QA-E10-1  | Click the Suggested section heading (its chevron) with at least one suggestion visible          | The rows collapse in place: the heading stays (so the state is reversible), `aria-expanded` flips to false and the chevron un-rotates; clicking again brings the rows back and flips the state with it; the section order stays Active → Suggested → Recent                                                                                            |           |         |
+| QA-E10-2  | Collapse the Suggested section, reload the app (inspect Application → Local Storage), then run the panic button | The collapsed choice survives the reload (the section mounts already collapsed); still exactly the five `gritos:*` keys — the choice rides inside `gritos:settings` as `showSuggestedRooms:false`; hand-editing it to a junk value (`1`, `"no"`) falls back to visible on reload (normalizeSettings); the panic button wipes it with the rest of the record |           |         |
+| QA-E10-3  | Stay at or below 8 combined active + recent rows and look for a filter input                    | No filter input renders — below `ROOM_SEARCH_THRESHOLD` the plain scan beats typing and the input never appears (a stale query cannot outlive its input either: dropping under the threshold clears it)                                                                                              |           |         |
+| QA-E10-4  | Join 5 rooms and accumulate 5 recents, then type "alp" and "#alp" into the filter               | The input appears strictly past 8 rows; only matching rows render across Active, Suggested and Recent (case-insensitive; the leading `#` is ignored); sections with zero matches disappear; when nothing matches a single muted line 'No rooms match "<query>"' replaces them (Spanish: 'Ninguna sala coincide con "<query>"')                                          |           |         |
+| QA-E10-5  | With a query active, press Esc, then leave rooms until the list is short again                  | Esc clears the query and every row returns (the empty-state helpers render again); once below the threshold the input itself disappears with any leftover text                                                                                                                                                                                                      |           |         |
+| QA-E10-6  | Spanish locale: read the disclosure's accessible name and the filter input                      | "Mostrar u ocultar las salas sugeridas" / "Filtrar salas" / "Filtrar salas…" — en/es parity via the `sidebar.suggestedToggleAria` / `sidebar.roomSearch*` keys (compile-enforced)                                                                                                                                                                                  |           |         |

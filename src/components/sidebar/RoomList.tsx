@@ -3,10 +3,10 @@ import { Badge } from '../common/Badge'
 import { StatusDot } from '../common/StatusDot'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { HIT_AREA } from '../common/hitArea'
-import { CloseIcon, LockIcon } from '../common/icons'
+import { ChevronDownIcon, CloseIcon, LockIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
-import { SUGGESTED_ROOMS } from '../../lib/rooms'
+import { ROOM_SEARCH_THRESHOLD, SUGGESTED_ROOMS } from '../../lib/rooms'
 
 /*
  * Audit A4 — visible selected state for sidebar rows: a 3px accent bar on
@@ -55,6 +55,26 @@ const UNREAD_ROW_CLASSES = 'font-semibold text-text'
  */
 const LEAVE_BUTTON_CLASSES = `${HIT_AREA} -my-1.5 rounded-md px-1 text-muted opacity-0 hover:text-accent group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100`
 
+/*
+ * Audit E10 — the disclosure chevron on the *Suggested* section heading
+ * (the G7 pill's rotating-chevron idiom, scaled to the 12px heading tier).
+ * `HIT_AREA` gives the heading a real 40×40 px box (audit A5) and the same
+ * `-my-1.5` give-back nets ~28 px — the compact §10.1 row height — so the
+ * disclosure adds no vertical rhythm. Collapsed renders the plain
+ * chevron (pointing down, "there is more below"); expanded rotates it,
+ * exactly like the knock pill.
+ */
+const SUGGESTED_TOGGLE_CLASSES =
+  HIT_AREA + ' -my-1.5 w-full rounded-md px-1.5 text-muted hover:bg-bg hover:text-text'
+
+/*
+ * Audit E10 — the growing-list filter input: the JoinRoomPopover field
+ * classes (border-border-strong on bg, accent focus) so the one text-field
+ * look stays coherent across the sidebar.
+ */
+const SEARCH_INPUT_CLASSES =
+  'w-full rounded-md border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent focus:outline-none'
+
 /**
  * Room sections of the sidebar (RF-02, §10.1): *Activas* (unread badge,
  * status dot, 🔒 placeholder, leave button), *Sugeridas* (hidden when
@@ -69,25 +89,67 @@ const LEAVE_BUTTON_CLASSES = `${HIT_AREA} -my-1.5 rounded-md px-1 text-muted opa
  * `onLeaveRoom` fires; an empty room leaves immediately (nothing to
  * disclose). The guard is local: `pendingLeave` holds the id whose ✕ was
  * tapped until the dialog resolves.
+ *
+ * Audit E10 (P3, umbrella #166) — the fixed suggestion list and the
+ * unsearchable growing lists:
+ * - The *Suggested* heading is a disclosure (the G7 pill's chevron
+ *   idiom): the open/collapsed choice is OWNED by the caller — it is the
+ *   persisted `showSuggestedRooms` setting (spec §8.2's single
+ *   `gritos:settings` record), passed down as `showSuggestions` plus an
+ *   `onToggleSuggestions` callback, so this component stays prop-driven.
+ *   The section only renders while at least one suggestion is joinable
+ *   (pre-existing rule), so the disclosure appears only when there is
+ *   something to collapse.
+ * - A client-side filter input renders ONLY when the user's own rows
+ *   (active + recents) exceed `ROOM_SEARCH_THRESHOLD` (lib/rooms) — below
+ *   it the plain scan beats typing and the input never renders. It
+ *   filters Active, Suggested and Recent rows by case-insensitive
+ *   substring (a single leading `#` is stripped, the E3 quick-switcher
+ *   convention), Esc clears, and while a query is active the empty-state
+ *   helpers stand down and sections with zero matches hide (one muted
+ *   "no match" line replaces them). The query is deliberately transient
+ *   component state — never persisted.
  */
 export function RoomList(props: {
   rooms: Room[]
   recentRooms: readonly string[]
   showRecents: boolean
+  showSuggestions: boolean
   activeRoomId: string | null
   onOpenRoom: (roomId: string) => void
   onLeaveRoom: (roomId: string) => void
   onJoinByName: (name: string) => void
+  onToggleSuggestions: () => void
 }) {
   const t = useT()
   // Audit B7 — id of the room awaiting leave confirmation (its ✕ was
   // tapped and it still holds messages); null = no dialog.
   const [pendingLeave, setPendingLeave] = useState<string | null>(null)
+  // Audit E10 — the transient filter query (see the docblock): shown only
+  // over the threshold, inert the moment the threshold drops away.
+  const [query, setQuery] = useState('')
   const activeNames = new Set(props.rooms.map((room) => room.name))
   const suggested = SUGGESTED_ROOMS.filter((name) => !activeNames.has(name))
   const recents = props.showRecents
     ? props.recentRooms.filter((name) => !activeNames.has(name))
     : []
+
+  // Audit E10 — the gate: the input renders only over the user-grown rows
+  // (active + recents). Below it the EFFECTIVE query is derived to empty
+  // (no effect, no setState-in-effect): a stale filter can never outlive
+  // its input. The raw text stays in the state, so if the list grows past
+  // the threshold again the input remounts with the user's own last text —
+  // visible in the field, never hidden state.
+  const searchVisible = props.rooms.length + recents.length > ROOM_SEARCH_THRESHOLD
+
+  // Case-insensitive substring match; one leading '#' is stripped from the
+  // query so '#dev' finds 'dev' (the E3 quick-switcher convention).
+  const normalizedQuery = searchVisible ? query.trim().replace(/^#/, '').toLowerCase() : ''
+  const filtering = normalizedQuery !== ''
+  const matches = (name: string) => name.toLowerCase().includes(normalizedQuery)
+  const visibleRooms = filtering ? props.rooms.filter((room) => matches(room.name)) : props.rooms
+  const visibleSuggested = filtering ? suggested.filter(matches) : suggested
+  const visibleRecents = filtering ? recents.filter(matches) : recents
 
   const requestLeave = (roomId: string) => {
     const room = props.rooms.find((roomEntry) => roomEntry.id === roomId)
@@ -102,73 +164,70 @@ export function RoomList(props: {
 
   return (
     <div className="flex flex-col gap-4">
-      <section aria-label={t('sidebar.activeRoomsLabel')} className="flex flex-col gap-1">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-          {t('sidebar.activeHeading')}
-        </h2>
-        {props.rooms.length === 0 && (
-          // Audit C7 — empty-state helpers share the sidebar's 14px body
-          // tier (the DM section's helper is the C7 flag; all four stay one
-          // coherent tier), while the 12px labels remain the section
-          // headings' job.
-          <p className="text-sm text-muted">{t('sidebar.emptyActive')}</p>
-        )}
-        <ul className="flex flex-col">
-          {props.rooms.map((room) => (
-            <li key={room.id} className="group flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => props.onOpenRoom(room.id)}
-                aria-current={room.id === props.activeRoomId ? 'true' : undefined}
-                className={`relative flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-bg ${
-                  room.id === props.activeRoomId
-                    ? `font-semibold ${SELECTED_ROW_CLASSES}`
-                    : room.unread > 0
-                      ? UNREAD_ROW_CLASSES
-                      : ''
-                }`}
-              >
-                <StatusDot status={room.status} />
-                <span className="truncate">#{room.name}</span>
-                {room.hasPassword && (
-                  <span
-                    role="img"
-                    aria-label={t('common.encryptedRoomAria')}
-                    title={t('common.encryptedRoomTitle')}
-                  >
-                    <LockIcon size={14} className="inline-block align-[-2px]" />
-                  </span>
-                )}
-                <Badge count={room.unread} />
-              </button>
-              <button
-                type="button"
-                onClick={() => requestLeave(room.id)}
-                aria-label={t('sidebar.leaveRoom', { name: room.name })}
-                title={t('sidebar.leaveRoom', { name: room.name })}
-                className={LEAVE_BUTTON_CLASSES}
-              >
-                <CloseIcon size={14} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {/* Audit E10 — the growing-list filter (renders only over the
+          threshold, see the docblock): labeled input, Esc clears. */}
+      {searchVisible && (
+        <input
+          type="text"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setQuery('')
+          }}
+          placeholder={t('sidebar.roomSearchPlaceholder')}
+          aria-label={t('sidebar.roomSearchAria')}
+          className={SEARCH_INPUT_CLASSES}
+        />
+      )}
 
-      {suggested.length > 0 && (
-        <section aria-label={t('sidebar.suggestedRoomsLabel')} className="flex flex-col gap-1">
+      {(visibleRooms.length > 0 || !filtering) && (
+        <section aria-label={t('sidebar.activeRoomsLabel')} className="flex flex-col gap-1">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-            {t('sidebar.suggestedHeading')}
+            {t('sidebar.activeHeading')}
           </h2>
+          {!filtering && props.rooms.length === 0 && (
+            // Audit C7 — empty-state helpers share the sidebar's 14px body
+            // tier (the DM section's helper is the C7 flag; all four stay one
+            // coherent tier), while the 12px labels remain the section
+            // headings' job.
+            <p className="text-sm text-muted">{t('sidebar.emptyActive')}</p>
+          )}
           <ul className="flex flex-col">
-            {suggested.map((name) => (
-              <li key={name}>
+            {visibleRooms.map((room) => (
+              <li key={room.id} className="group flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => props.onJoinByName(name)}
-                  className="w-full truncate rounded-md px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
+                  onClick={() => props.onOpenRoom(room.id)}
+                  aria-current={room.id === props.activeRoomId ? 'true' : undefined}
+                  className={`relative flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-bg ${
+                    room.id === props.activeRoomId
+                      ? `font-semibold ${SELECTED_ROW_CLASSES}`
+                      : room.unread > 0
+                        ? UNREAD_ROW_CLASSES
+                        : ''
+                  }`}
                 >
-                  #{name}
+                  <StatusDot status={room.status} />
+                  <span className="truncate">#{room.name}</span>
+                  {room.hasPassword && (
+                    <span
+                      role="img"
+                      aria-label={t('common.encryptedRoomAria')}
+                      title={t('common.encryptedRoomTitle')}
+                    >
+                      <LockIcon size={14} className="inline-block align-[-2px]" />
+                    </span>
+                  )}
+                  <Badge count={room.unread} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => requestLeave(room.id)}
+                  aria-label={t('sidebar.leaveRoom', { name: room.name })}
+                  title={t('sidebar.leaveRoom', { name: room.name })}
+                  className={LEAVE_BUTTON_CLASSES}
+                >
+                  <CloseIcon size={14} />
                 </button>
               </li>
             ))}
@@ -176,7 +235,48 @@ export function RoomList(props: {
         </section>
       )}
 
-      {props.showRecents && props.recentRooms.length === 0 && (
+      {suggested.length > 0 && (!filtering || visibleSuggested.length > 0) && (
+        <section aria-label={t('sidebar.suggestedRoomsLabel')} className="flex flex-col gap-1">
+          {/* Audit E10 — the heading IS the disclosure (the ARIA APG
+              pattern: a button inside the h2, `aria-expanded` carries the
+              state). The open/collapsed choice is the caller's persisted
+              `showSuggestions` setting; this component stays prop-driven. */}
+          <h2>
+            <button
+              type="button"
+              onClick={props.onToggleSuggestions}
+              aria-expanded={props.showSuggestions}
+              aria-label={t('sidebar.suggestedToggleAria')}
+              className={SUGGESTED_TOGGLE_CLASSES}
+            >
+              <ChevronDownIcon
+                size={12}
+                className={
+                  props.showSuggestions ? 'rotate-180 transition-transform' : 'transition-transform'
+                }
+              />
+              {t('sidebar.suggestedHeading')}
+            </button>
+          </h2>
+          {props.showSuggestions && (
+            <ul className="flex flex-col">
+              {visibleSuggested.map((name) => (
+                <li key={name}>
+                  <button
+                    type="button"
+                    onClick={() => props.onJoinByName(name)}
+                    className="w-full truncate rounded-md px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
+                  >
+                    #{name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {!filtering && props.showRecents && props.recentRooms.length === 0 && (
         <section aria-label={t('sidebar.recentRoomsLabel')} className="flex flex-col gap-1">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
             {t('sidebar.recentHeading')}
@@ -186,13 +286,13 @@ export function RoomList(props: {
         </section>
       )}
 
-      {recents.length > 0 && (
+      {recents.length > 0 && (!filtering || visibleRecents.length > 0) && (
         <section aria-label={t('sidebar.recentRoomsLabel')} className="flex flex-col gap-1">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
             {t('sidebar.recentHeading')}
           </h2>
           <ul className="flex flex-col">
-            {recents.map((name) => (
+            {visibleRecents.map((name) => (
               <li key={name}>
                 <button
                   type="button"
@@ -206,6 +306,16 @@ export function RoomList(props: {
           </ul>
         </section>
       )}
+
+      {/* Audit E10 — one honest empty line when a filter matches nothing
+          (the E3 quick-switcher wording, scoped to rooms); the empty-state
+          helpers above stand down while filtering. */}
+      {filtering &&
+        visibleRooms.length === 0 &&
+        visibleSuggested.length === 0 &&
+        visibleRecents.length === 0 && (
+          <p className="text-sm text-muted">{t('sidebar.roomSearchEmpty', { query: query.trim() })}</p>
+        )}
 
       {/* Audit B7 — consent before the history loss (the room still holds
           messages). Confirm reuses the ✕'s own label; danger marks the

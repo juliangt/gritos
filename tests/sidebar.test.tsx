@@ -2,7 +2,7 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { SelfInfo } from '@trystero-p2p/nostr'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
@@ -16,9 +16,9 @@ import {
   type TrysteroJoinRoom,
 } from '../src/lib/p2p/roomManager'
 import { ROOMS_STORAGE_KEY } from '../src/lib/recentRooms'
-import { ENCRYPTED_ROOM_HINT } from '../src/lib/rooms'
+import { ROOM_SEARCH_THRESHOLD, ENCRYPTED_ROOM_HINT } from '../src/lib/rooms'
 import { useAppStore, type Message, type Peer, type Room } from '../src/stores/useAppStore'
-import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
 import { useUiStore } from '../src/stores/useUiStore'
 import { FakeTrysteroRoom, installFakeTrystero } from './fakeTrystero'
 
@@ -865,6 +865,224 @@ describe('Unread row emphasis (audit E6)', () => {
     expect(suggestedRow).toHaveClass('text-muted')
     expect(suggestedRow).not.toHaveClass('font-semibold')
     expect(suggestedRow).not.toHaveClass('text-text')
+  })
+})
+
+describe('Suggested rooms disclosure (audit E10)', () => {
+  /**
+   * Audit E10 (umbrella #166, #286) — the fixed `#lobby`-family rows sat
+   * above Recents with no way to put them away. The section heading is now
+   * a disclosure (the G7 pill's rotating-chevron idiom, ARIA APG pattern:
+   * a button inside the h2, `aria-expanded` carries the state) whose
+   * open/collapsed choice is the PERSISTED `showSuggestedRooms` setting —
+   * one field inside `gritos:settings` (spec §8.2's single record), so it
+   * survives reloads and dies with the panic wipe like every other
+   * preference. The section only renders while at least one suggestion is
+   * joinable (the pre-existing rule), so the disclosure exists only when
+   * there is something to collapse.
+   */
+  const TOGGLE_NAME = 'Show or hide suggested rooms'
+
+  beforeEach(() => {
+    // The module-level app store has no reset helper (the emptyStates
+    // precedent): clear it so earlier describes' joined rooms cannot
+    // shrink the Suggested list this block asserts against.
+    useAppStore.setState({ activeView: null, rooms: {}, dms: {}, manualDms: {}, recentRooms: [] })
+  })
+
+  it('the heading disclosure collapses the Suggested rows and persists the choice', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    const toggle = screen.getByRole('button', { name: TOGGLE_NAME })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('region', { name: 'Suggested rooms' }).textContent).toContain(
+      '#general',
+    )
+
+    fireEvent.click(toggle)
+
+    // Collapsed: the rows are gone, the heading stays re-openable with the
+    // state flipped, and the write landed in the persisted record.
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('region', { name: 'Suggested rooms' }).textContent).not.toContain(
+      '#general',
+    )
+    expect(useSettingsStore.getState().settings.showSuggestedRooms).toBe(false)
+    const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+      showSuggestedRooms: boolean
+    }
+    expect(stored.showSuggestedRooms).toBe(false)
+  })
+
+  it('a persisted collapsed choice mounts the section already collapsed and re-opens', () => {
+    seedStore()
+    useSettingsStore.getState().setSettings({ showSuggestedRooms: false })
+    render(<Sidebar />)
+
+    expect(
+      screen.getByRole('region', { name: 'Suggested rooms' }).textContent,
+    ).not.toContain('#general')
+    expect(screen.getByRole('button', { name: TOGGLE_NAME })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+
+    // The disclosure is a toggle, not a one-way hide: clicking brings the
+    // rows back and flips the persisted choice with it.
+    fireEvent.click(screen.getByRole('button', { name: TOGGLE_NAME }))
+    expect(screen.getByRole('region', { name: 'Suggested rooms' }).textContent).toContain(
+      '#general',
+    )
+    expect(useSettingsStore.getState().settings.showSuggestedRooms).toBe(true)
+  })
+
+  it('the G7 idiom: the collapsed heading carries the plain chevron, expanded rotates it', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    const toggle = screen.getByRole('button', { name: TOGGLE_NAME })
+    const chevron = toggle.querySelector('svg')
+    expect(chevron).not.toBeNull()
+    expect(chevron?.getAttribute('aria-hidden')).toBe('true')
+    expect(toggle.querySelector('svg.transition-transform')).not.toBeNull()
+    expect(toggle.querySelector('svg.rotate-180')).not.toBeNull() // expanded default
+
+    fireEvent.click(toggle)
+    expect(toggle.querySelector('svg.rotate-180')).toBeNull() // collapsed: plain chevron
+  })
+
+  it('no disclosure when every suggestion is already active', () => {
+    const store = useAppStore.getState()
+    for (const name of ['lobby', 'general', 'dev', 'random']) {
+      store.upsertRoom(room({ id: `room-${name}`, name }))
+    }
+    render(<Sidebar />)
+
+    // The pre-existing rule stands: nothing joinable → no section, and so
+    // nothing to collapse either.
+    expect(screen.queryByRole('region', { name: 'Suggested rooms' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: TOGGLE_NAME })).not.toBeInTheDocument()
+  })
+})
+
+describe('Room search filter (audit E10)', () => {
+  /**
+   * Audit E10 (umbrella #166, #286) — the rooms section had no way to find
+   * a row once the lists grew. A dumb client-side filter renders at the
+   * top of the section ONLY when the user-grown rows (active + recents)
+   * exceed `ROOM_SEARCH_THRESHOLD` (8, lib/rooms): below it the plain scan
+   * beats typing and the input never renders. It filters Active, Suggested
+   * and Recent rows by case-insensitive substring (one leading `#`
+   * stripped — the E3 quick-switcher convention), Esc clears, sections
+   * with zero matches stand down while a query is active, and a query
+   * matching nothing gets one muted line (the quick-switcher wording,
+   * scoped to rooms). The query is transient component state — never
+   * persisted; a threshold crossing below clears it for free.
+   */
+  const SEARCH_ARIA = 'Filter rooms'
+
+  beforeEach(() => {
+    // Same store reset as the disclosure block: the row counts under the
+    // threshold are exact assertions here, so earlier describes' leftover
+    // joins must not count into them.
+    useAppStore.setState({ activeView: null, rooms: {}, dms: {}, manualDms: {}, recentRooms: [] })
+  })
+
+  /** 5 active rooms + 5 visible recents = 10 user-grown rows (> 8). */
+  function seedLongList(): void {
+    const store = useAppStore.getState()
+    const active = ['alpha', 'bravo', 'charlie', 'delta', 'lobby']
+    store.setActiveView({ kind: 'room', id: 'room-alpha' })
+    for (const name of active) {
+      store.upsertRoom(room({ id: `room-${name}`, name }))
+    }
+    store.setRecentRooms(['eco', 'foxtrot', 'golf', 'hotel', 'india'])
+  }
+
+  it('never renders below the threshold — the short sidebar stays a plain scan', () => {
+    seedStore() // 2 active + 1 visible recent = 3 rows
+    render(<Sidebar />)
+    expect(screen.queryByLabelText(SEARCH_ARIA)).not.toBeInTheDocument()
+    expect(2 + 1).toBeLessThanOrEqual(ROOM_SEARCH_THRESHOLD)
+  })
+
+  it('renders past the threshold and filters every section by substring', () => {
+    seedLongList()
+    render(<Sidebar />)
+    expect(screen.getByLabelText(SEARCH_ARIA)).toBeInTheDocument()
+
+    // Case-insensitive substring over the room name: 'ALP' finds only
+    // #alpha ('alp' is its prefix); every other section empties out.
+    fireEvent.change(screen.getByLabelText(SEARCH_ARIA), { target: { value: 'ALP' } })
+
+    expect(screen.getByText('#alpha')).toBeInTheDocument()
+    expect(screen.queryByText('#bravo')).not.toBeInTheDocument()
+    expect(screen.queryByText('#eco')).not.toBeInTheDocument()
+    // Nothing suggested matches 'alp' → the whole Suggested section hides.
+    expect(screen.queryByRole('region', { name: 'Suggested rooms' })).not.toBeInTheDocument()
+    // No recent matches 'alp' → the section stands down with its rows.
+    expect(screen.queryByRole('region', { name: 'Recent rooms' })).not.toBeInTheDocument()
+  })
+
+  it('a leading # in the query is stripped (the E3 quick-switcher convention)', () => {
+    seedLongList()
+    render(<Sidebar />)
+    fireEvent.change(screen.getByLabelText(SEARCH_ARIA), { target: { value: '#golf' } })
+
+    expect(screen.getByText('#golf')).toBeInTheDocument()
+    expect(screen.queryByText('#alpha')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Recent rooms' }).textContent).not.toContain('#eco')
+  })
+
+  it('Esc clears the query and restores every row', () => {
+    seedLongList()
+    render(<Sidebar />)
+    const input = screen.getByLabelText(SEARCH_ARIA)
+    fireEvent.change(input, { target: { value: 'bravo' } })
+    expect(screen.queryByText('#alpha')).not.toBeInTheDocument()
+
+    fireEvent.keyDown(input, { key: 'Escape' })
+
+    expect(input).toHaveValue('')
+    expect(screen.getByText('#alpha')).toBeInTheDocument()
+    expect(screen.getByText('#india')).toBeInTheDocument()
+  })
+
+  it('a query matching nothing shows the single no-match line (the helpers stand down)', () => {
+    seedLongList()
+    render(<Sidebar />)
+    fireEvent.change(screen.getByLabelText(SEARCH_ARIA), { target: { value: 'zzzz' } })
+
+    expect(screen.getByText('No rooms match "zzzz"')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Active rooms' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Recent rooms' })).not.toBeInTheDocument()
+    // The no-match line replaces, never stacks on, the empty-active helper.
+    expect(screen.queryByText('No active rooms yet.')).not.toBeInTheDocument()
+  })
+
+  it('dropping under the threshold clears a stale query with the input', () => {
+    seedLongList()
+    render(<Sidebar />)
+    const input = screen.getByLabelText(SEARCH_ARIA)
+    fireEvent.change(input, { target: { value: 'bravo' } })
+    expect(screen.queryByText('#alpha')).not.toBeInTheDocument()
+
+    // Leave rooms down to 3 user-grown rows: the input unmounts and the
+    // stale filter must not outlive it. The writes ride act() so the
+    // store subscriptions flush before the assertions.
+    act(() => {
+      for (const name of ['charlie', 'delta']) {
+        const target = Object.values(useAppStore.getState().rooms).find(
+          (roomEntry) => roomEntry.name === name,
+        )
+        if (target !== undefined) useAppStore.getState().removeRoom(target.id)
+      }
+      useAppStore.getState().setRecentRooms([])
+    })
+
+    expect(screen.queryByLabelText(SEARCH_ARIA)).not.toBeInTheDocument()
+    expect(screen.getByText('#alpha')).toBeInTheDocument()
   })
 })
 

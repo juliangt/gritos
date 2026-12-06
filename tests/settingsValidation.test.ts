@@ -120,6 +120,21 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     expect(normalizeSettings({ globalDm: false }, FALLBACK).globalDm).toBe(false)
   })
 
+  it('defaults the Suggested disclosure to expanded and coerces it by type only (audit E10)', () => {
+    // Absent or hostile → the documented default: true (the untouched
+    // sidebar — collapsing is the user's explicit, persisted choice).
+    expect(DEFAULT_SETTINGS.showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({}, FALLBACK).showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({ showSuggestedRooms: 1 }, FALLBACK).showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({ showSuggestedRooms: 'no' }, FALLBACK).showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({ showSuggestedRooms: null }, FALLBACK).showSuggestedRooms).toBe(true)
+    // Only a real boolean survives, in either direction.
+    expect(normalizeSettings({ showSuggestedRooms: true }, FALLBACK).showSuggestedRooms).toBe(true)
+    expect(normalizeSettings({ showSuggestedRooms: false }, FALLBACK).showSuggestedRooms).toBe(
+      false,
+    )
+  })
+
   it('allows only the real theme enum', () => {
     expect(normalizeSettings({ theme: 'purple' }, FALLBACK).theme).toBe('system')
     expect(normalizeSettings({ theme: 42 }, FALLBACK).theme).toBe('system')
@@ -288,6 +303,7 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
       language: 'es',
       textSize: 's',
       composerEnter: 'newline',
+      showSuggestedRooms: false,
     }
     expect(normalizeSettings(valid, FALLBACK)).toEqual(valid)
   })

@@ -111,6 +111,19 @@ export interface Settings {
    * like the rest of the record. Default: 'send'.
    */
   composerEnter: ComposerEnterChoice
+  /**
+   * Audit E10 (P3, umbrella #166) — whether the sidebar's *Suggested* rooms
+   * section is expanded. The section heading is a disclosure (the G7 pill's
+   * rotating-chevron idiom): collapsing it hides the fixed `#lobby`-family
+   * rows for users whose own rooms outgrew the suggestions, and the choice
+   * persists across reloads instead of being a session-only whim. The
+   * section itself only renders while at least one suggestion is not an
+   * active room (pre-existing rule), so the disclosure appears only when
+   * there is something to collapse. Rides inside `gritos:settings`
+   * (spec §8.2: no sixth localStorage key) and is wiped by the panic button
+   * like the rest of the record. Default: true — the untouched sidebar.
+   */
+  showSuggestedRooms: boolean
 }
 
 export interface Identity {

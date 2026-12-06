@@ -198,4 +198,37 @@ describe('settings persistence (spec §8.2)', () => {
     const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
     expect(freshStore.getState().settings.composerEnter).toBe('newline')
   })
+
+  it('persists and rehydrates the Suggested-section disclosure (audit E10)', async () => {
+    // true (the untouched sidebar) rides `gritos:settings` from the start,
+    // like every other field.
+    expect(useSettingsStore.getState().settings.showSuggestedRooms).toBe(true)
+    expect(
+      (
+        JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+          showSuggestedRooms: boolean
+        }
+      ).showSuggestedRooms,
+    ).toBe(true)
+
+    // The disclosure's collapse is ONE setSettings write — same single-key
+    // record, no new `gritos:*` key.
+    useSettingsStore.getState().setSettings({ showSuggestedRooms: false })
+    expect(
+      (
+        JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+          showSuggestedRooms: boolean
+        }
+      ).showSuggestedRooms,
+    ).toBe(false)
+    expect(Object.keys(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string))).toContain(
+      'showSuggestedRooms',
+    )
+
+    // A reload restores the collapsed choice — the sidebar then mounts with
+    // the Suggested rows already hidden.
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.showSuggestedRooms).toBe(false)
+  })
 })

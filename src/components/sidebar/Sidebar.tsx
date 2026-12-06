@@ -148,6 +148,11 @@ export function Sidebar(props: {
   const recentRooms = useAppStore((state) => state.recentRooms)
   const activeView = useAppStore((state) => state.activeView)
   const rememberRooms = useSettingsStore((state) => state.settings.rememberRooms)
+  // Audit E10 — the Suggested disclosure's state lives in the persisted
+  // settings (the C10/D15 precedent: one field inside `gritos:settings`,
+  // spec §8.2's single record); the toggle is ONE setSettings write.
+  const showSuggestions = useSettingsStore((state) => state.settings.showSuggestedRooms)
+  const setSettings = useSettingsStore((state) => state.setSettings)
   // Issue #99 — /room on a room that may need a password (or any executor
   // path) opens this popover prefilled through the ui-store seam; the local
   // toggle keeps working as before. Either source opens the same form, and
@@ -219,10 +224,12 @@ export function Sidebar(props: {
           rooms={roomList}
           recentRooms={recentRooms}
           showRecents={rememberRooms}
+          showSuggestions={showSuggestions}
           activeRoomId={activeRoomId}
           onOpenRoom={openRoom}
           onLeaveRoom={(roomId) => leaveRoom(roomId)}
           onJoinByName={(name) => void joinByName(name)}
+          onToggleSuggestions={() => setSettings({ showSuggestedRooms: !showSuggestions })}
         />
 
         <div className="flex flex-col gap-2">

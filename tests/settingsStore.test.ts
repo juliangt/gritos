@@ -49,6 +49,9 @@ describe('settings store defaults (spec §8.1)', () => {
       // line break, with Ctrl/Cmd+Enter and the Send button as the send
       // paths.
       composerEnter: 'send',
+      // Audit E10 — the Suggested section starts expanded: the untouched
+      // sidebar; collapsing it is the user's explicit, persisted choice.
+      showSuggestedRooms: true,
     })
   })
 
