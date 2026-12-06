@@ -61,7 +61,7 @@ A keyboard-first, two-pane chat: multiple rooms with live presence, Markdown, ty
 
 - **Slash commands** — `/nick` `/room` `/dm` `/me` `/rooms` `/clear` `/leave` `/help`, with inline autocomplete; unknown verbs are never sent.
 - **Emoji reactions** — seven whitelisted reactions aggregated under the bubble; cosmetic, never persisted.
-- **Privacy controls** — mute by fingerprint, panic wipe, identity regeneration; only five `gritos:*` keys ever touch `localStorage`.
+- **Privacy controls** — mute by fingerprint, panic wipe, identity regeneration, transport-identity reset; only five `gritos:*` keys ever touch `localStorage`.
 - **Installable PWA** — offline app shell, exact connection states, explicit "new version available" toast.
 
 Every guarantee, cap and edge case is spelled out in the **[feature reference](docs/features.md)**.
@@ -75,7 +75,7 @@ Gritos speaks English and Spanish (issue #119). On first boot the UI follows you
 1. **Discover** — [Trystero](https://github.com/tinychat/trystero) (nostr strategy, exact-pinned) introduces peers through public Nostr relays (NIP-01) over `wss:`. Only the handshake touches a relay — the room name is hashed to an opaque id first.
 2. **Connect** — application traffic flows over direct WebRTC data channels, DTLS-encrypted by the browser. Each room is a full mesh, comfortable up to ~15 peers.
 3. **Encrypt** — password rooms derive keys with PBKDF2-SHA-256 (600k iterations); DMs use an identity-bound key agreement (session-ephemeral ECDH P-256 plus identity×ephemeral terms) + AES-256-GCM, so recorded DM history becomes undecryptable when the session ends (against classical adversaries — the [post-quantum status](#post-quantum-status) section below documents the gap and its pending fix).
-4. **Persist (almost) nothing** — room passwords and all message content stay memory-only. The whole on-disk footprint is five `gritos:*` settings keys in `localStorage` plus an IndexedDB vault wrapping the private key, encrypted at rest. Since Trystero 0.27 the transport also keeps a device signing keypair in IndexedDB (no profile data; removed by the browser's site-data clearing — details in the [security model](docs/security.md#persistent-transport-identity-issue-142)).
+4. **Persist (almost) nothing** — room passwords and all message content stay memory-only. The whole on-disk footprint is five `gritos:*` settings keys in `localStorage` plus an IndexedDB vault wrapping the private key, encrypted at rest — and if browser storage ever failed at save time, the Privacy tab says so until the key is re-encrypted automatically on the next start (issue #155). The transport identity is ephemeral (issue #154): no device signing key is persisted, the panic wipe clears any record an older build left behind, and Settings → Privacy offers a confirm-guarded "Reset transport identity" control — details in the [security model](docs/security.md#transport-identity-issues-142-154).
 
 Deep dives: [architecture](docs/architecture.md) · [security model](docs/security.md) · [public relay notice](docs/security.md#public-relay-notice) · [limitations](docs/limitations.md)
 
