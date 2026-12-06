@@ -2,7 +2,7 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
 import { NetworkErrorBanner } from '../src/components/chat/NetworkErrorBanner'
@@ -477,13 +477,18 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     expect(rawSettings().rememberRooms).toBe(false)
   })
 
-  it('renders the history-gossip consent off by default with its disclosure (issue #102)', () => {
+  it('renders the history-gossip consent off by default with its collapsed disclosure (issue #102, F1)', () => {
     renderModal()
     openTab('Privacy')
 
-    // The exact issue string, with the explanatory hint next to it.
+    // The exact issue string, with the long explanatory hint COLLAPSED
+    // behind the native "Read more" disclosure (audit F1): the full text
+    // stays in the DOM and the summary reveals it — nothing is deleted.
     expect(screen.getByText(SHARE_HISTORY_LABEL)).toBeInTheDocument()
-    expect(screen.getByText(SHARE_HISTORY_HINT)).toBeInTheDocument()
+    const disclosure = screen.getByText(SHARE_HISTORY_HINT).closest('details')
+    expect(disclosure).not.toHaveAttribute('open')
+    fireEvent.click(within(disclosure as HTMLElement).getByText('Read more'))
+    expect(disclosure).toHaveAttribute('open')
 
     // Default silence, and flipping the toggle writes the store and the
     // persisted `gritos:settings` record instantly.
@@ -501,14 +506,23 @@ describe('Privacy tab (RF-07/RF-08)', () => {
   it('discloses that TURN credentials are stored unencrypted (issue #30)', () => {
     renderModal()
     openTab('Privacy')
-    expect(screen.getByText(/stored unencrypted in this browser/)).toBeInTheDocument()
+    // The at-rest note collapses behind Read more (audit F1); the summary
+    // reveals the full disclosure, including the Network-tab pointer.
+    const disclosure = screen.getByText(/stored unencrypted in this browser/).closest('details')
+    expect(disclosure).not.toHaveAttribute('open')
+    fireEvent.click(within(disclosure as HTMLElement).getByText('Read more'))
+    expect(screen.getByText(/stored unencrypted in this browser/)).toBeVisible()
     expect(screen.getByText(/Remember TURN credentials in this browser/)).toBeInTheDocument()
   })
 
   it('discloses the P2P IP exposure to room peers (issue #35)', () => {
     renderModal()
     openTab('Privacy')
-    expect(screen.getByText(P2P_IP_EXPOSURE_NOTE)).toBeInTheDocument()
+    // The note collapses behind Read more (audit F1); the summary reveals it.
+    const disclosure = screen.getByText(P2P_IP_EXPOSURE_NOTE).closest('details')
+    expect(disclosure).not.toHaveAttribute('open')
+    fireEvent.click(within(disclosure as HTMLElement).getByText('Read more'))
+    expect(screen.getByText(P2P_IP_EXPOSURE_NOTE)).toBeVisible()
   })
 
   it('Regenerate identity confirms with the exact warning and swaps the keypair', async () => {
@@ -701,6 +715,93 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     renderModal()
     openTab('Privacy')
     expect(screen.queryByText(en['settings.identityPlaintextNotice'])).not.toBeInTheDocument()
+  })
+})
+
+describe('Privacy tab structure (audit F1)', () => {
+  // Same identity seed as the E5 suite: with an identity, the tab renders
+  // its full section map — "Your identity" first, the Danger zone last.
+  const OWN_FP = 'A31F 09BC 77D2 4E5A 51C0 FFEE 1234 5678'
+
+  function seedIdentity(): void {
+    useAppStore.getState().setIdentity({
+      nickname: 'zorro-bravo',
+      fingerprint: OWN_FP,
+      createdAt: 1_700_000_000_000,
+    })
+  }
+
+  it('groups the tab into titled sections: Your identity first, Danger zone last', () => {
+    seedIdentity()
+    renderModal()
+    openTab('Privacy')
+
+    // The E5 heading vocabulary (`h3 text-sm font-semibold`) for every
+    // section, in F1's fixed order.
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Your identity',
+      'Notifications',
+      'Muted peers',
+      'Network exposure',
+      'Data on this device',
+      'Danger zone',
+    ])
+  })
+
+  it('collapses the long disclosures behind Read more details and keeps short hints visible', () => {
+    renderModal()
+    openTab('Privacy')
+
+    // Six long disclosures collapse by default (the mute-list hint only
+    // exists once a peer is muted — see the #95 suite): every summary
+    // starts closed.
+    const summaries = screen.getAllByText('Read more')
+    expect(summaries).toHaveLength(6)
+    for (const summary of summaries) {
+      expect(summary.closest('details')).not.toHaveAttribute('open')
+    }
+
+    // The native summary click toggles the disclosure open and closed.
+    const first = summaries[0] as HTMLElement
+    fireEvent.click(first)
+    expect(first.closest('details')).toHaveAttribute('open')
+    fireEvent.click(first)
+    expect(first.closest('details')).not.toHaveAttribute('open')
+
+    // Short one-liners stay visible OUTSIDE any details: the permission
+    // line on the toggle, the regenerate hint and the panic note.
+    expect(screen.getByText(en['settings.permissionUnsupported']).closest('details')).toBeNull()
+    expect(screen.getByText(en['settings.regenerateHint']).closest('details')).toBeNull()
+    expect(screen.getByText(en['panic.lastResortNote']).closest('details')).toBeNull()
+  })
+
+  it('puts the destructive actions in a danger-styled box with no everyday settings in it', () => {
+    seedIdentity()
+    renderModal()
+    openTab('Privacy')
+
+    // The Danger zone heading is danger-tinted and the section is the C8
+    // danger box (the only bordered, padded section in the tab).
+    const dangerHeading = screen.getByRole('heading', { name: 'Danger zone' })
+    expect(dangerHeading).toHaveClass('text-danger')
+    const danger = dangerHeading.closest('section')
+    expect(danger).toHaveClass('border-danger/40', 'rounded-lg', 'p-3')
+
+    // All three destructive actions live inside the box…
+    expect(
+      within(danger as HTMLElement).getByRole('button', { name: 'Regenerate identity' }),
+    ).toBeInTheDocument()
+    expect(
+      within(danger as HTMLElement).getByRole('button', { name: 'Reset transport identity' }),
+    ).toBeInTheDocument()
+    expect(
+      within(danger as HTMLElement).getByRole('button', { name: 'Wipe everything and leave' }),
+    ).toBeInTheDocument()
+    // …and no everyday setting (or the E5 identity block) leaks into it.
+    expect(within(danger as HTMLElement).queryByRole('checkbox')).toBeNull()
+    expect(
+      within(danger as HTMLElement).queryByRole('button', { name: 'Copy fingerprint' }),
+    ).toBeNull()
   })
 })
 
