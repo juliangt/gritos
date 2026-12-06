@@ -3,6 +3,7 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useUiStore } from '../../stores/useUiStore'
 import { useAppStore } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
+import { useInstallPrompt } from '../../hooks/useInstallPrompt'
 import { isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -15,10 +16,12 @@ import { LANGUAGE_OPTIONS, THEME_OPTIONS } from './appearanceOptions'
  * editor (audit F2 — moved here from the strip above the settings tabs,
  * with the exact same behavior), the theme radio group — the settings
  * store is the single source of truth and useTheme applies it live — the
- * UI language picker (issue #119) and the initial sidebar collapsed state
- * from `gritos:ui`. Labels resolve through `t` at render time (issue
- * #119); the persisted ThemeChoice VALUES ('light'/'dark'/'system') and
- * the LanguageSetting VALUES ('auto'/'en'/'es') are data and stay literal.
+ * UI language picker (issue #119), the initial sidebar collapsed state
+ * from `gritos:ui` and, last, the in-app install entry (audit J3) shown
+ * only while the browser offers the install prompt. Labels resolve
+ * through `t` at render time (issue #119); the persisted ThemeChoice
+ * VALUES ('light'/'dark'/'system') and the LanguageSetting VALUES
+ * ('auto'/'en'/'es') are data and stay literal.
  */
 
 /**
@@ -113,6 +116,39 @@ function ProfileSection() {
  * contract) so the onboarding screen's quick pickers share this exact
  * definition; the tab imports them like any other consumer. */
 
+/**
+ * Audit J3 (P3, umbrella #166) — the in-app install affordance. The
+ * proposal's home survives F2 intact: the three-tab IA is pinned everywhere
+ * (docs M5-1, the A6 suite), Network is connection config, Privacy is
+ * identity/data — so the entry lands at the BOTTOM of this tab (the tab
+ * already hosts the session's UI-wide prefs: language, sidebar), the
+ * quietest slot in the modal. It renders ONLY while the browser offered
+ * the install prompt (`canInstall` — hooks/useInstallPrompt captures
+ * `beforeinstallprompt`, suppressing the browser's own banner): the ghost
+ * button triggers the native dialog, and the entry disappears for good
+ * once the choice resolves or the app installs (`appinstalled`). No
+ * persistence: the offer is the browser's, per session.
+ */
+function InstallAppSection() {
+  const t = useT()
+  const { canInstall, promptInstall } = useInstallPrompt()
+  if (!canInstall) return null
+  return (
+    <div className="flex flex-col items-start gap-1 border-t border-border pt-3">
+      <p className="text-xs text-muted">{t('settings.installAppHint')}</p>
+      <button
+        type="button"
+        onClick={() => {
+          void promptInstall()
+        }}
+        className={buttonStyle('ghost', 'px-2 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+      >
+        {t('settings.installApp')}
+      </button>
+    </div>
+  )
+}
+
 export function AppearanceTab() {
   const t = useT()
   const settings = useSettingsStore((state) => state.settings)
@@ -171,6 +207,9 @@ export function AppearanceTab() {
           onChange={setSidebarCollapsed}
         />
       </div>
+
+      {/* Audit J3 — the install entry, last and only while installable. */}
+      <InstallAppSection />
     </div>
   )
 }

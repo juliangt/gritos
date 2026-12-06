@@ -447,6 +447,16 @@ export const en = {
   'settings.languageLabel': 'Language',
   'settings.languageAuto': 'Auto',
 
+  /** Appearance tab — the in-app install entry (audit J3, umbrella #166):
+   * rendered only while a captured `beforeinstallprompt` exists
+   * (hooks/useInstallPrompt), the button triggers the native install
+   * dialog; the hint names what installing buys — own window and icon —
+   * and nothing more (no offline promises: the shell boots offline, but
+   * P2P still needs connectivity). The browser's own UI stays the fallback
+   * when the event never fires. */
+  'settings.installApp': 'Install app',
+  'settings.installAppHint': 'It opens in its own window with its own icon, like a native app.',
+
   // -------------------------------------------------------------------------
   // chat — the chat header/composer: the §10.3 connection-status templates,
   // the network banners (RNF-07, issue #43, issue #125) and the password-room

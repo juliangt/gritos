@@ -313,6 +313,16 @@ export const es: Translations = {
   'settings.languageLabel': 'Idioma',
   'settings.languageAuto': 'Automático',
 
+  // Auditoría J3 — la entrada de instalación dentro de la app (Ajustes →
+  // Apariencia), visible solo mientras existe un `beforeinstallprompt`
+  // capturado (hooks/useInstallPrompt): el botón lanza el diálogo nativo de
+  // instalación; la pista nombra lo que aporta instalar — ventana e icono
+  // propios — y nada más (sin promesas de sin conexión). La interfaz del
+  // propio navegador sigue siendo el recurso cuando el evento no llega.
+  'settings.installApp': 'Instalar la app',
+  'settings.installAppHint':
+    'Se abre en su propia ventana y con su propio icono, como una app nativa.',
+
   // -------------------------------------------------------------------------
   // chat — the chat header/composer: the §10.3 connection-status templates,
   // the network banners (RNF-07, #43, #125) and the password-room not-found
