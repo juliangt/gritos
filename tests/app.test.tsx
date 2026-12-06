@@ -113,10 +113,15 @@ describe('App routing (M2: onboarding | chat shell)', () => {
 // ---------------------------------------------------------------------------
 // Issue #102 phase 3 — the inline history-request card over the real chat
 // shell: it is offered exactly while the active room's feed holds no chat
-// rows (join lines don't count) and not dismissed this join; [Ask]
-// dispatches one broadcast hist-req {n: 50} through the manager and either
-// button dismisses (per-join, memory-only). Nothing is ever asked
-// automatically.
+// rows (join lines don't count), at least one peer is connected (audit D10:
+// "Ask the room for the latest messages?" is pointless where nobody can
+// answer it) and not dismissed this join; [Ask] dispatches one broadcast
+// hist-req {n: 50} through the manager and either button dismisses
+// (per-join, memory-only). Nothing is ever asked automatically. The
+// manager's parked-`hist-req` path (a request accepted while the room is
+// still searching, flushed by the first peer join) keeps its transport
+// semantics — pinned in roomManager.test.ts; with the card hidden at 0
+// peers it is no longer reachable through this UI.
 // ---------------------------------------------------------------------------
 
 const ASK_TEXT = 'Ask the room for the latest messages?'
@@ -138,13 +143,41 @@ describe('Issue #102 phase 3 — history request card (integration)', () => {
     return { roomId: lobbyRoomId, room }
   }
 
-  it('offers the ask on an empty-feed join; [Ask] sends hist-req {n: 50} once and dismisses', async () => {
-    const { roomId, room } = await renderLobby()
-    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
+  it('hides the card in a 0-peer empty room and offers it when the first peer joins (audit D10)', async () => {
+    const { room } = await renderLobby()
+    expect(useAppStore.getState().activeView?.kind).toBe('room')
 
-    // The ask only dispatches once the room has a DataChannel (§10.3); a
-    // tap while still searching parks it instead of dropping it.
-    room.peerJoin('peer-1')
+    // Audit D10 — empty feed but nobody there to answer: no card renders.
+    expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ask' })).not.toBeInTheDocument()
+
+    // The first peer join of the still-empty feed (re)offers the card: the
+    // peers gate is a derived value over the store's peer list, so the
+    // 0→n transition re-evaluates it without losing the one-off latch.
+    act(() => {
+      room.peerJoin('peer-1')
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument()
+
+    // The gate is live in both directions: back to 0 peers, the card hides
+    // again (never dismissed — the latch stays untouched).
+    act(() => {
+      room.peerLeave('peer-1')
+    })
+    expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
+  })
+
+  it('offers the ask on an empty feed with a peer present; [Ask] sends hist-req {n: 50} once and dismisses', async () => {
+    const { roomId, room } = await renderLobby()
+
+    // Audit D10 — the card only exists once someone can answer, so the tap
+    // always happens over a connected room (§10.3): the ask dispatches
+    // straight away, never parked.
+    act(() => {
+      room.peerJoin('peer-1')
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
 
     await waitFor(() => {
@@ -159,29 +192,26 @@ describe('Issue #102 phase 3 — history request card (integration)', () => {
     expect(useAppStore.getState().rooms[roomId]?.historyAskDismissed).toBe(true)
   })
 
-  it('parks a [Ask] tapped while the room is still searching and flushes it on the first peer', async () => {
-    const { room } = await renderLobby()
-    expect(useAppStore.getState().activeView?.kind).toBe('room')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    expect(room.action('hist-req').sends).toHaveLength(0) // parked, not lost
-
-    room.peerJoin('peer-1')
-    await waitFor(() => {
-      expect(room.action('hist-req').sends).toHaveLength(1)
-    })
-    expect(room.action('hist-req').sends[0]?.data).toEqual({ n: 50 })
-  })
-
   it('[No] dismisses per room: a fresh empty room offers again, the dismissed one stays quiet', async () => {
-    const { roomId: lobbyRoomId } = await renderLobby()
+    const { roomId: lobbyRoomId, room: lobby } = await renderLobby()
+    act(() => {
+      lobby.peerJoin('peer-1')
+    })
     fireEvent.click(screen.getByRole('button', { name: 'No' }))
     expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
 
-    // Another empty room joined later gets its own offer (per-room state).
+    // Another empty room joined later gets its own offer (per-room state)
+    // — also only once a peer is there.
     const dev = await manager.joinRoom('dev')
     act(() => {
       useAppStore.getState().setActiveView({ kind: 'room', id: dev.roomId })
+    })
+    expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
+    // The LIVE dev connection is bound to the LAST fake room created for
+    // that roomId (the documented renderLobby race, applied to 'dev').
+    const devRoom = fake.rooms[fake.configs.map((entry) => entry.roomId).lastIndexOf(dev.roomId)]
+    act(() => {
+      devRoom.peerJoin('peer-1')
     })
     expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
 
@@ -193,7 +223,13 @@ describe('Issue #102 phase 3 — history request card (integration)', () => {
   })
 
   it('never offers once the feed holds a chat message', async () => {
-    const { roomId: lobbyRoomId } = await renderLobby()
+    const { roomId: lobbyRoomId, room } = await renderLobby()
+    // Audit D10 — seed a peer so the peers gate is satisfied and this test
+    // exercises the feed-empty condition alone.
+    act(() => {
+      room.peerJoin('peer-1')
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
     act(() => {
       useAppStore.getState().appendMessage(lobbyRoomId, {
         id: 'live-1',
