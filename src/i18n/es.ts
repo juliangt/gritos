@@ -284,6 +284,12 @@ export const es: Translations = {
 
   'settings.maxActiveRoomsLabel': 'Límite de salas activas',
   'settings.reconnectAll': 'Reconectar todo',
+  // Audit F3 — the reconnect-all confirmation (while any room/DM is
+  // connected) and the pending-changes notice for uncommitted draft edits.
+  'settings.reconnectConfirm': 'Reconectar',
+  'settings.reconnectConfirmBody':
+    'Esto cerrará todas las conexiones activas y reconectará con la nueva configuración. ¿Continuar?',
+  'settings.pendingChangesNotice': 'Cambios pendientes: reconecta para aplicarlos.',
 
   'settings.themeLabel': 'Tema',
   'settings.themeLight': 'Claro',
