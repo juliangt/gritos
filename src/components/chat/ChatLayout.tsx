@@ -24,6 +24,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { useLatency } from '../../hooks/useLatency'
 import { useExpirySweep } from '../../hooks/useExpirySweep'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
+import { useRoomShare } from '../../hooks/useRoomShare'
 import { useNotifications } from '../../hooks/useNotifications'
 import { useT } from '../../i18n/index'
 import { clearRoomHash, parseContactHash, parseRoomHash } from '../../lib/shareLinks'
@@ -217,6 +218,11 @@ export function ChatLayout() {
     activeView?.kind === 'dm'
       ? (dms[activeView.peerId] ?? manualDms[activeView.peerId] ?? null)
       : null
+  // Audit D11 — the ONE room-share instance for the shell: ChatHeader owns
+  // the QR popover it drives, and the empty room's feed CTAs (MessageFeed)
+  // fire the same share/openQr handlers, so every invite affordance in a
+  // room — header buttons and empty-state block — shares one seam.
+  const roomShare = useRoomShare(activeRoom)
 
   // The DM feed reuses the room components: the remote peer rides in as a
   // one-entry peer list (mention candidates, typing bar, author colors).
@@ -422,6 +428,7 @@ export function ChatLayout() {
               if (isMobile) setDrawerOpen((open) => !open)
               else toggleSidebar()
             }}
+            share={roomShare}
           />
         )}
         {activeDm !== null ? (
@@ -485,6 +492,9 @@ export function ChatLayout() {
               unreadAtOpen={activeRoom.lastReadCount ?? 0}
               ariaLabel={t('chat.roomFeedLabel', { name: activeRoom.name })}
               emptyStateText={t('feed.emptyRoom')}
+              // Audit D11 — the empty room's CTAs ride the SAME seam as the
+              // header's share/QR buttons (the hook instance above).
+              emptyActions={{ onShare: roomShare.shareRoom, onShowQr: roomShare.openQr }}
               historyAsk={historyAsk}
             />
             {/* Issue #103 phase 4 — the transfer strip of the room view: the

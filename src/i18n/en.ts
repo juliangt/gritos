@@ -571,6 +571,17 @@ export const en = {
    * same ask as before, folded into one line.
    */
   'feed.emptyRoom': "You're the first one here — share the room name so people can join.",
+  /**
+   * Audit D11 — the discovery sentence of the room empty-state block: ONE
+   * factual line on how joining works (serverless P2P — the link IS the
+   * room), so the two CTAs below it read as the natural next step rather
+   * than a workaround.
+   */
+  'feed.emptyRoomDiscovery':
+    "Gritos has no server — anyone who opens this room's link joins directly.",
+  /** Audit D11 — the empty room's two CTAs (the header's share/QR seam). */
+  'feed.emptyRoomShareCta': 'Share link',
+  'feed.emptyRoomQrCta': 'Show QR',
   /** Empty DM feed (RF-04): the conversation exists but has no messages yet. */
   'feed.emptyDm': 'No messages yet. Write the first one.',
   /** Empty *Direct messages* section (RF-04): no open DM channels. */

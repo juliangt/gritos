@@ -366,6 +366,13 @@ export const es: Translations = {
   // being first is normal, the share-the-name ask stays folded into the
   // one line.
   'feed.emptyRoom': 'Eres la primera persona aquí — comparte el nombre de la sala para que más gente se una.',
+  // Audit D11 — the room empty-state block's discovery sentence (ONE
+  // factual line: serverless P2P, the link IS the room) and its two CTAs
+  // (the header's share/QR seam).
+  'feed.emptyRoomDiscovery':
+    'Gritos no tiene servidor — cualquiera que abra el enlace de esta sala se une directamente.',
+  'feed.emptyRoomShareCta': 'Compartir enlace',
+  'feed.emptyRoomQrCta': 'Ver código QR',
   'feed.emptyDm': 'Aún no hay mensajes. Escribe el primero.',
   'feed.emptyDmList':
     'Aún no hay mensajes directos. Abre el menú de un par para iniciar una conversación cifrada.',
