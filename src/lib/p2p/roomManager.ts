@@ -18,7 +18,7 @@ import {
   type Settings,
 } from '../../stores/useAppStore'
 import { DEFAULT_SETTINGS, getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
-import { createEnvelope, DM_PROTOCOL_VERSION, PROTOCOL_VERSION } from './protocol'
+import { createEnvelope, PROTOCOL_VERSION } from './protocol'
 import {
   BoundedSeenIds,
   MAX_HISTORY_REQUEST,
@@ -69,8 +69,9 @@ import {
   canonicalFingerprint,
   clearDmKeyCache,
   decryptDm,
-  encryptDm,
+  dmHeaderAad,
   getCachedDmKeyV3,
+  sealDmEnvelope,
 } from '../crypto/dm'
 import { mentionsNickname } from '../markdown/parse'
 import { decryptRoomMessage, deriveRoomKey, encryptRoomMessage } from '../crypto/roomKey'
@@ -1791,18 +1792,19 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
       transport,
     )
     if (key === null) return null
-    const sealed = await encryptDm(key, text)
-    const envelope = createEnvelope({
-      from: shared.selfPeerId,
-      nick: identity.identity.nickname,
-      kind: 'dm',
-      to: transport.peerId,
-      enc: true,
-      iv: sealed.iv,
-      body: sealed.payload,
-      v: DM_PROTOCOL_VERSION,
-      ...(ttl !== undefined ? { ttl } : {}),
-    })
+    // Issue #152 — the v4 seal authenticates the ENTIRE envelope header
+    // (AES-GCM additional data): an edited id/ts/ttl/to/nick fails the GCM
+    // tag on the receiving end instead of steering delivery.
+    const envelope = await sealDmEnvelope(
+      key,
+      {
+        from: shared.selfPeerId,
+        nick: identity.identity.nickname,
+        to: transport.peerId,
+        ...(ttl !== undefined ? { ttl } : {}),
+      },
+      text,
+    )
     // Directed send (issue #18): only the recipient gets the ciphertext.
     transport.sendDmEnvelope(envelope)
     const nick = channel.peerNick !== '' ? channel.peerNick : peerId
@@ -3102,7 +3104,14 @@ async function decryptDmEnvelope(
       ownSession.fingerprint,
       senderEphFp,
     )
-    const text = await decryptDm(key, { iv: envelope.iv ?? '', payload: envelope.body })
+    // Issue #152 — the header rides the GCM additional data: recomputed
+    // from the received envelope, a tampered id/ts/ttl/to/nick fails the
+    // tag and the message dies in the catch below (§7.3 silence).
+    const text = await decryptDm(
+      key,
+      { iv: envelope.iv ?? '', payload: envelope.body },
+      dmHeaderAad(envelope),
+    )
     // Issue #21 — the send-side cap only binds honest clients: a key-holding
     // peer can seal an over-limit plaintext that opens validly. Discarded
     // with zero side effects (no channel, no receipt, no notification), the

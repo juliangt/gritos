@@ -28,6 +28,7 @@ import {
   MANUAL_DM_BANNER_SHORTCUT,
   MANUAL_DM_COPY_BUTTON,
   MANUAL_DM_COPIED_FEEDBACK,
+  MANUAL_DM_EXPECTED_FINGERPRINT_LABEL,
   MANUAL_DM_GENERATE_ANSWER_BUTTON,
   MANUAL_DM_INVITE_BLOB_LABEL,
   MANUAL_DM_INVITE_ENTRY,
@@ -40,6 +41,7 @@ import {
   MANUAL_DM_ROLE_INVITE_BUTTON,
   MANUAL_DM_WIZARD_LABEL,
   manualBlobErrorText,
+  manualPeerErrorText,
 } from '../src/components/settings/messages'
 
 /**
@@ -390,6 +392,117 @@ describe('manual DM wizard (issue #97, spec §12.2)', () => {
     // store: pre-connect cancel leaves zero traces (§12.2).
     expect(pair.pcA.closed).toBe(true)
     expect(useAppStore.getState().manualDms).toEqual({})
+  })
+
+  it('enforces the optional expected fingerprint and a mismatch never opens a channel (issue #152)', async () => {
+    const pair = createFakePeerPair()
+    installFakePeerConnectionFactory([pair.pcA, pair.pcB])
+    render(<WizardHarness />)
+    fireEvent.click(screen.getByRole('button', { name: MANUAL_DM_ROLE_INVITE_BUTTON }))
+    await untilParked(() => pair.pcA)
+    pair.pcA.completeGathering()
+    const inviteBlob = await waitForBlob(MANUAL_DM_INVITE_BLOB_LABEL)
+
+    // The optional input accompanies the paste screen (issue #152).
+    const expectedInput = screen.getByLabelText(MANUAL_DM_EXPECTED_FINGERPRINT_LABEL)
+    expect(expectedInput).toBeInTheDocument()
+
+    const { answerBlob } = await answerAsPeer(pair, inviteBlob)
+    fireEvent.change(screen.getByLabelText(MANUAL_DM_PASTE_ANSWER_LABEL), {
+      target: { value: answerBlob },
+    })
+    // A WRONG expectation: the connect refuses with the explicit inline
+    // error — and the transport was never touched.
+    fireEvent.change(expectedInput, {
+      target: {
+        value: 'DEAD BEEF CAFE 0000 1111 2222 3333 4444',
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    expect(
+      await screen.findByText(manualPeerErrorText('fingerprint-mismatch') as string),
+    ).toBeInTheDocument()
+    expect(pair.pcA.remoteDescription).toBeNull()
+    // No channel anywhere in the store: nothing was opened.
+    expect(useAppStore.getState().manualDms).toEqual({})
+    // The wizard stays open — the paste is retryable (§12.2 semantics).
+
+    // Correcting the expectation connects in place (state was untouched).
+    fireEvent.change(screen.getByLabelText(MANUAL_DM_EXPECTED_FINGERPRINT_LABEL), {
+      target: { value: sessionB.identity.fingerprint },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    expect(await screen.findByText(MANUAL_DM_PROGRESS_ESTABLISHING)).toBeInTheDocument()
+    connectPair(pair)
+    const key = manualKey()
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: key })
+    })
+  })
+
+  it('the expected-fingerprint field is optional: empty keeps the plain connect flow', async () => {
+    const pair = createFakePeerPair()
+    installFakePeerConnectionFactory([pair.pcA, pair.pcB])
+    render(<WizardHarness />)
+    fireEvent.click(screen.getByRole('button', { name: MANUAL_DM_ROLE_INVITE_BUTTON }))
+    await untilParked(() => pair.pcA)
+    pair.pcA.completeGathering()
+    const inviteBlob = await waitForBlob(MANUAL_DM_INVITE_BLOB_LABEL)
+
+    const { answerBlob } = await answerAsPeer(pair, inviteBlob)
+    fireEvent.change(screen.getByLabelText(MANUAL_DM_PASTE_ANSWER_LABEL), {
+      target: { value: answerBlob },
+    })
+    // Left EMPTY: the connect proceeds with no expectation (the field is
+    // opt-in hardening, never a requirement).
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    expect(await screen.findByText(MANUAL_DM_PROGRESS_ESTABLISHING)).toBeInTheDocument()
+    connectPair(pair)
+    const key = manualKey()
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: key })
+    })
+  })
+
+  it('the answer role enforces the expected fingerprint on the invite paste too (issue #152)', async () => {
+    const pair = createFakePeerPair()
+    installFakePeerConnectionFactory([pair.pcA, pair.pcB])
+    render(<WizardHarness />)
+    fireEvent.click(screen.getByRole('button', { name: MANUAL_DM_ROLE_ANSWER_BUTTON }))
+
+    const sessionA = await createSessionIdentity('zorro-a')
+    const ephA = await generateEphemeralSession()
+    const engineA = new ManualPeerEngine({ role: 'invite', session: sessionA, ephemeral: ephA })
+    const inviting = engineA.createInvite()
+    await untilParked(() => pair.pcA)
+    pair.pcA.completeGathering()
+    const inviteBlob = await inviting
+
+    const expectedInput = screen.getByLabelText(MANUAL_DM_EXPECTED_FINGERPRINT_LABEL)
+    fireEvent.change(screen.getByLabelText(MANUAL_DM_PASTE_INVITE_LABEL), {
+      target: { value: inviteBlob },
+    })
+    // A foreign expectation: the answer generation refuses, inline error,
+    // no transport touched.
+    fireEvent.change(expectedInput, {
+      target: { value: 'DEAD BEEF CAFE 0000 1111 2222 3333 4444' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: MANUAL_DM_GENERATE_ANSWER_BUTTON }))
+    expect(
+      await screen.findByText(manualPeerErrorText('fingerprint-mismatch') as string),
+    ).toBeInTheDocument()
+    expect(pair.pcB.remoteDescription).toBeNull()
+
+    // The honest expectation produces the answer blob in place (the paste
+    // parks B's PC in its gather wait: pump it, then complete the harvest).
+    fireEvent.change(screen.getByLabelText(MANUAL_DM_EXPECTED_FINGERPRINT_LABEL), {
+      target: { value: sessionA.identity.fingerprint },
+    })
+    fireEvent.click(screen.getByRole('button', { name: MANUAL_DM_GENERATE_ANSWER_BUTTON }))
+    await untilParked(() => pair.pcB)
+    pair.pcB.completeGathering()
+    const answerBlob = await waitForBlob(MANUAL_DM_INVITE_BLOB_LABEL)
+    expect(answerBlob.length).toBeGreaterThan(0)
   })
 
   it('traps the focus inside the wizard and closes with Esc (cancel)', async () => {

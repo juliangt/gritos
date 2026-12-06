@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as manager from '../src/lib/p2p/roomManager'
 import { useAppStore } from '../src/stores/useAppStore'
 import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
-import { canonicalFingerprint, deriveDmKeyV3, encryptDm } from '../src/lib/crypto/dm'
+import { canonicalFingerprint, deriveDmKeyV3, dmHeaderAad, encryptDm } from '../src/lib/crypto/dm'
 import { computeFingerprint } from '../src/lib/crypto/identity'
 import { deriveRoomKey, encryptRoomMessage } from '../src/lib/crypto/roomKey'
 import { createEnvelope, DM_PROTOCOL_VERSION, type Envelope } from '../src/lib/p2p/protocol'
@@ -115,17 +115,21 @@ async function sealDmFromA(
     A.ephFingerprint,
     mine.ephFingerprint,
   )
-  const sealed = await encryptDm(key, text)
-  return createEnvelope({
+  // Issue #152 — the envelope header rides the AES-GCM additional data.
+  const envelope = createEnvelope({
     from: A.id,
     nick: 'zorro-bravo',
     kind: 'dm',
     to: manager.getSelfPeerId(),
     enc: true,
-    iv: sealed.iv,
-    body: sealed.payload,
+    iv: '',
+    body: '',
     v: DM_PROTOCOL_VERSION,
   })
+  const sealed = await encryptDm(key, text, dmHeaderAad(envelope))
+  envelope.iv = sealed.iv
+  envelope.body = sealed.payload
+  return envelope
 }
 
 describe('room chat enforcement (issue #95)', () => {

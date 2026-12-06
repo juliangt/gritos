@@ -1,4 +1,10 @@
-import { canonicalFingerprint, decryptDm, encryptDm, getCachedDmKeyV3 } from '../crypto/dm'
+import {
+  canonicalFingerprint,
+  decryptDm,
+  dmHeaderAad,
+  getCachedDmKeyV3,
+  sealDmEnvelope,
+} from '../crypto/dm'
 import { computeFingerprint } from '../crypto/identity'
 import { ensureEphemeralSession } from '../crypto/sessionEphemeral'
 import type { DmTransport } from './dmTransport'
@@ -6,9 +12,7 @@ import { deriveDmSessionKey } from './dmTransport'
 import {
   MAX_PLAINTEXT_LENGTH,
   MAX_RECEIPT_BATCH,
-  DM_PROTOCOL_VERSION,
   BoundedSeenIds,
-  createEnvelope,
   filterDmForSelf,
   isOversized,
   parseEnvelope,
@@ -701,7 +705,14 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
         ownSession.fingerprint,
         senderEphFp,
       )
-      const text = await decryptDm(key, { iv: envelope.iv ?? '', payload: envelope.body })
+      // Issue #152 — the header rides the GCM additional data: recomputed
+      // from the received envelope, a tampered id/ts/ttl/to/nick fails the
+      // tag and the message dies in the catch below (§7.3 silence).
+      const text = await decryptDm(
+        key,
+        { iv: envelope.iv ?? '', payload: envelope.body },
+        dmHeaderAad(envelope),
+      )
       if (text.length > MAX_PLAINTEXT_LENGTH) return
       // Issue #150 — channelKey === theirIdFp by construction now: the
       // append, the pin (key K carries exactly fp K) and the reconcile all
@@ -1215,20 +1226,21 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
     transport,
   )
   if (key === null) return false
-  const sealed = await encryptDm(key, text)
-  const envelope = createEnvelope({
-    // Issue #142 — the sender identity is the signal swarm's own transport
-    // peerId (0.27 endpoint identities are per joinRoom call).
-    from: swarm.selfPeerId,
-    nick: identity.identity.nickname,
-    kind: 'dm',
-    to: transport.peerId,
-    enc: true,
-    iv: sealed.iv,
-    body: sealed.payload,
-    v: DM_PROTOCOL_VERSION,
-    ...(ttl !== undefined ? { ttl } : {}),
-  })
+  // Issue #152 — the v4 seal authenticates the ENTIRE envelope header
+  // (AES-GCM additional data): an edited id/ts/ttl/to/nick fails the GCM
+  // tag on the receiving end instead of steering delivery.
+  const envelope = await sealDmEnvelope(
+    key,
+    {
+      // Issue #142 — the sender identity is the signal swarm's own transport
+      // peerId (0.27 endpoint identities are per joinRoom call).
+      from: swarm.selfPeerId,
+      nick: identity.identity.nickname,
+      to: transport.peerId,
+      ...(ttl !== undefined ? { ttl } : {}),
+    },
+    text,
+  )
   transport.sendDmEnvelope(envelope)
   const channelKey = transport.channelKey
   const liveFp = transport.peerIdentityFingerprint()

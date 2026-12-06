@@ -18,6 +18,7 @@ import {
   clearDmKeyCache,
   decryptDm,
   deriveDmKeyV3,
+  dmHeaderAad,
   encryptDm,
 } from '../src/lib/crypto/dm'
 import { computeFingerprint } from '../src/lib/crypto/identity'
@@ -451,24 +452,25 @@ describe('Contact by fingerprint (knock out)', () => {
       peer.ephFingerprint,
       canon(await computeFingerprint(myEphRaw)),
     )
-    const sealed = await encryptDm(sharedKey, 'hello signal')
-    room.receive(
-      'dm',
-      createEnvelope({
-        from: peer.id,
-        nick: 'zorro-b',
-        kind: 'dm',
-        // Issue #142 — 0.27 peerIds are per swarm: address the signal swarm's
-        // own (fake-constant) transport peerId, not the room manager's seam
-        // (no room is joined in this flow, so getSelfPeerId() is '' there).
-        to: FAKE_SELF_PEER_ID,
-        enc: true,
-        iv: sealed.iv,
-        body: sealed.payload,
-        v: DM_PROTOCOL_VERSION,
-      }),
-      peer.id,
-    )
+    // Issue #152 — the envelope header is sealed as AES-GCM additional
+    // data: build it first, seal over it, then fill iv/body.
+    const inbound = createEnvelope({
+      from: peer.id,
+      nick: 'zorro-b',
+      kind: 'dm',
+      // Issue #142 — 0.27 peerIds are per swarm: address the signal swarm's
+      // own (fake-constant) transport peerId, not the room manager's seam
+      // (no room is joined in this flow, so getSelfPeerId() is '' there).
+      to: FAKE_SELF_PEER_ID,
+      enc: true,
+      iv: '',
+      body: '',
+      v: DM_PROTOCOL_VERSION,
+    })
+    const sealed = await encryptDm(sharedKey, 'hello signal', dmHeaderAad(inbound))
+    inbound.iv = sealed.iv
+    inbound.body = sealed.payload
+    room.receive('dm', inbound, peer.id)
     await flushCrypto()
     await waitFor(() => {
       expect(channelMessages(canon(peer.fingerprint)).some((m) => m.text === 'hello signal')).toBe(
@@ -487,7 +489,12 @@ describe('Contact by fingerprint (knock out)', () => {
     })
     const envelope = room.lastSend('dm').data as Envelope
     expect(envelope.v).toBe(DM_PROTOCOL_VERSION)
-    const opened = await decryptDm(sharedKey, { iv: envelope.iv ?? '', payload: envelope.body })
+    // Issue #152 — the composer's v4 output authenticates its header.
+    const opened = await decryptDm(
+      sharedKey,
+      { iv: envelope.iv ?? '', payload: envelope.body },
+      dmHeaderAad(envelope),
+    )
     expect(opened).toBe('hola de vuelta')
     expect(channelMessages(canon(peer.fingerprint)).some((m) => m.text === 'hola de vuelta')).toBe(
       true,

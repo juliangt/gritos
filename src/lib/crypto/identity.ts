@@ -75,10 +75,60 @@ export interface SessionIdentity {
 
 const ECDH_ALG: EcKeyGenParams = { name: 'ECDH', namedCurve: 'P-256' }
 
+/** ECDSA P-256 over SHA-256 — the §12.1 "signing" use of the identity key. */
+const ECDSA_ALG: EcKeyGenParams = { name: 'ECDSA', namedCurve: 'P-256' }
+
 /** Generates the session ECDH P-256 keypair (spec §9.1). */
 export async function generateSessionKeypair(): Promise<IdentityKeypair> {
   const keypair = await crypto.subtle.generateKey(ECDH_ALG, true, ['deriveKey', 'deriveBits'])
   return keypair as IdentityKeypair
+}
+
+// ---------------------------------------------------------------------------
+// The identity key as a signing key (issue #152, spec §12.1 alternative)
+// ---------------------------------------------------------------------------
+
+/**
+ * ECDSA sign keys derived from identity private keys, cached for the key
+ * objects' lifetime (a WeakMap: regeneration drops the old entry with its
+ * key). One export+import per identity, not per signature.
+ */
+const signingKeyCache = new WeakMap<CryptoKey, Promise<CryptoKey>>()
+
+/**
+ * Re-imports the IDENTITY private key as an ECDSA P-256 signing key
+ * (issue #152): the persisted keypair is ECDH (key_ops `deriveKey`/
+ * `deriveBits`), and Web Crypto refuses an ECDSA import whose JWK's
+ * `key_ops` contradict the requested usages — so the private JWK is
+ * re-exported, its `key_ops`/`ext` stripped, and imported under ECDSA with
+ * the `sign` usage. Same key MATERIAL, different algorithm — the §12.1
+ * "signing" alternative: one long-lived keypair keeps anchoring the
+ * fingerprint while gaining the ability to sign its own manual-DM blobs.
+ * The result is non-extractable and sign-only.
+ */
+export async function identitySigningKey(privateKey: CryptoKey): Promise<CryptoKey> {
+  const cached = signingKeyCache.get(privateKey)
+  if (cached !== undefined) return cached
+  const creating = (async (): Promise<CryptoKey> => {
+    const jwk = await crypto.subtle.exportKey('jwk', privateKey)
+    const { key_ops: _ops, ext: _ext, ...bare } = jwk
+    return crypto.subtle.importKey('jwk', bare, ECDSA_ALG, false, ['sign'])
+  })()
+  creating.catch(() => {
+    signingKeyCache.delete(privateKey)
+  })
+  signingKeyCache.set(privateKey, creating)
+  return creating
+}
+
+/**
+ * Imports a peer's raw 65-byte public key (§9.1 form) as an ECDSA P-256
+ * public key for SIGNATURE VERIFICATION (issue #152) — the raw wire format
+ * is algorithm-agnostic, so the same bytes that feed the ECDH derivation
+ * verify the blob signature.
+ */
+export async function importEcdsaPublicKey(rawPublicKey: Uint8Array): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', rawPublicKey as BufferSource, ECDSA_ALG, true, ['verify'])
 }
 
 /** Exports the public key in raw/uncompressed form: 65 bytes (0x04 ‖ X ‖ Y). */

@@ -189,6 +189,10 @@ export const MANUAL_DM_GENERATE_ANSWER_BUTTON = t('wizard.generateAnswerButton')
  * Legacy shim (module-load resolution; see the module docblock). */
 export const MANUAL_DM_PASTE_ANSWER_LABEL = t('wizard.pasteAnswerLabel')
 
+/** Issue #152 — accessible name of the OPTIONAL expected-fingerprint input
+ * on every paste screen. Legacy shim (module-load resolution). */
+export const MANUAL_DM_EXPECTED_FINGERPRINT_LABEL = t('wizard.expectedFingerprintLabel')
+
 /** Role A — button that validates the pasted answer and starts connecting.
  * Legacy shims (module-load resolution; see the module docblock). */
 export const MANUAL_DM_ROLE_INVITE_BUTTON = t('wizard.roleInviteButton')
@@ -213,11 +217,12 @@ export const MANUAL_DM_COPY_BUTTON = t('common.copy')
 export const MANUAL_DM_COPIED_FEEDBACK = t('common.copied')
 
 /**
- * ManualBlobError reason → i18n key (§12.2 validation order). Private: call
- * `manualBlobErrorText` (locale-live at call time).
+ * ManualBlobError reason → i18n key (§12.2 validation order, including
+ * issue #152's `signature` gate). Private: call `manualBlobErrorText`
+ * (locale-live at call time).
  */
 const MANUAL_BLOB_ERROR_KEYS: Record<
-  'encoding' | 'version' | 'role' | 'keys' | 'fingerprint' | 'sdp',
+  'encoding' | 'version' | 'role' | 'keys' | 'fingerprint' | 'sdp' | 'signature',
   TranslationKey
 > = {
   encoding: 'wizard.blobErrorEncoding',
@@ -226,15 +231,17 @@ const MANUAL_BLOB_ERROR_KEYS: Record<
   keys: 'wizard.blobErrorKeys',
   fingerprint: 'wizard.blobErrorFingerprint',
   sdp: 'wizard.blobErrorSdp',
+  signature: 'wizard.blobErrorSignature',
 }
 
 /**
  * Inline error for a rejected paste, keyed by the engine's ManualBlobError
- * reason (§12.2 validation order). The wizard stays open: the paste can be
- * corrected and retried. Locale-live: resolves through `t()` on every call.
+ * reason (§12.2 validation order, including issue #152's `signature` gate).
+ * The wizard stays open: the paste can be corrected and retried. Locale-live:
+ * resolves through `t()` on every call.
  */
 export function manualBlobErrorText(
-  reason: 'encoding' | 'version' | 'role' | 'keys' | 'fingerprint' | 'sdp',
+  reason: 'encoding' | 'version' | 'role' | 'keys' | 'fingerprint' | 'sdp' | 'signature',
 ): string {
   return t(MANUAL_BLOB_ERROR_KEYS[reason])
 }

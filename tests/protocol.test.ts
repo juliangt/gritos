@@ -60,16 +60,18 @@ describe('parseEnvelope (spec §7.2/§7.3)', () => {
     expect(Object.keys(parsed as object)).not.toContain('unexpected')
   })
 
-  it('ignores silently versions outside {1, 3} and malformed v values', () => {
+  it('ignores silently versions outside {1, 4} and malformed v values', () => {
     expect(parseEnvelope(validChat({ v: 0 }))).toBeNull()
     expect(parseEnvelope(validChat({ v: '1' as unknown as number }))).toBeNull()
     expect(parseEnvelope(validChat({ v: null as unknown as number }))).toBeNull()
     expect(parseEnvelope(validChat({ v: 2 }))).toBeNull()
+    expect(parseEnvelope(validChat({ v: 3 }))).toBeNull()
     expect(PROTOCOL_VERSION).toBe(1)
-    // Guard pin (issue #138): the dm envelope version moved to 3 with the
-    // identity-bound derivation; #137 (hybrid PQ) renumbers to 4 when it
-    // lands.
-    expect(DM_PROTOCOL_VERSION).toBe(3)
+    // Guard pin (issue #138 → #152): the dm envelope version moved to 3
+    // with the identity-bound derivation, and to 4 when issue #152 bound
+    // the whole header into the GCM seal; #137 (hybrid PQ) renumbers to 5
+    // when it lands.
+    expect(DM_PROTOCOL_VERSION).toBe(4)
   })
 
   it('rejects bad ids', () => {
@@ -184,30 +186,34 @@ describe('parseEnvelope (spec §7.2/§7.3)', () => {
   })
 })
 
-describe('per-action envelope versions (issue #138, spec §9.2 — final rule)', () => {
-  it('accepts a v1 chat and rejects a v3 chat (v3 is dm-only)', () => {
+describe('per-action envelope versions (issue #138 → #152, spec §9.2 — final rule)', () => {
+  it('accepts a v1 chat and rejects a v4 chat (v4 is dm-only)', () => {
     expect(parseEnvelope(validChat())?.v).toBe(1)
     expect(parseEnvelope(validChat({ v: DM_PROTOCOL_VERSION }))).toBeNull()
   })
 
-  it('rejects a v1 and a v2 dm (v3-only since issue #138) and accepts a v3 dm', () => {
+  it('rejects a v1/v2/v3 dm (v4-only since issue #152) and accepts a v4 dm', () => {
     const dmV1 = { ...validChat(), kind: 'dm' as const, to: 'peer-b', body: 'legacy' }
     const dmV2 = { ...dmV1, v: 2, id: '22222222-2222-4222-8222-222222222222' }
-    const dmV3 = { ...dmV1, v: DM_PROTOCOL_VERSION, id: '22222222-2222-4222-8222-222222222222' }
-    // Final rule (issue #138, spec §9.2): DMs are sealed with the
-    // identity-bound v3 derivation, so a v1 dm (no honest sender anymore)
-    // AND a v2 dm (issue #93's superseded derivation — this build cannot
-    // reproduce its key) are dropped silently — the accepted mixed-version
-    // degradation, the mirror image of old peers dropping our v3 dms.
+    const dmV3 = { ...dmV1, v: 3, id: '22222222-2222-4222-8222-222222222222' }
+    const dmV4 = { ...dmV1, v: DM_PROTOCOL_VERSION, id: '22222222-2222-4222-8222-222222222222' }
+    // Final rule (issues #138/#152, spec §9.2): DMs are sealed with the
+    // identity-bound derivation AND the authenticated header, so a v1 dm
+    // (no honest sender anymore), a v2 dm (issue #93's superseded
+    // derivation) and a v3 dm (issue #138's headerless seal) are all
+    // dropped silently — this build cannot open any of them — the accepted
+    // mixed-version degradation, the mirror image of old peers dropping our
+    // v4 dms.
     expect(parseEnvelope(dmV1)).toBeNull()
     expect(parseEnvelope(dmV2)).toBeNull()
-    expect(parseEnvelope(dmV3)).toEqual(dmV3)
-    expect(parseEnvelope(dmV3)?.v).toBe(3)
+    expect(parseEnvelope(dmV3)).toBeNull()
+    expect(parseEnvelope(dmV4)).toEqual(dmV4)
+    expect(parseEnvelope(dmV4)?.v).toBe(4)
   })
 
   it('the normalized envelope preserves the ACTUAL accepted version', () => {
-    const dmV3 = { ...validChat(), kind: 'dm' as const, to: 'peer-b', v: 3 }
-    expect(parseEnvelope(dmV3)?.v).toBe(3)
+    const dmV4 = { ...validChat(), kind: 'dm' as const, to: 'peer-b', v: 4 }
+    expect(parseEnvelope(dmV4)?.v).toBe(4)
     expect(parseEnvelope(validChat({ v: 1 }))?.v).toBe(1)
   })
 

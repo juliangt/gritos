@@ -308,16 +308,30 @@ async function requirePendingEngine(role: 'invite' | 'answer'): Promise<ManualPe
   return engine
 }
 
-/** Role A pastes B's answer; rejections leave `invite-ready` (retryable). */
-export async function pasteManualAnswer(text: string): Promise<void> {
+/**
+ * Role A pastes B's answer; rejections leave `invite-ready` (retryable).
+ * `expectedPeerFingerprint` (optional, issue #152) is the out-of-band
+ * comparison anchor typed into the wizard: on mismatch the engine refuses
+ * BEFORE any transport touch — a mismatching answer never opens a channel.
+ */
+export async function pasteManualAnswer(
+  text: string,
+  options?: { expectedPeerFingerprint?: string },
+): Promise<void> {
   const engine = await requirePendingEngine('invite')
-  await engine.acceptAnswer(text)
+  await engine.acceptAnswer(text, options)
 }
 
-/** Role B pastes A's invite; resolves with the answer blob (retryable). */
-export async function pasteManualInvite(text: string): Promise<string> {
+/**
+ * Role B pastes A's invite; resolves with the answer blob (retryable).
+ * `expectedPeerFingerprint` (optional, issue #152) mirrors the answer side.
+ */
+export async function pasteManualInvite(
+  text: string,
+  options?: { expectedPeerFingerprint?: string },
+): Promise<string> {
   const engine = await requirePendingEngine('answer')
-  return engine.acceptInvite(text)
+  return engine.acceptInvite(text, options)
 }
 
 /**
