@@ -5,18 +5,21 @@ import {
   type NotificationPermissionState,
 } from '../../lib/notifications'
 import { panicWipe } from '../../lib/panic'
-import { identityKeyStoredPlaintext } from '../../lib/crypto/identity'
+import { displayFingerprint, identityKeyStoredPlaintext } from '../../lib/crypto/identity'
 import { getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
+import { useAppStore } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { showToast } from '../common/toastStore'
 import { Toggle } from './Toggle'
 import { useT, type TranslationKey } from '../../i18n/index'
 import { unmutePeerAction } from './messages'
 
 /**
- * Privacy tab (RF-07/RF-08): the notifications toggle with its
+ * Privacy tab (RF-07/RF-08): the "Your identity" section with the user's
+ * own copyable fingerprint (audit E5), the notifications toggle with its
  * permission request flow, remember-recents, the opt-in history-gossip
  * consent (issue #102), the opt-in global-DM channel with its honest
  * §9.5 exposure disclosure (issue #105), the local mute list with per-row
@@ -30,6 +33,65 @@ import { unmutePeerAction } from './messages'
  * (issue #154) and the panic button behind a double confirmation. Every
  * rendered string resolves through `t` (issue #119 — locale-live).
  */
+
+/**
+ * Audit E5 — the "Your identity" section, first in the tab: the user's own
+ * fingerprint in the spaced 8×4 display form (`displayFingerprint`, the
+ * DmHeader/PeerList/E4-footer pattern — every surface renders the identical
+ * groups) at the tab's readable `text-sm` size, with a Copy button wired to
+ * the H2 feedback contract: success toast (`dm.fingerprintCopied`) or the
+ * honest warning when the clipboard is denied (`common.copyFailed`). The
+ * section is deliberately NOT gated behind the Global-DM opt-in (or any
+ * other setting): the own fingerprint is not destructive and belongs to the
+ * user, so it sits at the top — the destructive identity actions
+ * (regenerate / transport reset / panic) stay at the bottom — and renders
+ * regardless of `settings.globalDm`. It renders nothing without an identity
+ * (like the E4 sidebar footer), which keeps identity-less standalone
+ * renders unchanged. Reused copy (no new action keys): visible `common.copy`
+ * named `dm.copyFingerprint` for the accessible label.
+ */
+function IdentitySection() {
+  const t = useT()
+  const identity = useAppStore((state) => state.identity)
+
+  if (identity === null) return null
+
+  // Same copy pattern as PeerList/DmHeader/the E4 footer: the displayed
+  // spaced 8×4 form, feedback on the shared toast for success and for a
+  // denied clipboard.
+  const copyOwnFingerprint = () => {
+    void navigator.clipboard
+      ?.writeText(displayFingerprint(identity.fingerprint))
+      .then(() => {
+        showToast({ kind: 'success', message: t('dm.fingerprintCopied') })
+      })
+      .catch(() => {
+        showToast({ kind: 'warning', message: t('common.copyFailed') })
+      })
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm font-semibold">{t('settings.identityHeading')}</h3>
+      <p className="text-xs text-muted">{t('settings.identityShareHint')}</p>
+      <div className="flex items-center justify-between gap-2">
+        {/* The full fingerprint stays readable (it wraps at the 8×4 group
+            spaces when narrow) — this is the value peers verify against. */}
+        <span className="min-w-0 font-mono text-sm break-words">
+          {displayFingerprint(identity.fingerprint)}
+        </span>
+        <button
+          type="button"
+          aria-label={t('dm.copyFingerprint')}
+          onClick={copyOwnFingerprint}
+          className={buttonStyle('secondary', 'shrink-0 px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+        >
+          {t('common.copy')}
+        </button>
+      </div>
+    </div>
+  )
+}
 
 /** Issue #95 — canonical fingerprint shortened to its first two 8×4 display
  * groups: enough to tell entries apart without printing the 39-char form. */
@@ -103,6 +165,11 @@ export function PrivacyTab() {
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Audit E5 — the own identity leads the tab: not destructive, so it
+          never sits in the danger zone at the bottom, and no opt-in (the
+          Global-DM toggle below included) gates reaching it. */}
+      <IdentitySection />
+
       <div className="flex flex-col gap-1">
         <Toggle
           label={t('settings.notificationsLabel')}
