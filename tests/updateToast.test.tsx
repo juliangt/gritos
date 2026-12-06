@@ -133,3 +133,20 @@ describe('UpdateToast (issue #104, phase 4)', () => {
     expect(screen.getByText(UPDATE_AVAILABLE_TEXT)).toBeInTheDocument()
   })
 })
+
+describe('UpdateToast hit areas (audit A5)', () => {
+  it('grows the reload and dismiss controls to ≥40 px without enlarging the glyphs', async () => {
+    primeWaitingWorker()
+    render(<UpdateToast />)
+    registerServiceWorker({ PROD: true })
+
+    // Reload measured 24 px tall and the ✕ ~16 px; the floor is 40 px
+    // (min-h-10), 40×40 px for the icon-only ✕ (min-w-10 + centering).
+    const reload = await screen.findByRole('button', { name: UPDATE_RELOAD_BUTTON })
+    expect(reload).toHaveClass('min-h-10', 'inline-flex', 'items-center')
+    const dismiss = await screen.findByRole('button', { name: UPDATE_TOAST_DISMISS_LABEL })
+    expect(dismiss).toHaveClass('min-h-10', 'min-w-10', 'inline-flex', 'items-center')
+    // The ✕ glyph itself keeps its small size (text-xs from the row).
+    expect(dismiss).not.toHaveClass('text-base')
+  })
+})

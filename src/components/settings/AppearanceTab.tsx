@@ -53,7 +53,9 @@ export function AppearanceTab() {
         <legend className="text-sm font-medium">{t('settings.themeLabel')}</legend>
         <div className="flex flex-col gap-1">
           {THEME_OPTIONS.map((option) => (
-            <label key={option.value} className="flex items-center gap-2 text-sm">
+            // Audit A5 — the whole label is the click target for the small
+            // native radio; min-h-10 keeps the row at the 40 px floor.
+            <label key={option.value} className="flex min-h-10 items-center gap-2 text-sm">
               <input
                 type="radio"
                 name="theme"
@@ -76,7 +78,7 @@ export function AppearanceTab() {
           // the locale (store-only writes would need a reload to show).
           onChange={(event) => setLanguagePreference(event.target.value as LanguageSetting)}
           aria-label={t('settings.languageLabel')}
-          className="rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
+          className="min-h-10 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
         >
           {LANGUAGE_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>

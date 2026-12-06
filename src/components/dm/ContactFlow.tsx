@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Modal } from '../common/Modal'
+import { ACTION_AREA } from '../common/hitArea'
 import { canonicalFingerprint } from '../../lib/crypto/dm'
 import { buildQrMatrix } from '../../lib/qr'
 import { QR_ONSCREEN_MODULE_PX, downloadContactQrPng, paintQr } from '../../lib/qrCanvas'
@@ -195,14 +196,14 @@ export function ContactFlow(props: {
             <button
               type="button"
               onClick={() => setScreen('share')}
-              className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
+              className={`rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
             >
               {t('contact.shareButton')}
             </button>
             <button
               type="button"
               onClick={() => setScreen('knock')}
-              className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
+              className={`rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
             >
               {t('contact.knockEntryButton')}
             </button>
@@ -229,7 +230,7 @@ export function ContactFlow(props: {
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className="rounded-md border border-border-strong px-2 py-1 text-xs font-medium hover:border-accent"
+                    className={`rounded-md border border-border-strong px-2 py-1 text-xs font-medium hover:border-accent ${ACTION_AREA}`}
                   >
                     {t('common.copy')}
                   </button>
@@ -253,7 +254,7 @@ export function ContactFlow(props: {
                 <button
                   type="button"
                   onClick={() => downloadContactQrPng(link)}
-                  className="self-center rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text"
+                  className={`self-center rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text ${ACTION_AREA}`}
                 >
                   {t('qr.downloadButton')}
                 </button>
@@ -306,7 +307,7 @@ export function ContactFlow(props: {
               type="button"
               onClick={handleKnock}
               disabled={knockStatus === 'waiting' || pasted.trim() === ''}
-              className="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text disabled:opacity-40"
+              className={`rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text disabled:opacity-40 ${ACTION_AREA}`}
             >
               {t('contact.knockSendButton')}
             </button>
@@ -320,7 +321,7 @@ export function ContactFlow(props: {
               resetFlow()
               setScreen('pick')
             }}
-            className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
+            className={`rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
           >
             {t('contact.backButton')}
           </button>
@@ -329,7 +330,7 @@ export function ContactFlow(props: {
         <button
           type="button"
           onClick={handleClose}
-          className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
+          className={`rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
         >
           {t('common.cancel')}
         </button>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { DmChannel } from '../../stores/useAppStore'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { tPlural, useT } from '../../i18n/index'
+import { HIT_AREA } from '../common/hitArea'
 import { SettingsModal } from '../settings/SettingsModal'
 
 /** How long the 'Fingerprint copied.' feedback stays visible (ChatHeader pattern). */
@@ -25,7 +26,8 @@ const COPIED_FEEDBACK_MS = 2_000
  * 8×4 group spaces when narrow), the RF-04 verification notice gets its own
  * full-width row (it was completely invisible on a phone), and the fixed
  * '1 peer' count — pure noise in a 1:1 chat — is dropped. At ≥640 px the
- * §10.1 layout is unchanged.
+ * §10.1 layout is unchanged. Audit A5 — the ☰/⚙ icon buttons carry the
+ * shared ≥40 px hit area (`hitArea.ts`).
  */
 export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: () => void }) {
   const t = useT()
@@ -61,7 +63,7 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
         onClick={props.onToggleSidebar}
         aria-label={t('chat.toggleSidebarAria')}
         title={t('chat.toggleSidebarTitle')}
-        className="rounded px-1.5 py-1 text-base leading-none hover:bg-bg"
+        className={`${HIT_AREA} rounded text-base leading-none hover:bg-bg`}
       >
         ☰
       </button>
@@ -129,7 +131,7 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
         onClick={() => setSettingsOpen(true)}
         aria-label={t('common.settings')}
         title={t('common.settings')}
-        className="ml-auto rounded px-1.5 py-1 text-base leading-none hover:bg-bg"
+        className={`${HIT_AREA} ml-auto rounded text-base leading-none hover:bg-bg`}
       >
         ⚙
       </button>

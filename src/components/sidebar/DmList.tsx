@@ -1,4 +1,5 @@
 import { Badge } from '../common/Badge'
+import { ACTION_AREA } from '../common/hitArea'
 import { useT } from '../../i18n/index'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import type { DmChannel } from '../../stores/useAppStore'
@@ -49,6 +50,8 @@ export function DmList(props: {
         <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
           {t('sidebar.dmSectionLabel')}
         </h2>
+        {/* Audit A5 — the '+ contact'/'+ invite' entries measured ~20 px
+            tall; ACTION_AREA raises both to the ≥40 px hit-area floor. */}
         <span className="flex shrink-0 items-center gap-1">
           {globalDm && props.onOpenContact !== undefined && (
             <button
@@ -56,7 +59,7 @@ export function DmList(props: {
               onClick={props.onOpenContact}
               aria-label={t('contact.entry')}
               title={t('contact.entryTitle')}
-              className="rounded px-1 py-0.5 text-xs font-medium text-muted hover:border-accent hover:text-text"
+              className={`rounded px-1 py-0.5 text-xs font-medium text-muted hover:border-accent hover:text-text ${ACTION_AREA}`}
             >
               {t('contact.entry')}
             </button>
@@ -67,7 +70,7 @@ export function DmList(props: {
               onClick={props.onOpenInvite}
               aria-label={t('wizard.inviteEntry')}
               title={t('wizard.inviteEntryTitle')}
-              className="rounded px-1 py-0.5 text-xs font-medium text-muted hover:border-accent hover:text-text"
+              className={`rounded px-1 py-0.5 text-xs font-medium text-muted hover:border-accent hover:text-text ${ACTION_AREA}`}
             >
               {t('wizard.inviteEntry')}
             </button>

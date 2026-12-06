@@ -164,3 +164,14 @@ describe('DmHeader — tap-to-copy fingerprint (audit B3)', () => {
     expect(screen.queryByRole('button', { name: 'Copy fingerprint' })).not.toBeInTheDocument()
   })
 })
+
+describe('DmHeader — icon button hit areas (audit A5)', () => {
+  it('gives the ☰ and ⚙ icon buttons the shared ≥40 px hit area', () => {
+    render(<DmHeader channel={channel()} onToggleSidebar={vi.fn()} />)
+
+    const expected = 'inline-flex min-h-10 min-w-10 items-center justify-center'
+    for (const name of ['Show or hide the sidebar', 'Settings']) {
+      expect(screen.getByRole('button', { name })).toHaveClass(...expected.split(' '))
+    }
+  })
+})

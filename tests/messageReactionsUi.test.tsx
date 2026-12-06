@@ -248,3 +248,34 @@ describe('keyboard reachability (RNF-05)', () => {
     expect(toggleReaction).toHaveBeenCalledWith('room-1', 'm0', '👍')
   })
 })
+
+describe('reaction hit areas (audit A5)', () => {
+  it('expands the inline opener to ≥40×40 px via the inset pseudo-element (no layout shift)', () => {
+    renderFeed([makeMessage()])
+
+    // The 🙂 opener rides the ~16 px author line; the absolutely-positioned
+    // before box adds 12 px on every side of the small button — a real
+    // 40×40 px hit area with zero impact on the row's layout or baseline.
+    const opener = screen.getByRole('button', { name: REACTION_ADD_LABEL })
+    expect(opener).toHaveClass('relative', 'before:absolute', 'before:-inset-3')
+    expect(opener).toHaveClass('before:content-[""]')
+  })
+
+  it('gives quick-pick buttons a 40×40 px box with the emoji centered', () => {
+    renderFeed([makeMessage()])
+    fireEvent.click(screen.getByRole('button', { name: REACTION_ADD_LABEL }))
+
+    const bar = screen.getByRole('group', { name: REACTION_BAR_LABEL })
+    for (const button of within(bar).getAllByRole('button')) {
+      expect(button).toHaveClass('min-h-10', 'min-w-10', 'inline-flex', 'items-center')
+    }
+  })
+
+  it('raises the chips row to the 40 px floor without enlarging the emoji text', () => {
+    renderFeed([makeMessage({ reactions: { '👍': [SELF_ID] } })])
+
+    const chip = within(chipsRow()).getByRole('button', { name: '👍 1' })
+    expect(chip).toHaveClass('min-h-10', 'inline-flex', 'items-center')
+    expect(chip).toHaveClass('text-xs')
+  })
+})

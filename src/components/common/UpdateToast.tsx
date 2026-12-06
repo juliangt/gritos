@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { onUpdateReady } from '../../lib/pwa/registerSw'
+import { ACTION_AREA, HIT_AREA } from './hitArea'
 import { useT } from '../../i18n/index'
 
 /**
@@ -37,16 +38,18 @@ export function UpdateToast() {
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="shrink-0 rounded border border-border-strong px-2 py-1 font-medium hover:border-accent"
+        className={`shrink-0 rounded border border-border-strong px-2 py-1 font-medium hover:border-accent ${ACTION_AREA}`}
       >
         {t('common.updateReload')}
       </button>
+      {/* Audit A5 — the ✕ was a ~16 px target; HIT_AREA grows it to 40×40
+          px around the same glyph. */}
       <button
         type="button"
         onClick={() => setVisible(false)}
         aria-label={t('common.updateToastDismiss')}
         title={t('common.updateToastDismiss')}
-        className="shrink-0 rounded px-1 text-muted hover:text-text"
+        className={`shrink-0 rounded px-1 text-muted hover:text-text ${HIT_AREA}`}
       >
         ✕
       </button>

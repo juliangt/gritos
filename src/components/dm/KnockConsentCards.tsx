@@ -4,6 +4,7 @@ import { useAppStore } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useT } from '../../i18n/index'
 import { knockCardLabel, knockConsentText } from '../settings/messages'
+import { ACTION_AREA } from '../common/hitArea'
 
 /**
  * Issue #105 phase 3 (spec §12.5) — the inbound-knock consent cards: one
@@ -102,7 +103,7 @@ export function KnockConsentCards() {
                 useAppStore.getState().setActiveView({ kind: 'dm', peerId: knock.fp })
                 resolve(knock.fp)
               }}
-              className="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90"
+              className={`rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`}
             >
               {t('common.accept')}
             </button>
@@ -112,7 +113,7 @@ export function KnockConsentCards() {
                 rejectKnock(knock.fp)
                 resolve(knock.fp)
               }}
-              className="rounded-md border border-border-strong px-3 py-1.5 text-sm font-medium hover:border-accent"
+              className={`rounded-md border border-border-strong px-3 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
             >
               {t('common.decline')}
             </button>
@@ -131,7 +132,7 @@ export function KnockConsentCards() {
                 useSettingsStore.getState().muteFingerprint(knock.identityFp, knock.nick)
                 resolve(knock.fp)
               }}
-              className="rounded-md border border-border-strong px-3 py-1.5 text-sm font-medium hover:border-accent"
+              className={`rounded-md border border-border-strong px-3 py-1.5 text-sm font-medium hover:border-accent ${ACTION_AREA}`}
             >
               {t('common.mute')}
             </button>

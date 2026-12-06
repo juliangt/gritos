@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { MessageItem } from './MessageItem'
 import { NewMessagesButton } from './NewMessagesButton'
 import { expiredSeparatorText, shouldAutoScroll } from '../../lib/feed'
+import { ACTION_AREA } from '../common/hitArea'
 import { useT } from '../../i18n/index'
 import type { Message, Peer } from '../../stores/useAppStore'
 import { useAppStore } from '../../stores/useAppStore'
@@ -135,17 +136,18 @@ export function MessageFeed(props: {
           >
             <p className="text-sm">{t('settings.historyAskText')}</p>
             <div className="mt-2 flex justify-center gap-2">
+              {/* Audit A5 — both consent buttons carry a ≥40 px hit area. */}
               <button
                 type="button"
                 onClick={props.historyAsk.onAsk}
-                className="rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90"
+                className={`rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`}
               >
                 {t('settings.historyAskConfirm')}
               </button>
               <button
                 type="button"
                 onClick={props.historyAsk.onDismiss}
-                className="rounded border border-border-strong px-3 py-1.5 text-xs hover:border-accent"
+                className={`rounded border border-border-strong px-3 py-1.5 text-xs hover:border-accent ${ACTION_AREA}`}
               >
                 {t('settings.historyAskDismiss')}
               </button>

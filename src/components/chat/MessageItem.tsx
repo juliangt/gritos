@@ -11,6 +11,7 @@ import {
 } from '../../lib/p2p/roomManager'
 import { REACT_EMOJIS, type ReactEmoji } from '../../lib/p2p/protocol'
 import { useT } from '../../i18n/index'
+import { HIT_AREA } from '../common/hitArea'
 import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
 import type { Message, Peer } from '../../stores/useAppStore'
 
@@ -19,6 +20,17 @@ interface ReactionChip {
   emo: ReactEmoji
   peerIds: readonly string[]
 }
+
+/**
+ * Audit A5 — the inline 🙂/🔇 affordances ride the text author line (a
+ * ~16 px tall row), so a real 40×40 box would stretch every message row
+ * and shift the baseline. An absolutely-positioned `before` pseudo-element
+ * expands the clickable area to ≥40×40 px (the ~16-20 px button + 12 px on
+ * every side) with zero layout impact. The expanded box overlaps the
+ * non-interactive bubble edges above and below — the same small-overlap
+ * override the audit allows for the sidebar leave ✕.
+ */
+const INLINE_HIT_AREA = 'relative before:absolute before:-inset-3 before:content-[""]'
 
 /**
  * Issue #98 — chips ordered by count (descending), ties broken by the fixed
@@ -239,7 +251,7 @@ export const MessageItem = memo(function MessageItem(props: {
             // click on mouse activation, so a toggle would close instantly).
             onClick={() => setPinned(true)}
             onFocus={() => setPinned(true)}
-            className="rounded px-0.5 text-muted hover:text-text"
+            className={`rounded px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
           >
             🙂
           </button>
@@ -250,7 +262,7 @@ export const MessageItem = memo(function MessageItem(props: {
             aria-label={muteAuthorAction(displayName)}
             title={muteAuthorAction(displayName)}
             onClick={muteAuthor}
-            className="rounded px-0.5 text-muted hover:text-text"
+            className={`rounded px-0.5 text-muted hover:text-text ${INLINE_HIT_AREA}`}
           >
             🔇
           </button>
@@ -278,7 +290,7 @@ export const MessageItem = memo(function MessageItem(props: {
               aria-label={reactQuickPickLabel(emo)}
               title={reactQuickPickLabel(emo)}
               onClick={() => react(emo)}
-              className="rounded border border-border-strong bg-surface px-1 text-sm hover:bg-bg"
+              className={`rounded border border-border-strong bg-surface text-sm hover:bg-bg ${HIT_AREA}`}
             >
               {emo}
             </button>
@@ -300,7 +312,10 @@ export const MessageItem = memo(function MessageItem(props: {
                 aria-pressed={mine}
                 title={reactionChipTooltip(reactorNicknames(peerIds))}
                 onClick={() => react(emo)}
-                className={`rounded-full border px-1.5 text-xs ${
+                // Audit A5 — chips were ~18 px tall; `min-h-10` makes the
+                // persistent pill a 40 px tap target without enlarging the
+                // emoji/count text.
+                className={`inline-flex min-h-10 items-center rounded-full border px-2 text-xs ${
                   mine
                     ? 'border-accent bg-surface text-text'
                     : 'border-border-strong text-muted hover:text-text'

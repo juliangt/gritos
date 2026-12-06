@@ -4,20 +4,12 @@ import { roomStatusText } from '../../lib/rooms'
 import { buildRoomLink } from '../../lib/shareLinks'
 import { tPlural, useT } from '../../i18n/index'
 import { StatusDot } from '../common/StatusDot'
+import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { SettingsModal } from '../settings/SettingsModal'
 import { QrSharePopover } from './QrSharePopover'
 
 /** Issue #41 — how long the 'Link copied' feedback stays visible. */
 const COPIED_FEEDBACK_MS = 2_000
-
-/**
- * Audit B1 — phone touch targets: the icon buttons keep their small glyphs
- * and grow a ≥40×40 px hit area under 640 px (min-width/height + flex
- * centering around the glyph, never a bigger glyph). Desktop keeps the
- * compact padding of §10.1.
- */
-const MOBILE_HIT_AREA =
-  'max-sm:inline-flex max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-center'
 
 /**
  * Main-area header (spec §10.1/§10.3): '#name' with the 🔒 marker, the

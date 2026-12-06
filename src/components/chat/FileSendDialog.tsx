@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Modal } from '../common/Modal'
+import { ACTION_AREA } from '../common/hitArea'
 import { formatFileSize } from '../../lib/fileSize'
 import { useT } from '../../i18n/index'
 import { fileRecipientDmText, fileRefusalText } from '../settings/messages'
@@ -133,7 +134,7 @@ export function FileSendDialog(props: {
           aria-label={t('files.recipientLabel')}
           value={peerId ?? ''}
           onChange={(event) => setPeerId(event.target.value)}
-          className="mt-2 w-full rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
+          className="mt-2 min-h-10 w-full rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
         >
           {props.peers?.map((peer) => (
             <option key={peer.id} value={peer.id}>
@@ -149,11 +150,13 @@ export function FileSendDialog(props: {
         </p>
       )}
 
+      {/* Audit A5 — Cancel was measured below the 40 px floor; both dialog
+          buttons and the recipient select carry `min-h-10` now. */}
       <div className="mt-4 flex items-center justify-end gap-2">
         <button
           type="button"
           onClick={resetAndClose}
-          className="rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent"
+          className={`rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent ${ACTION_AREA}`}
         >
           {t('common.cancel')}
         </button>
@@ -162,7 +165,7 @@ export function FileSendDialog(props: {
           data-testid="file-dialog-send"
           disabled={file === null || noPeers || sending}
           onClick={() => void handleSend()}
-          className="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 disabled:opacity-40"
+          className={`rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 disabled:opacity-40 ${ACTION_AREA}`}
         >
           {t('files.sendButton')}
         </button>

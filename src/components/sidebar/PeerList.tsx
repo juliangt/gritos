@@ -6,6 +6,7 @@ import { disambiguatedNickname } from '../../lib/nickname'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { ConfirmDialog } from '../common/ConfirmDialog'
+import { ACTION_AREA } from '../common/hitArea'
 import { tPlural, useT } from '../../i18n/index'
 
 /*
@@ -188,11 +189,13 @@ export function PeerList({ room }: { room: Room | null }) {
                       {t('dm.keyChangedWarning')}
                     </p>
                   )}
+                  {/* Audit A5 — the §10.1 menu items were ~24 px rows;
+                      ACTION_AREA raises each to the 40 px floor. */}
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => startDm(peer)}
-                    className="rounded px-2 py-1 text-left hover:bg-bg"
+                    className={`rounded px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
                   >
                     {t('dm.directMessageAction')}
                   </button>
@@ -201,7 +204,7 @@ export function PeerList({ room }: { room: Room | null }) {
                     role="menuitem"
                     disabled={fingerprint === null}
                     onClick={() => copyFingerprint(peer)}
-                    className="rounded px-2 py-1 text-left hover:bg-bg disabled:text-muted"
+                    className={`rounded px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
                   >
                     {t('dm.copyFingerprint')}
                   </button>
@@ -211,7 +214,7 @@ export function PeerList({ room }: { room: Room | null }) {
                       role="menuitem"
                       disabled={fingerprint === null}
                       onClick={() => unmutePeer(peer)}
-                      className="rounded px-2 py-1 text-left hover:bg-bg disabled:text-muted"
+                      className={`rounded px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
                     >
                       {t('common.unmute')}
                     </button>
@@ -221,7 +224,7 @@ export function PeerList({ room }: { room: Room | null }) {
                       role="menuitem"
                       disabled={fingerprint === null}
                       onClick={() => requestMute(peer)}
-                      className="rounded px-2 py-1 text-left hover:bg-bg disabled:text-muted"
+                      className={`rounded px-2 py-1 text-left hover:bg-bg disabled:text-muted ${ACTION_AREA}`}
                     >
                       {t('common.mute')}
                     </button>

@@ -1,5 +1,6 @@
 import { Badge } from '../common/Badge'
 import { StatusDot } from '../common/StatusDot'
+import { HIT_AREA } from '../common/hitArea'
 import { useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { SUGGESTED_ROOMS } from '../../lib/rooms'
@@ -15,6 +16,15 @@ import { SUGGESTED_ROOMS } from '../../lib/rooms'
  */
 const SELECTED_ROW_CLASSES =
   'before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-accent before:content-[""]'
+
+/**
+ * Audit A5 — the per-row leave ✕ was measured at 18.7×20 px. `HIT_AREA`
+ * grows it to a 40×40 px box; `-my-1.5` gives back the row's own height
+ * (40 − 12 = 28 px) so the compact §10.1 rows don't grow — the extra hit
+ * box spreads over the 4 px inter-row gap instead, the slight-overlap
+ * override WCAG 2.5.8 target-size allows. The glyph stays a small ✕.
+ */
+const LEAVE_BUTTON_CLASSES = `${HIT_AREA} -my-1.5 rounded px-1 text-muted opacity-0 hover:text-accent group-hover:opacity-100 focus-visible:opacity-100`
 
 /**
  * Room sections of the sidebar (RF-02, §10.1): *Activas* (unread badge,
@@ -78,7 +88,7 @@ export function RoomList(props: {
                 onClick={() => props.onLeaveRoom(room.id)}
                 aria-label={t('sidebar.leaveRoom', { name: room.name })}
                 title={t('sidebar.leaveRoom', { name: room.name })}
-                className="rounded px-1 text-muted opacity-0 hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
+                className={LEAVE_BUTTON_CLASSES}
               >
                 ✕
               </button>

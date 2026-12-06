@@ -1,4 +1,5 @@
 import { Modal } from './Modal'
+import { ACTION_AREA } from './hitArea'
 import { useT } from '../../i18n/index'
 
 /**
@@ -24,11 +25,13 @@ export function ConfirmDialog(props: {
     <Modal open={props.open} onClose={props.onCancel} label={props.title}>
       <h2 className="text-base font-semibold">{props.title}</h2>
       <p className="mt-2 text-sm text-text">{props.body}</p>
+      {/* Audit A5 — both dialog buttons carry a ≥40 px hit area
+          (ACTION_AREA); the labels keep their text-sm size. */}
       <div className="mt-4 flex items-center justify-end gap-2">
         <button
           type="button"
           onClick={props.onCancel}
-          className="rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent"
+          className={`rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent ${ACTION_AREA}`}
         >
           {props.cancelLabel ?? t('common.cancel')}
         </button>
@@ -38,8 +41,8 @@ export function ConfirmDialog(props: {
           onClick={props.onConfirm}
           className={
             props.danger === true
-              ? 'rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500'
-              : 'rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90'
+              ? `rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500 ${ACTION_AREA}`
+              : `rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`
           }
         >
           {props.confirmLabel}

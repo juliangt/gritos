@@ -1,4 +1,5 @@
 import { useT } from '../../i18n/index'
+import { ACTION_AREA } from '../common/hitArea'
 import { fileCardLabel, fileFailureText, fileOfferText } from '../settings/messages'
 import { formatFileSize } from '../../lib/fileSize'
 import type { FileTransferRecord } from '../../lib/p2p/fileTransfer'
@@ -14,10 +15,10 @@ import type { FileTransferRecord } from '../../lib/p2p/fileTransfer'
  * dismissal is the explicit `revokeTransferUrl` of the spec.
  */
 
-const cardActionButtonClass =
-  'rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90'
-const cardSecondaryButtonClass =
-  'rounded border border-border-strong px-3 py-1.5 text-xs hover:border-accent'
+// Audit A5 — the card buttons (accept/decline/cancel/dismiss/download) were
+// ~28 px tall; ACTION_AREA raises every one of them to a ≥40 px hit area.
+const cardActionButtonClass = `rounded bg-accent px-3 py-1.5 text-xs font-semibold text-accent-text hover:opacity-90 ${ACTION_AREA}`
+const cardSecondaryButtonClass = `rounded border border-border-strong px-3 py-1.5 text-xs hover:border-accent ${ACTION_AREA}`
 
 function MetaLine({ record }: { record: FileTransferRecord }) {
   const t = useT()
