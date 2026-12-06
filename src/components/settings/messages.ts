@@ -20,7 +20,7 @@
  *   deleted.
  */
 
-import { t, type TranslationKey } from '../../i18n/index'
+import { t, tPlural, type TranslationKey } from '../../i18n/index'
 import type { FileFailureReason, SendFileRefusal } from '../../lib/p2p/fileTransfer'
 
 // ---------------------------------------------------------------------------
@@ -683,3 +683,18 @@ export const KNOCK_NOTE_PREFIX = t('contact.knockNotePrefix')
 export const KNOCK_ACCEPT_BUTTON = t('common.accept')
 export const KNOCK_REJECT_BUTTON = t('common.decline')
 export const KNOCK_MUTE_BUTTON = t('common.mute')
+
+// Audit G7 (issue #272) — the collapsed strip: ONE count pill expanding to
+// the capped per-sender card list.
+
+/** The pill's count label (the `contact.knockPillCount` plural pair).
+ * Locale-live. */
+export function knockPillCountText(count: number): string {
+  return tPlural('contact.knockPillCount', count)
+}
+
+/** The '+N more' line under the capped expanded list.
+ * Locale-live. */
+export function knockPillMoreText(count: number): string {
+  return t('contact.knockPillMore', { count })
+}

@@ -1323,6 +1323,14 @@ export const en = {
   'contact.knockCardsRegionLabel': 'Contact requests',
   /** Prefix of the optional note line rendered on the card. */
   'contact.knockNotePrefix': 'Note: ',
+  /** Audit G7 (issue #272) — the collapsed strip's ONE pill: the pending
+   * count as the …One/…Other plural pair (the pill is the disclosure
+   * trigger, `aria-expanded`, expanding to the per-sender cards). */
+  'contact.knockPillCountOne': '{count} contact request',
+  'contact.knockPillCountOther': '{count} contact requests',
+  /** Audit G7 — the line under the capped (5) expanded list counting the
+   * requests still queued beyond the cap. */
+  'contact.knockPillMore': '+{count} more',
 
   /** Phase 3 — the share screen's empty-session guard (no identity yet). */
   'contact.noIdentity': 'No identity in this session.',

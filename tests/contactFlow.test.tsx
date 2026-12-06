@@ -59,6 +59,8 @@ import {
   KNOCK_REJECT_BUTTON,
   knockCardLabel,
   knockConsentText,
+  knockPillCountText,
+  knockPillMoreText,
   knockWaitingElapsedText,
   knockWaitingForText,
 } from '../src/components/settings/messages'
@@ -82,7 +84,10 @@ import {
  * screen is hierarchical (the knock entry primary and first), the waiting
  * line names the peer beside the A8 spinner ring and a display-only elapsed
  * ticker, and after 60 s of silence a gentle note suggests cancelling while
- * the Cancel button stays available throughout.
+ * the Cancel button stays available throughout. Audit G7 (issue #272): the
+ * inbound queue renders as ONE collapsed count pill; expanding it reveals
+ * the per-sender cards, capped at five with a '+N more' line — per-card
+ * accept/decline/mute semantics unchanged.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -686,25 +691,37 @@ describe('contact flow feedback (audit G4)', () => {
 // Inbound consent card
 // ---------------------------------------------------------------------------
 
-describe('inbound knock consent card', () => {
-  /** A knock arriving from `peer` (with an optional note). */
-  function knockArrives(
-    room: FakeTrysteroRoom,
-    peer: FakeRemotePeer,
-    note?: string,
-    nick = 'zorro-b',
-  ): void {
-    room.receive(
-      'knock',
-      {
-        type: 'knock',
-        from: { fp: peer.fingerprint, nick },
-        ...(note !== undefined ? { note } : {}),
-      },
-      peer.id,
-    )
-  }
+/** A knock arriving from `peer` (with an optional note). */
+function knockArrives(
+  room: FakeTrysteroRoom,
+  peer: FakeRemotePeer,
+  note?: string,
+  nick = 'zorro-b',
+): void {
+  room.receive(
+    'knock',
+    {
+      type: 'knock',
+      from: { fp: peer.fingerprint, nick },
+      ...(note !== undefined ? { note } : {}),
+    },
+    peer.id,
+  )
+}
 
+/**
+ * Audit G7 — the strip's collapsed default: finds the count pill (a real
+ * button, named by the count) and clicks it open. Returns the pill.
+ */
+async function expandKnockPill(count: number): Promise<HTMLElement> {
+  const pill = await screen.findByRole('button', { name: knockPillCountText(count) })
+  expect(pill).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(pill)
+  expect(pill).toHaveAttribute('aria-expanded', 'true')
+  return pill
+}
+
+describe('inbound knock consent card', () => {
   it('accept: ack(true) directed, the (global) channel opens and the DM view focuses', async () => {
     const room = await enableSwarm()
     const peer = await makeFakeRemotePeer('peer-b')
@@ -713,6 +730,7 @@ describe('inbound knock consent card', () => {
 
     knockArrives(room, peer, 'somos amigos del otro bara')
 
+    await expandKnockPill(1)
     const card = await screen.findByRole('status', { name: knockCardLabel('zorro-b') })
     expect(within(card).getByText(knockConsentText('zorro-b'))).toBeInTheDocument()
     expect(
@@ -744,6 +762,7 @@ describe('inbound knock consent card', () => {
     renderLayout()
 
     knockArrives(room, peer)
+    await expandKnockPill(1)
     const card = await screen.findByRole('status', { name: knockCardLabel('zorro-b') })
     fireEvent.click(within(card).getByRole('button', { name: KNOCK_REJECT_BUTTON }))
 
@@ -765,6 +784,7 @@ describe('inbound knock consent card', () => {
     renderLayout()
 
     knockArrives(room, peer)
+    await expandKnockPill(1)
     const card = await screen.findByRole('status', { name: knockCardLabel('zorro-b') })
     fireEvent.click(within(card).getByRole('button', { name: KNOCK_MUTE_BUTTON }))
 
@@ -802,12 +822,15 @@ describe('inbound knock consent card', () => {
     knockArrives(room, peerB)
     knockArrives(room, peerC, undefined, 'luna-c')
 
-    expect(
-      await screen.findByRole('status', { name: knockCardLabel('zorro-b') }),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('status', { name: knockCardLabel('luna-c') })).toBeInTheDocument()
+    // Audit G7 — the collapsed strip is ONE pill counting the queue; the
+    // per-sender cards exist only once it expands.
+    const pill = await expandKnockPill(2)
+    expect(pill).toBeInTheDocument()
     const region = screen.getByRole('region', { name: KNOCK_CARDS_REGION_LABEL })
-    expect(within(region).getAllByRole('status')).toHaveLength(2)
+    expect(screen.getByRole('status', { name: knockCardLabel('zorro-b') })).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: knockCardLabel('luna-c') })).toBeInTheDocument()
+    // The pill's live region + the two cards.
+    expect(within(region).getAllByRole('status')).toHaveLength(3)
   })
 
   it('silenciar mutes the sender’s keys-derived fingerprint, never a declared third party (issue #149)', async () => {
@@ -821,6 +844,7 @@ describe('inbound knock consent card', () => {
     const thirdParty = 'B31F09BC77D24E5A51C0FFEE12345678'
     room.receive('knock', { type: 'knock', from: { fp: thirdParty, nick: 'luna-tercera' } }, peer.id)
 
+    await expandKnockPill(1)
     const card = await screen.findByRole('status', { name: knockCardLabel('luna-tercera') })
     fireEvent.click(within(card).getByRole('button', { name: KNOCK_MUTE_BUTTON }))
 
@@ -854,14 +878,126 @@ describe('inbound knock consent card', () => {
     expect(
       screen.queryByRole('status', { name: knockCardLabel('fantasma') }),
     ).not.toBeInTheDocument()
+    // Audit G7 — no queue, no strip at all: not even the collapsed pill.
+    expect(screen.queryByRole('region', { name: KNOCK_CARDS_REGION_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: knockPillCountText(1) })).not.toBeInTheDocument()
     expect(getPendingKnocks()).toEqual([])
     expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([])
   })
 })
 
 // ---------------------------------------------------------------------------
-// Deep link `#contact=<fp>`
+// Audit G7 (issue #272) — the collapsed pill and the capped expanded list
 // ---------------------------------------------------------------------------
+
+describe('knock pill collapse (audit G7)', () => {
+  it('the collapsed default is ONE count pill; cards render only while expanded', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    renderLayout()
+
+    knockArrives(room, peer)
+
+    // The strip renders with just the pill: a real button, named by the
+    // count, collapsed (aria-expanded=false). No card anywhere.
+    const pill = await screen.findByRole('button', { name: knockPillCountText(1) })
+    expect(pill).toHaveAttribute('aria-expanded', 'false')
+    const region = screen.getByRole('region', { name: KNOCK_CARDS_REGION_LABEL })
+    // The pill's wrapper is the live region announcing the count (the count
+    // itself is the button's accessible name — live regions carry no
+    // content-derived name).
+    expect(within(region).getByRole('status')).toContainElement(pill)
+    expect(
+      screen.queryByRole('status', { name: knockCardLabel('zorro-b') }),
+    ).not.toBeInTheDocument()
+
+    // Expanding is a click and reveals the card; collapsing hides it again
+    // while the pill stays.
+    fireEvent.click(pill)
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
+    const card = screen.getByRole('status', { name: knockCardLabel('zorro-b') })
+    expect(within(card).getByText(knockConsentText('zorro-b'))).toBeInTheDocument()
+
+    fireEvent.click(pill)
+    expect(pill).toHaveAttribute('aria-expanded', 'false')
+    expect(
+      screen.queryByRole('status', { name: knockCardLabel('zorro-b') }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: knockPillCountText(1) })).toBeInTheDocument()
+  })
+
+  it('a new arrival bumps the pill count and, expanded, renders its own card', async () => {
+    const room = await enableSwarm()
+    const peerB = await makeFakeRemotePeer('peer-b')
+    const peerC = await makeFakeRemotePeer('peer-c')
+    await signalPeerJoins(room, peerB)
+    await signalPeerJoins(room, peerC, 'luna-c')
+    renderLayout()
+
+    knockArrives(room, peerB)
+    const pill = await expandKnockPill(1)
+    expect(screen.getByRole('status', { name: knockCardLabel('zorro-b') })).toBeInTheDocument()
+
+    // The second knock re-labels the pill (the count is the live region's
+    // announcement) and appends its card — two distinct senders, two cards.
+    knockArrives(room, peerC, undefined, 'luna-c')
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: knockPillCountText(2) })).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: knockPillCountText(1) })).not.toBeInTheDocument()
+    expect(screen.getByRole('status', { name: knockCardLabel('luna-c') })).toBeInTheDocument()
+    expect(pill).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('the expanded list caps at five cards with a "+N more" line; resolving one surfaces the next', async () => {
+    const room = await enableSwarm()
+    const senders: Array<{ peer: FakeRemotePeer; nick: string }> = []
+    for (let i = 0; i < 7; i += 1) {
+      const peer = await makeFakeRemotePeer(`peer-${i}`)
+      const nick = `nick-${i}`
+      await signalPeerJoins(room, peer, nick)
+      senders.push({ peer, nick })
+    }
+    renderLayout()
+
+    for (const { peer, nick } of senders) {
+      knockArrives(room, peer, undefined, nick)
+    }
+
+    await expandKnockPill(7)
+    const region = screen.getByRole('region', { name: KNOCK_CARDS_REGION_LABEL })
+    // Pill live region + exactly five visible cards.
+    expect(within(region).getAllByRole('status')).toHaveLength(6)
+    for (const { nick } of senders.slice(0, 5)) {
+      expect(screen.getByRole('status', { name: knockCardLabel(nick) })).toBeInTheDocument()
+    }
+    // The 6th and 7th stay behind the cap, counted by the '+N more' line.
+    expect(
+      screen.queryByRole('status', { name: knockCardLabel('nick-5') }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByText(knockPillMoreText(2))).toBeInTheDocument()
+
+    // Resolving a visible card shifts the window: the 6th surfaces, the
+    // line recounts, the pill follows — nothing becomes unreachable.
+    const firstCard = screen.getByRole('status', { name: knockCardLabel('nick-0') })
+    fireEvent.click(within(firstCard).getByRole('button', { name: KNOCK_REJECT_BUTTON }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: knockPillCountText(6) })).toBeInTheDocument()
+    })
+    expect(screen.getByRole('status', { name: knockCardLabel('nick-5') })).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: knockCardLabel('nick-0') })).not.toBeInTheDocument()
+    expect(screen.getByText(knockPillMoreText(1))).toBeInTheDocument()
+    expect(within(region).getAllByRole('status')).toHaveLength(6)
+  })
+
+  it('the pill builders read the plural pair and the more-line', () => {
+    expect(knockPillCountText(1)).toBe('1 contact request')
+    expect(knockPillCountText(3)).toBe('3 contact requests')
+    expect(knockPillMoreText(2)).toBe('+2 more')
+  })
+})
 
 describe('#contacto deep link', () => {
   it('a valid fingerprint opens the flow prefilled and consumes the hash', async () => {
@@ -902,9 +1038,8 @@ describe('toggle off mid-flow', () => {
       { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } },
       peer.id,
     )
-    expect(
-      await screen.findByRole('status', { name: knockCardLabel('zorro-b') }),
-    ).toBeInTheDocument()
+    await expandKnockPill(1)
+    expect(screen.getByRole('status', { name: knockCardLabel('zorro-b') })).toBeInTheDocument()
 
     act(() => {
       setGlobalDmEnabled(false)
@@ -915,6 +1050,8 @@ describe('toggle off mid-flow', () => {
       ).not.toBeInTheDocument()
     })
     expect(screen.queryByRole('region', { name: KNOCK_CARDS_REGION_LABEL })).not.toBeInTheDocument()
+    // Audit G7 — the collapsed pill goes with it.
+    expect(screen.queryByRole('button', { name: knockPillCountText(1) })).not.toBeInTheDocument()
   })
 
   it('an open contact dialog closes and the entry hides', async () => {

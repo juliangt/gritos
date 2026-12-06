@@ -264,4 +264,24 @@ describe('global signal channel design note (issue #105)', () => {
     expect(qaChecklist).toContain('room discovery and room DMs unaffected')
     expect(qaChecklist).toContain('the global channel shows its "(global)" marker')
   })
+
+  it('pins the audit-G7 amendments: the collapsed count pill and the capped card list', () => {
+    // §12.5's status paragraph keeps the "the consent cards are NON-blocking"
+    // anchor the older pin asserts, and gains the collapse.
+    expect(spec).toContain('since audit G7 (issue #272) the strip renders COLLAPSED by default')
+    expect(spec).toContain('ONE count pill ("N contact requests")')
+    expect(spec).toContain('at most five cards plus a "+N more" line for the rest of the queue')
+    expect(spec).toContain('the per-card Accept/Decline/Mute semantics are untouched')
+    // Features bullet: arrivals land in the collapsed pill.
+    expect(features).toContain(
+      'arrivals land in a single collapsed "N contact requests" pill (audit G7, issue #272)',
+    )
+    // QA matrix: QA-105-2 lands collapsed; QA-105-4's queue is the pill and
+    // the expanded list's cap.
+    expect(qaChecklist).toContain('collapsed into the single "N contact requests" pill')
+    expect(qaChecklist).toContain(
+      'The pending queue shows as ONE collapsed pill counting the requests (audit G7)',
+    )
+    expect(qaChecklist).toContain('resolving a card shifts the window, so nothing becomes unreachable')
+  })
 })

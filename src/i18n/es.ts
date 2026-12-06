@@ -879,6 +879,12 @@ export const es: Translations = {
   'contact.knockCardLabel': 'Solicitud de contacto de @{nick}',
   'contact.knockCardsRegionLabel': 'Solicitudes de contacto',
   'contact.knockNotePrefix': 'Nota: ',
+  // Audit G7 (issue #272) — the collapsed strip's ONE pill: the pending
+  // count as the …One/…Other plural pair; below, the line counting the
+  // requests queued beyond the expanded list's cap of 5.
+  'contact.knockPillCountOne': '{count} solicitud de contacto',
+  'contact.knockPillCountOther': '{count} solicitudes de contacto',
+  'contact.knockPillMore': '+{count} más',
 
   'contact.noIdentity': 'No hay identidad en esta sesión.',
 
