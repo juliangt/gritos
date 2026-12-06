@@ -47,7 +47,7 @@ import {
   CONTACT_KNOCK_PASTE_LABEL,
   CONTACT_KNOCK_REJECTED_TEXT,
   CONTACT_KNOCK_SEND_BUTTON,
-  CONTACT_KNOCK_WAITING_TEXT,
+  CONTACT_KNOCK_WAITING_LONG_TEXT,
   CONTACT_QR_CANVAS_LABEL,
   CONTACT_QR_SAME_INSTALL_NOTE,
   GLOBAL_DM_TOGGLE_HINT,
@@ -59,6 +59,8 @@ import {
   KNOCK_REJECT_BUTTON,
   knockCardLabel,
   knockConsentText,
+  knockWaitingElapsedText,
+  knockWaitingForText,
 } from '../src/components/settings/messages'
 import {
   FAKE_SELF_PEER_ID,
@@ -76,7 +78,11 @@ import {
  * on the accept ack (one E2EE round trip through the manager), the inbound
  * consent card accepts/rejects/mutes, the note is capped at input, the
  * `#contact=` deep link prefills the flow, and toggling off mid-flow hides
- * the entries and clears the open states.
+ * the entries and clears the open states. Audit G4 (issue #269): the pick
+ * screen is hierarchical (the knock entry primary and first), the waiting
+ * line names the peer beside the A8 spinner ring and a display-only elapsed
+ * ticker, and after 60 s of silence a gentle note suggests cancelling while
+ * the Cancel button stays available throughout.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -202,8 +208,9 @@ function pasteField(): HTMLTextAreaElement {
   return screen.getByLabelText(CONTACT_KNOCK_PASTE_LABEL) as HTMLTextAreaElement
 }
 
-/** Knocks `peer` from the open dialog (with an optional note) → waiting. */
-function knockFromDialog(peer: FakeRemotePeer, note?: string): void {
+/** Knocks `peer` from the open dialog (with an optional note) → waiting.
+ * Audit G4 — the waiting line names the peer by their announced nick. */
+function knockFromDialog(peer: FakeRemotePeer, note?: string, nick = 'zorro-b'): void {
   fireEvent.change(pasteField(), { target: { value: peer.fingerprint } })
   if (note !== undefined) {
     fireEvent.change(screen.getByLabelText(CONTACT_KNOCK_NOTE_LABEL), {
@@ -211,7 +218,7 @@ function knockFromDialog(peer: FakeRemotePeer, note?: string): void {
     })
   }
   fireEvent.click(screen.getByRole('button', { name: CONTACT_KNOCK_SEND_BUTTON }))
-  expect(screen.getByText(CONTACT_KNOCK_WAITING_TEXT)).toBeInTheDocument()
+  expect(screen.getByText(knockWaitingForText(nick))).toBeInTheDocument()
 }
 
 // ---------------------------------------------------------------------------
@@ -549,6 +556,129 @@ describe('Contact by fingerprint (knock out)', () => {
     fireEvent.change(note, { target: { value: 'x'.repeat(150) } })
     expect(note.value).toHaveLength(140)
     expect(screen.getByText('140/140')).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit G4 (issue #269) — pick hierarchy + waiting feedback
+// ---------------------------------------------------------------------------
+
+describe('contact flow feedback (audit G4)', () => {
+  /** Opens the dialog on the pick screen (the setting on, swarm joined). */
+  async function openPick(): Promise<HTMLElement> {
+    await enableSwarm()
+    renderLayout()
+    fireEvent.click(screen.getByRole('button', { name: CONTACT_ENTRY }))
+    return screen.getByRole('dialog', { name: CONTACT_DIALOG_LABEL })
+  }
+
+  /** Knock a present peer with fake timers already governing the ticker.
+   * Returns the signal room so tests can assert the knock stayed on the wire. */
+  async function knockWaiting(): Promise<FakeTrysteroRoom> {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    renderLayout()
+    openContactFlow('knock')
+    fireEvent.change(pasteField(), { target: { value: peer.fingerprint } })
+    // Fake timers BEFORE the knock so the waiting effect's interval and the
+    // wall clock (Date) both run mocked and advance deterministically.
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByRole('button', { name: CONTACT_KNOCK_SEND_BUTTON }))
+    expect(screen.getByText(knockWaitingForText('zorro-b'))).toBeInTheDocument()
+    return room
+  }
+
+  it('the pick screen is hierarchical: the knock entry renders primary and first, «My contact» secondary', async () => {
+    const dialog = await openPick()
+
+    const knock = within(dialog).getByRole('button', { name: CONTACT_KNOCK_ENTRY_BUTTON })
+    const share = within(dialog).getByRole('button', { name: 'My contact' })
+    // The knock — the flow the dialog is named for — carries the primary
+    // variant; «My contact» keeps the outlined secondary. Both enabled.
+    expect(knock).toHaveClass('bg-accent')
+    expect(knock).toBeEnabled()
+    expect(share).toHaveClass('border-border-strong')
+    expect(share).not.toHaveClass('bg-accent')
+    expect(share).toBeEnabled()
+    // Reading order: the recommended path first, Cancel last.
+    expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      CONTACT_KNOCK_ENTRY_BUTTON,
+      'My contact',
+      'Cancel',
+    ])
+  })
+
+  it('waiting shows the A8 spinner ring, names the peer, and ticks elapsed seconds display-only', async () => {
+    await knockWaiting()
+    try {
+      const line = screen.getByText(knockWaitingForText('zorro-b'))
+      // The spinner: the A8 ring recipe (hollow warning ring, transparent
+      // top arc) spinning under the motion-safe guard.
+      const ring = line.parentElement?.querySelector('span[aria-hidden="true"]:not(.tabular-nums)')
+      expect(ring).toHaveClass(
+        'rounded-full',
+        'border-[1.5px]',
+        'border-warning',
+        'border-t-transparent',
+        'motion-safe:animate-spin',
+      )
+      // The elapsed count starts at (0s) and ticks with the clock — but it
+      // is aria-hidden inside the live region, so the polite announcement
+      // stays the stable sentence instead of re-announcing every second.
+      expect(screen.getByText(knockWaitingElapsedText(0))).toHaveAttribute('aria-hidden', 'true')
+      act(() => {
+        vi.advanceTimersByTime(12_000)
+      })
+      const elapsed = screen.getByText(knockWaitingElapsedText(12))
+      expect(elapsed).toHaveAttribute('aria-hidden', 'true')
+      expect(elapsed).toHaveClass('tabular-nums')
+      expect(screen.getByText(knockWaitingForText('zorro-b'))).toBeInTheDocument()
+      expect(screen.queryByText(knockWaitingElapsedText(0))).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('after 60 s of silence a gentle note suggests cancelling; Cancel is available the whole time', async () => {
+    await knockWaiting()
+    try {
+      const cancel = () => screen.getByRole('button', { name: 'Cancel' })
+      expect(cancel()).toBeEnabled()
+      expect(screen.queryByText(CONTACT_KNOCK_WAITING_LONG_TEXT)).not.toBeInTheDocument()
+
+      act(() => {
+        vi.advanceTimersByTime(59_000)
+      })
+      expect(screen.queryByText(CONTACT_KNOCK_WAITING_LONG_TEXT)).not.toBeInTheDocument()
+      expect(cancel()).toBeEnabled()
+
+      act(() => {
+        vi.advanceTimersByTime(1_000)
+      })
+      expect(screen.getByText(CONTACT_KNOCK_WAITING_LONG_TEXT)).toBeInTheDocument()
+      // No wire timeout: the knock stays pending and the way out stays live.
+      expect(cancel()).toBeEnabled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancelling mid-wait resets the flow: no waiting line, no elapsed, no note', async () => {
+    const room = await knockWaiting()
+    try {
+      const sent = room.action('knock').sends.length
+      expect(sent).toBe(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('dialog', { name: CONTACT_DIALOG_LABEL })).not.toBeInTheDocument()
+      expect(screen.queryByText(knockWaitingForText('zorro-b'))).not.toBeInTheDocument()
+      expect(screen.queryByText(CONTACT_KNOCK_WAITING_LONG_TEXT)).not.toBeInTheDocument()
+      // The knock itself was already out on the wire — Cancel closes the
+      // dialog only, it never recalls anything (presentation only).
+      expect(room.action('knock').sends).toHaveLength(sent)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

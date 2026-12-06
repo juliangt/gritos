@@ -594,8 +594,23 @@ export const CONTACT_KNOCK_ENTRY_BUTTON = t('contact.knockEntryButton')
 export const CONTACT_KNOCK_SEND_BUTTON = t('contact.knockSendButton')
 
 /** Progress: the knock is out, waiting for the peer's consent (live region).
- * Legacy shim (module-load resolution; see the module docblock). */
-export const CONTACT_KNOCK_WAITING_TEXT = t('contact.knockWaiting')
+ * Audit G4 — the line names the peer when their presence nick is known;
+ * the generic `contact.knockWaiting` wording stays as the fallback the
+ * component renders through `t()`. Locale-live. */
+export function knockWaitingForText(nick: string): string {
+  return t('contact.knockWaitingFor', { nick })
+}
+
+/** Audit G4 — the display-only elapsed counter visually appended to the
+ * waiting line (aria-hidden there). Locale-live. */
+export function knockWaitingElapsedText(seconds: number): string {
+  return t('contact.knockWaitingElapsed', { seconds })
+}
+
+/** Audit G4 — the gentle «no answer yet» note shown after 60 s of silence,
+ * suggesting to cancel. Legacy shim (module-load resolution; see the
+ * module docblock). */
+export const CONTACT_KNOCK_WAITING_LONG_TEXT = t('contact.knockWaitingLong')
 
 /** Inline terminal state when the peer answered knock-ack(false).
  * Legacy shim (module-load resolution; see the module docblock). */

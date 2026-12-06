@@ -1266,8 +1266,21 @@ export const en = {
   'contact.noteCounter': '{length}/140',
   /** Button that validates the pasted fingerprint and knocks. */
   'contact.knockSendButton': 'Send knock',
-  /** Progress: the knock is out, waiting for the peer's consent (live region). */
+  /** Progress: the knock is out, waiting for the peer's consent (live region).
+   * Audit G4 — the fallback wording when the peer's presence nick is unknown;
+   * with a known nick the `knockWaitingFor` line renders instead. */
   'contact.knockWaiting': 'Knock sent: waiting for an answer…',
+  /** Audit G4 — waiting line with the peer's announced nick (issue #153's
+   * display authority). The elapsed count rides the line visually only. */
+  'contact.knockWaitingFor': 'Waiting for @{nick}…',
+  /** Audit G4 — display-only elapsed counter, visually appended to the
+   * waiting line and aria-hidden there (a `{length}/140`-style numeric
+   * fragment: identical in both locales, keyed so they could diverge). */
+  'contact.knockWaitingElapsed': '({seconds}s)',
+  /** Audit G4 — after 60 s of silence: a gentle note suggesting to cancel
+   * (the dialog's Cancel button stays visible throughout; no wire timeout). */
+  'contact.knockWaitingLong':
+    'No answer yet: the peer may have stepped away. You can cancel and try again later.',
   /** Inline terminal state when the peer answered knock-ack(false). */
   'contact.knockRejected': 'Declined: the peer has not accepted your contact.',
   /** Inline error for a paste that is not a fingerprint (the local form check). */

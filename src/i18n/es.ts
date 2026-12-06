@@ -843,6 +843,15 @@ export const es: Translations = {
   'contact.noteCounter': '{length}/140',
   'contact.knockSendButton': 'Enviar solicitud',
   'contact.knockWaiting': 'Solicitud enviada: esperando una respuesta…',
+  // Auditoría G4 — línea de espera con el apodo anunciado por el par; el
+  // contador de segundos se añade a la línea solo visualmente.
+  'contact.knockWaitingFor': 'Esperando a @{nick}…',
+  // Auditoría G4 — contador de segundos (solo visual, aria-hidden).
+  'contact.knockWaitingElapsed': '({seconds}s)',
+  // Auditoría G4 — tras 60 s sin respuesta: nota suave que sugiere cancelar
+  // (el botón Cancelar del diálogo sigue visible; sin timeout en el canal).
+  'contact.knockWaitingLong':
+    'Sin respuesta todavía: puede que el par se haya ido. Puedes cancelar e intentarlo más tarde.',
   'contact.knockRejected': 'Rechazada: el par no ha aceptado tu solicitud de contacto.',
   'contact.fpInvalid':
     'Eso no es una huella válida: debe constar de 8 grupos de 4 caracteres hexadecimales.',
