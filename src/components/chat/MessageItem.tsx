@@ -161,10 +161,11 @@ export const MessageItem = memo(function MessageItem(props: {
     reactionsOffered && props.message.reactions !== undefined
       ? aggregateReactions(props.message.reactions)
       : []
-  // Issue #142 — 0.27 transport identities are per swarm (the tab-wide
-  // `selfId` is gone), so "my" reaction peerId is the one of the room the
-  // message belongs to; DM rows (`dm:` roomIds) fall back to the
-  // active-view seam of `getSelfPeerId`.
+  // Issue #142 — the local reaction peerId: the one of the room the message
+  // belongs to (issue #154 correction: every swarm shares ONE peerId per
+  // page load, so this equals the swarm-seam value whenever the room has
+  // resolved it); DM rows (`dm:` roomIds) fall back to the active-view seam
+  // of `getSelfPeerId`.
   const selfId = getRoomSelfPeerId(props.message.roomId) || getSelfPeerId()
   // Reactor peerIds → nicknames for the chip tooltip: the peers list the row
   // already receives (one entry on DM feeds), falling back to the raw peerId

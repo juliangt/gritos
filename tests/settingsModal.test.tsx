@@ -21,6 +21,7 @@ import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSetting
 import { useUiStore } from '../src/stores/useUiStore'
 import { useAppStore, INITIAL_APP_STATE } from '../src/stores/useAppStore'
 import { installFakeTrystero } from './fakeTrystero'
+import { installFakeIndexedDB } from './fakeIndexedDB'
 
 /**
  * M5 (RF-07/RF-08/RF-10): the settings modal with the Network / Privacy /
@@ -271,7 +272,7 @@ describe('Red tab (RF-07)', () => {
     expect(firstRoom.leave).toHaveBeenCalledTimes(1)
     expect(fake.configs[1]?.config).toEqual({
       appId: 'gritos-app-v1',
-      identity: 'local',
+      identity: 'none',
       relayConfig: { urls: ['wss://nuevo.ejemplo'] },
     })
   })
@@ -415,7 +416,8 @@ describe('Privacy tab (RF-07/RF-08)', () => {
 
   it('the panic button asks twice and wipes everything on the final confirm', async () => {
     stubNotification('granted')
-    vi.stubGlobal('location', { reload: vi.fn() })
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
     useSettingsStore.getState().setSettings({ theme: 'dark' })
     localStorage.setItem('gritos:identity', '{"nickname":"zorro-bravo"}')
     localStorage.setItem('other-app:data', 'keep-me')
@@ -444,6 +446,9 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     expect(localStorage.getItem('other-app:data')).toBe('keep-me')
     expect(useSettingsStore.getState().settings.theme).toBe('system')
     expect(useAppStore.getState().identity).toBeNull()
+    // Issue #154 — panicWipe is async (the IndexedDB clears are awaited):
+    // drain the tail so the reload lands before the environment is unstubbed.
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 
   it('the panic button does nothing while the dialog is cancelled', () => {
@@ -455,6 +460,57 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
     expect(localStorage.getItem('gritos:identity')).not.toBeNull()
+  })
+
+  it('the transport-identity reset confirms, clears the identity record and reloads (issue #154)', async () => {
+    stubNotification('granted')
+    const fakeDb = installFakeIndexedDB()
+    // A `trystero_identity_v1` record the way a persisted-mode build (the
+    // old `identity: 'local'` pin) would have left it, keyed by the appId.
+    const identities = new Map<string, unknown>()
+    identities.set('gritos-app-v1', { userId: 'stable-user-id', privateKey: 'secret' })
+    fakeDb.databases.set('trystero_identity_v1', new Map([['identities', identities]]))
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+
+    renderModal()
+    openTab('Privacy')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset transport identity' }))
+
+    // The exact confirm copy: a new transport identity, reload, nothing else.
+    expect(
+      screen.getByText(
+        'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signal swarm will see you as a new peer. Continue?',
+      ),
+    ).toBeInTheDocument()
+    // Nothing was cleared before the confirmation.
+    expect(identities.has('gritos-app-v1')).toBe(true)
+    expect(reload).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+
+    // The record is gone and the page reloads (the reliable re-derivation:
+    // the endpoint identity lives in the strategy module's memory).
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+    expect(identities.has('gritos-app-v1')).toBe(false)
+  })
+
+  it('the transport-identity reset does nothing while the dialog is cancelled (issue #154)', () => {
+    stubNotification('default')
+    const fakeDb = installFakeIndexedDB()
+    const identities = new Map<string, unknown>()
+    identities.set('gritos-app-v1', { userId: 'stable-user-id', privateKey: 'secret' })
+    fakeDb.databases.set('trystero_identity_v1', new Map([['identities', identities]]))
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+
+    renderModal()
+    openTab('Privacy')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset transport identity' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(identities.has('gritos-app-v1')).toBe(true)
+    expect(reload).not.toHaveBeenCalled()
   })
 })
 

@@ -157,7 +157,7 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
     localStorage.setItem('other-app:data', 'keep-me')
 
     vi.stubGlobal('location', { reload: vi.fn() })
-    panicWipe()
+    await panicWipe()
 
     expect(gritosKeys()).toEqual([])
     expect(Object.keys(localStorage)).toEqual(['other-app:data'])

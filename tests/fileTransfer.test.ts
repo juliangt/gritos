@@ -1390,7 +1390,7 @@ describe('panic and identity regeneration', () => {
       autoAccept: false,
     })
     expect(files.getFileTransfers()[done.transferKey]?.url).toBe(done.url)
-    panicWipe({ reload: false })
+    await panicWipe({ reload: false })
     expect(files.getFileTransfers()).toEqual({})
     expect(revokedUrls).toContain(done.url)
     expect(blobRegistry.size).toBe(0)

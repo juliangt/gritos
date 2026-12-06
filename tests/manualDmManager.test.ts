@@ -491,7 +491,7 @@ describe('manualDmManager (issue #97, spec §12.2)', () => {
     const reload = vi.fn()
     vi.stubGlobal('location', { reload })
 
-    panicWipe({ reload: false })
+    await panicWipe({ reload: false })
 
     // The engine transport is really closed — the store reset alone would
     // not prove abortAllManualDms ran.

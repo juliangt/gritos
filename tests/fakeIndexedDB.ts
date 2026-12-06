@@ -8,6 +8,14 @@ import { vi } from 'vitest'
  * upgrade event), a single object store per database with get/put/clear,
  * and request objects delivered on a microtask. No keys, indexes, versions
  * or error events beyond request failure.
+ *
+ * Issue #154 — `delete` and transaction `oncomplete`: the transport
+ * identity's `clearUserIdentity(appId)` (database `trystero_identity_v1`,
+ * store `identities`) resolves through a readwrite transaction whose result
+ * is delivered by `oncomplete` AFTER the request's success event, exactly
+ * like real IndexedDB. The stub fires `oncomplete` on a microtask following
+ * each request's settle — single-request transactions (the only shape the
+ * library and the vault use) settle in the correct order.
  */
 
 export interface FakeIndexedDBHandle {
@@ -34,10 +42,16 @@ interface FakeRequestState<T> {
   onblocked: ((request: IDBRequest<T>) => void) | null
 }
 
-/** Settles a fake request on a microtask, mimicking real IDB event timing. */
+/**
+ * Settles a fake request on a microtask, mimicking real IDB event timing.
+ * `afterSettle` (issue #154) runs one microtask LATER than the success or
+ * error dispatch — the transaction-completion hook uses it so `oncomplete`
+ * never fires before the request handlers have.
+ */
 function makeRequest<T>(
   work: () => T,
   beforeSuccess?: (request: FakeRequestState<T>) => void,
+  afterSettle?: () => void,
 ): IDBRequest<T> {
   const state: FakeRequestState<T> = {
     result: undefined as unknown as T,
@@ -56,6 +70,7 @@ function makeRequest<T>(
       state.error = error as DOMException
       state.onerror?.(state as unknown as IDBRequest<T>)
     }
+    if (afterSettle !== undefined) queueMicrotask(afterSettle)
   })
   return state as unknown as IDBRequest<T>
 }
@@ -72,21 +87,47 @@ function createDatabase(stores: Map<string, Map<string, unknown>>): IDBDatabase 
       if (contents === undefined) {
         throw new Error(`fakeIndexedDB: unknown object store «${_name}»`)
       }
-      return {
+      // Plain handler slots: the library and the vault assign `oncomplete`
+      // (and, defensively, onabort/onerror) directly on the transaction.
+      const tx = {
+        oncomplete: null as ((event: { type: string }) => void) | null,
+        onabort: null as ((event: { type: string }) => void) | null,
+        onerror: null as ((event: { type: string }) => void) | null,
         objectStore: () => ({
-          get: (key: string) => makeRequest(() => contents.get(key)),
+          get: (key: string) => makeRequest(() => contents.get(key), undefined, fireComplete),
           put: (value: unknown, key: string) =>
-            makeRequest(() => {
-              contents.set(key, value)
-              return key
-            }),
+            makeRequest(
+              () => {
+                contents.set(key, value)
+                return key
+              },
+              undefined,
+              fireComplete,
+            ),
+          delete: (key: string) =>
+            makeRequest(
+              () => {
+                contents.delete(key)
+                return undefined
+              },
+              undefined,
+              fireComplete,
+            ),
           clear: () =>
-            makeRequest(() => {
-              contents.clear()
-              return undefined
-            }),
+            makeRequest(
+              () => {
+                contents.clear()
+                return undefined
+              },
+              undefined,
+              fireComplete,
+            ),
         }),
       }
+      function fireComplete(): void {
+        tx.oncomplete?.({ type: 'complete' })
+      }
+      return tx
     },
   } as unknown as IDBDatabase
 }

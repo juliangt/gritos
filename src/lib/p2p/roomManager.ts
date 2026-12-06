@@ -1,4 +1,5 @@
 import {
+  clearUserIdentity,
   getRelaySockets,
   joinRoom as trysteroJoinRoom,
   type JoinRoomConfig,
@@ -381,9 +382,12 @@ export interface RoomConnection {
   readonly name: string
   readonly hasPassword: boolean
   /**
-   * Issue #142 — THIS transport's own peerId. 0.27 endpoint identities are
-   * per `joinRoom` call (the old tab-wide `selfId` is gone), so each
-   * connection resolves one and holds it for its lifetime.
+   * Issue #142 — the local Trystero peerId, resolved through `getSelf` when
+   * the connection joined. Issue #154 correction: 0.27's endpoint identity —
+   * the signing key whose public half derives the peerId — is created ONCE
+   * per page load (per strategy instance) and shared by every room and the
+   * signal swarm, so every connection here holds the SAME value (not one per
+   * `joinRoom` call); it changes only when the page reloads.
    */
   readonly selfPeerId: string
   status: RoomStatus
@@ -633,12 +637,21 @@ export type AuxiliarySwarmRoom = TrysteroRoom
  */
 function buildSwarmConfig(settings: Settings): JoinRoomConfig {
   const config: JoinRoomConfig = { appId: resolveTrysteroAppId() }
-  // Issue #142 — explicit `identity: 'local'` pin (the repo owner's product
-  // decision): 0.27 persists an ECDSA P-256 signing keypair in IndexedDB
-  // (keyed by the appId) and derives a stable `userId` from it, so peers can
-  // attribute one identity across reloads and tabs. Applies to room swarms
-  // AND the auxiliary signal swarm — they share this builder.
-  config.identity = 'local'
+  // Issue #154 — `identity: 'none'`: the transport user identity is EPHEMERAL
+  // and nothing persists it. Nothing in `src/` consumes Trystero's `userId`,
+  // so the persisted mode `'local'` (issue #142) bought nothing in exchange
+  // for the linkability it added: a device signing key in IndexedDB
+  // (`trystero_identity_v1`, keyed by the appId) and a `userId` every peer —
+  // and any relay observer of the signed handshake — could attribute across
+  // reloads and tabs. `'none'` changes NOTHING the app relies on within a
+  // session: both the endpoint identity (whose key derives the `peerId`) and
+  // the ephemeral user identity are cached per (page load, appId) in the
+  // strategy module, so every join — every room AND the auxiliary signal
+  // swarm — still shares ONE peerId per page load (see getSelfPeerId), and
+  // moderation stays keyed on the app-identity fingerprint (§9.2), not on
+  // the transport identity. What would bring `'local'` back: a feature that
+  // consumes the stable transport `userId` (spec §12.6 records the decision).
+  config.identity = 'none'
   if (settings.trackers.length > 0) {
     config.relayConfig = { urls: [...settings.trackers] }
   }
@@ -646,6 +659,27 @@ function buildSwarmConfig(settings: Settings): JoinRoomConfig {
     config.rtcConfig = { iceServers: settings.iceServers.map((server) => ({ ...server })) }
   }
   return config
+}
+
+/**
+ * Issue #154 — clears the persistent transport identity of the configured
+ * appId: Trystero 0.27 (and the `identity: 'local'` pin of earlier gritos
+ * builds) may keep a device signing keypair in the IndexedDB database
+ * `trystero_identity_v1` (store `identities`, key = appId) and derive a
+ * stable `userId` from it. This deletes that record — the same call the
+ * panic wipe (RF-08) makes and the Privacy-tab reset control drives — so a
+ * later persisted-mode build derives a fresh transport identity instead of
+ * the old one. Never rejects and never hangs forever by contract: callers
+ * that need a completion guarantee race it against their own deadline.
+ */
+export async function clearTransportIdentity(): Promise<void> {
+  try {
+    await clearUserIdentity(resolveTrysteroAppId())
+  } catch {
+    // Best effort by contract (the panic path must never block on it): no
+    // IndexedDB, a missing appId or a refused delete all leave nothing to
+    // wipe or degrade to a no-op.
+  }
 }
 
 /**
@@ -662,14 +696,15 @@ export function joinAuxiliarySwarm(roomId: string): AuxiliarySwarmRoom {
 }
 
 /**
- * Issue #142 — the local Trystero peerId, now PER TRANSPORT (0.27 removed the
- * tab-wide `selfId`): every `joinRoom` call (each room and the auxiliary
- * signal swarm) resolves its own endpoint identity, so "self" depends on which
- * swarm is asked. Compatibility seam for the UI and tests: returns the ACTIVE
- * room view's connection peerId when the store shows a room, the swarm that
- * carries the open DM when it shows one, otherwise the most recently joined
- * connection's — and '' when nothing is joined (never throws). Room-scoped
- * reads use `getRoomSelfPeerId`.
+ * Issue #142 — the local Trystero peerId (0.27 removed the tab-wide
+ * `selfId`). Issue #154 correction: the endpoint identity is ONE per page
+ * load — every `joinRoom` call (each room and the auxiliary signal swarm)
+ * resolves the SAME shared value — so "self" no longer differs per swarm;
+ * this stays a compatibility seam for the UI and tests: it returns the
+ * ACTIVE room view's connection peerId when the store shows a room, the
+ * swarm that carries the open DM when it shows one, otherwise the most
+ * recently joined connection's — and '' when nothing is joined (never
+ * throws). Room-scoped reads use `getRoomSelfPeerId`.
  */
 export function getSelfPeerId(): string {
   const activeView = useAppStore.getState().activeView
@@ -1077,8 +1112,9 @@ export function onRecovered(listener: RecoveredListener): () => void {
  */
 function shareableFeedEnvelopes(roomId: string, limit: number): Envelope[] {
   const feed = useAppStore.getState().rooms[roomId]?.messages ?? []
-  // Issue #142 — own rows rebuild with THIS swarm's peerId (0.27 endpoint
-  // identities are per joinRoom call); '' when the room already left.
+  // Issue #142 — own rows rebuild with this page load's shared peerId (the
+  // endpoint identity is one per page load, per strategy instance); '' when
+  // the room already left.
   const selfPeerId = connections.get(roomId)?.selfPeerId ?? ''
   const now = Date.now()
   const shareable = feed.filter(
@@ -1394,10 +1430,12 @@ async function doJoinRoom(normalized: string, password?: string): Promise<RoomCo
   const config = buildSwarmConfig(settings)
 
   const trysteroRoom = joinRoomImpl(config, roomId)
-  // Issue #142 — resolve THIS transport's peerId before the connection is
-  // registered anywhere: 0.27 endpoint identities are per joinRoom call, and
-  // nothing may gate or send on a peerId that has not landed. `getSelf`
-  // awaits only local work (endpoint identity + `identity: 'local'`
+  // Issue #142 — resolve the peerId before the connection is registered
+  // anywhere: it derives from an async signing-key resolution and nothing
+  // may gate or send on it before it lands. Issue #154 correction: the
+  // endpoint identity is ONE per page load, so this join merely observes the
+  // shared value (a first join derives it; later joins get the same one).
+  // `getSelf` awaits only local work (endpoint identity + identity-mode
   // resolution + roomId derivation — crypto/IndexedDB, no network), so it
   // settles fast and works offline; a rejection propagates out of doJoinRoom
   // and surfaces as the join's error exactly like every other join failure.
@@ -1824,9 +1862,9 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
   if (channel === undefined || channel.global === true) return null
   if (text.length > MAX_PLAINTEXT_LENGTH) return null
 
-  // Issue #142 — the room-backed transport's swarm: its own transport peerId
-  // is the sender identity the wire envelope carries (0.27 endpoint
-  // identities are per joinRoom call).
+  // Issue #142 — the room-backed transport's swarm: the sender identity the
+  // wire envelope carries is the page-load-wide peerId (the endpoint
+  // identity is one per page load and every swarm shares it).
   const shared = findSharedConnection(peerId)
   const transport = roomDmTransport(peerId)
   if (shared === null || transport === null || !transport.available()) return null
@@ -2171,7 +2209,9 @@ export function toggleReaction(
   if (message === undefined) return false
   // Issue #142 — the "did I react" identity is the peerId of the swarm that
   // carries this reaction: the DM target's shared room, or `roomId`'s own
-  // connection (0.27 endpoint identities are per joinRoom call).
+  // connection. Issue #154 correction: every swarm reports the SAME peerId
+  // (one endpoint identity per page load); the two paths exist because the
+  // swarm must be JOINED for its value to be readable.
   const shared = to !== undefined ? findSharedConnection(to) : null
   const selfPeerId = (shared ?? connections.get(roomId))?.selfPeerId ?? ''
   const on = !(message.reactions?.[emo as ReactEmoji] ?? []).includes(selfPeerId)
@@ -2398,7 +2438,11 @@ function createConnection(init: {
   name: string
   password?: string
   hasPassword: boolean
-  /** Issue #142 — this transport's own peerId, resolved in doJoinRoom. */
+  /**
+   * Issue #142 — the local peerId resolved in doJoinRoom. Issue #154
+   * correction: one endpoint identity per page load — this is the shared
+   * page-load value, not a per-connection identity.
+   */
   selfPeerId: string
   roomKey: Promise<CryptoKey> | null
   status: RoomStatus

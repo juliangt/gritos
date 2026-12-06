@@ -10,7 +10,7 @@ import {
   persistIdentity,
 } from '../src/lib/crypto/identity'
 import { resetKeyVaultForTests, wipeKeyVault, wrapPrivateKey } from '../src/lib/crypto/keyVault'
-import { installFakeIndexedDB } from './fakeIndexedDB'
+import { installFakeIndexedDB, type FakeIndexedDBHandle } from './fakeIndexedDB'
 import { ROOMS_STORAGE_KEY } from '../src/lib/recentRooms'
 import { pinTofuFingerprint, TOFU_STORAGE_KEY } from '../src/lib/tofu'
 import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
@@ -21,9 +21,47 @@ import { installFakeTrystero } from './fakeTrystero'
 /**
  * RF-08 — panic wipe: every WebRTC connection aborted, the FIVE documented
  * `gritos:*` keys (spec §8.2) removed (plus stray `gritos:*` defensively),
- * the IndexedDB key vault cleared (issue #24), in-memory stores reset, and
- * the app reloads. Keys outside the app namespace are never touched.
+ * the IndexedDB key vault cleared (issue #24), the transport identity record
+ * cleared too (issue #154), in-memory stores reset, and the app reloads —
+ * only AFTER the IndexedDB clears completed (awaited under a hard deadline).
+ * Keys outside the app namespace are never touched.
  */
+
+/** The test env's appId (vite.config.ts `test.env`), the identity DB key. */
+const TEST_APP_ID = 'gritos-app-v1'
+/** The IndexedDB database/store the transport library persists under. */
+const TRANSPORT_IDENTITY_DB = 'trystero_identity_v1'
+const TRANSPORT_IDENTITY_STORE = 'identities'
+
+/**
+ * Seeds a transport identity record exactly the way the library's
+ * `identity: 'local'` mode (earlier builds, issue #142) would have: one
+ * record in `trystero_identity_v1` → `identities`, keyed by the appId.
+ */
+async function seedTransportIdentity(fakeDb: FakeIndexedDBHandle): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(TRANSPORT_IDENTITY_DB, 1)
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(TRANSPORT_IDENTITY_STORE)) {
+        request.result.createObjectStore(TRANSPORT_IDENTITY_STORE)
+      }
+    }
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error ?? new Error('fake open failed'))
+  })
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(TRANSPORT_IDENTITY_STORE, 'readwrite')
+    const put = tx
+      .objectStore(TRANSPORT_IDENTITY_STORE)
+      .put({ userId: 'stable-user-id', signPubJwk: { crv: 'P-256' }, privateKey: 'secret' }, TEST_APP_ID)
+    put.onsuccess = () => resolve()
+    put.onerror = () => reject(put.error ?? new Error('fake put failed'))
+  })
+  db.close()
+  expect(
+    fakeDb.databases.get(TRANSPORT_IDENTITY_DB)?.get(TRANSPORT_IDENTITY_STORE)?.has(TEST_APP_ID),
+  ).toBe(true)
+}
 
 let fake: ReturnType<typeof installFakeTrystero>
 
@@ -84,7 +122,7 @@ describe('panicWipe (RF-08)', () => {
     const reload = vi.fn()
     vi.stubGlobal('location', { reload })
 
-    panicWipe()
+    await panicWipe()
 
     // No live rooms left and the app state is pristine.
     expect(manager.getActiveRoomCount()).toBe(0)
@@ -125,7 +163,7 @@ describe('panicWipe (RF-08)', () => {
     const reload = vi.fn()
     vi.stubGlobal('location', { reload })
 
-    panicWipe()
+    await panicWipe()
 
     expect(reload).toHaveBeenCalledTimes(1)
     expect(useAppStore.getState().identity).toBeNull()
@@ -144,7 +182,7 @@ describe('panicWipe (RF-08)', () => {
     const reload = vi.fn()
     vi.stubGlobal('location', { reload })
 
-    panicWipe({ reload: false })
+    await panicWipe({ reload: false })
 
     expect(reload).not.toHaveBeenCalled()
     expect(Object.keys(localStorage)).toEqual(['other-app:data'])
@@ -162,7 +200,7 @@ describe('panicWipe (RF-08)', () => {
 
     const reload = vi.fn()
     vi.stubGlobal('location', { reload })
-    panicWipe({ reload: false })
+    await panicWipe({ reload: false })
 
     // Back to the documented defaults, in memory and on disk.
     expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([])
@@ -185,7 +223,7 @@ describe('panicWipe (RF-08)', () => {
 describe('IndexedDB key vault wipe (RF-08, issue #24)', () => {
   it('never throws where IndexedDB does not exist (plain jsdom)', async () => {
     // jsdom ships no indexedDB: the vault wipe is a silent no-op and the
-    // panic flow (which calls it fire-and-forget) keeps working — the
+    // panic flow (which awaits it under the deadline) keeps working — the
     // panicWipe suites above run in exactly this environment.
     await expect(wipeKeyVault()).resolves.toBeUndefined()
   })
@@ -198,12 +236,10 @@ describe('IndexedDB key vault wipe (RF-08, issue #24)', () => {
     await seedActiveSession()
     vi.stubGlobal('location', { reload: vi.fn() })
 
-    panicWipe()
+    await panicWipe()
 
-    // The vault wipe is fire-and-forget: wait for the async tail to land.
-    await vi.waitFor(() => {
-      expect(fakeDb.databases.get('gritos')?.get('keys')?.size ?? 0).toBe(0)
-    })
+    // Awaited since issue #154: no async tail to wait for.
+    expect(fakeDb.databases.get('gritos')?.get('keys')?.size ?? 0).toBe(0)
     expect(Object.keys(localStorage)).toEqual(['other-app:data'])
   })
 
@@ -215,6 +251,84 @@ describe('IndexedDB key vault wipe (RF-08, issue #24)', () => {
     await wipeKeyVault()
 
     expect(fakeDb.databases.get('gritos')?.get('keys')?.size).toBe(0)
+  })
+})
+
+describe('transport identity wipe (RF-08 × issue #154)', () => {
+  it('clearTransportIdentity deletes the persisted record for the appId', async () => {
+    const fakeDb = installFakeIndexedDB()
+    await seedTransportIdentity(fakeDb)
+
+    await manager.clearTransportIdentity()
+
+    expect(
+      fakeDb.databases.get(TRANSPORT_IDENTITY_DB)?.get(TRANSPORT_IDENTITY_STORE)?.has(TEST_APP_ID),
+    ).toBe(false)
+  })
+
+  it('never throws where IndexedDB does not exist (plain jsdom)', async () => {
+    await expect(manager.clearTransportIdentity()).resolves.toBeUndefined()
+  })
+
+  it('panicWipe leaves no trystero_identity_v1 record, and the clears complete before the reload', async () => {
+    const fakeDb = installFakeIndexedDB()
+    // A vault record AND a persisted transport identity: both must be gone
+    // by the time the document goes away.
+    await wrapPrivateKey('{"kty":"EC","d":"secret"}')
+    await seedTransportIdentity(fakeDb)
+    await seedActiveSession()
+
+    const events: string[] = []
+    const stateAtReload: { vaultRecords: number; identityRecord: unknown } = {
+      vaultRecords: -1,
+      identityRecord: null,
+    }
+    vi.stubGlobal('location', {
+      reload: vi.fn(() => {
+        events.push('reload')
+        stateAtReload.vaultRecords = fakeDb.databases.get('gritos')?.get('keys')?.size ?? -1
+        stateAtReload.identityRecord = fakeDb.databases
+          .get(TRANSPORT_IDENTITY_DB)
+          ?.get(TRANSPORT_IDENTITY_STORE)?.get(TEST_APP_ID)
+      }),
+    })
+
+    await panicWipe()
+    events.push('after-panicWipe-returned')
+
+    // The old fire-and-forget order was ["reload",
+    // "after-panicWipe-returned"] with the records still on disk — the wipe
+    // now completes the clears BEFORE the reload fires.
+    expect(events).toEqual(['reload', 'after-panicWipe-returned'])
+    expect(stateAtReload.vaultRecords).toBe(0)
+    expect(stateAtReload.identityRecord).toBeUndefined()
+    expect(
+      fakeDb.databases.get(TRANSPORT_IDENTITY_DB)?.get(TRANSPORT_IDENTITY_STORE)?.has(TEST_APP_ID),
+    ).toBe(false)
+    expect(Object.keys(localStorage)).toEqual(['other-app:data'])
+  })
+
+  it('the wipe still reloads when the IndexedDB clears hang (deadline path)', async () => {
+    // An IndexedDB whose `open` request NEVER settles: both clears would
+    // hang forever without the hard deadline.
+    const neverSettling = (): IDBRequest<IDBDatabase> => {
+      const request = {
+        result: undefined as unknown as IDBDatabase,
+        error: null,
+        onsuccess: null,
+        onerror: null,
+        onupgradeneeded: null,
+        onblocked: null,
+      }
+      return request as unknown as IDBRequest<IDBDatabase>
+    }
+    vi.stubGlobal('indexedDB', { open: () => neverSettling() })
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+
+    await panicWipe({ wipeDeadlineMs: 20 })
+
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -240,7 +354,7 @@ describe('post-wipe bootstrap shape (spec §8.1 store fields)', () => {
     const identity: Identity = { nickname: 'x', fingerprint: 'fp', createdAt: 1 }
     useAppStore.setState({ rooms: { r1: room }, identity, activeView: { kind: 'room', id: 'r1' } })
 
-    panicWipe()
+    await panicWipe()
 
     expect(useAppStore.getState()).toMatchObject(INITIAL_APP_STATE)
   })
