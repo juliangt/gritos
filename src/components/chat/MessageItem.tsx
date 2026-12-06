@@ -116,6 +116,9 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  *   opener/menu entry was activated (pinned); Escape, an outside blur or a
  *   pick dismiss it. Visibility is React state, not CSS classes, so closed
  *   buttons leave the accessibility tree entirely (no hidden tab stops).
+ *   Audit D3 (P1) — it renders OUT of flow (absolute below the row), so
+ *   opening it overlays the feed instead of pushing later rows down; see
+ *   the comment at its render site for the full rationale.
  * - The aggregated chips row under the bubble: one toggle button per emoji
  *   ('👍 3', aria-pressed = own reaction), tooltip listing the reactor
  *   nicknames. Reactor peerIds resolve through the peers prop the row
@@ -132,8 +135,8 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * to the timestamp opening a per-row menu with the SAME actions, i18n
  * labels and store calls (the PeerList menu pattern: role=menu/menuitem,
  * Esc / outside-pointer-down / focus-leave dismissal, closes after an
- * action). The reaction bar's open/close behavior is unchanged (its layout
- * behavior is D3's item).
+ * action). The reaction bar's open/close behavior is unchanged (audit D3
+ * moved it out of flow — it now overlays the feed with zero shift).
  *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
@@ -278,7 +281,7 @@ export const MessageItem = memo(function MessageItem(props: {
   return (
     <div
       ref={rowRef}
-      className={`group flex flex-col ${own ? 'items-end' : 'items-start'}${
+      className={`group relative flex flex-col ${own ? 'items-end' : 'items-start'}${
         props.message.recovered === true ? ' opacity-70' : ''
       }`}
       onMouseEnter={() => setHovered(true)}
@@ -445,7 +448,37 @@ export const MessageItem = memo(function MessageItem(props: {
         )}
       </div>
       {barVisible && (
-        <div role="group" aria-label={t('common.reactionBar')} className="mt-0.5 flex gap-0.5">
+        /* Audit D3 (P1) — the bar used to render in flow under the bubble:
+         * opening it on hover pushed every later message down 24 px and the
+         * feed jittered while the pointer moved. It now hangs OUT of flow:
+         * the row root is the `relative` positioning context and this bar is
+         * `absolute` at `top-full` (below the row's chips and receipt), so
+         * opening and closing it cannot change any row's height — it simply
+         * overlays the rows underneath (z-10 paints it above its static
+         * siblings). It anchors to the action side, mirroring the row
+         * alignment exactly like D1's ⋯ menu (`own` grows leftward), instead
+         * of spanning the full row width. Since it now covers content it
+         * gets the C2 floating-panel treatment (surface bg, border,
+         * shadow-elevated-md — same vocabulary as the ⋯ menu) plus the
+         * C6-guarded fade (the plain class resolves to nothing under
+         * prefers-reduced-motion: reduce).
+         *
+         * Edge behavior, kept deliberately simple: MessageFeed's scroller is
+         * `overflow-y-auto`, so for rows near the viewport bottom the bar
+         * extends the scroll extent instead of being clipped — the feed
+         * scrolls to reveal it in full and nothing reflows. No per-row
+         * collision detection. Pointer hygiene needs no extra work: the bar
+         * is a DOM child of the row, so hovering it keeps the row's
+         * hover/pinned state (no flicker) and it covers everything it
+         * overlays (its buttons already carry A5's 40×40 hit areas).
+         */
+        <div
+          role="group"
+          aria-label={t('common.reactionBar')}
+          className={`gritos-fade-in absolute top-full z-10 mt-1 flex gap-0.5 rounded-lg border border-border-strong bg-surface p-1 shadow-elevated-md ${
+            own ? 'right-0' : 'left-0'
+          }`}
+        >
           {(REACT_EMOJIS as readonly ReactEmoji[]).map((emo) => (
             <button
               key={emo}
