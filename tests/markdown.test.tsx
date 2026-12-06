@@ -150,6 +150,91 @@ describe('mentions (RF-03)', () => {
   })
 })
 
+describe('autolinking bare URLs (audit D8)', () => {
+  it('renders a bare http(s) URL in prose as a gated link', () => {
+    const { container } = renderText('look at https://example.org/docs now')
+    const link = container.querySelector('a')
+    expect(link).toBeInTheDocument()
+    // Same renderer path as explicit links: styling, rel/target, gated URL.
+    expect(link).toHaveAttribute('href', 'https://example.org/docs')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveClass('text-accent')
+    expect(link).toHaveTextContent('https://example.org/docs')
+    expect(container.textContent).toBe('look at https://example.org/docs now')
+  })
+
+  it('keeps sentence punctuation out of the autolinked URL', () => {
+    const { container } = renderText('see https://example.org/a?b=1, then rest.')
+    const link = container.querySelector('a')
+    expect(link).toHaveAttribute('href', 'https://example.org/a?b=1')
+    expect(container.textContent).toBe('see https://example.org/a?b=1, then rest.')
+    // The trailing comma stays visible as literal text after the anchor.
+    expect(container.textContent).toContain(', then rest.')
+  })
+
+  it('autolinks a URL adjacent to parens without swallowing them', () => {
+    const { container } = renderText('(mirror: https://example.org/x)')
+    const link = container.querySelector('a')
+    expect(link).toHaveAttribute('href', 'https://example.org/x')
+    expect(container.textContent).toBe('(mirror: https://example.org/x)')
+  })
+
+  it('keeps a URL inside an inline code span literal', () => {
+    const { container } = renderText('config: `https://example.org/api` done')
+    expect(container.querySelector('a')).toBeNull()
+    const code = screen.getByText('https://example.org/api').closest('code')
+    expect(code).toBeInTheDocument()
+  })
+
+  it('never autolinks unsafe schemes (javascript:, data:) or gate rejects', () => {
+    const { container } = renderText('try javascript:alert(1) or data:text/html,x now')
+    expect(container.querySelector('a')).toBeNull()
+    expect(container.textContent).toBe('try javascript:alert(1) or data:text/html,x now')
+    // Gate rejection path: the pattern matches but isSafeLinkUrl says no
+    // (no host) → stays literal text, never an anchor.
+    const malformed = renderText('visit https://. or so')
+    expect(malformed.container.querySelector('a')).toBeNull()
+    expect(malformed.container.textContent).toBe('visit https://. or so')
+  })
+
+  it('does not double-process URLs inside explicit [text](url) constructs', () => {
+    const { container } = renderText('[label](https://example.org) and https://other.org')
+    const links = container.querySelectorAll('a')
+    expect(links).toHaveLength(2)
+    expect(links[0]).toHaveAttribute('href', 'https://example.org')
+    expect(links[0]).toHaveTextContent('label')
+    expect(links[1]).toHaveAttribute('href', 'https://other.org')
+  })
+
+  it('splits a text run into text and link tokens', () => {
+    expect(parseInline('go https://example.org.')).toEqual([
+      { type: 'text', value: 'go ' },
+      { type: 'link', text: 'https://example.org', url: 'https://example.org' },
+      { type: 'text', value: '.' },
+    ])
+  })
+
+  it('handles mixed content without cross-contamination', () => {
+    const { container } = renderText(
+      '**bold** `code` [text](https://a.org) bare https://b.org/x. @luna',
+      ['luna'],
+    )
+    expect(container.querySelector('strong')).toHaveTextContent('bold')
+    expect(container.querySelector('code')).toHaveTextContent('code')
+    const links = container.querySelectorAll('a')
+    expect(links).toHaveLength(2)
+    expect(links[0]).toHaveAttribute('href', 'https://a.org')
+    expect(links[1]).toHaveAttribute('href', 'https://b.org/x')
+    const highlights = container.querySelectorAll('span.bg-fill-subtle')
+    expect(highlights).toHaveLength(1)
+    expect(highlights[0]?.textContent).toBe('@luna')
+    // textContent keeps only rendered content: the explicit link contributes
+    // its label, the bare URL its own text (punctuation stays outside).
+    expect(container.textContent).toBe('bold code text bare https://b.org/x. @luna')
+  })
+})
+
 describe('parseMarkdown blocks', () => {
   it('splits fenced blocks from paragraphs', () => {
     const blocks = parseMarkdown('hello\n```\ncode\nlines\n```\nbye')
