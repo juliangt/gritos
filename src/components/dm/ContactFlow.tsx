@@ -285,7 +285,7 @@ export function ContactFlow(props: {
               placeholder={t('contact.knockNoteLabel')}
               className="w-full resize-none rounded-md border border-border-strong bg-bg p-2 text-sm focus:border-accent disabled:opacity-50"
             />
-            <span aria-live="polite" className="self-end text-[10px] tabular-nums text-muted">
+            <span aria-live="polite" className="self-end text-xs tabular-nums text-muted">
               {contactNoteCounter(note.length)}
             </span>
             {knockStatus === 'waiting' && (

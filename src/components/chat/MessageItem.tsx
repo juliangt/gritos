@@ -236,7 +236,7 @@ export const MessageItem = memo(function MessageItem(props: {
           // so the row must never pass as an ordinary row of the peer it
           // names. The badge rides the separator's provenance labeling.
           <span
-            className="shrink-0 rounded border border-border px-1 text-[10px] text-muted"
+            className="shrink-0 rounded border border-border px-1 text-xs text-muted"
             title={t('feed.recoveredRowNote')}
           >
             {t('feed.recoveredRowBadge')}
