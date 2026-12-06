@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MessageItem } from './MessageItem'
 import { NewMessagesButton } from './NewMessagesButton'
-import { expiredSeparatorText, shouldAutoScroll } from '../../lib/feed'
+import { belongsToGroup, expiredSeparatorText, shouldAutoScroll } from '../../lib/feed'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { useT } from '../../i18n/index'
@@ -23,6 +23,13 @@ import { useMentionCandidates } from '../../hooks/useMentionCandidates'
  * nothing automatic, dismissed by either button). `role="log"` + the
  * polite live region announce arrivals to assistive tech without stealing
  * focus (RNF-05).
+ *
+ * Audit D5 (P2) — the feed also computes, once per render, whether each row
+ * CONTINUES the previous row's group (same author within five minutes, same
+ * local day, no system line in between — the pure rule lives in
+ * `lib/feed.ts`'s `belongsToGroup`). A continuation row passes `grouped` to
+ * its MessageItem, which drops the repeated nickname and tightens the
+ * spacing; the first row of every group renders exactly as before.
  */
 export function MessageFeed(props: {
   messages: readonly Message[]
@@ -156,15 +163,23 @@ export function MessageFeed(props: {
             </div>
           </section>
         )}
-        {props.messages.map((message) => (
-          <MessageItem
-            key={message.id}
-            message={message}
-            peers={props.peers}
-            mentionCandidates={mentionCandidates}
-            ownNickname={ownNickname}
-          />
-        ))}
+        {/* Audit D5 — grouping is a pure function of the rendered order:
+            a row is `grouped` iff it directly follows a row it belongs to
+            (lib/feed's belongsToGroup). Rebuilt from scratch on every
+            render, so FIFO trims and ordered insertions keep it honest. */}
+        {props.messages.map((message, index) => {
+          const previous = index > 0 ? props.messages[index - 1] : undefined
+          return (
+            <MessageItem
+              key={message.id}
+              message={message}
+              grouped={previous !== undefined && belongsToGroup(previous, message)}
+              peers={props.peers}
+              mentionCandidates={mentionCandidates}
+              ownNickname={ownNickname}
+            />
+          )
+        })}
       </div>
       {newCount > 0 && <NewMessagesButton count={newCount} onClick={jumpToBottom} />}
     </div>

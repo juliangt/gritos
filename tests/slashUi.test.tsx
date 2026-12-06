@@ -166,6 +166,7 @@ describe('/me rendering convention (MessageItem)', () => {
     render(
       <MessageItem
         message={userMessage({ text: 'se estira **despacio**', isAction: true })}
+        grouped={false}
         peers={[]}
         mentionCandidates={[]}
         ownNickname="zorro-bravo"
@@ -184,6 +185,7 @@ describe('/me rendering convention (MessageItem)', () => {
           isAction: true,
         })}
         peers={[peer('peer-1', 'luna-cauta')]}
+        grouped={false}
         mentionCandidates={[]}
         ownNickname="zorro-bravo"
       />,
@@ -195,6 +197,7 @@ describe('/me rendering convention (MessageItem)', () => {
     render(
       <MessageItem
         message={userMessage({ text: '**negrita**' })}
+        grouped={false}
         peers={[]}
         mentionCandidates={[]}
         ownNickname="zorro-bravo"
