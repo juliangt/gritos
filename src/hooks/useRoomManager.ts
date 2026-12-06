@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import {
   adoptSessionIdentity,
+  clearTransportIdentity,
   ensureSessionIdentity,
   leaveRoom,
   muteFromUi,
@@ -75,6 +76,13 @@ export interface RoomManagerApi {
    * persists it and re-announces presence + keys. No-op without a session.
    */
   regenerateIdentity: () => Promise<void>
+  /**
+   * Issue #154 — deletes the transport identity the P2P library may persist
+   * in IndexedDB (`trystero_identity_v1`, keyed by the appId). The caller
+   * reloads the page afterwards so the strategy module re-derives everything
+   * from scratch. Never rejects.
+   */
+  resetTransportIdentity: () => Promise<void>
   /**
    * RF-01 entry point: creates the session identity for `nickname`,
    * persists it — profile plus the §8.2 JWK pair since M3 — under
@@ -193,6 +201,11 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     await regenerateSessionIdentity()
   }, [])
 
+  // Issue #154 — the module function is stable; returned as-is (memo-friendly).
+  const resetTransport = useCallback(async () => {
+    await clearTransportIdentity()
+  }, [])
+
   const enterWithNickname = useCallback(async (nickname: string) => {
     const session = await createSessionIdentity(nickname)
     const { pubJwk, privJwk } = await exportIdentityJwks(session.keypair)
@@ -225,6 +238,7 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     changeNickname: changeNickname,
     reconnectAll: reconnect,
     regenerateIdentity: regenerate,
+    resetTransportIdentity: resetTransport,
     enterWithNickname,
     // Issue #97 — same stability rule for the manual-DM surface.
     startManualDmInvite,

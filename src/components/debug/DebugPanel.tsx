@@ -82,7 +82,7 @@ export function DebugPanel() {
             </label>
             <span className="font-mono text-xs">{identity.fingerprint}</span>
             <span className="font-mono text-xs text-muted">
-              {/* Issue #142 — 0.27 peerIds are per transport: nothing joined yet shows no id. */}
+              {/* Issue #142/#154 — one peerId per page load, shared by every swarm: it shows only once a first join has resolved it. */}
               self: {getSelfPeerId().slice(0, 8) || '—'}
             </span>
           </div>

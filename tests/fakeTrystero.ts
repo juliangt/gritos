@@ -26,7 +26,7 @@ import {
 /** The endpoint peerId every fake room reports through `getSelf()`. */
 export const FAKE_SELF_PEER_ID = 'fake-self-peer-id'
 
-/** The stable `userId` behind the fake rooms' `identity: 'local'` pin. */
+/** The stable `userId` the fake rooms report through `getSelf()`. */
 export const FAKE_USER_ID = 'fake-user-id'
 
 /** MessageContext-shaped delivery context the fake hands to handlers. */

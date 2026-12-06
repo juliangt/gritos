@@ -20,8 +20,9 @@ import { unmutePeerAction } from './messages'
  * unmute (issue #95), the P2P exposure disclosure (issue #35), an at-rest
  * storage note for the wrapped identity key (issue #24) and for the TURN
  * credentials (issue #30), identity regeneration behind a confirming
- * dialog, and the panic button behind a double confirmation. Every rendered
- * string resolves through `t` (issue #119 — locale-live).
+ * dialog, the transport-identity reset behind a confirming dialog
+ * (issue #154) and the panic button behind a double confirmation. Every
+ * rendered string resolves through `t` (issue #119 — locale-live).
  */
 
 /** Issue #95 — canonical fingerprint shortened to its first two 8×4 display
@@ -50,14 +51,18 @@ export function PrivacyTab() {
   const settings = useSettingsStore((state) => state.settings)
   const setSettings = useSettingsStore((state) => state.setSettings)
   // Never bootstraps an identity: regeneration acts on the session only.
-  const { regenerateIdentity, unmuteFromUi } = useRoomManager({ ensureIdentity: false })
+  const { regenerateIdentity, resetTransportIdentity, unmuteFromUi } = useRoomManager({
+    ensureIdentity: false,
+  })
   const [permission, setPermission] = useState<NotificationPermissionState>(() =>
     notificationPermissionState(),
   )
   const [regenerateDialogOpen, setRegenerateDialogOpen] = useState(false)
+  const [transportDialogOpen, setTransportDialogOpen] = useState(false)
   const [panicDialogOpen, setPanicDialogOpen] = useState(false)
   const [panicFinalOpen, setPanicFinalOpen] = useState(false)
   const [regenerating, setRegenerating] = useState(false)
+  const [resettingTransport, setResettingTransport] = useState(false)
 
   const askPermission = async (): Promise<void> => {
     await requestNotificationPermission()
@@ -72,6 +77,22 @@ export function PrivacyTab() {
     } finally {
       setRegenerating(false)
     }
+  }
+
+  // Issue #154 — the transport-identity reset: clear the IndexedDB record,
+  // then reload so the P2P library's module-level caches re-derive every
+  // identity from scratch (a reload is the reliable re-derivation — the
+  // endpoint identity lives in module memory, so an in-page reset alone
+  // would leave the current peerId in place).
+  const confirmTransportReset = async (): Promise<void> => {
+    setTransportDialogOpen(false)
+    setResettingTransport(true)
+    try {
+      await resetTransportIdentity()
+    } finally {
+      setResettingTransport(false)
+    }
+    window.location.reload()
   }
 
   return (
@@ -180,6 +201,22 @@ export function PrivacyTab() {
         </button>
       </div>
 
+      {/* Issue #154 — the transport-identity reset: clears the device signing
+          key the P2P library may persist in IndexedDB (a full panic also
+          clears it, but this control does it alone), then reloads so every
+          peer sees a fresh transport identity. */}
+      <div className="flex flex-col gap-2 border-t border-border pt-3">
+        <p className="text-xs text-muted">{t('settings.transportIdentityNote')}</p>
+        <button
+          type="button"
+          onClick={() => setTransportDialogOpen(true)}
+          disabled={resettingTransport}
+          className="self-start rounded-md border border-border px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
+        >
+          {t('settings.transportIdentityAction')}
+        </button>
+      </div>
+
       <div className="flex flex-col gap-2 border-t border-border pt-3">
         <p className="text-xs text-muted">{t('panic.lastResortNote')}</p>
         <button
@@ -199,6 +236,16 @@ export function PrivacyTab() {
         danger
         onConfirm={() => void confirmRegenerate()}
         onCancel={() => setRegenerateDialogOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={transportDialogOpen}
+        title={t('settings.transportIdentityAction')}
+        body={t('settings.transportIdentityDialogBody')}
+        confirmLabel={t('settings.transportIdentityConfirm')}
+        danger
+        onConfirm={() => void confirmTransportReset()}
+        onCancel={() => setTransportDialogOpen(false)}
       />
 
       <ConfirmDialog

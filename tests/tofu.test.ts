@@ -125,12 +125,12 @@ describe('TOFU store (gritos:tofu)', () => {
     expect(() => pinTofuFingerprint('peer-a', 'A31F 09BC 77D2 4E5A')).not.toThrow()
   })
 
-  it('the panic wipe clears the pin store (RF-08)', () => {
+  it('the panic wipe clears the pin store (RF-08)', async () => {
     pinTofuFingerprint('peer-a', 'A31F 09BC 77D2 4E5A')
     expect(localStorage.getItem(TOFU_STORAGE_KEY)).not.toBeNull()
 
     vi.stubGlobal('location', { reload: vi.fn() })
-    panicWipe({ reload: false })
+    await panicWipe({ reload: false })
 
     expect(localStorage.getItem(TOFU_STORAGE_KEY)).toBeNull()
     expect(getTofuFingerprint('peer-a')).toBeNull()

@@ -233,10 +233,11 @@ interface SignalSwarm {
   readonly roomId: string
   readonly room: AuxiliarySwarmRoom
   /**
-   * Issue #142 — THIS swarm's own transport peerId. 0.27 endpoint identities
-   * are per `joinRoom` call (the old tab-wide `selfId` is gone), so the
-   * signal swarm resolves one in `joinSignalSwarm` before any handler is
-   * armed, and every self-gate/sender identity reads it.
+   * Issue #142 — the signal swarm's local Trystero peerId. Issue #154
+   * correction: 0.27's endpoint identity is ONE per page load (the old
+   * tab-wide `selfId` is gone, but every swarm — rooms included — shares the
+   * same value), so `joinSignalSwarm` resolves it before any handler is
+   * armed and every self-gate/sender identity reads the page-load-wide id.
    */
   readonly selfPeerId: string
   readonly actions: ReturnType<typeof makeSignalActions>
@@ -676,8 +677,8 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
   if (senderIdFp !== undefined && isMutedFingerprint(senderIdFp)) return
   const envelope = parseEnvelope(data)
   if (envelope === null || envelope.kind !== 'dm') return
-  // Issue #142 — the directed-to-self gate compares against THIS swarm's
-  // transport peerId (0.27 endpoint identities are per joinRoom call).
+  // Issue #142 — the directed-to-self gate compares against the signal
+  // swarm's local peerId (the page-load-wide endpoint identity).
   if (filterDmForSelf(envelope, swarm.selfPeerId) === null) return
   if (!shouldProcess(envelope, swarm.seenDmIds)) return
   if (!envelope.enc || envelope.iv === null) return
@@ -892,10 +893,12 @@ async function joinSignalSwarm(): Promise<void> {
     // install a swarm (nothing was joined yet — the factory call follows).
     if (!globalDmEnabled() || swarmRef !== null) return
     const room = joinAuxiliarySwarm(roomId)
-    // Issue #142 — resolve this swarm's own transport peerId BEFORE arming
-    // any handler: 0.27 endpoint identities are per joinRoom call, and
-    // nothing may gate or announce on a peerId that has not landed. `getSelf`
-    // awaits only local work (crypto/IndexedDB, no network), so it settles
+    // Issue #142 — resolve the local peerId BEFORE arming any handler: it
+    // derives from an async signing-key resolution, and nothing may gate or
+    // announce on a peerId that has not landed. Issue #154 correction: the
+    // endpoint identity is ONE per page load, so this observes the same
+    // shared value every room join reports. `getSelf` awaits only local work
+    // (crypto/IndexedDB, no network), so it settles
     // fast and works offline; a rejection propagates like any other join
     // failure (the `joining` flag resets in the finally below).
     const selfInfo = await room.getSelf()
@@ -1246,8 +1249,8 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
   const envelope = await sealDmEnvelope(
     key,
     {
-      // Issue #142 — the sender identity is the signal swarm's own transport
-      // peerId (0.27 endpoint identities are per joinRoom call).
+      // Issue #142 — the sender identity is the signal swarm's local peerId:
+      // the page-load-wide endpoint identity every swarm shares.
       from: swarm.selfPeerId,
       nick: identity.identity.nickname,
       to: transport.peerId,

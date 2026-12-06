@@ -291,6 +291,20 @@ export const en = {
     'A new key pair will be generated: your fingerprint will change and the DM channels with your peers will stop matching. Continue?',
   'settings.regenerateConfirm': 'Regenerate',
 
+  /**
+   * Privacy tab — the transport-identity reset (issue #154): clears the
+   * device signing key the P2P library may persist in IndexedDB and reloads,
+   * so rooms and the signal swarm see a fresh transport identity. Distinct
+   * from "Regenerate identity" (the ECDH key behind your fingerprint) and
+   * from the panic button (everything).
+   */
+  'settings.transportIdentityNote':
+    'The P2P layer keeps a transport signing key in this browser that may persist between visits. Resetting it deletes that key and reloads the app: rooms and the signal swarm will see you as a new peer. Your nickname and fingerprint are not affected.',
+  'settings.transportIdentityAction': 'Reset transport identity',
+  'settings.transportIdentityDialogBody':
+    'The transport signing key stored in this browser will be deleted and the app will reload: rooms and the signal swarm will see you as a new peer. Continue?',
+  'settings.transportIdentityConfirm': 'Reset',
+
   /** Network tab — auto-join (RF-02) and the custom-tracker list. */
   'settings.autoJoinLobbyLabel': 'Auto-join #lobby on start',
   'settings.customTrackersHeading': 'Custom trackers',

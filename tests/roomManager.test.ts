@@ -135,7 +135,7 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
 
   it('passes appId always; custom trackers and ICE only when configured', async () => {
     await manager.joinRoom('lobby')
-    expect(fake.configs[0]?.config).toEqual({ appId: 'gritos-app-v1', identity: 'local' })
+    expect(fake.configs[0]?.config).toEqual({ appId: 'gritos-app-v1', identity: 'none' })
 
     useSettingsStore.getState().setSettings({
       trackers: ['wss://custom.example'],
@@ -144,21 +144,25 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
     await manager.joinRoom('dev')
     expect(fake.configs[1]?.config).toEqual({
       appId: 'gritos-app-v1',
-      identity: 'local',
+      identity: 'none',
       relayConfig: { urls: ['wss://custom.example'] },
       rtcConfig: { iceServers: [{ urls: 'stun:stun.example:19302' }] },
     })
   })
 
-  it('pins identity local on every swarm join (issue #142)', async () => {
-    // The repo owner's explicit decision: 0.27 persists a device signing
-    // keypair (IndexedDB, keyed by appId) and derives a stable `userId` from
-    // it, so the config must carry `identity: 'local'` verbatim — a missing
-    // pin would give every joinRoom call a throwaway endpoint identity.
+  it('pins identity none on every swarm join (issue #154)', async () => {
+    // Issue #154 — the recorded decision (spec §12.6): nothing consumes the
+    // stable `userId` the persisted `'local'` mode bought, so every join
+    // carries `identity: 'none'` verbatim. The endpoint identity — the one
+    // the `peerId` derives from and everything in the app keys on — is one
+    // per page load REGARDLESS of this pin (the strategy module caches it),
+    // so `'none'` changes nothing within a session while dropping the
+    // cross-reload linkability and the IndexedDB record the panic wipe had
+    // to chase.
     await manager.joinRoom('lobby')
-    expect(fake.configs[0]?.config).toMatchObject({ identity: 'local' })
+    expect(fake.configs[0]?.config).toMatchObject({ identity: 'none' })
     await manager.joinRoom('otra')
-    expect(fake.configs[1]?.config).toMatchObject({ identity: 'local' })
+    expect(fake.configs[1]?.config).toMatchObject({ identity: 'none' })
   })
 
   it('registers exactly the 17 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103)', async () => {
@@ -784,7 +788,7 @@ describe('leave and reconnect (RF-02, RF-07)', () => {
     expect(dev.room.leave).toHaveBeenCalledTimes(1)
     expect(fake.configs[2]?.config).toEqual({
       appId: 'gritos-app-v1',
-      identity: 'local',
+      identity: 'none',
       relayConfig: { urls: ['wss://new.example'] },
     })
     expect(fake.configs[3]?.roomId).toBe(dev.connection.roomId)

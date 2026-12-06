@@ -182,6 +182,20 @@ export const es: Translations = {
     'Se generará un nuevo par de claves: tu huella cambiará y los canales DM con tus pares dejarán de coincidir. ¿Continuar?',
   'settings.regenerateConfirm': 'Regenerar',
 
+  /**
+   * Privacy tab — the transport-identity reset (issue #154): clears the
+   * device signing key the P2P library may persist in IndexedDB and reloads,
+   * so rooms and the signal swarm see a fresh transport identity. Distinct
+   * from "Regenerate identity" (the ECDH key behind your fingerprint) and
+   * from the panic button (everything).
+   */
+  'settings.transportIdentityNote':
+    'La capa P2P conserva en este navegador una clave de firma de transporte que puede persistir entre visitas. Restablecerla borra esa clave y recarga la app: las salas y el canal de señalización te verán como un par nuevo. Tu apodo y tu huella no se ven afectados.',
+  'settings.transportIdentityAction': 'Restablecer la identidad de transporte',
+  'settings.transportIdentityDialogBody':
+    'Se borrará la clave de firma de transporte guardada en este navegador y la app se recargará: las salas y el canal de señalización te verán como un par nuevo. ¿Continuar?',
+  'settings.transportIdentityConfirm': 'Restablecer',
+
   'settings.autoJoinLobbyLabel': 'Unirse a #lobby automáticamente al iniciar',
   'settings.customTrackersHeading': 'Trackers personalizados',
   'settings.addTracker': 'Añadir tracker',
