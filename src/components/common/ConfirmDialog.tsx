@@ -28,7 +28,7 @@ export function ConfirmDialog(props: {
         <button
           type="button"
           onClick={props.onCancel}
-          className="rounded-md border border-border px-3 py-1.5 text-sm hover:border-accent"
+          className="rounded-md border border-border-strong px-3 py-1.5 text-sm hover:border-accent"
         >
           {props.cancelLabel ?? t('common.cancel')}
         </button>

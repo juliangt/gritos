@@ -253,14 +253,14 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
             <button
               type="button"
               onClick={handleCreateInvite}
-              className="rounded-md border border-border px-2 py-1.5 text-sm font-medium hover:border-accent"
+              className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
             >
               {t('wizard.roleInviteButton')}
             </button>
             <button
               type="button"
               onClick={handleStartAnswer}
-              className="rounded-md border border-border px-2 py-1.5 text-sm font-medium hover:border-accent"
+              className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
             >
               {t('wizard.roleAnswerButton')}
             </button>
@@ -280,13 +280,13 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
                   value={blob}
                   rows={6}
                   onFocus={(event) => event.currentTarget.select()}
-                  className="w-full resize-none break-all rounded-md border border-border bg-bg p-2 font-mono text-[10px] leading-snug focus:border-accent"
+                  className="w-full resize-none break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-[10px] leading-snug focus:border-accent"
                 />
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:border-accent"
+                    className="rounded-md border border-border-strong px-2 py-1 text-xs font-medium hover:border-accent"
                   >
                     {t('common.copy')}
                   </button>
@@ -313,7 +313,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
               onChange={(event) => setPasted(event.target.value)}
               rows={4}
               placeholder={t('wizard.pasteAnswerLabel')}
-              className="w-full resize-none break-all rounded-md border border-border bg-bg p-2 font-mono text-[10px] leading-snug focus:border-accent"
+              className="w-full resize-none break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-[10px] leading-snug focus:border-accent"
             />
             {/* Issue #152 — optional out-of-band anchor: a filled field makes
              * the connect refuse any answer carrying another fingerprint. */}
@@ -325,7 +325,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
               placeholder={t('wizard.expectedFingerprintLabel')}
               spellCheck={false}
               autoComplete="off"
-              className="w-full break-all rounded-md border border-border bg-bg p-2 font-mono text-[10px] focus:border-accent"
+              className="w-full break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-[10px] focus:border-accent"
             />
             <button
               type="button"
@@ -358,7 +358,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
               onChange={(event) => setPasted(event.target.value)}
               rows={6}
               placeholder={t('wizard.pasteInviteLabel')}
-              className="w-full resize-none break-all rounded-md border border-border bg-bg p-2 font-mono text-[10px] leading-snug focus:border-accent"
+              className="w-full resize-none break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-[10px] leading-snug focus:border-accent"
             />
             {/* Issue #152 — optional out-of-band anchor for the invite too:
              * a filled field makes the answer refuse a foreign fingerprint. */}
@@ -370,7 +370,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
               placeholder={t('wizard.expectedFingerprintLabel')}
               spellCheck={false}
               autoComplete="off"
-              className="w-full break-all rounded-md border border-border bg-bg p-2 font-mono text-[10px] focus:border-accent"
+              className="w-full break-all rounded-md border border-border-strong bg-bg p-2 font-mono text-[10px] focus:border-accent"
             />
             <button
               type="button"
@@ -397,7 +397,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
             <button
               type="button"
               onClick={handleRetry}
-              className="rounded-md border border-border px-2 py-1.5 text-sm font-medium hover:border-accent"
+              className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
             >
               {t('wizard.retryButton')}
             </button>
@@ -413,7 +413,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
         <button
           type="button"
           onClick={handleCancel}
-          className="rounded-md border border-border px-2 py-1.5 text-sm font-medium hover:border-accent"
+          className="rounded-md border border-border-strong px-2 py-1.5 text-sm font-medium hover:border-accent"
         >
           {t('common.cancel')}
         </button>

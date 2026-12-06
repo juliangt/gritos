@@ -37,7 +37,7 @@ export function UpdateToast() {
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="shrink-0 rounded border border-border px-2 py-1 font-medium hover:border-accent"
+        className="shrink-0 rounded border border-border-strong px-2 py-1 font-medium hover:border-accent"
       >
         {t('common.updateReload')}
       </button>

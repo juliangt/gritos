@@ -97,7 +97,7 @@ export function JoinRoomPopover(props: {
           setName(event.target.value)
           setError(null)
         }}
-        className="w-full rounded border border-border bg-bg px-2 py-1.5 text-sm focus:border-accent"
+        className="w-full rounded border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
       />
       {name.trim() !== '' && (
         <p className="text-xs text-muted">
@@ -130,7 +130,7 @@ export function JoinRoomPopover(props: {
               setPassword(event.target.value)
               setError(null)
             }}
-            className="w-full rounded border border-border bg-bg px-2 py-1.5 text-sm focus:border-accent"
+            className="w-full rounded border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
           />
           <p className="text-xs text-muted">{t('settings.encryptedRoomHint')}</p>
         </>
@@ -152,7 +152,7 @@ export function JoinRoomPopover(props: {
           <button
             type="button"
             onClick={props.onDismiss}
-            className="rounded border border-border px-3 py-1.5 text-xs"
+            className="rounded border border-border-strong px-3 py-1.5 text-xs"
           >
             {t('common.cancel')}
           </button>

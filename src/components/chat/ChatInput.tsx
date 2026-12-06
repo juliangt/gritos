@@ -451,7 +451,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               setHint(null)
             }
           }}
-          className="max-h-36 w-full resize-none rounded-md border border-border bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50"
+          className="max-h-36 w-full resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50"
         />
         <div className="flex items-center gap-3 text-xs text-muted">
           <span className="hidden sm:inline">{t('chat.markdownHint')}</span>
@@ -463,7 +463,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
             value={ttlDraft}
             disabled={blocked}
             onChange={(event) => setTtlDraft(event.target.value)}
-            className="rounded-md border border-border bg-surface px-1 py-1 text-xs focus:border-accent disabled:opacity-50"
+            className="rounded-md border border-border-strong bg-surface px-1 py-1 text-xs focus:border-accent disabled:opacity-50"
           >
             <option value="">{t('common.noExpiryLabel')}</option>
             {TTL_CHOICES.map((seconds) => (
@@ -487,7 +487,7 @@ export function ChatInput(props: { room?: Room; dm?: DmComposerContext }) {
               aria-label={t('files.attachLabel')}
               disabled={blocked}
               onClick={() => setFileDialogOpen(true)}
-              className="rounded-md border border-border px-2 py-1 text-xs hover:border-accent disabled:opacity-50"
+              className="rounded-md border border-border-strong px-2 py-1 text-xs hover:border-accent disabled:opacity-50"
             >
               {t('files.attachButton')}
             </button>

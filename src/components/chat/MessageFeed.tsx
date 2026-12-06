@@ -145,7 +145,7 @@ export function MessageFeed(props: {
               <button
                 type="button"
                 onClick={props.historyAsk.onDismiss}
-                className="rounded border border-border px-3 py-1.5 text-xs hover:border-accent"
+                className="rounded border border-border-strong px-3 py-1.5 text-xs hover:border-accent"
               >
                 {t('settings.historyAskDismiss')}
               </button>

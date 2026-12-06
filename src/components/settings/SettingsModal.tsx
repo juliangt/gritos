@@ -122,11 +122,11 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
               setNicknameError(null)
             }}
             onBlur={applyNickname}
-            className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1.5 text-sm focus:border-accent"
+            className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1.5 text-sm focus:border-accent"
           />
           <button
             type="submit"
-            className="shrink-0 rounded-md border border-border px-2 py-1.5 text-xs hover:border-accent"
+            className="shrink-0 rounded-md border border-border-strong px-2 py-1.5 text-xs hover:border-accent"
           >
             {t('settings.saveNickname')}
           </button>

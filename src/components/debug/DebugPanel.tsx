@@ -77,7 +77,7 @@ export function DebugPanel() {
                   }
                   setNickDraft(null)
                 }}
-                className="rounded border border-border bg-surface px-2 py-1"
+                className="rounded border border-border-strong bg-surface px-2 py-1"
               />
             </label>
             <span className="font-mono text-xs">{identity.fingerprint}</span>
@@ -99,14 +99,14 @@ export function DebugPanel() {
           placeholder="room name"
           value={name}
           onChange={(event) => setName(event.target.value)}
-          className="rounded border border-border bg-surface px-2 py-1"
+          className="rounded border border-border-strong bg-surface px-2 py-1"
         />
         <input
           aria-label="room password"
           placeholder="password (optional)"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className="rounded border border-border bg-surface px-2 py-1"
+          className="rounded border border-border-strong bg-surface px-2 py-1"
         />
         <button type="submit" className="rounded bg-accent px-3 py-1 text-accent-text">
           Join
@@ -160,7 +160,7 @@ function DebugRoom(props: {
             type="button"
             aria-label={`send test chat in ${room.name}`}
             onClick={() => props.onSendTestChat(draft)}
-            className="rounded border border-border px-2 py-1"
+            className="rounded border border-border-strong px-2 py-1"
           >
             Send test chat
           </button>
@@ -168,7 +168,7 @@ function DebugRoom(props: {
             type="button"
             aria-label={`leave ${room.name}`}
             onClick={props.onLeave}
-            className="rounded border border-border px-2 py-1"
+            className="rounded border border-border-strong px-2 py-1"
           >
             Leave
           </button>
@@ -180,7 +180,7 @@ function DebugRoom(props: {
           aria-label={`test text ${room.name}`}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          className="w-full rounded border border-border bg-surface px-2 py-1"
+          className="w-full rounded border border-border-strong bg-surface px-2 py-1"
         />
       </div>
 

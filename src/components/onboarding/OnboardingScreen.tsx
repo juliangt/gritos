@@ -105,7 +105,7 @@ export function OnboardingScreen() {
             type="button"
             onClick={surprise}
             disabled={entering}
-            className="rounded-md border border-border px-3 py-2 text-sm hover:border-accent disabled:opacity-50"
+            className="rounded-md border border-border-strong px-3 py-2 text-sm hover:border-accent disabled:opacity-50"
           >
             {t('onboarding.surpriseButton')}
           </button>

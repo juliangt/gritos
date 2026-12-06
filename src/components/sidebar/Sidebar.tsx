@@ -91,7 +91,7 @@ export function Sidebar(props: {
           type="button"
           onClick={() => setJoinOpen((open) => !open)}
           aria-expanded={joinFormOpen}
-          className="rounded-md border border-border px-2 py-1.5 text-left text-sm font-medium hover:border-accent"
+          className="rounded-md border border-border-strong px-2 py-1.5 text-left text-sm font-medium hover:border-accent"
         >
           {t('sidebar.joinEntry')}
         </button>
