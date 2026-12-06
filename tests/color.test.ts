@@ -190,6 +190,47 @@ describe('border tokens (src/styles/index.css, audit A2)', () => {
   })
 })
 
+describe('subtle fill token (src/styles/index.css, audit A3)', () => {
+  it('keeps the audited subtle fill values per theme', () => {
+    // Audit A3: inline code chips rendered with bg-surface on the feed
+    // background — 1.04:1, indistinguishable. The dedicated fill is a warm
+    // stone-slope hex per theme: ≈ 5 % black over the light bg, ≈ 10 % white
+    // over the dark one.
+    expect(tokenOf(LIGHT, 'fill-subtle', ':root')).toBe('#eceae8')
+    expect(tokenOf(DARK, 'fill-subtle', '.dark')).toBe('#262220')
+    expect(tokenOf(DARK, 'fill-subtle', '.dark')).not.toBe(tokenOf(LIGHT, 'fill-subtle', ':root'))
+  })
+
+  it('differs from every backdrop by more than the audited invisible fill', () => {
+    // The old fill measured 1.04:1 — imperceptible. Every shipped pair (fill
+    // vs feed bg, fill vs surface) must clear that floor outright, and the
+    // pair that matters (fill vs the feed bg where code, mentions and pre
+    // actually render) must stay clearly perceivable in both themes.
+    for (const [theme, tokens] of [
+      [':root', LIGHT],
+      ['.dark', DARK],
+    ] as const) {
+      const fill = tokenOf(tokens, 'fill-subtle', theme)
+      for (const backdropName of ['bg', 'surface'] as const) {
+        expect(
+          contrast(fill, tokenOf(tokens, backdropName, theme)),
+          `${theme} fill-subtle vs --gritos-${backdropName}`,
+        ).toBeGreaterThan(1.05)
+      }
+      expect(
+        contrast(fill, tokenOf(tokens, 'bg', theme)),
+        `${theme} fill-subtle vs --gritos-bg`,
+      ).toBeGreaterThanOrEqual(1.1)
+    }
+  })
+
+  it('maps the fill token into the Tailwind color namespace', () => {
+    // Same @theme wiring as border-strong: without it bg-fill-subtle never
+    // generates and the class strings in the markdown renderer go dead.
+    expect(stylesCss).toMatch(/--color-fill-subtle:\s*var\(--gritos-fill-subtle\)/)
+  })
+})
+
 describe('authorColor (spec §10.4, audit A1)', () => {
   it('is deterministic: same nick ⇒ same color, every call', () => {
     for (const nick of ['alice', 'bob', 'luna-cauta', 'mallory', 'x', '0', 'ñandú']) {

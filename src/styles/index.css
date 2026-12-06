@@ -23,6 +23,12 @@
   /* Input/select/button boundaries: ≥ 3:1 (WCAG 1.4.11) on surface and bg
    * — 4.80:1 on #ffffff, 4.59:1 on #fafaf9. Pinned by tests/color.test.ts. */
   --gritos-border-strong: #78716c;
+  /* Subtle chip fill (audit A3): inline code, mention chips and <pre> blocks
+   * render on the feed background, where the old surface fill read at
+   * 1.04:1 — invisible. ≈ 5 % black over #fafaf9: 1.15:1 against bg,
+   * 1.20:1 against surface — quiet, but the chip edge is perceivable.
+   * Pinned by tests/color.test.ts. */
+  --gritos-fill-subtle: #eceae8;
   --gritos-text: #1c1917;
   /* #6f6a65 ≥ 5.1:1 on bg and surface — AA with headroom (RNF-05 audit). */
   --gritos-text-muted: #6f6a65;
@@ -63,6 +69,9 @@
    * #1c1917, 3.76:1 on #0c0a09; a hair under stone-500 so it reads without
    * glowing. Pinned by tests/color.test.ts. */
   --gritos-border-strong: #716b65;
+  /* ≈ 10 % white over #0c0a09: 1.25:1 against bg, 1.11:1 against surface
+   * (see the light-theme note above). Pinned by tests/color.test.ts. */
+  --gritos-fill-subtle: #262220;
   --gritos-text: #fafaf9;
   --gritos-text-muted: #a8a29e;
   --gritos-accent: #fb923c;
@@ -84,12 +93,14 @@
 }
 
 /* Expose the tokens as Tailwind utilities: bg-bg, bg-surface, border-border,
-   border-border-strong, text-text, text-muted, bg-accent, text-accent… */
+   border-border-strong, bg-fill-subtle, text-text, text-muted, bg-accent,
+   text-accent… */
 @theme inline {
   --color-bg: var(--gritos-bg);
   --color-surface: var(--gritos-surface);
   --color-border: var(--gritos-border);
   --color-border-strong: var(--gritos-border-strong);
+  --color-fill-subtle: var(--gritos-fill-subtle);
   --color-text: var(--gritos-text);
   --color-muted: var(--gritos-text-muted);
   --color-accent: var(--gritos-accent);
