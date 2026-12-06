@@ -7,11 +7,9 @@ import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { showToast } from '../common/toastStore'
 import { SettingsModal } from '../settings/SettingsModal'
 import { QrSharePopover } from './QrSharePopover'
-
-/** Issue #41 — how long the 'Link copied' feedback stays visible. */
-const COPIED_FEEDBACK_MS = 2_000
 
 /**
  * Main-area header (spec §10.1/§10.3): '#name' with the 🔒 marker, the
@@ -28,6 +26,13 @@ const COPIED_FEEDBACK_MS = 2_000
  * accessible name/title instead of stacking a second alarm line under the
  * status text — the default empty room reads as ONE calm status line.
  *
+ * Audit H2 — the clipboard fallback's «Link copied» feedback left the
+ * header for the shared feedback toast (success kind); the old transient
+ * span also shifted the header rows every time it appeared. A denied
+ * clipboard — previously swallowed silently — shows the honest warning
+ * toast instead (`common.copyFailed`). The navigator.share path keeps its
+ * catch: a dismissed share sheet is the user's choice, nothing to report.
+ *
  * Audit B1 — under 640 px the single non-wrapping row truncated the room
  * title to a couple of characters, so the header wraps into two rows: row 1
  * keeps ☰ + the room title + the action buttons; row 2 is the status group
@@ -40,11 +45,10 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
   const t = useT()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
 
   // Issue #41 — share the current room: the Web Share sheet when available,
-  // the clipboard otherwise, with brief feedback (same transient pattern as
-  // the 'Fingerprint copied' line). The URL never carries the password.
+  // the clipboard otherwise, with feedback on the shared toast (audit H2).
+  // The URL never carries the password.
   const shareRoom = () => {
     const room = props.room
     if (room === null) return
@@ -58,11 +62,12 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
     void navigator.clipboard
       ?.writeText(url)
       .then(() => {
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS)
+        showToast({ kind: 'success', message: t('chat.linkCopied') })
       })
       .catch(() => {
-        // Clipboard denied — the room name remains visible in the header.
+        // Audit H2 — clipboard denied is no longer silent: the warning
+        // toast says so honestly; the room name remains visible here.
+        showToast({ kind: 'warning', message: t('common.copyFailed') })
       })
   }
 
@@ -142,15 +147,6 @@ export function ChatHeader(props: { room: Room | null; onToggleSidebar: () => vo
             QR
           </button>
         </>
-      )}
-
-      {copied && (
-        // Audit B1 — the transient feedback also steps below the action row
-        // on phones (`order-last`; the basis-full status row pushes it to
-        // its own line) instead of squeezing the room title.
-        <span aria-live="polite" className="order-last shrink-0 text-xs text-muted sm:order-none">
-          {t('chat.linkCopied')}
-        </span>
       )}
 
       <button

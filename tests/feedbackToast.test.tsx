@@ -33,11 +33,11 @@ import { installFakeTrystero } from './fakeTrystero'
  * inverse (unmute by fingerprint).
  *
  * H2's generalization adds: the kind system (info/success/warning/danger,
- * C8 accent borders) and generic one-shot actions beyond Undo. The migrated
- * copy confirmations (PeerList's fingerprint copy, ChatHeader's link copy,
- * DmHeader's copy) and their previously silent clipboard denials are pinned
- * in feedbackToast's PeerList section, shareButton.test.tsx and
- * dmHeaderMobile.test.tsx.
+ * C8 accent borders), generic one-shot actions beyond Undo, and the
+ * migrated copy confirmations — PeerList's fingerprint copy (success toast,
+ * bottom paragraph gone) and its previously silent clipboard denial
+ * (honest warning toast). ChatHeader/DmHeader copy migrations are pinned
+ * in shareButton.test.tsx / dmHeaderMobile.test.tsx.
  */
 
 /** Resets the toast state AND cancels any pending auto-dismiss timer left
@@ -503,7 +503,106 @@ describe('FeedbackToast kinds and generic actions (audit H2)', () => {
     expect(toast).toHaveAttribute('data-kind', 'info')
     expect(toast).toHaveClass('border-l-accent')
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(onUndo).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Audit H2 — the migrated PeerList fingerprint copy: success lands on the
+// toast (the old bottom paragraph is gone) and a denied clipboard —
+// previously swallowed — shows the honest warning toast.
+// ---------------------------------------------------------------------------
+
+describe('PeerList fingerprint copy on the shared toast (audit H2)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    resetToast()
+    installFakeTrystero()
+  })
+
+  afterEach(() => {
+    cleanup()
+    Reflect.deleteProperty(window.navigator, 'clipboard')
+    resetManagerForTests()
+    setJoinRoomFactory(null)
+    vi.useRealTimers()
+  })
+
+  function copyablePeerRoom(): Room {
+    return {
+      id: 'room-lobby',
+      name: 'lobby',
+      hasPassword: false,
+      status: 'connected',
+      peers: [{ id: 'peer-aaaa3f1', nickname: 'luna-cauta', fingerprint: PEER_FP, latencyMs: 42, degraded: false }],
+      messages: [],
+      typing: {},
+      unread: 0,
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      historyAskDismissed: false,
+    }
+  }
+
+  function renderSidebarAndToast(): void {
+    useAppStore.getState().setActiveView({ kind: 'room', id: 'room-lobby' })
+    useAppStore.getState().upsertRoom(copyablePeerRoom())
+    render(
+      <>
+        <Sidebar />
+        <FeedbackToast />
+      </>,
+    )
+  }
+
+  function copyFromPeerMenu(): void {
+    const pares = within(screen.getByRole('region', { name: 'Peers' }))
+    fireEvent.click(pares.getByText('luna-cauta').closest('button') as HTMLElement)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy fingerprint' }))
+  }
+
+  it('a successful copy shows the success toast (no bottom paragraph exists anymore)', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    renderSidebarAndToast()
+
+    copyFromPeerMenu()
+
+    // The toast carries the pinned dm.fingerprintCopied wording, success
+    // accent — NOT the mute toast's info accent.
+    const toast = await screen.findByText('Fingerprint copied.')
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'success')
+    expect(toast.closest('[data-kind]')).toHaveClass('border-l-success')
+    expect(writeText).toHaveBeenCalledTimes(1)
+    // The old feedback lived in a paragraph at the bottom of the section:
+    // the Peers region contains no copy feedback at all now — the toast is
+    // the app-level surface (outside the sidebar).
+    expect(
+      within(screen.getByRole('region', { name: 'Peers' })).queryByText('Fingerprint copied.'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('a denied clipboard shows the honest warning toast instead of staying silent', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    renderSidebarAndToast()
+
+    copyFromPeerMenu()
+
+    const toast = await screen.findByText(COPY_FAILED)
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'warning')
+    expect(toast.closest('[data-kind]')).toHaveClass('border-l-warning')
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Fingerprint copied.')).not.toBeInTheDocument()
   })
 })

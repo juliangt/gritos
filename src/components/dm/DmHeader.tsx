@@ -4,11 +4,9 @@ import { displayFingerprint } from '../../lib/crypto/identity'
 import { tPlural, useT } from '../../i18n/index'
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { showToast } from '../common/toastStore'
 import { GearIcon, MenuIcon } from '../common/icons'
 import { SettingsModal } from '../settings/SettingsModal'
-
-/** How long the 'Fingerprint copied.' feedback stays visible (ChatHeader pattern). */
-const COPIED_FEEDBACK_MS = 2_000
 
 /**
  * DM header (spec RF-04/§10.1): the peer's nickname, its fingerprint in the
@@ -29,27 +27,31 @@ const COPIED_FEEDBACK_MS = 2_000
  * full-width row (it was completely invisible on a phone), and the fixed
  * '1 peer' count — pure noise in a 1:1 chat — is dropped. At ≥640 px the
  * §10.1 layout is unchanged. Audit A5 — the ☰/⚙ icon buttons carry the
- * shared ≥40 px hit area (`hitArea.ts`).
+ * shared ≥40 px hit area (`hitArea.ts`). Audit H2 — the copy confirmation
+ * left the inline span for the shared feedback toast (success kind; the B3
+ * mobile row structure is untouched — the span was never part of the wrap
+ * group), and a denied clipboard — previously swallowed silently — shows
+ * the honest warning toast instead (`common.copyFailed`).
  */
 export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: () => void }) {
   const t = useT()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
   const channel = props.channel
 
   // Audit B3 — tap-to-copy: the fingerprint copies in the exact displayed
-  // spaced 8×4 form (the PeerList menu copies the same string), with the
-  // transient 'Fingerprint copied.' feedback (the ChatHeader share pattern).
+  // spaced 8×4 form (the PeerList menu copies the same string), confirming
+  // on the shared feedback toast (audit H2).
   const copyFingerprint = () => {
     if (channel === null || channel.peerFingerprint === null) return
     void navigator.clipboard
       ?.writeText(displayFingerprint(channel.peerFingerprint))
       .then(() => {
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS)
+        showToast({ kind: 'success', message: t('dm.fingerprintCopied') })
       })
       .catch(() => {
-        // Clipboard denied — the fingerprint remains visible in the header.
+        // Audit H2 — clipboard denied is no longer silent: the warning
+        // toast says so honestly; the fingerprint remains visible here.
+        showToast({ kind: 'warning', message: t('common.copyFailed') })
       })
   }
 
@@ -120,11 +122,6 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
               {channel.keyChanged ? t('dm.keyChangedWarning') : t('dm.verifyNotice')}
             </span>
           </div>
-          {copied && (
-            <span aria-live="polite" className="text-xs text-muted">
-              {t('dm.fingerprintCopied')}
-            </span>
-          )}
           {channel.keyChanged && (
             <p className="text-xs text-accent" role="alert">
               {t('dm.keyChangedHint')}

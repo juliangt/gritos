@@ -68,6 +68,12 @@ export const en = {
   'common.copied': 'Copied',
   /** Interpolation seed: `{what}` is filled from `t` params. */
   'common.copiedWith': 'Copied {what}',
+  /**
+   * Audit H2 — the shared feedback toast's honest clipboard-failure wording:
+   * the copy paths (room-link share fallback, the fingerprint copies) used
+   * to swallow clipboard denial silently; the warning toast now says so.
+   */
+  'common.copyFailed': 'Copy failed — the browser blocked clipboard access.',
   /** Plural seed — `tPlural('common.peerCount', n)` picks the right form.
    * Phase 3: ChatHeader's header count and DmHeader's fixed single-peer line
    * render through this pair too (the hardcoded '1 peer' is gone). */
