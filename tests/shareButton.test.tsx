@@ -4,24 +4,34 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
+import { FeedbackToast } from '../src/components/common/FeedbackToast'
+import { useToastStore } from '../src/components/common/toastStore'
 import { buildRoomLink } from '../src/lib/shareLinks'
 import type { Room } from '../src/stores/useAppStore'
 import { installFakeTrystero } from './fakeTrystero'
 
 /**
  * Issue #41 — the room-header share affordance: navigator.share when
- * available, clipboard fallback with brief 'Link copied' feedback. The
+ * available, clipboard fallback otherwise. Audit H2 — the fallback's
+ * «Link copied» feedback moved OFF the header (the transient span also
+ * shifted the header rows) onto the shared feedback toast, rendered here by
+ * the same App-level `<FeedbackToast />` mount; a denied clipboard —
+ * previously swallowed silently — shows the honest warning toast. The
  * produced URL always comes from buildRoomLink (only the room name rides
  * along; the password never does).
  */
 
+const COPY_FAILED = 'Copy failed — the browser blocked clipboard access.'
+
 beforeEach(() => {
   localStorage.clear()
+  useToastStore.getState().dismiss()
   installFakeTrystero()
 })
 
 afterEach(() => {
   cleanup()
+  useToastStore.getState().dismiss()
   Reflect.deleteProperty(window.navigator, 'share')
   Reflect.deleteProperty(window.navigator, 'clipboard')
   vi.useRealTimers()
@@ -49,11 +59,16 @@ function stubNavigatorProperty(name: 'share' | 'clipboard', value: unknown): voi
   Object.defineProperty(window.navigator, name, { value, configurable: true })
 }
 
+function renderHeaderAndToast(props: { room: Room | null; onToggleSidebar?: () => void }): void {
+  render(<ChatHeader {...props} onToggleSidebar={props.onToggleSidebar ?? vi.fn()} />)
+  render(<FeedbackToast />)
+}
+
 describe('ChatHeader — Share room (issue #41)', () => {
   it('uses navigator.share with the built room link when available', async () => {
     const share = vi.fn().mockResolvedValue(undefined)
     stubNavigatorProperty('share', share)
-    render(<ChatHeader room={room({ name: 'lobby' })} onToggleSidebar={vi.fn()} />)
+    renderHeaderAndToast({ room: room({ name: 'lobby' }) })
 
     fireEvent.click(screen.getByRole('button', { name: 'Share room' }))
 
@@ -73,7 +88,7 @@ describe('ChatHeader — Share room (issue #41)', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stubNavigatorProperty('share', share)
     stubNavigatorProperty('clipboard', { writeText })
-    render(<ChatHeader room={room({ name: 'dev' })} onToggleSidebar={vi.fn()} />)
+    renderHeaderAndToast({ room: room({ name: 'dev' }) })
 
     fireEvent.click(screen.getByRole('button', { name: 'Share room' }))
 
@@ -83,24 +98,27 @@ describe('ChatHeader — Share room (issue #41)', () => {
     expect(writeText).not.toHaveBeenCalled()
   })
 
-  it('falls back to the clipboard and shows the Link copied feedback', async () => {
+  it('falls back to the clipboard and confirms on the shared toast (no header span)', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stubNavigatorProperty('clipboard', { writeText })
-    render(<ChatHeader room={room({ name: 'mi-sala' })} onToggleSidebar={vi.fn()} />)
+    renderHeaderAndToast({ room: room({ name: 'mi-sala' }) })
 
     fireEvent.click(screen.getByRole('button', { name: 'Share room' }))
 
-    await screen.findByText('Link copied')
+    const toast = await screen.findByText('Link copied')
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText).toHaveBeenCalledWith(buildRoomLink('mi-sala'))
+    // Audit H2 — the feedback lives on the app-level toast (success kind),
+    // NOT in a transient span inside the header: the header no longer
+    // carries any live region, so sharing cannot shift its rows.
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'success')
+    expect(document.querySelector('header [aria-live]')).toBeNull()
   })
 
   it('never leaks a room password through the shared URL', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stubNavigatorProperty('clipboard', { writeText })
-    render(
-      <ChatHeader room={room({ name: 'secreta', hasPassword: true })} onToggleSidebar={vi.fn()} />,
-    )
+    renderHeaderAndToast({ room: room({ name: 'secreta', hasPassword: true }) })
 
     fireEvent.click(screen.getByRole('button', { name: 'Share room' }))
 
@@ -111,18 +129,19 @@ describe('ChatHeader — Share room (issue #41)', () => {
   })
 
   it('offers no share affordance without an active room', () => {
-    render(<ChatHeader room={null} onToggleSidebar={vi.fn()} />)
+    renderHeaderAndToast({ room: null })
     expect(screen.queryByRole('button', { name: 'Share room' })).not.toBeInTheDocument()
   })
 
-  it('a denied clipboard degrades silently (no crash, no feedback)', async () => {
+  it('a denied clipboard shows the honest warning toast (no crash, no success)', async () => {
     const writeText = vi.fn().mockRejectedValue(new Error('denied'))
     stubNavigatorProperty('clipboard', { writeText })
-    render(<ChatHeader room={room({ name: 'lobby' })} onToggleSidebar={vi.fn()} />)
+    renderHeaderAndToast({ room: room({ name: 'lobby' }) })
 
     fireEvent.click(screen.getByRole('button', { name: 'Share room' }))
 
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    const toast = await screen.findByText(COPY_FAILED)
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'warning')
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('Link copied')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()

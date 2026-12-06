@@ -4,6 +4,8 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { DmHeader } from '../src/components/dm/DmHeader'
+import { FeedbackToast } from '../src/components/common/FeedbackToast'
+import { useToastStore } from '../src/components/common/toastStore'
 import type { DmChannel } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 
@@ -14,22 +16,31 @@ import { useSettingsStore } from '../src/stores/useSettingsStore'
  * fingerprint and the RF-04 verification notice sharing ONE truncated line
  * (580 px of text in a 281 px header — the notice was not visible at all),
  * so the header now wraps into rows: the tap-to-copy fingerprint wraps
- * instead of truncating, the pinned notice gets its own full-width row, the
- * redundant '1 peer' count disappears on phones, and the copied feedback
- * follows the ChatHeader share pattern. The ≥640 px §10.1 layout is pinned
- * unchanged, and no i18n string moves (the RF-04 wording is contract text).
+ * instead of truncating, the pinned notice gets its own full-width row, and
+ * the redundant '1 peer' count disappears on phones. The ≥640 px §10.1
+ * layout is pinned unchanged, and no i18n string moves (the RF-04 wording
+ * is contract text).
+ *
+ * Audit H2 — the copy confirmation moved off the inline span onto the
+ * shared feedback toast (rendered here by the App-level `<FeedbackToast />`
+ * mount): success on a success toast, and the previously silent clipboard
+ * denial on an honest warning toast. The span was never part of the B3
+ * wrap group, so the mobile row structure above is untouched.
  */
 
 const SPACED = 'A31F 09BC 77D2 4E5A 51C0 FFEE 1234 5678'
 const NOTICE = 'Compare it with your contact to verify their identity'
+const COPY_FAILED = 'Copy failed — the browser blocked clipboard access.'
 
 beforeEach(() => {
   localStorage.clear()
   useSettingsStore.getState().resetSettings()
+  useToastStore.getState().dismiss()
 })
 
 afterEach(() => {
   cleanup()
+  useToastStore.getState().dismiss()
   Reflect.deleteProperty(window.navigator, 'clipboard')
 })
 
@@ -126,31 +137,44 @@ describe('DmHeader — mobile layout (audit B3)', () => {
   })
 })
 
-describe('DmHeader — tap-to-copy fingerprint (audit B3)', () => {
-  it('copies the displayed spaced fingerprint on tap and shows the copied feedback', async () => {
+describe('DmHeader — tap-to-copy fingerprint (audit B3, toast via audit H2)', () => {
+  it('copies the displayed spaced fingerprint on tap and confirms on the shared toast', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stubClipboard(writeText)
-    render(<DmHeader channel={channel()} onToggleSidebar={vi.fn()} />)
+    render(
+      <>
+        <DmHeader channel={channel()} onToggleSidebar={vi.fn()} />
+        <FeedbackToast />
+      </>,
+    )
 
     // The affordance carries an accessible name (RF-04 fingerprint stays
     // readable by assistive tech through the button's label).
     fireEvent.click(screen.getByRole('button', { name: 'Copy fingerprint' }))
 
-    // Same transient feedback pattern as the ChatHeader 'Link copied' line,
-    // with the pinned dm.fingerprintCopied wording.
-    await screen.findByText('Fingerprint copied.')
+    // Audit H2 — the pinned dm.fingerprintCopied wording rides the shared
+    // toast (success kind), not an inline span inside the header.
+    const toast = await screen.findByText('Fingerprint copied.')
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText).toHaveBeenCalledWith(SPACED)
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'success')
+    expect(document.querySelector('header [aria-live]')).toBeNull()
   })
 
-  it('a denied clipboard degrades silently (no crash, no feedback)', async () => {
+  it('a denied clipboard shows the honest warning toast (no crash, no success)', async () => {
     const writeText = vi.fn().mockRejectedValue(new Error('denied'))
     stubClipboard(writeText)
-    render(<DmHeader channel={channel()} onToggleSidebar={vi.fn()} />)
+    render(
+      <>
+        <DmHeader channel={channel()} onToggleSidebar={vi.fn()} />
+        <FeedbackToast />
+      </>,
+    )
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy fingerprint' }))
 
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    const toast = await screen.findByText(COPY_FAILED)
+    expect(toast.closest('[data-kind]')).toHaveAttribute('data-kind', 'warning')
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('Fingerprint copied.')).not.toBeInTheDocument()
     // The fingerprint itself stays displayed either way.

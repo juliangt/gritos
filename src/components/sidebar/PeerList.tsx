@@ -8,7 +8,7 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
 import { WarningIcon } from '../common/icons'
-import { showUndoToast } from '../common/undoToastStore'
+import { showToast, showUndoToast } from '../common/toastStore'
 import { tPlural, useT } from '../../i18n/index'
 
 /*
@@ -34,14 +34,16 @@ const SELECTED_ROW_CLASSES =
  * future DMs) or 'Unmute' while muted. The menu closes
  * on Esc, outside clicks and after any action. Audit D2 — every mute
  * (direct or dialog-confirmed) lands on the shared undo toast; its Undo
- * unmutes by fingerprint. Issue #22 (TOFU): peers
+ * unmutes by fingerprint. Audit H2 — the copy confirmation left the old
+ * bottom paragraph for the shared feedback toast (success kind), and a
+ * denied clipboard — previously swallowed silently — shows the honest
+ * warning toast instead (`common.copyFailed`). Issue #22 (TOFU): peers
  * whose DM channel is flagged `keyChanged` show the pinned first-seen
  * fingerprint (tooltip and copy) plus a visible rotation warning.
  */
 export function PeerList({ room }: { room: Room | null }) {
   const t = useT()
   const [menuPeerId, setMenuPeerId] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
   // Issue #95 — peer waiting for the mute confirmation (open DM channel).
   const [confirmMutePeer, setConfirmMutePeer] = useState<Peer | null>(null)
   const sectionRef = useRef<HTMLElement>(null)
@@ -91,11 +93,15 @@ export function PeerList({ room }: { room: Room | null }) {
     void navigator.clipboard
       ?.writeText(fingerprint)
       .then(() => {
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), 1_500)
+        // Audit H2 — the copy confirms on the shared toast (the old bottom
+        // paragraph is gone; the menu closed above regardless).
+        showToast({ kind: 'success', message: t('dm.fingerprintCopied') })
       })
       .catch(() => {
-        // Clipboard denied — the fingerprint remains visible in the DM view.
+        // Audit H2 — clipboard denied is no longer silent: the warning
+        // toast says so honestly; the fingerprint remains visible in the
+        // DM view.
+        showToast({ kind: 'warning', message: t('common.copyFailed') })
       })
   }
 
@@ -259,7 +265,6 @@ export function PeerList({ room }: { room: Room | null }) {
           )
         })}
       </ul>
-      {copied && <p className="text-xs text-muted">{t('dm.fingerprintCopied')}</p>}
 
       {/* Issue #95 — muting a peer with an open DM channel discloses that its
           future DMs will be ignored too (phase 2 receive-path enforcement). */}

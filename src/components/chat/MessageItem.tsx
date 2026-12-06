@@ -23,7 +23,7 @@ import {
   TimerIcon,
 } from '../common/icons'
 import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
-import { showUndoToast } from '../common/undoToastStore'
+import { showUndoToast } from '../common/toastStore'
 import type { Message, Peer } from '../../stores/useAppStore'
 
 /** One aggregated chip: a whitelisted emoji and the peerIds reacting with it. */

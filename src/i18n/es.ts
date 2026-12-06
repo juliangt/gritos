@@ -67,6 +67,9 @@ export const es: Translations = {
   'common.copy': 'Copiar',
   'common.copied': 'Copiado',
   'common.copiedWith': 'Copiado {what}',
+  // Auditoría H2 — aviso honesto cuando el navegador bloquea el
+  // portapapeles (antes las rutas de copia se comían el fallo en silencio).
+  'common.copyFailed': 'No se pudo copiar: el navegador bloqueó el acceso al portapapeles.',
   'common.peerCountOne': '{count} par',
   'common.peerCountOther': '{count} pares',
   'common.unreadCountOne': '{count} sin leer',
