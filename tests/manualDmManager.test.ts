@@ -250,6 +250,70 @@ describe('manualDmManager (issue #97, spec §12.2)', () => {
     expect(pins[connectedKey]).toBe(FP_FOREIGN)
   })
 
+  it('enforces the expected fingerprint on the answer paste (issue #152)', async () => {
+    const pair = createFakePeerPair()
+    installFakePeerConnectionFactory([pair.pcA, pair.pcB])
+    const inviting = startManualDmInvite(() => {})
+    await untilParked(() => pair.pcA)
+    pair.pcA.completeGathering()
+    const inviteBlob = await inviting
+    const { side, answer } = makePeerSide(pair, inviteBlob)
+    const answerBlob = await answer
+
+    // A MISMATCHING expectation refuses the paste with the explicit error:
+    // the channel is never opened, the PC untouched, the flow retryable.
+    await expect(
+      pasteManualAnswer(answerBlob, { expectedPeerFingerprint: FP_FOREIGN }),
+    ).rejects.toMatchObject({ code: 'fingerprint-mismatch' })
+    expect(pair.pcA.remoteDescription).toBeNull()
+    expect(useAppStore.getState().manualDms).toEqual({})
+
+    // The same answer against the peer's OWN fingerprint opens the channel.
+    await pasteManualAnswer(answerBlob, {
+      expectedPeerFingerprint: sessionB.identity.fingerprint,
+    })
+    connectPair(pair)
+    const key = manualDmKey(canonicalFingerprint(sessionB.identity.fingerprint))
+    await until(
+      () => useAppStore.getState().manualDms[key]?.available === true,
+      'manager channel never connected',
+    )
+    await until(() => side.states.includes('connected'), 'peer side never connected')
+  })
+
+  it('enforces the expected fingerprint on the invite paste (issue #152)', async () => {
+    const pair = createFakePeerPair()
+    installFakePeerConnectionFactory([pair.pcA, pair.pcB])
+    await startManualDmAnswer(() => {})
+
+    const sessionA = await createSessionIdentity('zorro-a')
+    const ephA = await generateEphemeralSession()
+    const engineA = new ManualPeerEngine({ role: 'invite', session: sessionA, ephemeral: ephA })
+    const inviting = engineA.createInvite()
+    await untilParked(() => pair.pcA)
+    pair.pcA.completeGathering()
+    const inviteBlob = await inviting
+
+    // Mismatch: no answer blob, no PC, retryable.
+    await expect(
+      pasteManualInvite(inviteBlob, { expectedPeerFingerprint: FP_FOREIGN }),
+    ).rejects.toMatchObject({ code: 'fingerprint-mismatch' })
+    expect(pair.pcB.remoteDescription).toBeNull()
+
+    // The honest expectation produces the answer (the manager's PC is the
+    // second in queue: paste first, THEN pump its gather wait).
+    const answering = (async () => {
+      const pending = pasteManualInvite(inviteBlob, {
+        expectedPeerFingerprint: sessionA.identity.fingerprint,
+      })
+      await untilParked(() => pair.pcB)
+      pair.pcB.completeGathering()
+      return pending
+    })()
+    const answerBlob = await answering
+    expect(answerBlob.length).toBeGreaterThan(0)
+  })
+
   it('delivers dm, typing and receipts both ways over the manual channel', async () => {
     const { key, side } = await connectThroughManager()
 

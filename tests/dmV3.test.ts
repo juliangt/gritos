@@ -49,9 +49,12 @@ beforeEach(async () => {
 describe('migration gate (issue #138, spec §9.2)', () => {
   it('pins the versioned info separator and the dm envelope version', () => {
     expect(DM_KEY_INFO_V3).toBe('gritos/dm/v3')
-    // §12.1 discipline: a derivation change bumps BOTH markers. #137
-    // (hybrid PQ) planned the next free version — it renumbers to 4.
-    expect(DM_PROTOCOL_VERSION).toBe(3)
+    // §12.1 discipline: a derivation change bumps BOTH markers. The
+    // derivation stayed v3 (info separator unchanged) when issue #152
+    // bumped the dm ENVELOPE to v: 4 for the authenticated header; #137
+    // (hybrid PQ) planned the next free envelope version — it renumbers
+    // to 5.
+    expect(DM_PROTOCOL_VERSION).toBe(4)
   })
 })
 

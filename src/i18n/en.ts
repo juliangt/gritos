@@ -834,6 +834,12 @@ export const en = {
   'wizard.blobErrorFingerprint':
     'The fingerprint does not match the key: the invitation is corrupt or tampered with.',
   'wizard.blobErrorSdp': 'The invitation contains an invalid connection description.',
+  // Issue #152 — the blob's signature (SDP bound to the identity key).
+  'wizard.blobErrorSignature':
+    'The invitation’s signature does not match its content: it has been tampered with.',
+
+  // Issue #152 — optional expected-fingerprint input on the paste screens.
+  'wizard.expectedFingerprintLabel': 'Expected fingerprint of your contact (optional)',
 
   /** Inline errors for engine rejections beyond the blob parse. */
   'wizard.peerErrorBadBlob': 'The pasted text is not a valid answer for this invitation.',

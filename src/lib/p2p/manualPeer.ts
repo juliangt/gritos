@@ -1,9 +1,7 @@
 import {
-  DM_PROTOCOL_VERSION,
   MAX_PLAINTEXT_LENGTH,
   MAX_RECEIPT_BATCH,
   BoundedSeenIds,
-  createEnvelope,
   parseEnvelope,
   shouldProcess,
   validateReceipt,
@@ -14,10 +12,16 @@ import {
   bytesToBase64,
   canonicalFingerprint,
   decryptDm,
-  encryptDm,
+  dmHeaderAad,
   getCachedDmKeyV3,
+  sealDmEnvelope,
 } from '../crypto/dm'
-import { computeFingerprint, type SessionIdentity } from '../crypto/identity'
+import {
+  computeFingerprint,
+  identitySigningKey,
+  importEcdsaPublicKey,
+  type SessionIdentity,
+} from '../crypto/identity'
 import type { EphemeralSession } from '../crypto/sessionEphemeral'
 
 /**
@@ -33,16 +37,23 @@ import type { EphemeralSession } from '../crypto/sessionEphemeral'
  * roomManager role.
  *
  * Blob format (§12.2): `{v, role: 'invite'|'answer', nick?, fp, idKey,
- * ephKey, sdp:{type, sdp}}` JSON → standard base64 (decoding tolerates the
- * whitespace a clipboard adds). Both public keys of the author travel INSIDE
- * the blob — the protocol is closed in two pastes, with no clear-text phase
- * over the data channel. The receiver validates BEFORE touching the network:
- * known `v`, role coherent with the SDP type (`invite`⇔offer,
- * `answer`⇔answer), 65-byte keys, and the fingerprint RECOMPUTED from the
- * raw identity key — a blob whose `fp` does not match SHA-256(`idKey`) is
- * rejected as corrupted or tampered; a missing or malformed `ephKey`
- * invalidates the whole blob. There is no legacy-peer degradation (§12.1):
- * the v2 capability is announced by the blob itself.
+ * ephKey, sdp:{type, sdp}, sig}` JSON → standard base64 (decoding tolerates
+ * the whitespace a clipboard adds). Both public keys of the author travel
+ * INSIDE the blob — the protocol is closed in two pastes, with no clear-text
+ * phase over the data channel. Since issue #152 the blob is also SIGNED:
+ * `sig` is the author's identity key signing (ECDSA P-256 over SHA-256, the
+ * #93/§12.1 "signing" alternative) the canonical serialization
+ * `'gritos/manual-blob-sig/v2' ‖ v ‖ role ‖ idKey ‖ ephKey ‖ sdp` — an
+ * on-path tamperer can no longer substitute ONLY the SDP while keeping the
+ * real keys and fingerprint (the exact MITM that passed the out-of-band
+ * fingerprint check before). The receiver validates BEFORE touching the
+ * network: known `v`, role coherent with the SDP type (`invite`⇔offer,
+ * `answer`⇔answer), 65-byte keys, the fingerprint RECOMPUTED from the raw
+ * identity key, the SDP shape, and the signature verified against the
+ * blob's OWN `idKey` imported as an ECDSA public key. Oversized pastes are
+ * rejected before any decoding (`MAX_MANUAL_BLOB_CHARS`). There is no
+ * legacy-peer degradation (§12.1): the v2 capability is announced by the
+ * blob itself.
  *
  * Non-trickle ICE (§12.2): the blob is produced only when candidate
  * gathering completes, guarded by a 5 s timer that emits the current
@@ -59,8 +70,29 @@ import type { EphemeralSession } from '../crypto/sessionEphemeral'
  * fingerprint; the DmChannel wiring is a later phase of the issue.
  */
 
-/** Blob format version (§12.2) — independent of the envelope's `v` (§7.2). */
-export const MANUAL_BLOB_VERSION = 1
+/**
+ * Blob format version (§12.2) — independent of the envelope's `v` (§7.2).
+ * v2 (issue #152) adds the `sig` field binding the SDP to the identity key;
+ * v1 blobs (unsigned) are rejected by the version gate.
+ */
+export const MANUAL_BLOB_VERSION = 2
+
+/**
+ * Issue #152 — cap on the WHITESPACE-STRIPPED length of a pasted blob,
+ * enforced in `parseManualBlob` BEFORE any base64 decode or JSON.parse.
+ * Only an attacker benefits from giant pastes: an honest blob is an SDP of
+ * 2–4 KB plus the keys/fingerprint/signature packaged JSON→base64, which
+ * §12.2 measures at ≈3–6 KB; the cap sits at 2^14 chars — the same "≈3×
+ * the honest worst case" convention as the envelope ciphertext cap
+ * (MAX_ENCRYPTED_BODY_CHARS) — so a pasted bomb never pays the decode.
+ * (It also documents the ceiling for any future QR delivery: it is far
+ * above a single QR code, so QR sharing would need chunking — a later
+ * decision.)
+ */
+export const MAX_MANUAL_BLOB_CHARS = 16_384
+
+/** Domain separator hashed under the blob signature (issue #152, §12.2). */
+const BLOB_SIGNATURE_DOMAIN = 'gritos/manual-blob-sig/v2'
 
 /** §12.2 — ICE gathering guard: emits the partial SDP when it fires. */
 export const ICE_GATHER_GUARD_MS = 5_000
@@ -95,12 +127,13 @@ const DATA_CHANNEL_LABEL = 'gritos-dm'
 
 /** Why `parseManualBlob` rejected a blob (§12.2 validation order). */
 export type ManualBlobErrorReason =
-  | 'encoding' // not base64 / not JSON / not an object
+  | 'encoding' // not base64 / not JSON / not an object, or over the paste cap
   | 'version' // unknown `v`
   | 'role' // unknown role, or incoherent with the SDP type
   | 'keys' // idKey/ephKey missing, malformed or not exactly 65 bytes
   | 'fingerprint' // `fp` does not match SHA-256(idKey) — corrupt or tampered
   | 'sdp' // missing/malformed SDP shape
+  | 'signature' // `sig` missing/invalid or failing verification (issue #152)
 
 export class ManualBlobError extends Error {
   readonly reason: ManualBlobErrorReason
@@ -165,6 +198,7 @@ interface RawManualBlob {
   idKey?: unknown
   ephKey?: unknown
   sdp?: unknown
+  sig?: unknown
 }
 
 /** Everything a blob carries besides its role. */
@@ -174,6 +208,53 @@ export interface ManualBlobFields {
   idKey: Uint8Array
   ephKey: Uint8Array
   sdp: { type: 'offer' | 'answer'; sdp: string }
+  /** Issue #152 — ECDSA signature over the canonical blob payload. */
+  signature: Uint8Array
+}
+
+/**
+ * The exact byte sequence a blob's `sig` covers (issue #152): the domain
+ * separator, then `v ‖ role ‖ idKey ‖ ephKey ‖ sdp` — the identity key
+ * binds the SDP to itself. Unambiguous without length prefixes: the keys
+ * are fixed 65-byte values, `role`/`v` are a fixed vocabulary and small
+ * integers, and the verifier feeds the SDP EXACTLY as the blob carries it
+ * (the canonical form of an SDP is its own byte text — any whitespace
+ * normalization would change the description a peer applies).
+ */
+function manualBlobSignedPayload(fields: {
+  role: ManualBlobRole
+  idKey: Uint8Array
+  ephKey: Uint8Array
+  sdp: string
+}): Uint8Array {
+  const encoder = new TextEncoder()
+  return new Uint8Array([
+    ...encoder.encode(BLOB_SIGNATURE_DOMAIN),
+    ...encoder.encode(String(MANUAL_BLOB_VERSION)),
+    ...encoder.encode(fields.role),
+    ...fields.idKey,
+    ...fields.ephKey,
+    ...encoder.encode(fields.sdp),
+  ])
+}
+
+/**
+ * Signs a blob's canonical payload with `signingKey` — the author's IDENTITY
+ * key imported for ECDSA (`identitySigningKey`, issue #152). Returns the raw
+ * 64-byte IEEE P1363 signature (r ‖ s). Exported because the engine is not
+ * the only honest writer: tests (and any future offline tooling) craft
+ * blobs through the same signing path, never by hand.
+ */
+export async function signManualBlob(
+  signingKey: CryptoKey,
+  fields: Parameters<typeof manualBlobSignedPayload>[0],
+): Promise<Uint8Array> {
+  const signature = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    signingKey,
+    manualBlobSignedPayload(fields) as BufferSource,
+  )
+  return new Uint8Array(signature)
 }
 
 /**
@@ -189,17 +270,20 @@ function encodeManualBlob(role: ManualBlobRole, fields: ManualBlobFields): strin
     idKey: bytesToBase64(fields.idKey),
     ephKey: bytesToBase64(fields.ephKey),
     sdp: { type: fields.sdp.type, sdp: fields.sdp.sdp },
+    // Issue #152 — the signature rides inside the blob, computed over the
+    // canonical payload of these exact fields.
+    sig: bytesToBase64(fields.signature),
   }
   if (fields.nick !== undefined) wire.nick = fields.nick
   return bytesToBase64(new TextEncoder().encode(JSON.stringify(wire)))
 }
 
-/** Role A's blob: an offer plus both public keys (§12.2). Pure. */
+/** Role A's blob: a signed offer plus both public keys (§12.2). Pure. */
 export function createInviteBlob(fields: ManualBlobFields): string {
   return encodeManualBlob('invite', fields)
 }
 
-/** Role B's blob: an answer plus both public keys (§12.2). Pure. */
+/** Role B's blob: a signed answer plus both public keys (§12.2). Pure. */
 export function createAnswerBlob(fields: ManualBlobFields): string {
   return encodeManualBlob('answer', fields)
 }
@@ -222,15 +306,27 @@ function decodeRawKey(value: unknown, field: string): Uint8Array {
 
 /**
  * Full validation of a pasted blob, BEFORE any network touch (§12.2): the
- * order below is the spec's — encoding, version, role coherence, keys,
- * fingerprint recomputation, SDP shape. Rejects with `ManualBlobError`.
- * Async because the fingerprint check is a SHA-256 over Web Crypto.
+ * order below is the spec's — paste cap, encoding, version, role coherence,
+ * keys, fingerprint recomputation, SDP shape, signature (issue #152).
+ * Rejects with `ManualBlobError`. Async because the fingerprint check is a
+ * SHA-256 and the signature an ECDSA verification, both over Web Crypto.
  */
 export async function parseManualBlob(text: string): Promise<ParsedManualBlob> {
+  // Issue #152 — the paste cap fires BEFORE any decode work: a bomb never
+  // pays the atob/JSON.parse. Whitespace is stripped first (the clipboard
+  // tolerance below) so the honest measure is the wire length.
+  const compact = text.replace(/\s+/g, '')
+  if (compact.length > MAX_MANUAL_BLOB_CHARS) {
+    throw new ManualBlobError(
+      'encoding',
+      `The paste exceeds the limit of ${MAX_MANUAL_BLOB_CHARS} characters`,
+    )
+  }
+
   let raw: RawManualBlob
   try {
     // Clipboard whitespace and line wraps are tolerated (§12.2).
-    const json = new TextDecoder().decode(base64ToBytes(text.replace(/\s+/g, '')))
+    const json = new TextDecoder().decode(base64ToBytes(compact))
     const parsed: unknown = JSON.parse(json)
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       throw new ManualBlobError('encoding', 'The blob is not a JSON object')
@@ -277,6 +373,40 @@ export async function parseManualBlob(text: string): Promise<ParsedManualBlob> {
     throw new ManualBlobError('role', `The SDP is not coherent with the role ${role}`)
   }
   const description = sdp.sdp
+
+  // Issue #152 — the SDP→identity binding: the blob's `sig` must verify
+  // (ECDSA P-256/SHA-256) against ITS OWN `idKey` imported as an ECDSA
+  // public key, over the canonical payload of these exact fields. A
+  // substituted SDP, key, role or version breaks the signature — the
+  // fingerprint check alone passed such blobs before this. A missing,
+  // malformed or failing signature rejects the whole blob.
+  const verifyKey = await importEcdsaPublicKey(idKey)
+  let signature: Uint8Array
+  try {
+    if (typeof raw.sig !== 'string' || raw.sig === '') {
+      throw new Error('missing')
+    }
+    signature = base64ToBytes(raw.sig)
+  } catch {
+    throw new ManualBlobError('signature', 'The blob is missing a valid signature')
+  }
+  let verified = false
+  try {
+    verified = await crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      verifyKey,
+      signature as BufferSource,
+      manualBlobSignedPayload({ role, idKey, ephKey, sdp: description }) as BufferSource,
+    )
+  } catch {
+    verified = false
+  }
+  if (!verified) {
+    throw new ManualBlobError(
+      'signature',
+      'The blob signature does not match its keys and connection data',
+    )
+  }
 
   const ephFingerprint = await computeFingerprint(ephKey)
   return {
@@ -454,12 +584,20 @@ export class ManualPeerEngine {
     await pc.setLocalDescription(offer)
     const description = await this.waitForLocalDescription(pc)
     this.assertNotTerminal()
+    // Issue #152 — the identity key signs the blob (SDP bound to the keys).
+    const signingKey = await identitySigningKey(this.session.keypair.privateKey)
     const blob = createInviteBlob({
       nick: this.session.identity.nickname,
       fingerprint: this.session.identity.fingerprint,
       idKey: this.session.rawPublicKey,
       ephKey: this.ephemeral.rawPublicKey,
       sdp: { type: description.type as 'offer', sdp: description.sdp },
+      signature: await signManualBlob(signingKey, {
+        role: 'invite',
+        idKey: this.session.rawPublicKey,
+        ephKey: this.ephemeral.rawPublicKey,
+        sdp: description.sdp,
+      }),
     })
     this.enter('invite-ready')
     return blob
@@ -506,13 +644,29 @@ export class ManualPeerEngine {
    * `idle → invite-pasted → answer-ready`. Resolves with the base64 blob
    * after gathering completes (same 5 s guard). Rejections leave the state
    * at `idle` with no PC created — the paste can be corrected and retried.
+   * `expectedPeerFingerprint` (optional, issue #152) mirrors acceptAnswer's
+   * out-of-band comparison anchor: a mismatching invite is rejected with an
+   * explicit error BEFORE any PC is created (§12.2).
    */
-  async acceptInvite(text: string): Promise<string> {
+  async acceptInvite(
+    text: string,
+    options?: { expectedPeerFingerprint?: string },
+  ): Promise<string> {
     if (this.role !== 'answer') {
       throw new ManualPeerError('illegal-transition', 'Only the "answer" role accepts invitations')
     }
     this.assertState('idle')
     const parsed = await this.parsePeerBlob(text, 'invite')
+    if (
+      options?.expectedPeerFingerprint !== undefined &&
+      canonicalFingerprint(options.expectedPeerFingerprint) !==
+        canonicalFingerprint(parsed.fingerprint)
+    ) {
+      throw new ManualPeerError(
+        'fingerprint-mismatch',
+        'The invite’s fingerprint does not match the expected one',
+      )
+    }
     this.remote = parsed
     const pc = this.createPeerConnection()
     await pc.setRemoteDescription({ type: parsed.sdp.type, sdp: parsed.sdp.sdp })
@@ -523,12 +677,20 @@ export class ManualPeerEngine {
     await pc.setLocalDescription(answer)
     const description = await this.waitForLocalDescription(pc)
     this.assertNotTerminal()
+    // Issue #152 — the identity key signs the blob (SDP bound to the keys).
+    const signingKey = await identitySigningKey(this.session.keypair.privateKey)
     const blob = createAnswerBlob({
       nick: this.session.identity.nickname,
       fingerprint: this.session.identity.fingerprint,
       idKey: this.session.rawPublicKey,
       ephKey: this.ephemeral.rawPublicKey,
       sdp: { type: description.type as 'answer', sdp: description.sdp },
+      signature: await signManualBlob(signingKey, {
+        role: 'answer',
+        idKey: this.session.rawPublicKey,
+        ephKey: this.ephemeral.rawPublicKey,
+        sdp: description.sdp,
+      }),
     })
     this.enter('answer-ready')
     return blob
@@ -538,10 +700,13 @@ export class ManualPeerEngine {
 
   /**
    * Seals `text` with the v3 key (same derivation as the room path, cached
-   * in the shared session cache) and sends the `dm` frame. THROWS before
-   * `connected` or above the 4000-char limit — a single-use manual channel
-   * has no §10.3 queue to hide behind (deliberate deviation from rooms).
-   * Returns the wire envelope so the caller can echo it as its own message.
+   * in the shared session cache) into a v4 envelope whose ENTIRE header is
+   * authenticated (`sealDmEnvelope`, issue #152 — an on-path party cannot
+   * alter `id`/`ts`/`ttl`/`to`/`nick` undetectably) and sends the `dm`
+   * frame. THROWS before `connected` or above the 4000-char limit — a
+   * single-use manual channel has no §10.3 queue to hide behind (deliberate
+   * deviation from rooms). Returns the wire envelope so the caller can echo
+   * it as its own message.
    */
   async sendDm(text: string, ttl?: number): Promise<Envelope> {
     this.assertConnected()
@@ -552,18 +717,16 @@ export class ManualPeerEngine {
       )
     }
     const key = await this.requireKey()
-    const sealed = await encryptDm(key, text)
-    const envelope = createEnvelope({
-      from: this.selfId(),
-      nick: this.session.identity.nickname,
-      kind: 'dm',
-      to: this.remoteId(),
-      enc: true,
-      iv: sealed.iv,
-      body: sealed.payload,
-      v: DM_PROTOCOL_VERSION,
-      ...(ttl !== undefined ? { ttl } : {}),
-    })
+    const envelope = await sealDmEnvelope(
+      key,
+      {
+        from: this.selfId(),
+        nick: this.session.identity.nickname,
+        to: this.remoteId(),
+        ...(ttl !== undefined ? { ttl } : {}),
+      },
+      text,
+    )
     this.sendFrame('dm', envelope)
     return envelope
   }
@@ -859,7 +1022,15 @@ export class ManualPeerEngine {
   private async decryptAndSurface(envelope: Envelope): Promise<void> {
     try {
       const key = await this.requireKey()
-      const text = await decryptDm(key, { iv: envelope.iv ?? '', payload: envelope.body })
+      // Issue #152 — the header is authenticated: the additional data is
+      // recomputed from the RECEIVED envelope, so a wire edit to any
+      // authenticated field (id/ts/from/nick/to/ttl/v) fails the GCM tag
+      // exactly like a wrong key — silent discard below.
+      const text = await decryptDm(
+        key,
+        { iv: envelope.iv ?? '', payload: envelope.body },
+        dmHeaderAad(envelope),
+      )
       // Same §21 discipline as the room path: the send-side cap only binds
       // honest clients; over-limit plaintexts die with zero side effects.
       if (text.length > MAX_PLAINTEXT_LENGTH) return

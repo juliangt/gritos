@@ -119,3 +119,52 @@ describe('manual DM phase-4 documentation (issue #97)', () => {
     }
   })
 })
+
+/**
+ * Issue #152 release guard — the blob's SDP→identity binding, the paste
+ * cap, the wizard's optional expected-fingerprint field and the v4
+ * authenticated dm envelope header, as documented in spec §12.2, §9.2 and
+ * the security model.
+ */
+describe('manual DM blob signature and header authentication (issue #152)', () => {
+  it('documents the signed blob format (v2 with the sig field)', () => {
+    expect(spec).toContain('"v": 2, // the blob format')
+    expect(spec).toContain('"sig": "<base64>"')
+    expect(spec).toContain('ECDSA P-256 over SHA-256')
+    expect(spec).toContain("'gritos/manual-blob-sig/v2' ‖ v ‖ role ‖ idKey ‖ ephKey ‖ sdp")
+    expect(spec).toContain("even though the real peer's keys and fingerprint are intact")
+  })
+
+  it('pins the paste cap and its placement before any decoding', () => {
+    expect(spec).toContain('MAX_MANUAL_BLOB_CHARS')
+    expect(spec).toContain('16 384 stripped characters')
+    expect(spec).toContain('never pays the `atob`/`JSON.parse`')
+    expect(security).toContain('16 384 stripped characters')
+  })
+
+  it('states what the fingerprint comparison does and does not guarantee', () => {
+    // The signed blob changed the anchor's meaning: internal consistency is
+    // the signature's, identity attribution stays the comparison's, and a
+    // wholly replaced blob remains the comparison's failure mode.
+    expect(security).toContain('guaranteed by the blob itself')
+    expect(security).toContain('INTERNALLY consistent')
+    expect(security).toContain('replacing the WHOLE blob')
+    expect(security).toContain('expected fingerprint')
+    expect(spec).toContain('expected fingerprint')
+    // The residual whole-message drop risk is documented on both docs.
+    expect(security).toContain('Selective dropping of whole messages remains possible')
+    expect(spec).toContain('selective dropping of WHOLE messages')
+  })
+
+  it('pins the authenticated dm envelope header (v4) adopted by every DM path', () => {
+    expect(spec).toContain('`dm` requires `v: 4`')
+    expect(spec).toContain('dmHeaderAad')
+    expect(spec).toContain('renumbers to `v: 5`')
+    expect(security).toContain('`v: 4` DM envelopes')
+  })
+
+  it('features reference: the signature and the optional expected fingerprint', () => {
+    expect(features).toContain("bound together by the author's signature")
+    expect(features).toContain('expected fingerprint')
+  })
+})

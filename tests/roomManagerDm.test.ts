@@ -7,6 +7,7 @@ import {
   clearDmKeyCache,
   decryptDm,
   deriveDmKeyV3,
+  dmHeaderAad,
   encryptDm,
 } from '../src/lib/crypto/dm'
 import {
@@ -119,11 +120,15 @@ async function myRawKeyAndFingerprint(room: FakeTrysteroRoom): Promise<{
 }
 
 /** Seals a DM from A's side against B's announced material — the v3
- * derivation over the identity×ephemeral terms (spec §9.2, issue #138). */
+ * derivation over the identity×ephemeral terms (spec §9.2, issue #138).
+ * `header` carries ts/ttl overrides applied BEFORE sealing (issue #152:
+ * the header is authenticated, so it must vary through the header fields
+ * the seal covers, never by editing the sealed envelope). */
 async function sealFromA(
   text: string,
   toPeerId: string,
   mine: Awaited<ReturnType<typeof myRawKeyAndFingerprint>>,
+  header?: { ts?: number; ttl?: number },
 ): Promise<Envelope> {
   const key = await deriveDmKeyV3(
     A.keypair.privateKey,
@@ -135,38 +140,64 @@ async function sealFromA(
     A.ephFingerprint,
     mine.ephFingerprint,
   )
-  return sealFromAWithKey(key, text, toPeerId)
+  return sealFromAWithKey(key, text, toPeerId, header)
 }
 
-function sealFromAWithKey(key: CryptoKey, text: string, toPeerId: string): Promise<Envelope> {
-  return encryptDm(key, text).then((sealed) =>
-    createEnvelope({
-      from: A.id,
-      nick: 'zorro-bravo',
-      kind: 'dm',
-      to: toPeerId,
-      enc: true,
-      iv: sealed.iv,
-      body: sealed.payload,
-      v: DM_PROTOCOL_VERSION,
-    }),
-  )
+function sealFromAWithKey(
+  key: CryptoKey,
+  text: string,
+  toPeerId: string,
+  header?: { ts?: number; ttl?: number },
+): Promise<Envelope> {
+  // Issue #152 — the v4 envelope header is part of the seal (the AES-GCM
+  // additional data the receive path recomputes): build the envelope first,
+  // apply the ts/ttl variations to the header, seal over it, then fill
+  // iv/body.
+  const envelope = createEnvelope({
+    from: A.id,
+    nick: 'zorro-bravo',
+    kind: 'dm',
+    to: toPeerId,
+    enc: true,
+    iv: '',
+    body: '',
+    v: DM_PROTOCOL_VERSION,
+  })
+  if (header?.ts !== undefined) envelope.ts = header.ts
+  if (header?.ttl !== undefined) envelope.ttl = header.ttl
+  return encryptDm(key, text, dmHeaderAad(envelope)).then((sealed) => {
+    envelope.iv = sealed.iv
+    envelope.body = sealed.payload
+    return envelope
+  })
 }
 
 /**
  * Issue #21 — seals `text` with `key` via raw crypto.subtle, BYPASSING
  * encryptDm's send-side 4000-char cap (which only binds honest clients):
- * what a key-holding malicious peer can produce.
+ * what a key-holding malicious peer can produce. The header still rides the
+ * GCM additional data (issue #152) — a key-holding peer can seal ANY header,
+ * so the malicious-peer model includes a well-formed one.
  */
 async function sealFromAWithKeyRaw(
   key: CryptoKey,
   text: string,
   toPeerId: string,
 ): Promise<Envelope> {
+  const envelope = createEnvelope({
+    from: A.id,
+    nick: 'zorro-bravo',
+    kind: 'dm',
+    to: toPeerId,
+    enc: true,
+    iv: '',
+    body: '',
+    v: DM_PROTOCOL_VERSION,
+  })
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const ciphertext = new Uint8Array(
     await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv },
+      { name: 'AES-GCM', iv, additionalData: dmHeaderAad(envelope) as BufferSource },
       key,
       new TextEncoder().encode(text) as BufferSource,
     ),
@@ -174,16 +205,9 @@ async function sealFromAWithKeyRaw(
   const combined = new Uint8Array(iv.length + ciphertext.length)
   combined.set(iv)
   combined.set(ciphertext, iv.length)
-  return createEnvelope({
-    from: A.id,
-    nick: 'zorro-bravo',
-    kind: 'dm',
-    to: toPeerId,
-    enc: true,
-    iv: bytesToBase64(iv),
-    body: bytesToBase64(combined),
-    v: DM_PROTOCOL_VERSION,
-  })
+  envelope.iv = bytesToBase64(iv)
+  envelope.body = bytesToBase64(combined)
+  return envelope
 }
 
 /** Seals a DM from an arbitrary peer's side against B's announced material. */
@@ -202,17 +226,20 @@ async function sealFromX(
     peer.ephFingerprint,
     mine.ephFingerprint,
   )
-  const sealed = await encryptDm(key, text)
-  return createEnvelope({
+  const envelope = createEnvelope({
     from: peer.id,
     nick: 'desconocido',
     kind: 'dm',
     to: manager.getSelfPeerId(),
     enc: true,
-    iv: sealed.iv,
-    body: sealed.payload,
+    iv: '',
+    body: '',
     v: DM_PROTOCOL_VERSION,
   })
+  const sealed = await encryptDm(key, text, dmHeaderAad(envelope))
+  envelope.iv = sealed.iv
+  envelope.body = sealed.payload
+  return envelope
 }
 
 describe('incoming DM (RF-04, §9.2 v3)', () => {
@@ -265,7 +292,10 @@ describe('incoming DM (RF-04, §9.2 v3)', () => {
 
     expect(listener).toHaveBeenCalledWith(A.id, 'zorro-bravo', 'psst')
     unsubscribe()
-    room.receive('dm', { ...envelope, id: crypto.randomUUID() }, A.id)
+    // A FRESH sealed envelope (issue #152: the header is authenticated, so
+    // a fresh id requires a fresh seal) — the assertion is that the
+    // unsubscribed listener never fires again.
+    room.receive('dm', await sealFromA('otro', manager.getSelfPeerId(), mine), A.id)
     await flushMicrotasks()
     expect(listener).toHaveBeenCalledTimes(1)
   })
@@ -274,11 +304,12 @@ describe('incoming DM (RF-04, §9.2 v3)', () => {
     const { room } = await joinWithPeerA()
     const mine = await myRawKeyAndFingerprint(room)
 
-    const envelope = await sealFromA('secreto fugaz', manager.getSelfPeerId(), mine)
+    // The ttl rides the SEALED header (issue #152).
+    const envelope = await sealFromA('secreto fugaz', manager.getSelfPeerId(), mine, { ttl: 30 })
     // Real timers (Web Crypto): the append-time Date.now() sits between the
     // receive and the assertion — a range pins the receiver-clock rule.
     const receivedAt = Date.now()
-    room.receive('dm', { ...envelope, ttl: 30 }, A.id)
+    room.receive('dm', envelope, A.id)
     await flushMicrotasks()
 
     const landed = dmChannel(A.id).messages[0]
@@ -292,7 +323,7 @@ describe('incoming DM (RF-04, §9.2 v3)', () => {
     expect(channel.expiredCount).toBe(1)
 
     // No resurrection: a replay of the same envelope never re-enters.
-    room.receive('dm', { ...envelope, ttl: 30 }, A.id)
+    room.receive('dm', envelope, A.id)
     await flushMicrotasks()
     expect(dmChannel(A.id).messages).toHaveLength(0)
   })
@@ -445,9 +476,11 @@ describe('outgoing DM (RF-04, §9.2 v3)', () => {
       A.ephFingerprint,
       mine.ephFingerprint,
     )
-    await expect(decryptDm(key, { iv: wire.iv as string, payload: wire.body })).resolves.toBe(
-      'hola desde B',
-    )
+    // Issue #152 — the manager's v4 output authenticates its header, so the
+    // standalone derivation opens it only with the envelope's own AAD.
+    await expect(
+      decryptDm(key, { iv: wire.iv as string, payload: wire.body }, dmHeaderAad(wire)),
+    ).resolves.toBe('hola desde B')
 
     const channel = dmChannel(A.id)
     expect(channel.messages).toHaveLength(1)
@@ -725,8 +758,14 @@ describe('DM freshness and replay (issue #19)', () => {
     const { room } = await joinWithPeerA()
     const mine = await myRawKeyAndFingerprint(room)
 
-    const envelope = await sealFromA('capturada', manager.getSelfPeerId(), mine)
-    room.receive('dm', { ...envelope, ts: Date.now() - MAX_ENVELOPE_AGE_MS - 1 }, A.id)
+    // Issue #152 — the envelopes are aged through the SEALED header's ts
+    // (the ciphertext covers it now, exactly as with an honest sender whose
+    // stamp is old — the replay attacker model still replays the whole
+    // envelope).
+    const envelope = await sealFromA('capturada', manager.getSelfPeerId(), mine, {
+      ts: Date.now() - MAX_ENVELOPE_AGE_MS - 1,
+    })
+    room.receive('dm', envelope, A.id)
     await flushMicrotasks()
 
     // No channel, no message, no debounced receipt.
@@ -739,11 +778,13 @@ describe('DM freshness and replay (issue #19)', () => {
     const { room } = await joinWithPeerA()
     const mine = await myRawKeyAndFingerprint(room)
 
-    const envelope = await sealFromA('del futuro', manager.getSelfPeerId(), mine)
+    const envelope = await sealFromA('del futuro', manager.getSelfPeerId(), mine, {
+      ts: Date.now() + MAX_CLOCK_SKEW_MS + 30_000,
+    })
     // Far beyond the tolerance, not +1ms: the gate runs after real async
     // crypto work, so a hair-thin margin flips whenever the run is slow
     // (the exact boundary is pinned by the protocol unit tests instead).
-    room.receive('dm', { ...envelope, ts: Date.now() + MAX_CLOCK_SKEW_MS + 30_000 }, A.id)
+    room.receive('dm', envelope, A.id)
     await flushMicrotasks()
 
     expect(useAppStore.getState().dms[A.id]).toBeUndefined()
@@ -753,9 +794,11 @@ describe('DM freshness and replay (issue #19)', () => {
     const { room } = await joinWithPeerA()
     const mine = await myRawKeyAndFingerprint(room)
 
-    const envelope = await sealFromA('at the limit', manager.getSelfPeerId(), mine)
+    const envelope = await sealFromA('at the limit', manager.getSelfPeerId(), mine, {
+      ts: Date.now() - MAX_ENVELOPE_AGE_MS + 30_000,
+    })
     // 30s of slack inside the window, same real-timer reasoning as above.
-    room.receive('dm', { ...envelope, ts: Date.now() - MAX_ENVELOPE_AGE_MS + 30_000 }, A.id)
+    room.receive('dm', envelope, A.id)
     await flushMicrotasks()
 
     expect(dmChannel(A.id).messages).toHaveLength(1)
@@ -785,16 +828,37 @@ describe('DM freshness and replay (issue #19)', () => {
     const first = await joinWithPeerA('lobby')
     const mine = await myRawKeyAndFingerprint(first.room)
 
-    const envelope = await sealFromA('vieja', manager.getSelfPeerId(), mine)
+    // Issue #152 — the two deliveries share ONE id (the captured-envelope
+    // replay model), so the aged copy is sealed with its old ts in the
+    // header and the fresh copy is re-sealed under the SAME id.
+    const aged = await sealFromA('vieja', manager.getSelfPeerId(), mine, {
+      ts: Date.now() - MAX_ENVELOPE_AGE_MS - 1,
+    })
+    const fresh = await sealFromA('vieja', manager.getSelfPeerId(), mine)
+    fresh.id = aged.id
+    const key = await deriveDmKeyV3(
+      A.keypair.privateKey,
+      A.ephKeypair.privateKey,
+      mine.rawPublicKey,
+      mine.ephRawKey,
+      A.fingerprint,
+      mine.fingerprint,
+      A.ephFingerprint,
+      mine.ephFingerprint,
+    )
+    const sealed = await encryptDm(key, 'vieja', dmHeaderAad(fresh))
+    fresh.iv = sealed.iv
+    fresh.body = sealed.payload
+
     // First-ever delivery of this id, already aged beyond the window — a
     // captured envelope replayed after a reload reset the dedup set.
-    first.room.receive('dm', { ...envelope, ts: Date.now() - MAX_ENVELOPE_AGE_MS - 1 }, A.id)
+    first.room.receive('dm', aged, A.id)
     await flushMicrotasks()
     expect(useAppStore.getState().dms[A.id]).toBeUndefined()
 
     // Freshness runs before dedup: the rejected stale copy must not block
     // the same id arriving inside the window.
-    first.room.receive('dm', envelope, A.id)
+    first.room.receive('dm', fresh, A.id)
     await flushMicrotasks()
     expect(dmChannel(A.id).messages).toHaveLength(1)
   })

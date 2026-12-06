@@ -6,7 +6,7 @@ import { cleanup, renderHook } from '@testing-library/react'
 import { useNotifications } from '../src/hooks/useNotifications'
 import * as manager from '../src/lib/p2p/roomManager'
 import { computeFingerprint } from '../src/lib/crypto/identity'
-import { deriveDmKeyV3, encryptDm, clearDmKeyCache } from '../src/lib/crypto/dm'
+import { deriveDmKeyV3, dmHeaderAad, encryptDm, clearDmKeyCache } from '../src/lib/crypto/dm'
 import { createEnvelope, DM_PROTOCOL_VERSION, type Envelope } from '../src/lib/p2p/protocol'
 import { useAppStore, INITIAL_APP_STATE } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
@@ -177,21 +177,22 @@ describe('useNotifications (RF-09 end to end)', () => {
       a.ephFingerprint,
       await computeFingerprint(mineEph),
     )
-    const sealed = await encryptDm(dmKey, 'can you see me?')
-    room.receive(
-      'dm',
-      createEnvelope({
-        from: 'peer-a',
-        nick: 'luna-cauta',
-        kind: 'dm',
-        to: manager.getSelfPeerId(),
-        enc: true,
-        iv: sealed.iv,
-        body: sealed.payload,
-        v: DM_PROTOCOL_VERSION,
-      }),
-      'peer-a',
-    )
+    // Issue #152 — the envelope header is sealed as AES-GCM additional
+    // data: build it first, seal over it, then fill iv/body.
+    const envelope = createEnvelope({
+      from: 'peer-a',
+      nick: 'luna-cauta',
+      kind: 'dm',
+      to: manager.getSelfPeerId(),
+      enc: true,
+      iv: '',
+      body: '',
+      v: DM_PROTOCOL_VERSION,
+    })
+    const sealed = await encryptDm(dmKey, 'can you see me?', dmHeaderAad(envelope))
+    envelope.iv = sealed.iv
+    envelope.body = sealed.payload
+    room.receive('dm', envelope, 'peer-a')
     await flushCrypto()
 
     expect(FakeNotification.instances).toHaveLength(1)

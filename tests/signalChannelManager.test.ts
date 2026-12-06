@@ -31,6 +31,7 @@ import {
   canonicalFingerprint,
   decryptDm,
   deriveDmKeyV3,
+  dmHeaderAad,
   encryptDm,
 } from '../src/lib/crypto/dm'
 import {
@@ -187,10 +188,10 @@ async function keyFromBSide(peer: FakeRemotePeer, room: FakeTrysteroRoom): Promi
   )
 }
 
-/** Seals a dm envelope from B's side with the shared v2 key. */
+/** Seals a dm envelope from B's side with the shared v2 key, binding the
+ * envelope header as AES-GCM additional data (issue #152). */
 async function sealFromB(key: CryptoKey, text: string): Promise<Envelope> {
-  const sealed = await encryptDm(key, text)
-  return createEnvelope({
+  const envelope = createEnvelope({
     from: 'peer-b',
     nick: 'zorro-b',
     kind: 'dm',
@@ -199,10 +200,14 @@ async function sealFromB(key: CryptoKey, text: string): Promise<Envelope> {
     // ROOM connections, and none is joined here.
     to: FAKE_SELF_PEER_ID,
     enc: true,
-    iv: sealed.iv,
-    body: sealed.payload,
+    iv: '',
+    body: '',
     v: DM_PROTOCOL_VERSION,
   })
+  const sealed = await encryptDm(key, text, dmHeaderAad(envelope))
+  envelope.iv = sealed.iv
+  envelope.body = sealed.payload
+  return envelope
 }
 
 // ---------------------------------------------------------------------------
@@ -680,23 +685,27 @@ describe('knock-card mute key (issue #149, seam reconciled by #150)', () => {
 // ---------------------------------------------------------------------------
 
 describe('issue #150 — the swarm identity is the keys-derived fingerprint', () => {
-  /** Seals a dm envelope from `sender`'s side with the shared v3 key. */
+  /** Seals a dm envelope from `sender`'s side with the shared v3 key, the
+   * header bound as additional data (issue #152). */
   async function sealFrom(
     key: CryptoKey,
     sender: FakeRemotePeer,
     text: string,
   ): Promise<Envelope> {
-    const sealed = await encryptDm(key, text)
-    return createEnvelope({
+    const envelope = createEnvelope({
       from: sender.id,
       nick: 'mallory',
       kind: 'dm',
       to: FAKE_SELF_PEER_ID,
       enc: true,
-      iv: sealed.iv,
-      body: sealed.payload,
+      iv: '',
+      body: '',
       v: DM_PROTOCOL_VERSION,
     })
+    const sealed = await encryptDm(key, text, dmHeaderAad(envelope))
+    envelope.iv = sealed.iv
+    envelope.body = sealed.payload
+    return envelope
   }
 
   it('channel takeover: a spoofed whoami + sealed DM from an honest-keyed attacker lands in its OWN channel, never the contact’s', async () => {
@@ -951,14 +960,19 @@ describe('DM over the signal swarm (E2EE v2 round trip)', () => {
     expect(own?.authorId).toBe('self')
     expect(own?.status).toBe('sent')
 
-    // B opens the directed envelope with the SAME shared v2 key.
+    // B opens the directed envelope with the SAME shared v2 key (the v4
+    // header authentication included — issue #152).
     const sent = room.action('dm').sends[0]
     expect(sent?.options).toEqual({ target: peer.id })
     const envelope = sent?.data as Envelope
     expect(envelope.kind).toBe('dm')
     expect(envelope.v).toBe(DM_PROTOCOL_VERSION)
     expect(envelope.to).toBe(peer.id)
-    const opened = await decryptDm(key, { iv: envelope.iv ?? '', payload: envelope.body })
+    const opened = await decryptDm(
+      key,
+      { iv: envelope.iv ?? '', payload: envelope.body },
+      dmHeaderAad(envelope),
+    )
     expect(opened).toBe('hello signal')
   })
 

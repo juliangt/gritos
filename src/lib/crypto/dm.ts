@@ -1,4 +1,10 @@
-import { MAX_PLAINTEXT_LENGTH } from '../p2p/protocol'
+import {
+  DM_PROTOCOL_VERSION,
+  MAX_PLAINTEXT_LENGTH,
+  createEnvelope,
+  type Envelope,
+} from '../p2p/protocol'
+import { sanitizeRemoteNick } from '../nickname'
 
 /**
  * 1:1 direct-message E2EE — spec.md §9.2:
@@ -31,6 +37,23 @@ import { MAX_PLAINTEXT_LENGTH } from '../p2p/protocol'
  * The `info` separator moves to 'gritos/dm/v3' and the `dm` Envelope to
  * `v: 3`; v2 joins v1 as a fixed legacy format (no longer sent nor
  * accepted).
+ *
+ * v4 (spec.md §9.2, issue #152): the envelope HEADER enters the AES-GCM
+ * authentication. v3 sealed only the text, so an on-path party (the class
+ * of attacker a substituted manual-SDP creates — the MITM becomes the DTLS
+ * endpoint) could rewrite the envelope's `id`, `ts`, `ttl`, `to` or `nick`
+ * undetectably: force a duplicate drop, push `ts` out of the freshness
+ * window, force a self-destruct. v4 seals the text with the ENTIRE
+ * normalized header as AES-GCM ADDITIONAL DATA (`dmHeaderAad`), so any
+ * header edit breaks the GCM tag on the receiving end. The derivation is
+ * unchanged; the `dm` Envelope moves to `v: 4` and the headerless v3 DM
+ * format joins v1/v2 as a fixed legacy format. Selective dropping of WHOLE
+ * messages remains possible on every channel — an on-path party can always
+ * discard a complete envelope — and is documented as such (spec §9.5,
+ * §12.2). The password-room chat path (§9.3) reuses the same sealing
+ * helpers with NO header (chat is a v1 broadcast whose header any peer
+ * could forge anyway — the accepted §9.5 control-plane trade-off), so
+ * `header` stays optional.
  *
  * Everything runs on Web Crypto (`crypto.subtle`); no hand-rolled primitives.
  */
@@ -483,14 +506,29 @@ export function clearDmKeyCache(): void {
  * Encrypts `plaintext` with the shared DM key: random 12-byte IV, AES-GCM,
  * payload = base64(IV ‖ ciphertext). Plaintext above the protocol limit
  * (4000 chars, §7.3) is rejected before any crypto work.
+ *
+ * `header` (optional, issue #152) is the AES-GCM ADDITIONAL DATA: fed the
+ * envelope's canonical header (`dmHeaderAad`), it authenticates every
+ * header field without transmitting it — the receiver recomputes it from
+ * the received envelope and any altered field breaks the GCM tag. Omitted
+ * (undefined) the seal stays headerless: the §9.3 chat path's exact legacy
+ * wire format.
  */
-export async function encryptDm(key: CryptoKey, plaintext: string): Promise<SealedPayload> {
+export async function encryptDm(
+  key: CryptoKey,
+  plaintext: string,
+  header?: Uint8Array,
+): Promise<SealedPayload> {
   if (plaintext.length > MAX_PLAINTEXT_LENGTH) {
     throw new RangeError(`The message exceeds the limit of ${MAX_PLAINTEXT_LENGTH} characters`)
   }
   const iv = crypto.getRandomValues(new Uint8Array(DM_IV_BYTES))
   const ciphertext = new Uint8Array(
-    await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, textEncoder.encode(plaintext)),
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: header as BufferSource | undefined },
+      key,
+      textEncoder.encode(plaintext),
+    ),
   )
   const combined = new Uint8Array(DM_IV_BYTES + ciphertext.length)
   combined.set(iv)
@@ -502,9 +540,15 @@ export async function encryptDm(key: CryptoKey, plaintext: string): Promise<Seal
  * Decrypts a sealed DM payload: splits the 12-byte IV from the payload blob
  * and verifies the GCM tag. Tampered or wrong-key ciphertexts reject with
  * OperationError; malformed (too short / bad base64) payloads throw before
- * any decryption.
+ * any decryption. `header` must carry the SAME additional data the seal
+ * used (`dmHeaderAad` of the received envelope) — a mismatched or tampered
+ * header rejects exactly like a wrong key (issue #152).
  */
-export async function decryptDm(key: CryptoKey, payload: SealedPayload): Promise<string> {
+export async function decryptDm(
+  key: CryptoKey,
+  payload: SealedPayload,
+  header?: Uint8Array,
+): Promise<string> {
   const combined = base64ToBytes(payload.payload)
   if (combined.length <= DM_IV_BYTES) {
     throw new RangeError('Payload DM demasiado corto')
@@ -515,9 +559,90 @@ export async function decryptDm(key: CryptoKey, payload: SealedPayload): Promise
   const iv = combined.slice(0, DM_IV_BYTES)
   const ciphertext = combined.slice(DM_IV_BYTES)
   const plaintext = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv },
+    { name: 'AES-GCM', iv, additionalData: header as BufferSource | undefined },
     key,
     ciphertext as BufferSource,
   )
   return textDecoder.decode(plaintext)
+}
+
+// ---------------------------------------------------------------------------
+// Envelope header authentication (§9.2, issue #152)
+// ---------------------------------------------------------------------------
+
+/**
+ * The canonical AES-GCM additional data of a dm envelope (§9.2, issue
+ * #152): a fixed-order JSON array over the NORMALIZED header fields —
+ * `[v, id, ts, from, nick, kind, to, ttl]`, UTF-8 encoded.
+ *
+ * Determinism contract, both ends must derive the identical bytes:
+ * `nick` runs through `sanitizeRemoteNick` (the §7.2/issue #28 boundary
+ * normalization `parseEnvelope` applies on receive), so the sender must
+ * seal over the SANITIZED form — the only value both ends see identically.
+ * Absent `to`/`ttl` serialize as null. `kind` is constant 'dm' and `iv` is
+ * left out deliberately: the IV rides inside the GCM-authenticated payload
+ * blob and is already cross-checked against the envelope field by
+ * `decryptDm`.
+ *
+ * Call it on BOTH sides: senders over the envelope they are about to
+ * transmit (see `sealDmEnvelope`), receivers over the `parseEnvelope`
+ * output. Any wire edit to an authenticated field then changes the
+ * additional data and fails the GCM tag (the tampering is detected, never
+ * silent).
+ */
+export function dmHeaderAad(envelope: Envelope): Uint8Array {
+  const header = JSON.stringify([
+    envelope.v,
+    envelope.id,
+    envelope.ts,
+    envelope.from,
+    sanitizeRemoteNick(envelope.nick) ?? '',
+    envelope.kind,
+    envelope.to ?? null,
+    envelope.ttl ?? null,
+  ])
+  return textEncoder.encode(header)
+}
+
+/** The header fields a dm sender fixes before sealing (§7.2). */
+export interface DmSealFields {
+  /** Author identity on the wire (transport peerId or canonical fp). */
+  from: string
+  /** Author nickname at send time; sealed over its sanitized form. */
+  nick: string
+  /** Recipient identity on the wire (dm envelopes are directed). */
+  to: string
+  /** Optional self-destruct timer in whole seconds (§7.2, issue #96). */
+  ttl?: number
+}
+
+/**
+ * Builds and seals a complete v4 dm envelope in one step (§9.2, issue
+ * #152): fresh id/ts via `createEnvelope` (`v: DM_PROTOCOL_VERSION`,
+ * `kind: 'dm'`, `enc: true`), the header additional data computed over that
+ * exact envelope, then `encryptDm`'s GCM seal. The `iv`/`body` fields are
+ * filled from the sealed payload afterwards — the additional data never
+ * includes them. Plaintext above the protocol limit rejects before any
+ * envelope survives (the caller discards the whole thing on rejection).
+ */
+export async function sealDmEnvelope(
+  key: CryptoKey,
+  fields: DmSealFields,
+  plaintext: string,
+): Promise<Envelope> {
+  const envelope = createEnvelope({
+    from: fields.from,
+    nick: fields.nick,
+    kind: 'dm',
+    to: fields.to,
+    enc: true,
+    iv: '',
+    body: '',
+    v: DM_PROTOCOL_VERSION,
+    ...(fields.ttl !== undefined ? { ttl: fields.ttl } : {}),
+  })
+  const sealed = await encryptDm(key, plaintext, dmHeaderAad(envelope))
+  envelope.iv = sealed.iv
+  envelope.body = sealed.payload
+  return envelope
 }

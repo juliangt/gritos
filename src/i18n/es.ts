@@ -519,6 +519,12 @@ export const es: Translations = {
   'wizard.blobErrorFingerprint':
     'La huella no coincide con la clave: la invitación está corrupta o ha sido manipulada.',
   'wizard.blobErrorSdp': 'La invitación contiene una descripción de conexión no válida.',
+  // Issue #152 — la firma del blob (SDP ligado a la clave de identidad).
+  'wizard.blobErrorSignature':
+    'La firma de la invitación no coincide con su contenido: ha sido manipulada.',
+
+  // Issue #152 — campo opcional de huella esperada en las pantallas de pegado.
+  'wizard.expectedFingerprintLabel': 'Huella esperada de tu contacto (opcional)',
 
   'wizard.peerErrorBadBlob': 'El texto pegado no es una respuesta válida para esta invitación.',
   'wizard.peerErrorFingerprintMismatch': 'La huella de la respuesta no coincide con la esperada.',

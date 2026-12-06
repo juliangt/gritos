@@ -2,10 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Modal } from '../common/Modal'
 import { ManualBlobError, ManualPeerError, type ManualPeerState } from '../../lib/p2p/manualPeer'
 import { useT, t } from '../../i18n/index'
-import {
-  manualBlobErrorText,
-  manualPeerErrorText,
-} from '../settings/messages'
+import { manualBlobErrorText, manualPeerErrorText } from '../settings/messages'
 import { useRoomManager } from '../../hooks/useRoomManager'
 
 /**
@@ -20,6 +17,12 @@ import { useRoomManager } from '../../hooks/useRoomManager'
  *   are only created on connect).
  * - A rejected paste shows the inline error and keeps the wizard open — the
  *   engine semantics make the paste retryable (state untouched on rejection).
+ * - Issue #152: an OPTIONAL «expected fingerprint» field accompanies every
+ *   paste. When filled, the pasted blob's identity fingerprint must match —
+ *   a mismatch is refused with an explicit error and NEVER opens a channel
+ *   (the engine rejects before any transport touch; the blobs themselves are
+ *   also signature-bound to their identity key, so a substituted SDP cannot
+ *   hide behind a matching fingerprint).
  * - Machine-guard failures (`failed`) and post-connect drops surface the
  *   visible error + «Start over» (RNF-07): a new exchange always needs
  *   a fresh engine and fresh blobs (§12.2 reconnection).
@@ -66,6 +69,12 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
   const [blob, setBlob] = useState('')
   /** Draft of the textarea the user pastes into. */
   const [pasted, setPasted] = useState('')
+  /**
+   * Issue #152 — optional out-of-band comparison anchor: the fingerprint
+   * the pasted blob MUST carry. Empty = no expectation (the field is an
+   * opt-in hardening, never a requirement).
+   */
+  const [expectedFingerprint, setExpectedFingerprint] = useState('')
   const [errorText, setErrorText] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const closeTimerRef = useRef<number | null>(null)
@@ -99,6 +108,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
     setScreen('pick')
     setBlob('')
     setPasted('')
+    setExpectedFingerprint('')
     setErrorText(null)
     setCopied(false)
   }, [clearTimers])
@@ -156,6 +166,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
     setErrorText(null)
     setBlob('')
     setPasted('')
+    setExpectedFingerprint('')
     setScreen('answerPaste')
     startManualDmAnswer(handleEvent).then(
       () => {},
@@ -169,7 +180,11 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
 
   const handleGenerateAnswer = () => {
     setErrorText(null)
-    pasteManualInvite(pasted).then(
+    const expected = expectedFingerprint.trim()
+    pasteManualInvite(
+      pasted,
+      expected === '' ? undefined : { expectedPeerFingerprint: expected },
+    ).then(
       (answerBlob) => {
         if (!openRef.current) return
         setBlob(answerBlob)
@@ -186,7 +201,11 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
 
   const handleConnect = () => {
     setErrorText(null)
-    pasteManualAnswer(pasted).then(
+    const expected = expectedFingerprint.trim()
+    pasteManualAnswer(
+      pasted,
+      expected === '' ? undefined : { expectedPeerFingerprint: expected },
+    ).then(
       () => {
         if (!openRef.current) return
         setPasted('')
@@ -205,6 +224,7 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
     setScreen('pick')
     setBlob('')
     setPasted('')
+    setExpectedFingerprint('')
     setErrorText(null)
   }
 
@@ -295,6 +315,18 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
               placeholder={t('wizard.pasteAnswerLabel')}
               className="w-full resize-none break-all rounded-md border border-border bg-bg p-2 font-mono text-[10px] leading-snug focus:border-accent"
             />
+            {/* Issue #152 — optional out-of-band anchor: a filled field makes
+             * the connect refuse any answer carrying another fingerprint. */}
+            <input
+              type="text"
+              aria-label={t('wizard.expectedFingerprintLabel')}
+              value={expectedFingerprint}
+              onChange={(event) => setExpectedFingerprint(event.target.value)}
+              placeholder={t('wizard.expectedFingerprintLabel')}
+              spellCheck={false}
+              autoComplete="off"
+              className="w-full break-all rounded-md border border-border bg-bg p-2 font-mono text-[10px] focus:border-accent"
+            />
             <button
               type="button"
               onClick={handleConnect}
@@ -327,6 +359,18 @@ export function ManualDmWizard(props: { open: boolean; onClose: () => void }) {
               rows={6}
               placeholder={t('wizard.pasteInviteLabel')}
               className="w-full resize-none break-all rounded-md border border-border bg-bg p-2 font-mono text-[10px] leading-snug focus:border-accent"
+            />
+            {/* Issue #152 — optional out-of-band anchor for the invite too:
+             * a filled field makes the answer refuse a foreign fingerprint. */}
+            <input
+              type="text"
+              aria-label={t('wizard.expectedFingerprintLabel')}
+              value={expectedFingerprint}
+              onChange={(event) => setExpectedFingerprint(event.target.value)}
+              placeholder={t('wizard.expectedFingerprintLabel')}
+              spellCheck={false}
+              autoComplete="off"
+              className="w-full break-all rounded-md border border-border bg-bg p-2 font-mono text-[10px] focus:border-accent"
             />
             <button
               type="button"

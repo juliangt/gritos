@@ -3,6 +3,7 @@ import {
   CONNECT_GUARD_MS,
   ICE_GATHER_GUARD_MS,
   MANUAL_BLOB_VERSION,
+  MAX_MANUAL_BLOB_CHARS,
   ManualBlobError,
   ManualPeerEngine,
   ManualPeerError,
@@ -10,8 +11,10 @@ import {
   createInviteBlob,
   parseManualBlob,
   setPeerConnectionFactory,
+  signManualBlob,
+  type ManualBlobFields,
 } from '../src/lib/p2p/manualPeer'
-import { createSessionIdentity } from '../src/lib/crypto/identity'
+import { createSessionIdentity, identitySigningKey } from '../src/lib/crypto/identity'
 import type { SessionIdentity } from '../src/lib/crypto/identity'
 import { generateEphemeralSession } from '../src/lib/crypto/sessionEphemeral'
 import type { EphemeralSession } from '../src/lib/crypto/sessionEphemeral'
@@ -21,6 +24,7 @@ import {
   canonicalFingerprint,
   clearDmKeyCache,
   deriveDmKeyV3,
+  dmHeaderAad,
   encryptDm,
 } from '../src/lib/crypto/dm'
 import {
@@ -252,17 +256,34 @@ async function connectWithCallbacks(
   return { a, b, pair, inviteBlob, answerBlob }
 }
 
-/** Builds blob fields for the pure encode/decode tests. */
-function blobFields(role: 'invite' | 'answer') {
+/**
+ * Builds blob fields for the pure encode/decode tests, SIGNED by the
+ * author's identity key (issue #152 — every honest blob is signed).
+ * `author` defaults to the A fixtures; the foreign-blob tests pass B's.
+ */
+async function blobFields(
+  role: 'invite' | 'answer',
+  author?: { session: SessionIdentity; ephemeral: EphemeralSession },
+): Promise<ManualBlobFields> {
+  const session = author?.session ?? sessionA
+  const ephemeral = author?.ephemeral ?? ephA
+  const sdp = {
+    type: role === 'invite' ? ('offer' as const) : ('answer' as const),
+    sdp: 'v=0\r\ns=-\r\n',
+  }
+  const signingKey = await identitySigningKey(session.keypair.privateKey)
   return {
     nick: 'zorro-a',
-    fingerprint: sessionA.identity.fingerprint,
-    idKey: sessionA.rawPublicKey,
-    ephKey: ephA.rawPublicKey,
-    sdp: {
-      type: role === 'invite' ? ('offer' as const) : ('answer' as const),
-      sdp: 'v=0\r\ns=-\r\n',
-    },
+    fingerprint: session.identity.fingerprint,
+    idKey: session.rawPublicKey,
+    ephKey: ephemeral.rawPublicKey,
+    sdp,
+    signature: await signManualBlob(signingKey, {
+      role,
+      idKey: session.rawPublicKey,
+      ephKey: ephemeral.rawPublicKey,
+      sdp: sdp.sdp,
+    }),
   }
 }
 
@@ -276,7 +297,9 @@ async function tamperBlob(
   return bytesToBase64(new TextEncoder().encode(JSON.stringify(raw)))
 }
 
-/** Seals a dm envelope from A's side with the standalone §9.2 v3 key. */
+/** Seals a dm envelope from A's side with the standalone §9.2 v3 key,
+ * binding the envelope header as AES-GCM additional data (issue #152 —
+ * what the engine's receive path now demands of every v4 dm). */
 async function sealStandaloneEnvelope(text: string, ts?: number): Promise<Envelope> {
   const key = await deriveDmKeyV3(
     sessionA.keypair.privateKey,
@@ -288,17 +311,19 @@ async function sealStandaloneEnvelope(text: string, ts?: number): Promise<Envelo
     ephA.fingerprint,
     ephB.fingerprint,
   )
-  const sealed = await encryptDm(key, text)
   const envelope = createEnvelope({
     from: canonicalFingerprint(sessionA.identity.fingerprint),
     nick: 'zorro-a',
     kind: 'dm',
     to: canonicalFingerprint(sessionB.identity.fingerprint),
     enc: true,
-    iv: sealed.iv,
-    body: sealed.payload,
+    iv: '',
+    body: '',
     v: DM_PROTOCOL_VERSION,
   })
+  const sealed = await encryptDm(key, text, dmHeaderAad(envelope))
+  envelope.iv = sealed.iv
+  envelope.body = sealed.payload
   if (ts !== undefined) envelope.ts = ts
   return envelope
 }
@@ -309,7 +334,7 @@ async function sealStandaloneEnvelope(text: string, ts?: number): Promise<Envelo
 
 describe('blob encode/decode (§12.2)', () => {
   it('round-trips an invite blob: keys, recomputed fingerprints, offer SDP', async () => {
-    const blob = createInviteBlob(blobFields('invite'))
+    const blob = createInviteBlob(await blobFields('invite'))
     const parsed = await parseManualBlob(blob)
 
     expect(parsed.role).toBe('invite')
@@ -324,35 +349,116 @@ describe('blob encode/decode (§12.2)', () => {
   })
 
   it('round-trips an answer blob as an answer/answer pair', async () => {
-    const parsed = await parseManualBlob(createAnswerBlob(blobFields('answer')))
+    const parsed = await parseManualBlob(createAnswerBlob(await blobFields('answer')))
     expect(parsed.role).toBe('answer')
     expect(parsed.sdp.type).toBe('answer')
   })
 
-  it('pins the blob version tag', () => {
-    expect(MANUAL_BLOB_VERSION).toBe(1)
+  it('pins the blob version tag (v2 = the signed format of issue #152)', () => {
+    expect(MANUAL_BLOB_VERSION).toBe(2)
   })
 
-  it('rejects an unknown version', async () => {
-    const blob = await tamperBlob(createInviteBlob(blobFields('invite')), (raw) => {
-      raw.v = 2
+  it('rejects an unknown version (v1 included: the unsigned legacy format)', async () => {
+    // v1 is the pre-#152 unsigned format — rejected like any other unknown
+    // version, no legacy degradation.
+    const legacy = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
+      raw.v = 1
     })
-    await expect(parseManualBlob(blob)).rejects.toMatchObject({
+    await expect(parseManualBlob(legacy)).rejects.toMatchObject({
+      name: 'ManualBlobError',
+      reason: 'version',
+    })
+
+    const future = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
+      raw.v = 3
+    })
+    await expect(parseManualBlob(future)).rejects.toMatchObject({
       name: 'ManualBlobError',
       reason: 'version',
     })
   })
 
   it('rejects a fingerprint that does not match SHA-256(idKey) (§12.2 tamper check)', async () => {
-    const blob = await tamperBlob(createInviteBlob(blobFields('invite')), (raw) => {
+    const blob = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
       raw.fp = sessionB.identity.fingerprint // a valid fingerprint of ANOTHER key
     })
     await expect(parseManualBlob(blob)).rejects.toMatchObject({ reason: 'fingerprint' })
 
-    const nonsense = await tamperBlob(createInviteBlob(blobFields('invite')), (raw) => {
+    const nonsense = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
       raw.fp = '0000 0000 0000 0000 0000 0000 0000 0000'
     })
     await expect(parseManualBlob(nonsense)).rejects.toBeInstanceOf(ManualBlobError)
+  })
+
+  // Issue #152 — the SDP is bound to the identity key by the blob's `sig`.
+  describe('blob signature (issue #152)', () => {
+    it('rejects an SDP modified after signing even with the keys intact', async () => {
+      // The exact MITM of the issue: decode, swap ONLY the SDP, re-encode.
+      // The fingerprint still matches the real identity key, but the
+      // signature no longer covers the wire SDP.
+      const attackerSdp = 'v=0\r\no=- 1 1 IN IP4 6.6.6.6\r\na=fingerprint:sha-256 00:11:22:33\r\n'
+      const tampered = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
+        raw.sdp = { type: 'offer', sdp: attackerSdp }
+      })
+      const parsed = await parseManualBlob(tampered).then(
+        () => {
+          throw new Error('the tampered blob must not parse')
+        },
+        (error: unknown) => error,
+      )
+      expect(parsed).toBeInstanceOf(ManualBlobError)
+      expect((parsed as ManualBlobError).reason).toBe('signature')
+    })
+
+    it('rejects a missing, malformed or foreign-key signature', async () => {
+      // Removed outright.
+      const removed = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
+        delete raw.sig
+      })
+      await expect(parseManualBlob(removed)).rejects.toMatchObject({ reason: 'signature' })
+
+      // Not valid base64.
+      const malformed = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
+        raw.sig = '&&& no es base64 &&&'
+      })
+      await expect(parseManualBlob(malformed)).rejects.toMatchObject({ reason: 'signature' })
+
+      // A valid signature of a DIFFERENT key: B signs a blob whose idKey is
+      // still A's — verification runs against the blob's OWN idKey, so the
+      // foreign signature fails.
+      const foreignSig = await signManualBlob(
+        await identitySigningKey(sessionB.keypair.privateKey),
+        {
+          role: 'invite',
+          idKey: sessionA.rawPublicKey,
+          ephKey: ephA.rawPublicKey,
+          sdp: 'v=0\r\ns=-\r\n',
+        },
+      )
+      const foreign = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
+        raw.sig = bytesToBase64(foreignSig)
+      })
+      await expect(parseManualBlob(foreign)).rejects.toMatchObject({ reason: 'signature' })
+    })
+
+    it('rejects an oversized paste BEFORE any decoding', async () => {
+      // Over the cap: rejected with the encoding reason without ever
+      // reaching the base64/JSON decode (a bomb never pays the decode).
+      const bomb = 'A'.repeat(MAX_MANUAL_BLOB_CHARS + 1)
+      await expect(parseManualBlob(bomb)).rejects.toMatchObject({
+        name: 'ManualBlobError',
+        reason: 'encoding',
+      })
+      // The cap measures the whitespace-stripped wire length, so padded
+      // bombs die the same way.
+      const padded = bomb.replace(/(.{40})/g, '$1\n  ')
+      await expect(parseManualBlob(padded)).rejects.toMatchObject({ reason: 'encoding' })
+
+      // A blob at the cap boundary is DECODED (and fails downstream, not at
+      // the cap): the cap only bites above the limit.
+      const atCap = 'A'.repeat(MAX_MANUAL_BLOB_CHARS)
+      await expect(parseManualBlob(atCap)).rejects.toBeInstanceOf(ManualBlobError)
+    })
   })
 
   it('rejects malformed base64 and non-JSON payloads', async () => {
@@ -364,41 +470,41 @@ describe('blob encode/decode (§12.2)', () => {
   })
 
   it('tolerates clipboard whitespace and line wraps in the base64 (§12.2)', async () => {
-    const blob = createInviteBlob(blobFields('invite'))
+    const blob = createInviteBlob(await blobFields('invite'))
     const wrapped = blob.replace(/(.{40})/g, '$1\n  ')
     const parsed = await parseManualBlob(wrapped)
     expect(parsed.fingerprint).toBe(sessionA.identity.fingerprint)
   })
 
   it('rejects missing or wrong-length keys (exactly 65 bytes, §9.1)', async () => {
-    const missing = await tamperBlob(createInviteBlob(blobFields('invite')), (raw) => {
+    const missing = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
       delete raw.ephKey
     })
     await expect(parseManualBlob(missing)).rejects.toMatchObject({ reason: 'keys' })
 
-    const shortId = await tamperBlob(createInviteBlob(blobFields('invite')), (raw) => {
+    const shortId = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
       raw.idKey = bytesToBase64(new Uint8Array(64))
     })
     await expect(parseManualBlob(shortId)).rejects.toMatchObject({ reason: 'keys' })
 
-    const badBase64 = await tamperBlob(createInviteBlob(blobFields('invite')), (raw) => {
+    const badBase64 = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
       raw.ephKey = '&&&no es base64&&&'
     })
     await expect(parseManualBlob(badBase64)).rejects.toMatchObject({ reason: 'keys' })
   })
 
   it('rejects role/SDP incoherence (invite⇔offer, answer⇔answer)', async () => {
-    const swapped = await tamperBlob(createInviteBlob(blobFields('invite')), (raw) => {
+    const swapped = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
       raw.sdp = { type: 'answer', sdp: 'v=0\r\ns=-\r\n' }
     })
     await expect(parseManualBlob(swapped)).rejects.toMatchObject({ reason: 'role' })
 
-    const noSdp = await tamperBlob(createInviteBlob(blobFields('invite')), (raw) => {
+    const noSdp = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
       delete raw.sdp
     })
     await expect(parseManualBlob(noSdp)).rejects.toMatchObject({ reason: 'role' })
 
-    const unknownRole = await tamperBlob(createInviteBlob(blobFields('invite')), (raw) => {
+    const unknownRole = await tamperBlob(createInviteBlob(await blobFields('invite')), (raw) => {
       raw.role = 'renegotiate'
     })
     await expect(parseManualBlob(unknownRole)).rejects.toMatchObject({ reason: 'role' })
@@ -431,7 +537,9 @@ describe('state machine — role A (idle → invite-ready → answer-pasted → 
     const a = makeEngine('invite')
 
     // acceptAnswer in idle.
-    await expect(a.acceptAnswer(createAnswerBlob(blobFields('answer')))).rejects.toMatchObject({
+    await expect(
+      a.acceptAnswer(createAnswerBlob(await blobFields('answer'))),
+    ).rejects.toMatchObject({
       code: 'illegal-transition',
     })
     expect(a.currentState).toBe('idle')
@@ -467,15 +575,12 @@ describe('state machine — role A (idle → invite-ready → answer-pasted → 
     const a = makeEngine('invite')
     await createInviteWithGather(a, () => pair.pcA)
 
-    // A consistent answer blob of a DIFFERENT identity (crafted purely: no
-    // PC needed for the reject path).
-    const foreign = createAnswerBlob({
-      nick: 'zorro-b',
-      fingerprint: sessionB.identity.fingerprint,
-      idKey: sessionB.rawPublicKey,
-      ephKey: ephB.rawPublicKey,
-      sdp: { type: 'answer', sdp: 'v=0\r\ns=-\r\n' },
-    })
+    // A consistent answer blob of a DIFFERENT identity, SIGNED by that
+    // identity (issue #152): crafted purely, no PC needed for the reject
+    // path.
+    const foreign = createAnswerBlob(
+      await blobFields('answer', { session: sessionB, ephemeral: ephB }),
+    )
     await expect(
       a.acceptAnswer(foreign, { expectedPeerFingerprint: sessionC.identity.fingerprint }),
     ).rejects.toMatchObject({ code: 'fingerprint-mismatch' })
@@ -530,7 +635,7 @@ describe('state machine — role B (idle → invite-pasted → answer-ready → 
     const answerBlob = await acceptInviteWithGather(
       b,
       () => pair.pcB,
-      createInviteBlob(blobFields('invite')),
+      createInviteBlob(await blobFields('invite')),
     )
 
     expect(states).toEqual(['invite-pasted', 'answer-ready'])
@@ -545,7 +650,7 @@ describe('state machine — role B (idle → invite-pasted → answer-ready → 
     const pair = createFakePeerPair()
     installFakePeerConnectionFactory([pair.pcB])
     const b = makeEngine('answer')
-    const inviteBlob = createInviteBlob(blobFields('invite'))
+    const inviteBlob = createInviteBlob(await blobFields('invite'))
     const answerBlob = await acceptInviteWithGather(b, () => pair.pcB, inviteBlob)
     expect(b.currentState).toBe('answer-ready')
 
@@ -556,6 +661,26 @@ describe('state machine — role B (idle → invite-pasted → answer-ready → 
     await expect(other.acceptInvite(answerBlob)).rejects.toMatchObject({ code: 'bad-blob' })
     expect(other.currentState).toBe('idle')
     await expect(other.createInvite()).rejects.toMatchObject({ code: 'illegal-transition' })
+  })
+
+  it('rejects an invite whose fingerprint differs from the expected one (issue #152)', async () => {
+    const pair = createFakePeerPair()
+    // Only B's engine runs here; the mismatch must refuse BEFORE any PC is
+    // created (the factory queues a single PC and must never be consumed).
+    installFakePeerConnectionFactory([pair.pcB])
+    const b = makeEngine('answer')
+    const inviteBlob = createInviteBlob(await blobFields('invite'))
+
+    await expect(
+      b.acceptInvite(inviteBlob, { expectedPeerFingerprint: sessionC.identity.fingerprint }),
+    ).rejects.toMatchObject({ code: 'fingerprint-mismatch' })
+    expect(b.currentState).toBe('idle')
+    expect(pair.pcB.remoteDescription).toBeNull()
+
+    // The same invite against its OWN expected fingerprint proceeds.
+    const answerBlob = await acceptInviteWithGather(b, () => pair.pcB, inviteBlob)
+    expect(b.currentState).toBe('answer-ready')
+    expect(answerBlob.length).toBeGreaterThan(0)
   })
 
   it('a corrupted invite leaves idle untouched and no pc is created', async () => {
@@ -570,7 +695,7 @@ describe('state machine — role B (idle → invite-pasted → answer-ready → 
     const pair = createFakePeerPair()
     installFakePeerConnectionFactory([pair.pcB])
     const b = makeEngine('answer')
-    await acceptInviteWithGather(b, () => pair.pcB, createInviteBlob(blobFields('invite')))
+    await acceptInviteWithGather(b, () => pair.pcB, createInviteBlob(await blobFields('invite')))
 
     b.cancel()
     expect(b.currentState).toBe('closed')
@@ -671,7 +796,7 @@ describe('guards (§12.2 timeouts)', () => {
     const pairB = createFakePeerPair()
     installFakePeerConnectionFactory([pairB.pcB])
     const b = makeEngine('answer')
-    await acceptInviteWithGather(b, () => pairB.pcB, createInviteBlob(blobFields('invite')))
+    await acceptInviteWithGather(b, () => pairB.pcB, createInviteBlob(await blobFields('invite')))
     b.cancel()
     expect(b.currentState).toBe('closed')
 
@@ -837,6 +962,78 @@ describe('end-to-end over the fake pair (§12.2 wire)', () => {
     expect(received).toEqual([])
   })
 
+  it('a tampered envelope header never delivers (v4 AAD, issue #152)', async () => {
+    const received: string[] = []
+    const handshake = await connectedPair({
+      callbacks: { onDmMessage: (envelope, text) => received.push(`${envelope.id}:${text}`) },
+    })
+
+    // The exact on-path attacker of the issue (the SDP-substituting MITM is
+    // the DTLS endpoint here): for EACH header field, send a fresh dm, take
+    // ITS wire frame, edit ONE field, redeliver. Each tampered id is fresh
+    // (dedup cannot mask the attack) and the edit itself must fail the GCM
+    // authentication — silent discard, never delivery under altered
+    // metadata.
+    const tamperedPayloads: Array<[string, (payload: Record<string, unknown>) => void]> = [
+      // id rewritten (the duplicate-drop vector).
+      [
+        'id',
+        (p) => {
+          p.id = '11111111-1111-4111-8111-111111111111'
+        },
+      ],
+      // ts shifted WITHIN the freshness window (the freshness guard cannot
+      // catch it — only the authenticated header does).
+      [
+        'ts',
+        (p) => {
+          p.ts = (p.ts as number) - 1_000
+        },
+      ],
+      // ttl attached (the forced self-destruct vector).
+      [
+        'ttl',
+        (p) => {
+          p.ttl = 30
+        },
+      ],
+      // ttl rewritten on an honest ttl'd message (600 s → 30 s).
+      [
+        'ttl swap',
+        (p) => {
+          p.ttl = 30
+        },
+      ],
+      // to redirected (the routing filter drops it before decrypt — the
+      // assertion is non-delivery either way, §12.2).
+      [
+        'to',
+        (p) => {
+          p.to = canonicalFingerprint(sessionC.identity.fingerprint)
+        },
+      ],
+      // nick rewritten (the display-poisoning vector).
+      [
+        'nick',
+        (p) => {
+          p.nick = 'suplantador'
+        },
+      ],
+    ]
+    for (const [what, mutate] of tamperedPayloads) {
+      const before = received.length
+      await handshake.a.sendDm(what === 'ttl swap' ? 'ttl original' : 'intacto', 600)
+      await flushCrypto()
+      expect(received.length, `honest send failed before the "${what}" tamper`).toBe(before + 1)
+      const wire = handshake.pair.pcA.localChannel?.sent.at(-1) as string
+      const frame = JSON.parse(wire) as { action: string; payload: Record<string, unknown> }
+      mutate(frame.payload)
+      handshake.pair.pcB.remoteChannel?.receive(JSON.stringify(frame))
+      await flushCrypto()
+      expect(received.length, `the "${what}" tamper delivered`).toBe(before + 1)
+    }
+  })
+
   it('nothing is ever sent before connected (DTLS + application E2EE)', async () => {
     const pair = createFakePeerPair()
     installFakePeerConnectionFactory([pair.pcA, pair.pcB])
@@ -881,7 +1078,8 @@ describe('end-to-end over the fake pair (§12.2 wire)', () => {
     expect(received).toEqual(['paridad §9.2'])
 
     // And in the other direction: the engine's send opens under the
-    // standalone derivation.
+    // standalone derivation (the v4 header authentication included —
+    // the additional data recomputed from the wire envelope, issue #152).
     const sent = await handshake.a.sendDm('paridad inversa')
     const keyB = await deriveDmKeyV3(
       sessionB.keypair.privateKey,
@@ -894,7 +1092,7 @@ describe('end-to-end over the fake pair (§12.2 wire)', () => {
       ephA.fingerprint,
     )
     const text = await import('../src/lib/crypto/dm').then((dm) =>
-      dm.decryptDm(keyB, { iv: sent.iv ?? '', payload: sent.body }),
+      dm.decryptDm(keyB, { iv: sent.iv ?? '', payload: sent.body }, dmHeaderAad(sent)),
     )
     expect(text).toBe('paridad inversa')
   })
