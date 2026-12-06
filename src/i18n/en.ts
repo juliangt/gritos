@@ -555,9 +555,16 @@ export const en = {
   /** Room feed accessible name (MessageFeed label; {name} stays literal). */
   'chat.roomFeedLabel': 'Messages in #{name}',
 
-  /** Empty-layout hint and the mobile drawer's accessible name. */
-  'chat.noActiveRoomHint':
-    'No active room. Join one from the sidebar (press Ctrl/Cmd+B to show it).',
+  /**
+   * Audit E9 — the empty-layout state is actionable: this muted hint sits
+   * above a «Join a room» primary CTA (opening the inline join form) and
+   * the suggested rooms as direct-join buttons. Touch-appropriate on
+   * purpose: no keyboard-shortcut references — the old hint sent touch
+   * users to Ctrl/Cmd+B, a combo a phone will never press. The mobile
+   * drawer's accessible name follows.
+   */
+  'chat.noActiveRoomHint': 'No active room yet. Pick a suggested room or join one by name.',
+  'chat.noActiveRoomJoinCta': 'Join a room',
   'chat.sidebarDrawerLabel': 'Sidebar',
 
   /** Audit B6 — the drawer header ✕: the panel's first in-drawer close control. */

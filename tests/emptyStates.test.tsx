@@ -2,7 +2,7 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
 import { MessageFeed } from '../src/components/chat/MessageFeed'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
@@ -14,6 +14,7 @@ import {
   EMPTY_ROOM_FEED_TEXT,
 } from '../src/lib/feed'
 import { t } from '../src/i18n/index'
+import { SUGGESTED_ROOMS } from '../src/lib/rooms'
 import { buildRoomLink } from '../src/lib/shareLinks'
 import { QR_DIALOG_LABEL } from '../src/components/settings/messages'
 import { useAppStore, type Identity, type Message } from '../src/stores/useAppStore'
@@ -312,5 +313,77 @@ describe('Audit D11 — empty room call to action', () => {
     expect(screen.queryByText(DISCOVERY_SENTENCE)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: SHARE_CTA })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: QR_CTA })).not.toBeInTheDocument()
+  })
+})
+
+/**
+ * Audit E9 (P2) — the no-active-room state had no action: a bare hint that
+ * pointed at the sidebar and referenced Ctrl/Cmd+B, a shortcut a touch
+ * device will never press. The state is now a small centered block — one
+ * muted line, a «Join a room» primary CTA opening an INLINE JoinRoomPopover
+ * (self-contained, so it cannot fight the sidebar's instance and works
+ * whatever the sidebar is doing — collapsed or drawer closed) and the
+ * sidebar's suggested rooms as secondary buttons that join directly through
+ * the same `joinRoomFocused` seam RoomList's suggestion rows fire.
+ */
+describe('Audit E9 — actionable no-active-room state', () => {
+  const HINT = t('chat.noActiveRoomHint')
+  const JOIN_CTA = t('chat.noActiveRoomJoinCta')
+  const JOIN_FORM_LABEL = t('sidebar.joinByNameLabel')
+
+  beforeEach(() => {
+    // This block runs after the auto-join suites above: start from NO rooms
+    // and no focused view (the module-level store has no reset helper).
+    useAppStore.setState({ activeView: null, rooms: {}, dms: {}, manualDms: {} })
+    useSettingsStore.getState().setSettings({ autoJoinLobby: false })
+    useAppStore.getState().setIdentity(IDENTITY)
+  })
+
+  it('renders the muted hint, the join CTA and the suggested rooms, with no keyboard references', () => {
+    render(<App />)
+    // Queries scope to the empty-state main: the desktop sidebar (rendered
+    // alongside) lists the same suggested rooms.
+    const empty = within(screen.getByRole('main'))
+
+    // The hint is pinned verbatim so a copy change is a visible test change.
+    expect(empty.getByText(HINT)).toBeInTheDocument()
+    expect(empty.getByRole('button', { name: JOIN_CTA })).toBeInTheDocument()
+    // The SUGGESTED_ROOMS constant — none active yet, so every one renders.
+    for (const name of SUGGESTED_ROOMS) {
+      expect(empty.getByRole('button', { name: `#${name}` })).toBeInTheDocument()
+    }
+
+    // Touch-appropriate copy: the empty-state main must not mention any
+    // keyboard shortcut (the old hint's Ctrl/Cmd+B).
+    expect(screen.getByRole('main').textContent).not.toMatch(/Ctrl|Cmd|⌘/)
+  })
+
+  it('the «Join a room» CTA opens the inline join affordance', () => {
+    render(<App />)
+    const empty = within(screen.getByRole('main'))
+    expect(empty.queryByRole('form', { name: JOIN_FORM_LABEL })).not.toBeInTheDocument()
+
+    fireEvent.click(empty.getByRole('button', { name: JOIN_CTA }))
+    // The popover mounts INLINE — independent of the sidebar instance (the
+    // sidebar's own popover stays closed).
+    expect(empty.getByRole('form', { name: JOIN_FORM_LABEL })).toBeInTheDocument()
+    expect(screen.getAllByRole('form', { name: JOIN_FORM_LABEL })).toHaveLength(1)
+  })
+
+  it('a suggested-room button joins AND focuses the room (the sidebar row action)', async () => {
+    render(<App />)
+    const empty = within(screen.getByRole('main'))
+    fireEvent.click(empty.getByRole('button', { name: '#lobby' }))
+
+    await waitFor(() => {
+      const state = useAppStore.getState()
+      expect(
+        state.activeView?.kind === 'room' && state.rooms[state.activeView.id]?.name === 'lobby',
+      ).toBe(true)
+    })
+    // The whole block is gone once a room is active.
+    expect(screen.queryByRole('main')).not.toBeInTheDocument()
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: JOIN_CTA })).not.toBeInTheDocument()
   })
 })

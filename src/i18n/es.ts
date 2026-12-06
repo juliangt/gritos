@@ -369,8 +369,14 @@ export const es: Translations = {
 
   'chat.roomFeedLabel': 'Mensajes en #{name}',
 
+  // Audit E9 — the empty-layout state is actionable: this muted hint sits
+  // above a «Unirse a una sala» primary CTA (opening the inline join form)
+  // and the suggested rooms as direct-join buttons. Touch-appropriate on
+  // purpose: no keyboard-shortcut references — the old hint sent touch
+  // users to Ctrl/Cmd+B, a combo a phone will never press.
   'chat.noActiveRoomHint':
-    'No hay ninguna sala activa. Únete a una desde la barra lateral (pulsa Ctrl/Cmd+B para mostrarla).',
+    'Aún no hay ninguna sala activa. Elige una sala sugerida o únete a una por su nombre.',
+  'chat.noActiveRoomJoinCta': 'Unirse a una sala',
   'chat.sidebarDrawerLabel': 'Barra lateral',
 
   'chat.sidebarDrawerClose': 'Cerrar la barra lateral',
