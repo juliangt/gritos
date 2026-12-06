@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useSettingsStore } from '../../stores/useSettingsStore'
+import { useAppStore } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
+import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { CloseIcon } from '../common/icons'
@@ -15,7 +17,11 @@ import { Toggle } from './Toggle'
  * reconnectAll(). Valid values persist instantly; invalid ones show the
  * inline (locale-live) error and are not saved. Issue #30: a toggle decides
  * whether TURN credentials persist in this browser — off keeps them
- * session-only (memory), and both states carry a disclosure.
+ * session-only (memory), and both states carry a disclosure. Audit F3: the
+ * Reconnect-all action is a demoted (secondary) control that asks for
+ * consent through the shared ConfirmDialog while any room/DM is actually
+ * connected, and a muted pending-changes notice surfaces when the tab holds
+ * uncommitted draft edits while live.
  */
 
 /** wss:// scheme + something after it. */
@@ -67,6 +73,19 @@ export function NetworkTab() {
   const setSettings = useSettingsStore((state) => state.setSettings)
   // Never bootstraps an identity; reconnect-all acts on the session only.
   const { reconnectAll } = useRoomManager({ ensureIdentity: false })
+
+  // Audit F3 — "something live": at least one room has actually connected
+  // (peers on the mesh) or a DM channel (room-backed, manual or global) is
+  // available. A session that is only hunting ('searching', zero peers) has
+  // nothing to drop — a reconnect just re-arms the same hunt — so there the
+  // confirmation would be noise and the action runs directly.
+  const hasLiveConnections = useAppStore(
+    (state) =>
+      Object.values(state.rooms).some((room) => room.status === 'connected') ||
+      Object.values(state.dms).some((channel) => channel.available) ||
+      Object.values(state.manualDms).some((channel) => channel.available),
+  )
+  const [reconnectConfirmOpen, setReconnectConfirmOpen] = useState(false)
 
   // Draft lists: valid values commit to the store on every change; invalid
   // ones stay in the draft and surface the inline error instead.
@@ -140,6 +159,33 @@ export function NetworkTab() {
     setMaxRoomsDraft(String(clamped))
     setMaxRoomsError(null)
     setSettings({ maxActiveRooms: clamped })
+  }
+
+  // Audit F3 — the pending signal: every VALID edit commits to the store
+  // instantly (the handlers above), so a draft that differs from the saved
+  // settings is exactly an edit still in flight. Each draft is compared in
+  // its SAVED form — the same shape the handlers write — so blank rows never
+  // count as changes, and the ICE side runs BOTH sides through the same rows
+  // round-trip so representational quirks (a stored TURN entry without the
+  // empty-string username/credential the draft form carries) never read as
+  // pending. No alarm: the notice renders as the muted warning-border
+  // callout next to the reconnect action.
+  const draftsDirty = useMemo(() => {
+    const draftTrackers = trackerDraft.map((url) => url.trim()).filter((url) => url !== '')
+    if (JSON.stringify(draftTrackers) !== JSON.stringify(settings.trackers)) return true
+    const draftIce = rowsToSettings(iceDraft)
+    const savedIce = rowsToSettings(rowsFromSettings(settings.iceServers))
+    if (JSON.stringify(draftIce) !== JSON.stringify(savedIce)) return true
+    return Number.parseInt(maxRoomsDraft, 10) !== settings.maxActiveRooms
+  }, [trackerDraft, iceDraft, maxRoomsDraft, settings])
+
+  // Audit F3 — the B7 consent pattern: with something live, Reconnect-all
+  // opens the shared ConfirmDialog first (cancel/Esc/backdrop abort); with
+  // nothing live it acts immediately — no pointless dialog. The manager call
+  // itself is untouched.
+  const requestReconnectAll = (): void => {
+    if (hasLiveConnections) setReconnectConfirmOpen(true)
+    else void reconnectAll()
   }
 
   return (
@@ -305,16 +351,43 @@ export function NetworkTab() {
 
       <div className="flex flex-col gap-2 border-t border-border pt-3">
         <p className="text-xs text-muted">{t('settings.reconnectNote')}</p>
-        {/* Audit C4 — the Reconnect-all primary from the shared variant (it
-            had hover only; it now carries the press and disabled states too). */}
+        {/* Audit F3 — the pending-changes notice: only while the tab holds
+            uncommitted draft edits AND a connection is live. The warning
+            token renders as the left-border accent only (its pinned C8 duty
+            is non-text fill), with the line itself in the muted hint tone —
+            a nudge, not an alarm. */}
+        {draftsDirty && hasLiveConnections && (
+          <p className="border-l-2 border-warning pl-2 text-xs text-muted">
+            {t('settings.pendingChangesNotice')}
+          </p>
+        )}
+        {/* Audits C4 + F3 — the demoted Reconnect-all: a disruptive bulk
+            action, not a primary CTA. The shared secondary variant carries
+            the complete hover/press/disabled state set. */}
         <button
           type="button"
-          onClick={() => void reconnectAll()}
-          className={buttonStyle('primary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+          onClick={requestReconnectAll}
+          className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
         >
           {t('settings.reconnectAll')}
         </button>
       </div>
+
+      {/* Audit F3 — the B7 wiring: consent before the drop, focus starts on
+          Cancel. The confirm button stays the plain primary: disruptive but
+          recoverable (connections re-establish), so the danger variant stays
+          reserved for the destructive actions. */}
+      <ConfirmDialog
+        open={reconnectConfirmOpen}
+        title={t('settings.reconnectAll')}
+        body={t('settings.reconnectConfirmBody')}
+        confirmLabel={t('settings.reconnectConfirm')}
+        onConfirm={() => {
+          setReconnectConfirmOpen(false)
+          void reconnectAll()
+        }}
+        onCancel={() => setReconnectConfirmOpen(false)}
+      />
     </div>
   )
 }

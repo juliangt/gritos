@@ -416,6 +416,14 @@ export const en = {
   /** Network tab — the 1–6 active-room cap and the reconnect-all action. */
   'settings.maxActiveRoomsLabel': 'Active room limit',
   'settings.reconnectAll': 'Reconnect all',
+  /** Audit F3 — the reconnect-all confirmation (shown while any room/DM is
+   * connected; the title and confirm button reuse `settings.reconnectAll`/
+   * `settings.reconnectConfirm`) and the pending-changes notice for
+   * uncommitted draft edits while live. */
+  'settings.reconnectConfirm': 'Reconnect',
+  'settings.reconnectConfirmBody':
+    'This drops every active connection and reconnects from the new settings. Continue?',
+  'settings.pendingChangesNotice': 'Changes pending — reconnect to apply.',
 
   /** Appearance tab — the theme radio group (labels only: the persisted
    * ThemeChoice VALUES 'light'/'dark'/'system' are data, never translated). */

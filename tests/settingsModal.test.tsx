@@ -433,6 +433,113 @@ describe('Red tab (RF-07)', () => {
   })
 })
 
+describe('Network tab — reconnect confirmation + pending notice (audit F3)', () => {
+  /** Joins a room and drives a fake peer in, i.e. store status 'connected'. */
+  async function joinConnectedRoom(): Promise<string> {
+    const connection = await manager.joinRoom('lobby')
+    fake.rooms[0].peerJoin('peer-1')
+    expect(useAppStore.getState().rooms[connection.roomId]?.status).toBe('connected')
+    return connection.roomId
+  }
+
+  it('renders Reconnect all with the shared secondary variant (C4/F3 styling pin)', () => {
+    renderModal()
+    const button = screen.getByRole('button', { name: 'Reconnect all' })
+    expect(button).toHaveClass('bg-surface', 'border-border-strong')
+    expect(button).not.toHaveClass('bg-accent')
+  })
+
+  it('acts immediately while nothing is connected — no dialog for a hunting room', async () => {
+    const connection = await manager.joinRoom('lobby')
+    const firstRoom = fake.rooms[0]
+    expect(useAppStore.getState().rooms[connection.roomId]?.status).toBe('searching')
+
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect all' }))
+
+    expect(screen.queryByRole('dialog', { name: 'Reconnect all' })).not.toBeInTheDocument()
+    await waitFor(() => expect(fake.joinRoomFn).toHaveBeenCalledTimes(2))
+    expect(firstRoom.leave).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for confirmation while a room is connected and re-joins on confirm', async () => {
+    await joinConnectedRoom()
+    const firstRoom = fake.rooms[0]
+
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect all' }))
+
+    // The exact F3 copy, inside a dialog; nothing has dropped before the
+    // explicit confirm.
+    expect(screen.getByRole('dialog', { name: 'Reconnect all' })).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'This drops every active connection and reconnects from the new settings. Continue?',
+      ),
+    ).toBeInTheDocument()
+    expect(firstRoom.leave).not.toHaveBeenCalled()
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+    await waitFor(() => expect(fake.joinRoomFn).toHaveBeenCalledTimes(2))
+    expect(firstRoom.leave).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog', { name: 'Reconnect all' })).not.toBeInTheDocument()
+  })
+
+  it('leaves every connection untouched while the dialog is cancelled', async () => {
+    await joinConnectedRoom()
+    const firstRoom = fake.rooms[0]
+
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect all' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByRole('dialog', { name: 'Reconnect all' })).not.toBeInTheDocument()
+    expect(firstRoom.leave).not.toHaveBeenCalled()
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the pending-changes notice while connected with uncommitted draft edits', async () => {
+    await joinConnectedRoom()
+
+    renderModal()
+    expect(screen.queryByText(en['settings.pendingChangesNotice'])).not.toBeInTheDocument()
+
+    // An in-flight invalid edit: the draft differs from the saved store.
+    fireEvent.click(screen.getByRole('button', { name: 'Add tracker' }))
+    fireEvent.change(screen.getByLabelText('Tracker 1'), { target: { value: 'http://no' } })
+
+    // The muted-callout shape: the warning token lives in the left-border
+    // accent only; the text stays the muted hint tone (not an alarm).
+    const notice = screen.getByText(en['settings.pendingChangesNotice'])
+    expect(notice).toHaveClass('text-muted', 'border-l-2', 'border-warning')
+  })
+
+  it('retires the notice once the draft commits (valid edits save instantly)', async () => {
+    await joinConnectedRoom()
+
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Add tracker' }))
+    const input = screen.getByLabelText('Tracker 1')
+    fireEvent.change(input, { target: { value: 'http://no' } })
+    expect(screen.getByText(en['settings.pendingChangesNotice'])).toBeInTheDocument()
+
+    // Fixing the URL is a valid edit: it commits to the store, the draft
+    // matches the saved settings again and the notice disappears.
+    fireEvent.change(input, { target: { value: 'wss://relay.example:443' } })
+    expect(useSettingsStore.getState().settings.trackers).toEqual(['wss://relay.example:443'])
+    expect(screen.queryByText(en['settings.pendingChangesNotice'])).not.toBeInTheDocument()
+  })
+
+  it('shows no notice for edited drafts while nothing is connected', () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Add tracker' }))
+    fireEvent.change(screen.getByLabelText('Tracker 1'), { target: { value: 'http://no' } })
+
+    expect(screen.queryByText(en['settings.pendingChangesNotice'])).not.toBeInTheDocument()
+  })
+})
+
 describe('Privacy tab (RF-07/RF-08)', () => {
   it('shows the permission states and enables the toggle only when granted', async () => {
     stubNotification('default')
