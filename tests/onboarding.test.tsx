@@ -6,7 +6,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { OnboardingScreen } from '../src/components/onboarding/OnboardingScreen'
 import { en } from '../src/i18n/en'
 import { getLocale, setLocale } from '../src/i18n/index'
-import { resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
+import {
+  DEFAULT_RELAY_URLS,
+  resetManagerForTests,
+  setJoinRoomFactory,
+} from '../src/lib/p2p/roomManager'
+import { deriveRoomId } from '../src/lib/crypto/hashes'
 import { useAppStore } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { IDENTITY_STORAGE_KEY } from '../src/lib/crypto/identity'
@@ -30,10 +35,22 @@ afterEach(() => {
   resetManagerForTests()
   setJoinRoomFactory(null)
   vi.useRealTimers()
+  // Issue #288 — the deep-link test routes through a '#room=' hash; drop
+  // it so later tests mount with a clean URL.
+  window.history.pushState({}, '', '/')
 })
 
 const input = () => screen.getByLabelText('Your nickname') as HTMLInputElement
 const submitForm = () => fireEvent.submit(screen.getByRole('form', { name: 'Enter the room' }))
+
+// Issue #288 — the relay picker's controls, addressed the way the
+// RelayPicker suite addresses them (the en dictionary pins the strings).
+const summaryButton = () => screen.getByRole('button', { name: /^Relays:/ })
+const openPicker = () => fireEvent.click(summaryButton())
+const customRadio = () => screen.getByRole('radio', { name: en['onboarding.relaysModeCustom'] })
+const relayAddInput = () =>
+  screen.getByLabelText(en['onboarding.relaysAddLabel']) as HTMLInputElement
+const relayAddButton = () => screen.getByRole('button', { name: en['onboarding.relaysAddButton'] })
 
 describe('OnboardingScreen (RF-01, spec §10.2)', () => {
   it('renders the spec layout: mark, logo, field, Surprise me, Enter →', () => {
@@ -259,5 +276,172 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     await new Promise((resolve) => setTimeout(resolve, 25))
     expect(fake.joinRoomFn).not.toHaveBeenCalled()
     expect(useAppStore.getState().activeView).toBeNull()
+  })
+})
+
+describe('OnboardingScreen relay picker (issue #288)', () => {
+  it('joins with no relayConfig while the app defaults are in effect (untouched first visit)', async () => {
+    render(<OnboardingScreen />)
+    submitForm()
+
+    // The lobby auto-join is the session's first connection; with no user
+    // choice the config carries no relayConfig at all (`buildSwarmConfig`
+    // only sets it for a non-empty stored list).
+    await waitFor(() => {
+      expect(fake.configs.length).toBeGreaterThan(0)
+    })
+    expect(fake.configs[0]?.config).not.toHaveProperty('relayConfig')
+  })
+
+  it('carries the chosen relays into the first connection: catalog picks in order, custom appended last', async () => {
+    render(<OnboardingScreen />)
+    openPicker()
+    fireEvent.click(customRadio())
+
+    // Two catalog relays, in library order...
+    const first = DEFAULT_RELAY_URLS[0] as string
+    const second = DEFAULT_RELAY_URLS[1] as string
+    fireEvent.click(screen.getByRole('checkbox', { name: first }))
+    fireEvent.click(screen.getByRole('checkbox', { name: second }))
+    // ...then one custom relay through the manual-entry form.
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://custom.example' } })
+    fireEvent.click(relayAddButton())
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(fake.configs.length).toBeGreaterThan(0)
+    })
+    const config = fake.configs[0]?.config as { relayConfig?: { urls?: string[] } }
+    // Exactly the chosen three, in order: the two catalog ticks as ticked,
+    // the custom entry last — no other bundled relay leaks in.
+    expect(config.relayConfig?.urls).toEqual([first, second, 'wss://custom.example'])
+    for (const url of DEFAULT_RELAY_URLS) {
+      if (url !== first && url !== second) {
+        expect(config.relayConfig?.urls).not.toContain(url)
+      }
+    }
+  })
+
+  it('never joins a room through the picker (R1): tick, add and remove leave the fake call-free', () => {
+    render(<OnboardingScreen />)
+    openPicker()
+    fireEvent.click(customRadio())
+
+    fireEvent.click(screen.getByRole('checkbox', { name: DEFAULT_RELAY_URLS[0] as string }))
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://custom.example' } })
+    fireEvent.click(relayAddButton())
+    fireEvent.click(screen.getByRole('button', { name: 'Remove wss://custom.example' }))
+
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    expect(fake.configs).toHaveLength(0)
+  })
+
+  it('with autoJoinLobby off, the chosen relays persist and nothing joins', async () => {
+    useSettingsStore.getState().setSettings({ autoJoinLobby: false })
+    render(<OnboardingScreen />)
+    openPicker()
+    fireEvent.click(customRadio())
+    fireEvent.click(screen.getByRole('checkbox', { name: DEFAULT_RELAY_URLS[0] as string }))
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    // No lobby join (the setting is off) and no picker-triggered join (R1).
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    // The choice survived the whole enter sequence.
+    expect(useSettingsStore.getState().settings.trackers).toEqual([DEFAULT_RELAY_URLS[0]])
+  })
+
+  it('still joins the #room= deep-linked room, over the chosen relays (issue #41 x #288)', async () => {
+    window.history.pushState({}, '', '/#room=enlace')
+    render(<OnboardingScreen />)
+    openPicker()
+    fireEvent.click(customRadio())
+    fireEvent.click(screen.getByRole('checkbox', { name: DEFAULT_RELAY_URLS[0] as string }))
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    // The linked room is joined AND focused (the lobby may also join per
+    // settings; the link wins the focus) — the chosen relays ride its
+    // join config, and the hash is consumed.
+    const linkedRoomId = await deriveRoomId('enlace')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: linkedRoomId })
+    })
+    const linked = fake.configs.find((entry) => entry.roomId === linkedRoomId)
+    expect(linked?.config).toMatchObject({ relayConfig: { urls: [DEFAULT_RELAY_URLS[0]] } })
+    expect(window.location.hash).toBe('')
+  })
+
+  it('disables every picker control while Entering…, the disclosure toggle included', async () => {
+    render(<OnboardingScreen />)
+    // Expand BEFORE pressing Enter: the toggle will be disabled once busy,
+    // so the inner controls must already be rendered to be asserted.
+    openPicker()
+    fireEvent.click(customRadio())
+
+    // The busy test's gate: hold the FIRST keypair generation open so the
+    // entering window is observable.
+    const subtle = crypto.subtle
+    const realGenerateKey = subtle.generateKey.bind(subtle)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const spy = vi
+      .spyOn(subtle, 'generateKey')
+      .mockImplementation(
+        (...args: Parameters<typeof realGenerateKey>) =>
+          realGenerateKey(...args).then((keypair) => gate.then(() => keypair)),
+      )
+
+    try {
+      fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+      submitForm()
+
+      expect(screen.getByRole('button', { name: 'Entering…' })).toBeDisabled()
+      // The disclosure toggle sits under the screen's disabled fieldset;
+      // the picker's inner controls under its own `disabled` plumbing.
+      expect(summaryButton()).toBeDisabled()
+      expect(customRadio()).toBeDisabled()
+      expect(screen.getByRole('radio', { name: en['onboarding.relaysModeDefault'] })).toBeDisabled()
+      for (const box of screen.getAllByRole('checkbox')) {
+        expect(box).toBeDisabled()
+      }
+      expect(relayAddInput()).toBeDisabled()
+      expect(relayAddButton()).toBeDisabled()
+
+      release()
+      await waitFor(() => {
+        expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('shows the chosen-count summary after unmount + remount (the choice persists)', () => {
+    const first = DEFAULT_RELAY_URLS[0] as string
+    const { unmount } = render(<OnboardingScreen />)
+    openPicker()
+    fireEvent.click(customRadio())
+    fireEvent.click(screen.getByRole('checkbox', { name: first }))
+    expect(screen.getByRole('button', { name: 'Relays: 1 chosen' })).toBeInTheDocument()
+
+    unmount()
+    render(<OnboardingScreen />)
+    // The summary derives from storage alone (R4): the collapsed picker
+    // announces the persisted count on the fresh mount.
+    expect(screen.getByRole('button', { name: 'Relays: 1 chosen' })).toBeInTheDocument()
   })
 })

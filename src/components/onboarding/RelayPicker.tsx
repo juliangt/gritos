@@ -137,6 +137,7 @@ export function RelayPicker({ disabled = false }: { disabled?: boolean }) {
         <button
           type="button"
           onClick={() => setExpanded((open) => !open)}
+          disabled={disabled}
           aria-expanded={expanded}
           aria-controls={BODY_ID}
           className={

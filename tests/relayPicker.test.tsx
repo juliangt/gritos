@@ -314,12 +314,18 @@ describe('RelayPicker removal fallback (issue #288, rule R5)', () => {
 })
 
 describe('RelayPicker disabled state (issue #288)', () => {
-  it('disables every control: mode radios, checkboxes, remove buttons, input and submit', () => {
+  it('disables every control: the disclosure toggle, mode radios, checkboxes, remove buttons, input and submit', () => {
     const relay = 'wss://relay.example'
     useSettingsStore.getState().setSettings({ trackers: [relay] })
-    render(<RelayPicker disabled />)
-    openPicker()
+    const view = render(<RelayPicker />)
 
+    // Open the body while enabled (the toggle ignores clicks while
+    // disabled, so the expansion happens first), then disable everything.
+    openPicker()
+    view.rerender(<RelayPicker disabled />)
+
+    const toggle = screen.getByRole('button', { name: /^Relays:/ })
+    expect(toggle).toBeDisabled()
     // The mode radios disable through the native disabled-fieldset floor.
     expect(screen.getByRole('radio', { name: en['onboarding.relaysModeDefault'] })).toBeDisabled()
     expect(customRadio()).toBeDisabled()
