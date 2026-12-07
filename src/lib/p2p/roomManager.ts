@@ -5,6 +5,7 @@ import {
   joinRoom as trysteroJoinRoom,
   type JoinRoomConfig,
   type MessageAction,
+  type PeerInfo,
   type Room as TrysteroRoom,
   setRelayConnectivity,
 } from '@trystero-p2p/nostr'
@@ -78,6 +79,12 @@ import {
 } from '../crypto/dm'
 import { mentionsNickname } from '../markdown/parse'
 import { decryptRoomMessage, deriveRoomKey, encryptRoomMessage } from '../crypto/roomKey'
+import {
+  classifyLink,
+  type LinkPath,
+  type StatsLike,
+  type StatsReportLike,
+} from './transportStats'
 import { t } from '../../i18n/index'
 import { dropRecentRoom, pushRecentRoom, removeRecentRoom, saveRecentRooms } from '../recentRooms'
 import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
@@ -1624,6 +1631,87 @@ export function getActiveRoomCount(): number {
 /** M3 seam — the raw ECDH public key announced by a peer, when received. */
 export function getPeerRawKey(roomId: string, peerId: string): Uint8Array | null {
   return connections.get(roomId)?.peerKeys.get(peerId) ?? null
+}
+
+// ---------------------------------------------------------------------------
+// Transport diagnostics (issue #295, task 1) — read-only sampling (rule R7)
+// ---------------------------------------------------------------------------
+
+/**
+ * Issue #295 (task 1) — samples how every peer of a joined room is reached:
+ * `{peerId: 'direct' | 'relay' | 'unknown'}`. This is the ONE new Trystero
+ * touch of the diagnostics feature (rule R1): it reads `getPeers()` — the
+ * library's typed surface — and calls `getStats()` on each peer's live
+ * `PeerInfo.connection`. That `direct` field is NOT the transport signal
+ * (it marks local peer entries vs mesh-routed ones; a TURN-reached peer is
+ * still `direct: true` there), so the real classification is the standard
+ * selected-candidate-pair read of the raw connection, delegated to the pure
+ * `classifyLink` over the parsed report.
+ *
+ * Guarded by contract, never throwing (rule R7 — diagnostics cause no
+ * traffic and no disruption):
+ * - unknown/not-joined roomId → `{}` (the same convention as the other
+ *   room-scoped seams here, e.g. `getRoomSelfPeerId` returning ''),
+ * - a peer whose `connection` is null (mesh-routed peer) → `'unknown'`,
+ * - a `getStats()` that throws or a connection without one (closed or
+ *   non-WebRTC stand-ins) → `'unknown'` for that peer; getStats on a CLOSED
+ *   connection does not throw per spec — its frozen report simply classifies
+ *   as `'unknown'` (no live selected pair) through the same path.
+ *
+ * Async because the platform's `getStats()` is: the returned promise settles
+ * once every live connection has been sampled. Read-only and momentary —
+ * callers poll it (Task 5's cadence); nothing here opens sockets or probes.
+ */
+export async function getRoomTransport(roomId: string): Promise<Record<string, LinkPath>> {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return {}
+  let peers: Record<string, PeerInfo>
+  try {
+    peers = connection.trystero.getPeers()
+  } catch {
+    // getPeers is a synchronous read on the joined room handle; a throw
+    // means the handle is unusable right now — an empty sample, not an error.
+    return {}
+  }
+  const sampled = await Promise.all(
+    Object.entries(peers).map(async ([peerId, peer]): Promise<[string, LinkPath]> => [
+      peerId,
+      await samplePeerLinkPath(peer.connection),
+    ]),
+  )
+  const paths: Record<string, LinkPath> = {}
+  for (const [peerId, path] of sampled) {
+    paths[peerId] = path
+  }
+  return paths
+}
+
+/** One peer's verdict: guard the RTC surface, parse, classify (see above). */
+async function samplePeerLinkPath(peerConnection: RTCPeerConnection | null): Promise<LinkPath> {
+  if (peerConnection === null || typeof peerConnection.getStats !== 'function') {
+    return 'unknown'
+  }
+  let report: RTCStatsReport
+  try {
+    report = await peerConnection.getStats()
+  } catch {
+    return 'unknown'
+  }
+  return classifyLink(statsReportToRecord(report))
+}
+
+/**
+ * Flattens the live `RTCStatsReport` (an id → entry bag) into the plain
+ * record the pure classifier consumes. Real entries carry dozens of
+ * per-browser fields; the narrowing cast only fixes the VIEW — StatsLike
+ * types every field `unknown` and the classifier narrows what it reads.
+ */
+function statsReportToRecord(report: RTCStatsReport): StatsReportLike {
+  const parsed: StatsReportLike = {}
+  report.forEach((entry, id) => {
+    parsed[id] = entry as StatsLike
+  })
+  return parsed
 }
 
 // ---------------------------------------------------------------------------
