@@ -1165,4 +1165,12 @@ export const es: Translations = {
   'errors.roomNameInvalid': 'Nombre de sala no válido: "{name}"',
   'errors.invalidNickname': 'Apodo no válido: "{nickname}"',
   'errors.roomNotFound': 'No se encontró la sala #{name} con esa contraseña',
+
+  /**
+   * Issue #291 (R4) — the typed DirectModeError refusal of a join (or a
+   * reconnect of every room) while direct mode keeps the relays parked;
+   * thrown by roomManager before any state change.
+   */
+  'errors.directModeJoinBlocked':
+    'El modo directo está activo: los relays están desconectados. Apágalo en Ajustes → Red para entrar en salas.',
 }

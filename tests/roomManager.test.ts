@@ -798,6 +798,111 @@ describe('leave and reconnect (RF-02, RF-07)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Issue #291 task 1 — direct-mode seam and the join guard
+// ---------------------------------------------------------------------------
+
+describe('direct mode (issue #291, task 1)', () => {
+  it('joinRoom rejects with DirectModeError while the mode is on, changing no room/presence state', async () => {
+    // Pre-existing state the guard must not touch: a connected room with a
+    // live peer.
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    expect(storedRoom(roomId).status).toBe('connected')
+
+    manager.setDirectMode(true)
+    expect(manager.isDirectMode()).toBe(true)
+
+    const rejection = manager.joinRoom('dev')
+    await expect(rejection).rejects.toThrowError(manager.DirectModeError)
+    await expect(rejection).rejects.toThrow(
+      'Direct mode is on: relays are disconnected. Turn it off in Settings → Network to join rooms.',
+    )
+
+    // Fail fast at the entry: no swarm join, no store room, and the live
+    // connection keeps its peers, its status and its relay-mode flag.
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+    expect(manager.getActiveRoomCount()).toBe(1)
+    expect(Object.keys(useAppStore.getState().rooms)).toEqual([roomId])
+    expect(storedRoom(roomId).peers.map((peer) => peer.id)).toEqual(['peer-1'])
+    expect(manager.getRoomConnection(roomId)?.status).toBe('connected')
+
+    // Toggling back lifts the guard (and no re-arm fires for the connected
+    // room — covered below — so nothing about `lobby` changes either).
+    manager.setDirectMode(false)
+    await expect(manager.joinRoom('dev')).resolves.toBeDefined()
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(2)
+  })
+
+  it('reconnectAll refuses up front without leaving any room behind', async () => {
+    const lobby = await join('lobby')
+    const dev = await join('dev')
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(2)
+
+    manager.setDirectMode(true)
+    await expect(manager.reconnectAll()).rejects.toThrowError(manager.DirectModeError)
+
+    // The RF-07 leave/rejoin churn never started: the established rooms and
+    // their fakes are exactly as they were.
+    expect(lobby.room.leave).not.toHaveBeenCalled()
+    expect(dev.room.leave).not.toHaveBeenCalled()
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(2)
+    expect(manager.getActiveRoomCount()).toBe(2)
+    expect(useAppStore.getState().rooms[lobby.roomId]).toBeDefined()
+    expect(useAppStore.getState().rooms[dev.roomId]).toBeDefined()
+  })
+
+  it('re-enable re-arms every live searching heuristic with a fresh window', async () => {
+    const lobby = await join('lobby')
+    const dev = await join('dev')
+    // The parking itself is library behavior (manual smoke): never faked.
+    // The default relay-socket provider reports no open socket, the same
+    // truth the §10.3 heuristic reads while the pool is parked.
+    manager.setDirectMode(true)
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(storedRoom(lobby.roomId).status).toBe('searching')
+
+    // Toggling back re-arms both rooms a full window past the wake: a stale
+    // timer (armed at join time) would have expired 5 s ago and flagged the
+    // rooms as errored.
+    manager.setDirectMode(false)
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(storedRoom(lobby.roomId).status).toBe('searching')
+    expect(storedRoom(dev.roomId).status).toBe('searching')
+
+    // The fresh arms are live: at their expiry, with no reachable relay
+    // socket, every searching room is re-checked (the pre-#291-task-2
+    // heuristic semantics — task 2 owns the parked branch).
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(storedRoom(lobby.roomId).status).toBe('error')
+    expect(storedRoom(dev.roomId).status).toBe('error')
+  })
+
+  it('re-enable leaves connected rooms alone (no heuristic to re-arm)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    manager.setDirectMode(true)
+    manager.setDirectMode(false)
+
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(storedRoom(roomId).status).toBe('connected')
+  })
+
+  it('resetManagerForTests restores relay mode (the join guard goes with it)', async () => {
+    manager.setDirectMode(true)
+    await expect(manager.joinRoom('lobby')).rejects.toThrowError(manager.DirectModeError)
+
+    manager.resetManagerForTests()
+    expect(manager.isDirectMode()).toBe(false)
+    // Relay mode again: the guard is gone and joins work through the still
+    // installed factory seam (the reset never touches it).
+    await expect(manager.joinRoom('lobby')).resolves.toBeDefined()
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // M2 — outgoing chat queue, receipts batching, system lines, recents
 // ---------------------------------------------------------------------------
 

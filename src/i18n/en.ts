@@ -1681,6 +1681,14 @@ export const en = {
   'errors.invalidNickname': 'Invalid nickname: "{nickname}"',
 
   /**
+   * Issue #291 (R4) — the fail-fast refusal when a join (or a reconnect of
+   * every room) is attempted while direct mode parks the relays. Thrown by
+   * roomManager as the typed DirectModeError, before any state change.
+   */
+  'errors.directModeJoinBlocked':
+    'Direct mode is on: relays are disconnected. Turn it off in Settings → Network to join rooms.',
+
+  /**
    * §10.3/RF-05 — a password room that exhausted the error heuristic without
    * finding any peer shows the single not-found message (wrong password and
    * nonexistent room are indistinguishable by design, so one wording covers

@@ -6,6 +6,7 @@ import {
   type JoinRoomConfig,
   type MessageAction,
   type Room as TrysteroRoom,
+  setRelayConnectivity,
 } from '@trystero-p2p/nostr'
 import { resolveTrysteroAppId } from './appId'
 import { deriveRoomId } from '../crypto/hashes'
@@ -363,6 +364,22 @@ export class RoomLimitError extends Error {
   }
 }
 
+/**
+ * Issue #291 (R4) — joining (or reconnecting every room) while direct mode
+ * is on rejects with this typed error before any state/presence change: a
+ * parked relay pool can never settle the signaling lease, so the join would
+ * otherwise hang at `searching` until the §10.3 heuristic mis-flags it as an
+ * outage. Same single-sourcing as RoomLimitError: the message is the
+ * `errors.directModeJoinBlocked` template, resolved through `t` at throw
+ * time.
+ */
+export class DirectModeError extends Error {
+  constructor() {
+    super(t('errors.directModeJoinBlocked'))
+    this.name = 'DirectModeError'
+  }
+}
+
 /** RF-02 — invalid room names reject before any network call. */
 export class RoomNameError extends Error {
   constructor(rawName: string) {
@@ -629,6 +646,42 @@ export function setRelaySocketsProvider(provider: RelaySocketsProvider | null): 
 export function trackersReachable(): boolean {
   const sockets = relaySocketsImpl() ?? {}
   return Object.values(sockets).some((socket) => socket.readyState === 1)
+}
+
+/**
+ * Issue #291 (R1) — direct mode: the user's explicit "no relays" state.
+ * `setDirectMode(true)` parks every pooled relay socket through the
+ * library's `setRelayConnectivity('offline')` — the sockets close and never
+ * re-open while parked, so discovery and announcements stop in every room
+ * while the established WebRTC channels keep flowing (relays are signaling
+ * only). `setDirectMode(false)` hands control back to `'auto'`, the
+ * library's browser-driven default; the wake itself (resubscription,
+ * announce replay) is the library's job. Session-only module state like
+ * every flag here: a reload returns to relay mode (R3), and
+ * `resetManagerForTests` restores it (R9 — the panic wipe needs no special
+ * case). This module stays the single Trystero surface: no component or
+ * store imports the library for this.
+ */
+let directMode = false
+
+export function setDirectMode(on: boolean): void {
+  setRelayConnectivity(on ? 'offline' : 'auto')
+  const wasDirect = directMode
+  directMode = on
+  if (wasDirect && !on) {
+    // Re-enable hygiene — with the sockets waking asynchronously, every live
+    // `searching` room gets its §10.3 heuristic re-armed so each is
+    // re-checked within one window of the wake (a room whose window was
+    // armed before the park would otherwise expire on stale timing). Status
+    // recovery needs no manual rejoin; nothing else to do here.
+    for (const connection of connections.values()) {
+      if (connection.status === 'searching') armErrorHeuristic(connection)
+    }
+  }
+}
+
+export function isDirectMode(): boolean {
+  return directMode
 }
 
 /**
@@ -1403,8 +1456,17 @@ function forgetRecentRoom(name: string): void {
   removeRecentRoom(name)
 }
 
-/** Errors surfaced as rejection reasons are RoomLimitError / RoomNameError. */
+/**
+ * Errors surfaced as rejection reasons are RoomLimitError / RoomNameError /
+ * DirectModeError.
+ */
 export function joinRoom(name: string, password?: string): Promise<RoomConnection> {
+  // Issue #291 (R4) — fail fast while direct mode is on, at the very entry:
+  // nothing below (dedup bookkeeping, swarm join, store writes) may run for
+  // a join that can never settle its signaling.
+  if (isDirectMode()) {
+    return Promise.reject(new DirectModeError())
+  }
   const normalized = normalizeRoomName(name)
   if (normalized === null) {
     return Promise.reject(new RoomNameError(name))
@@ -1509,6 +1571,13 @@ export async function leaveRoom(roomId: string): Promise<void> {
 
 /** RF-07 — re-joins every active room applying the current network settings. */
 export async function reconnectAll(): Promise<void> {
+  // Issue #291 (R4) — this path LEAVES and re-joins every room; while direct
+  // mode is on that would destroy exactly the established channels the mode
+  // exists to preserve. One up-front check refuses the whole pass: no room
+  // is left behind.
+  if (isDirectMode()) {
+    throw new DirectModeError()
+  }
   const snapshot = [...connections.values()].map((connection) => ({
     roomId: connection.roomId,
     name: connection.name,
@@ -3474,6 +3543,9 @@ export function resetManagerForTests(): void {
   // Issue #93 — mirrors resetSessionIdentity: tests start with no
   // session-ephemeral material either.
   setEphemeralSession(null)
+  // Issue #291 — direct mode is session-only module state: tests (like every
+  // reload) start in relay mode, with the relay pool back on 'auto'.
+  setDirectMode(false)
   useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS } })
   useAppStore.setState({ ...INITIAL_APP_STATE })
 }
