@@ -151,3 +151,34 @@ export function switcherEntries(state: Pick<AppState, 'rooms' | 'dms' | 'manualD
     dms: [...Object.values(state.dms), ...Object.values(state.manualDms)],
   }
 }
+
+/**
+ * Issue #294 — the wrong-passphrase predicate for the sealed-room hint:
+ * true when a SEALED room's feed is placeholder-DOMINATED while peers are
+ * present — the join succeeded (the swarm is public by design), peers are
+ * visibly talking, but their sealed rows keep failing to open, which is
+ * what a wrong passphrase looks like in this mode. Derived entirely from
+ * store state the UI already subscribes to (no counter, no manager seam):
+ * placeholder rows are the `encrypted: true` chat rows, readable rows are
+ * the rest (own echoes included). The "clears itself" rules fall out of the
+ * derivation: a row successfully decrypting grows the readable count past
+ * the placeholders (one-off seal failure inside an honest room never
+ * dominates), and peers dropping to zero returns false. System lines
+ * (join/leave, FIFO separators) never count on either side. Locale-live
+ * callers render `chat.sealedWrongPassphraseHint` when this is true — a
+ * calm dismissible hint, never an error state.
+ */
+export function sealedWrongPassphraseHintVisible(
+  room: Pick<Room, 'sealed' | 'peers' | 'messages'>,
+): boolean {
+  if (room.sealed !== true) return false
+  if (room.peers.length === 0) return false
+  let placeholders = 0
+  let readable = 0
+  for (const message of room.messages) {
+    if (message.kind === 'system') continue
+    if (message.encrypted) placeholders += 1
+    else readable += 1
+  }
+  return placeholders > 0 && placeholders > readable
+}

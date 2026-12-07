@@ -559,6 +559,20 @@ export const es: Translations = {
   'chat.joinWithPasswordLabel': 'Unirse con contraseña',
   'chat.passwordJoinPrompt': 'Si la sala tiene contraseña, únete con ella:',
 
+  // Issue #294 — the sealed-room deep-link copy (Task 5 renders these): the
+  // prompt shown BEFORE any connection when a flagged (&s=1) share link
+  // opens, and the dismissible inline hint for a wrong-password join (the
+  // join succeeds — the swarm is public by design — so the hint stays calm
+  // and never reads as a blocking error). The passphrase row reuses the
+  // password-room keys verbatim (sidebar.roomPassword*,
+  // sidebar.show/hidePasswordAria, settings.emptyRoomPassword) — one
+  // concept, one word («contraseña»), no re-wording of load-bearing
+  // strings.
+  'chat.sealedDeepLinkPrompt':
+    'Los mensajes de esta sala están sellados: escribe la contraseña de la sala para entrar y poder leerlos.',
+  'chat.sealedWrongPassphraseHint':
+    'Tu contraseña no está abriendo los mensajes sellados: revísala y escríbela de nuevo.',
+
   'chat.roomFeedLabel': 'Mensajes en #{name}',
 
   // Audit E9 — the empty-layout state is actionable: this muted hint sits
@@ -770,7 +784,10 @@ export const es: Translations = {
   'sidebar.roomNameAria': 'Nombre de la sala',
   'sidebar.roomNamePlaceholder': 'nombre-sala',
   'sidebar.joinPreview': 'Te unirás a',
-  'sidebar.encryptedRoomText': '🔒 Sala cifrada',
+  // Issue #294 (task 5) — the old checkbox label `sidebar.encryptedRoomText`
+  // is gone: the checkbox became the SegmentedControl's Private segment
+  // (labels reuse onboarding.roomModePublic/roomModePrivate; the Sealed
+  // segment is sidebar.sealedRoomLabel below).
   'sidebar.roomPasswordAria': 'Contraseña de la sala',
   'sidebar.roomPasswordPlaceholder': 'Contraseña de la sala',
   // Auditoría G8 — el botón ojo de mostrar/ocultar la contraseña: el nombre
@@ -778,6 +795,27 @@ export const es: Translations = {
   // visibilidad del campo.
   'sidebar.showPasswordAria': 'Mostrar contraseña',
   'sidebar.hidePasswordAria': 'Ocultar contraseña',
+
+  // Issue #294 — the sealed room (the third join kind: the link finds the
+  // room, the messages travel sealed under a password that never travels):
+  // the mode label (open decision 3: «sala sellada»), the honest picker
+  // hint (the link finds the sala; the content is sealed; the metadata
+  // trade-off echoed) and THE load-bearing disclosure — sealed ≠ hidden:
+  // presence, nickname, join/leave, typing and IP stay visible to anyone
+  // in the swarm, only message content, files and recovered history are
+  // sealed (pinned verbatim in tests/i18nSpanish.test.ts, like the #292
+  // room hints). The share/QR caveat nuance (Task 6): the link carries no
+  // password, whoever opens it is asked for the room password to read. The
+  // passphrase row reuses the password-room keys above without re-wording
+  // (settings.encryptedRoomHint does NOT carry over: its first clause is
+  // the password room's promise and is false in this mode).
+  'sidebar.sealedRoomLabel': 'Sala sellada',
+  'sidebar.sealedRoomHint':
+    'El enlace encuentra la sala; los mensajes viajan sellados bajo una contraseña que nunca viaja. Quien tenga el enlace puede ver quién está en la sala, pero solo la contraseña abre los mensajes.',
+  'sidebar.sealedMetadataNote':
+    'Una sala sellada no es oculta: cualquiera con el enlace (o que adivine el nombre de la sala) puede ver que estás ahí — tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP. Solo los mensajes, los archivos y el historial recuperado quedan sellados bajo la contraseña.',
+  'sidebar.sealedShareCaveat':
+    'El enlace no contiene ninguna contraseña: quien lo abra tendrá que escribir la contraseña de la sala para leer los mensajes.',
 
   // Auditoría E7 (RF-02) — al alcanzar el límite de salas activas, el
   // popover ofrece el intercambio en un solo paso debajo del aviso: la

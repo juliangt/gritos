@@ -4,8 +4,11 @@ import {
   ROOM_HASH_PREFIX,
   ROOM_ID_HASH_PREFIX_V2,
   ROOM_ID_LENGTH,
+  SEALED_ROOM_ID_PREFIX,
+  SEALED_ROOM_SALT_PREFIX,
   deriveRoomId,
   deriveRoomIdMaterial,
+  deriveSealedRoomId,
   newMessageId,
   sha256Hex,
 } from '../src/lib/crypto/hashes'
@@ -172,6 +175,69 @@ describe('deriveRoomIdMaterial (spec §9.4, issue #151)', () => {
     expect(await deriveRoomIdMaterial('pw', 'sala')).not.toEqual(
       await deriveRoomIdMaterial('pw', 'salas'),
     )
+  })
+})
+
+describe('deriveSealedRoomId (issue #294, §12.1 version-marker discipline)', () => {
+  // Vectors computed once from the issue's formula and verified
+  // independently (node:crypto — shasum -a 256):
+  //   roomId = hex(SHA-256('gritos/room-seal/v1/' + name))[0..31]
+  // The literal hex ALSO pins the fast-hash property: a single SHA-256 over
+  // prefix + name reproduces it, with no PBKDF2 pass — that is the design
+  // (sealed discovery carries no secret; a work factor would protect
+  // nothing and only slow the join).
+  it('matches the hardcoded spec vectors', async () => {
+    await expect(deriveSealedRoomId('lobby')).resolves.toBe(
+      'f33f1a5d709c6f74494125d4207d6125',
+    )
+    await expect(deriveSealedRoomId('test-room')).resolves.toBe(
+      'c3d075eb6f40448dd92e89d0277b570b',
+    )
+    // Vector for the empty-name room, pinned for format stability (the
+    // deriveRoomId suite pins the same edge).
+    await expect(deriveSealedRoomId('')).resolves.toBe(
+      'df3806f123ac81f7cbdce7836deef760',
+    )
+  })
+
+  it('matches a manual SHA-256 reference computation', async () => {
+    const id = await deriveSealedRoomId('dev')
+    // node: printf 'gritos/room-seal/v1/dev' | shasum -a 256 → 73524ffd...
+    expect(id).toBe('73524ffd100f8d719555bc4a841121ff')
+  })
+
+  it('is deterministic and keeps the format: 32 lowercase hex chars', async () => {
+    await expect(deriveSealedRoomId('general')).resolves.toBe(
+      await deriveSealedRoomId('general'),
+    )
+    const id = await deriveSealedRoomId('random')
+    expect(id).toMatch(ROOM_ID_LENGTH_OK)
+    expect(id).toHaveLength(ROOM_ID_LENGTH)
+    // Both version markers pinned: the id prefix feeds THIS derivation, the
+    // salt prefix is consumed by roomKey.ts (`deriveSealedRoomSalt`).
+    expect(SEALED_ROOM_ID_PREFIX).toBe('gritos/room-seal/v1/')
+    expect(SEALED_ROOM_SALT_PREFIX).toBe('gritos/room-seal-key/v1/')
+  })
+
+  it('has no collisions between similar names', async () => {
+    const ids = await Promise.all(
+      ['lobby', 'lobbi', 'Lobby', ' lobby', 'lobby ', 'lobb', 'lobbyy'].map(
+        (name) => deriveSealedRoomId(name),
+      ),
+    )
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('separates the sealed namespace from the public and password ids', async () => {
+    // The same name must yield a different swarm in every mode: an old
+    // build handed a sealed link's bare name joins the empty public-branch
+    // room (degrades to "does nothing"), never the sealed swarm.
+    const sealed = await deriveSealedRoomId('lobby')
+    expect(sealed).not.toBe(await deriveRoomId('lobby'))
+    // ...and even with the SAME secret, sealed ≠ password: discovery is a
+    // function of the name alone in the sealed mode.
+    expect(sealed).not.toBe(await deriveRoomId('lobby', 'secret'))
+    expect(sealed).not.toBe(await deriveRoomId('lobby', ''))
   })
 })
 

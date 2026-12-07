@@ -19,6 +19,7 @@ import {
   qrPixelSize,
 } from '../src/lib/qrCanvas'
 import { buildRoomLink } from '../src/lib/shareLinks'
+import { t } from '../src/i18n/index'
 import type { Room } from '../src/stores/useAppStore'
 import {
   QR_BUTTON_LABEL,
@@ -45,6 +46,10 @@ import { installFakeTrystero } from './fakeTrystero'
  * navigator.share/clipboard stubs in shareButton.test). jsdom's
  * devicePixelRatio is 1, so the non-DPR tests read the CSS scale directly;
  * the DPR variants stub the ratio and restore it.
+ *
+ * Issue #294 (task 6) — sealed rooms: the popover's link (and the QR with
+ * it) carries the `s=1` mode marker byte-identically, and the
+ * `sidebar.sealedShareCaveat` note line renders for sealed rooms only.
  */
 
 beforeEach(() => {
@@ -148,6 +153,17 @@ function countDark(matrix: QrMatrix): number {
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** Full module-by-module comparison: true when the two symbols differ anywhere. */
+function matricesDiffer(a: QrMatrix, b: QrMatrix): boolean {
+  if (a.moduleCount !== b.moduleCount) return true
+  for (let row = 0; row < a.moduleCount; row++) {
+    for (let col = 0; col < a.moduleCount; col++) {
+      if (a.isDark(row, col) !== b.isDark(row, col)) return true
+    }
+  }
+  return false
+}
 
 function openQrPopover(roomOverrides: Partial<Room> = {}): HTMLElement {
   render(<ChatHeader room={room(roomOverrides)} onToggleSidebar={vi.fn()} />)
@@ -412,5 +428,64 @@ describe('ChatHeader QR popover (issue #100, Phase 2)', () => {
     const backdrop = dialog.parentElement as HTMLElement
     fireEvent.mouseDown(backdrop, { target: backdrop })
     expect(screen.queryByRole('dialog', { name: QR_DIALOG_LABEL })).not.toBeInTheDocument()
+  })
+})
+
+describe('QrSharePopover — sealed rooms (issue #294 task 6)', () => {
+  it('shows the flagged link and paints exactly its matrix (byte-identical to the copied string)', () => {
+    const dialog = openQrPopover({ name: 'lobby', sealed: true })
+
+    // The selectable fallback text is the sealed link itself — the exact
+    // string the share button copies (buildRoomLink's flagged output).
+    const link = buildRoomLink('lobby', { sealed: true })
+    expect(link).toContain('#room=lobby&s=1')
+    expect(within(dialog).getByText(link)).toBeInTheDocument()
+
+    // The painted matrix is the one for EXACTLY that flagged string — the
+    // QR never re-encodes a rebuilt variant. The flagged symbol differs
+    // from the unflagged one at the byte level (full-matrix comparison),
+    // and the painted rect count matches the FLAGGED matrix's dark count:
+    // a rebuilt unflagged encoding could not produce this symbol.
+    const matrix = buildQrMatrix(link)
+    expect(matricesDiffer(matrix, buildQrMatrix(buildRoomLink('lobby')))).toBe(true)
+    const canvas = within(dialog).getByRole('img', {
+      name: qrCanvasLabel('lobby'),
+    }) as HTMLCanvasElement
+    expect(canvas.width).toBe(qrOnscreenCssSize(matrix.moduleCount))
+    expect(contexts.get(canvas)?.rects).toHaveLength(1 + countDark(matrix))
+  })
+
+  it('renders the sealed share caveat for a sealed room only', () => {
+    const caveat = t('sidebar.sealedShareCaveat')
+
+    const sealedDialog = openQrPopover({ name: 'lobby', sealed: true })
+    expect(within(sealedDialog).getByText(caveat)).toBeInTheDocument()
+    cleanup()
+
+    // Public rooms (and password rooms, whose flag is hasPassword — not
+    // this marker) keep the popover without the sealed line: their links
+    // are bare, so there is nothing to disclose. One mount per assertion —
+    // openQrPopover renders a fresh ChatHeader each call.
+    const publicDialog = openQrPopover({ name: 'lobby' })
+    expect(within(publicDialog).queryByText(caveat)).not.toBeInTheDocument()
+    cleanup()
+
+    const passwordDialog = openQrPopover({ name: 'lobby', hasPassword: true })
+    expect(within(passwordDialog).queryByText(caveat)).not.toBeInTheDocument()
+  })
+
+  it('a sealed room never leaks a passphrase: the popover text carries only the flagged name (RF-05)', () => {
+    // The Room model has no passphrase field — only the sealed boolean — so
+    // a leak could only ride the link string; assert the exact flagged
+    // buildRoomLink output is shown and no extra text rides along.
+    const dialog = openQrPopover({ name: 'secreta', sealed: true })
+
+    const link = buildRoomLink('secreta', { sealed: true })
+    expect(within(dialog).getByText(link)).toBeInTheDocument()
+    expect(within(dialog).getByText(t('sidebar.sealedShareCaveat'))).toBeInTheDocument()
+    expect(within(dialog).getByText(QR_SCAN_NOTE)).toBeInTheDocument()
+    // The whole popover surface spells the name exactly twice: the title
+    // and the link's name slot (the canvas label is an attribute, not text).
+    expect(dialog.textContent?.split('secreta').length - 1).toBe(2)
   })
 })

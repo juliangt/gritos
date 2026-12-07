@@ -26,6 +26,25 @@ export const ROOM_HASH_PREFIX = 'gritos/room/v1/'
 export const ROOM_ID_HASH_PREFIX_V2 = 'gritos/room-id/v2/'
 
 /**
+ * Issue #294 (sealed rooms) — discovery-id domain prefix: the input of
+ * `deriveSealedRoomId`. Its own namespace (spec §12.1 version-marker
+ * discipline) so a sealed room can never collide with the public
+ * (`gritos/room/v1/`) or password (`gritos/room-id/v2/`) swarms: the same
+ * name lands in a different swarm in each mode.
+ */
+export const SEALED_ROOM_ID_PREFIX = 'gritos/room-seal/v1/'
+
+/**
+ * Issue #294 (sealed rooms) — salt domain separator of the sealed-room
+ * CONTENT key (`deriveSealedRoomKey`, roomKey.ts). Defined HERE — the §9.4
+ * leaf — for the same reason as `PBKDF2_ITERATIONS`: `roomKey.ts` imports it
+ * without closing a cycle. The distinct prefix is the whole point: the same
+ * (name, secret) pair must derive a different key in a sealed room than in
+ * a password room (`gritos/room-salt/v1/`).
+ */
+export const SEALED_ROOM_SALT_PREFIX = 'gritos/room-seal-key/v1/'
+
+/**
  * PBKDF2-SHA-256 work factor shared by BOTH deliberate gates of a password
  * room — the §9.3 room key and, since issue #151, the §9.4 discovery id.
  * Fixed by the spec (≥ 600 000); both ends must agree to derive the same
@@ -156,4 +175,28 @@ export async function deriveRoomId(
     ])
   }
   return hashChunksToRoomId([textEncoder.encode(ROOM_HASH_PREFIX + name)])
+}
+
+/**
+ * Issue #294 — discovery id of a SEALED room:
+ *
+ *   hex(SHA-256(SEALED_ROOM_ID_PREFIX + name))[0..31]
+ *
+ * A fast hash ON PURPOSE. Unlike the password branch, sealed-room discovery
+ * holds NO secret: the share link must find the swarm for anyone who has it,
+ * so a PBKDF2 pass here would protect nothing while doubling the join cost.
+ * The honest consequence: name guessability = swarm findability, and that
+ * exposure is METADATA ONLY — presence, nicknames, join/leave, typing, IPs.
+ * It is never content: messages, files and recovered history are sealed
+ * under `deriveSealedRoomKey` (PBKDF2-SHA-256, roomKey.ts), which a name
+ * guess does not help test offline. (#292's random-name generator is the
+ * mitigation; the UI copy must state the trade-off.)
+ *
+ * The dedicated prefix keeps this namespace disjoint from the public and
+ * password ids (§12.1): an old build handed a sealed link's bare name lands
+ * in the empty public-branch swarm — degraded to "does nothing", never to
+ * "silently joins the wrong swarm".
+ */
+export async function deriveSealedRoomId(name: string): Promise<string> {
+  return hashChunksToRoomId([textEncoder.encode(SEALED_ROOM_ID_PREFIX + name)])
 }

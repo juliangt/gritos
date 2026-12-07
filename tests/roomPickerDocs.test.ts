@@ -24,7 +24,9 @@ import { es } from '../src/i18n/es'
  *     so a rename or a re-worded duplicate fails loudly), and the component
  *     imports nothing from the transport modules (`lib/p2p/`) or the
  *     shared hooks — its R1 boundary, restated in the docs as "renders and
- *     validates but never joins";
+ *     validates but never joins"; issue #294 task 8 extends the reuse list
+ *     with the sealed trio (the popover's own keys) and the docs with the
+ *     third segment;
  *  3. decision 2's one-curated-source rule: `generateRoomName` exists and
  *     its ONLY import is `./nickname`;
  *  4. the §10.2-quoted strings are built from the en dictionary (never
@@ -64,13 +66,19 @@ const SECTION_KEYS = [
   'onboarding.roomSkipHint',
 ] as const
 
-/** The popover keys the section reuses verbatim (the copy contract). */
+/** The popover keys the section reuses verbatim (the copy contract).
+ * Issue #294 task 8 — the sealed trio rides the popover's own keys too:
+ * the third segment's label and its two honest disclosures are THE popover
+ * strings, never a re-worded home-picker copy. */
 const REUSED_KEYS = [
   'sidebar.roomPasswordAria',
   'sidebar.roomPasswordPlaceholder',
   'sidebar.showPasswordAria',
   'sidebar.hidePasswordAria',
   'sidebar.joinPreview',
+  'sidebar.sealedRoomLabel',
+  'sidebar.sealedRoomHint',
+  'sidebar.sealedMetadataNote',
   'settings.encryptedRoomHint',
   'settings.invalidRoomName',
 ] as const
@@ -88,6 +96,13 @@ describe('room picker documentation and drift guards (issue #292)', () => {
       'the field\'s inline "Generate another room name" die draws a random four-word name',
     )
     expect(specRaw).toContain('Private being the existing §9.3/§9.4 password room')
+    // Issue #294 task 8 — the sealed segment in the RF-01 bullet: the
+    // popover's third segment, the required passphrase and the honest
+    // random-name rationale ride the home picker.
+    expect(specRaw).toContain('Sealed the §9.7 passphrase room (issue #294, task 8')
+    expect(specRaw).toContain('the same empty-passphrase refusal blocking "Enter"')
+    expect(specRaw).toContain('name guessability = swarm findability, disclosed by the metadata note')
+    expect(specRaw).toContain('a flagged link\'s passphrase prompt owns the join')
     expect(specRaw).toContain('a `#room=` deep link keeps precedence over the choice')
     expect(specRaw).toContain('turns `autoJoinLobby` off once at enter (decision 1b)')
     expect(specRaw).toContain('no visit auto-joins `#lobby` afterward')
@@ -113,12 +128,18 @@ describe('room picker documentation and drift guards (issue #292)', () => {
   it('quotes only verbatim en dictionary strings in the §10.2 wireframe', () => {
     // The needles are the DICTIONARY values wrapped in the doc's double
     // quotes (the relay recipe's import-from-the-dictionary move): rewording
-    // either side — copy or doc — breaks the pair loudly.
+    // either side — copy or doc — breaks the pair loudly. Issue #294 task 8
+    // — the pick's three segments, the third named by the popover's key.
     expect(specRaw).toContain(`"${en['onboarding.roomLegend']}"`)
     expect(specRaw).toContain(`"${en['onboarding.roomSurpriseAria']}"`)
     expect(specRaw).toContain(
-      `"${en['onboarding.roomModePublic']}" | "${en['onboarding.roomModePrivate']}"`,
+      `"${en['onboarding.roomModePublic']}" | "${en['onboarding.roomModePrivate']}" | "${en['sidebar.sealedRoomLabel']}"`,
     )
+    // The §10.2 wireframe names the segment's disclosures and the row's
+    // deliberate omission (the password-room promise is false in sealed).
+    expect(specRaw).toContain('the "link finds the room" hint and the load-bearing sealed ≠ hidden metadata note')
+    expect(specRaw).toContain('a password row copied verbatim from the join popover serving BOTH secret modes')
+    expect(specRaw).toContain('Sealed withholds it — that hint\'s promise is false in a sealed room')
   })
 
   it('describes the picker in the feature reference', () => {
@@ -127,17 +148,20 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     expect(featuresRaw).toContain('the password is never stored')
   })
 
-  it('ships the manual QA matrix (QA-RM-1..12) in docs/qa-checklist.md', () => {
+  it('ships the manual QA matrix (QA-RM-1..14) in docs/qa-checklist.md', () => {
     expect(qaChecklistRaw).toContain('## Room picker (issue #292)')
     expect(qaChecklistRaw).toContain('DevTools → Network → WS filter')
-    expect(qaChecklistRaw.match(/QA-RM-\d+/g) ?? []).toHaveLength(12)
-    for (let n = 1; n <= 12; n += 1) {
+    // Issue #294 task 8 extends the matrix with the sealed-segment rows.
+    expect(qaChecklistRaw.match(/QA-RM-\d+/g) ?? []).toHaveLength(14)
+    for (let n = 1; n <= 14; n += 1) {
       expect(qaChecklistRaw).toContain(`QA-RM-${n}`)
     }
     // The facts the matrix exists to prove, in words.
     expect(qaChecklistRaw).toContain('the messages are readable on both sides')
     expect(qaChecklistRaw).toContain('NOT `#lobby`')
     expect(qaChecklistRaw).toContain('gone from Recents')
+    expect(qaChecklistRaw).toContain('NO encrypted-room hint')
+    expect(qaChecklistRaw).toContain('the deep link wins over the picker')
   })
 
   it('the picker source only references keys that exist in BOTH dictionaries', () => {
@@ -169,6 +193,12 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // The join popover is the original surface for both strings.
     expect(joinPopoverRaw).toContain('settings.emptyRoomPassword')
     expect(joinPopoverRaw).toContain('settings.encryptedRoomHint')
+    // Issue #294 task 8 — the sealed trio's original surface is the
+    // popover too: the home picker reuses it, never re-words it.
+    for (const key of ['sidebar.sealedRoomLabel', 'sidebar.sealedRoomHint', 'sidebar.sealedMetadataNote']) {
+      expect(joinPopoverRaw).toContain(key)
+      expect(roomPickerRaw).toContain(key)
+    }
     // The picker side: the hint rides the copied PasswordRow; the
     // empty-password refusal lives in the parent's enter path (the picker
     // is controlled — the enter-time checks are the parent's).

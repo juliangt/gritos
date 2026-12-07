@@ -11,7 +11,7 @@ import {
   setRelayConnectivity,
 } from '@trystero-p2p/nostr'
 import { resolveTrysteroAppId } from './appId'
-import { deriveRoomId } from '../crypto/hashes'
+import { deriveRoomId, deriveSealedRoomId } from '../crypto/hashes'
 import type { DmTransport } from './dmTransport'
 import { deriveDmSessionKey } from './dmTransport'
 import {
@@ -79,7 +79,12 @@ import {
   sealDmEnvelope,
 } from '../crypto/dm'
 import { mentionsNickname } from '../markdown/parse'
-import { decryptRoomMessage, deriveRoomKey, encryptRoomMessage } from '../crypto/roomKey'
+import {
+  decryptRoomMessage,
+  deriveRoomKey,
+  deriveSealedRoomKey,
+  encryptRoomMessage,
+} from '../crypto/roomKey'
 import {
   classifyLink,
   type LinkPath,
@@ -230,6 +235,19 @@ import {
  * §12.2 seam, wired at module load like the react/history subscriptions),
  * and the panic path calls the engine's abortAll directly (lib/panic.ts).
  *
+ * Issue #294 — receive-path hardening for keyed rooms (password rooms today,
+ * sealed rooms once they exist): a room holding a room key only accepts
+ * SEALED chat — an `enc:false` chat envelope arriving on a keyed connection
+ * is discarded under §7.3 silence (no append, no receipt, no mention seam),
+ * so a link-only stranger can never inject readable rows into a swarm it
+ * joined without the key. And because a failed seal is the one feed write a
+ * key-less stranger can still force (each garbage `enc` envelope would
+ * otherwise append an encrypted placeholder), placeholder appends are
+ * bounded per peer with the rolling PLACEHOLDER_RATE_CAP budget — excess is
+ * dropped, though the receipt still answers the transport (receipts answer
+ * delivery, never readability). Honest peers are untouched: they always
+ * seal, and a genuinely failed single message stays well inside the cap.
+ *
  * Testability: the Trystero `joinRoom` function sits behind an injectable
  * factory (`setJoinRoomFactory`) so tests drive the manager with a fake.
  *
@@ -323,6 +341,26 @@ export const HISTORY_ASK_RATE_CAP = 1
 export const HISTORY_ASK_RATE_WINDOW_MS = 60_000
 
 /**
+ * Issue #294 — a peer may force at most this many encrypted-placeholder
+ * feed rows per peer per rolling PLACEHOLDER_RATE_WINDOW_MS (the
+ * `consumeRollingBudget` discipline of every receive-path cap above). The
+ * failed-seal append is the one feed write a key-less stranger can still
+ * force on a keyed connection (a sealed room is joinable without the key),
+ * and unbounded it would flood every member's feed with placeholder rows
+ * (500-message FIFO displacement) and unread badges. 20/min/peer is loose
+ * enough that honest traffic never notices — a wrong-password session
+ * renders one placeholder per received message, and one-off seal failures
+ * are single events — and tight enough to bound the flood. The cap gates
+ * ONLY the placeholder append: successfully opened rows are never capped,
+ * and the receipt still answers the transport for dropped placeholders
+ * (receipts answer delivery, not readability).
+ */
+export const PLACEHOLDER_RATE_CAP = 20
+
+/** Rolling window over which PLACEHOLDER_RATE_CAP applies. */
+export const PLACEHOLDER_RATE_WINDOW_MS = 60_000
+
+/**
  * Issue #102 phase 3 — the RECIPIENT-side recovery cap: at most this many
  * recovered messages are appended per join session per room (a counter on
  * the connection, freed with it). Excess envelopes of later batches are
@@ -414,6 +452,12 @@ export function normalizeRoomName(name: string): string | null {
 export interface RoomConnection {
   readonly roomId: string
   readonly name: string
+  /**
+   * The §9.3/§9.4 password fact: true only for password rooms. Issue #294 —
+   * a sealed room keeps it FALSE (it has no password; discovery is public by
+   * design and the mode marker lives in the store's `Room.sealed`), so the
+   * password-room chrome (lock badge, recovery form) never engages for it.
+   */
   readonly hasPassword: boolean
   /**
    * Issue #142 — the local Trystero peerId, resolved through `getSelf` when
@@ -464,9 +508,21 @@ interface RoomActions {
 interface RoomInternals extends RoomConnection {
   readonly password?: string
   /**
+   * Issue #294 — the sealed-room twin of `password`: the passphrase typed at
+   * a sealed join, held in session memory only for `reconnectAll`'s
+   * re-derivation (the exact `password` custody pattern). Never persisted,
+   * never logged, never linked; it dies with the connection record itself
+   * (leaveRoom deletes the record; teardownConnection additionally nulls the
+   * derived `roomKey` promise below).
+   */
+  readonly sealedPassphrase?: string
+  /**
    * M4 (§9.3) — derived AES-GCM room key for password rooms, held as a
    * session-memory promise only: never persisted, never in the store.
-   * null for public rooms.
+   * null for public rooms. Issue #294 — the sealed room's
+   * `deriveSealedRoomKey` promise occupies the SAME slot, so every consumer
+   * (chat seal/open, recovered history, resolveTransferKey, gossip re-seal,
+   * receive-path hardening) works for the sealed mode unchanged.
    */
   roomKey: Promise<CryptoKey> | null
   /**
@@ -544,6 +600,16 @@ interface RoomInternals extends RoomConnection {
    * (the receivers' caps are the durable defense).
    */
   readonly historyAskTimes: Map<string, number[]>
+  /**
+   * Issue #294 — timestamps of the encrypted-placeholder appends already
+   * accepted per peer (each queue holds at most PLACEHOLDER_RATE_CAP
+   * entries), bounding the placeholder flood a key-less stranger can force
+   * on a keyed connection. The same rolling-window discipline as
+   * reactTimes: kept across peer leaves — clearing on leave would let
+   * rejoin churn reset the cap — and freed with the connection
+   * (memory-only).
+   */
+  readonly placeholderTimes: Map<string, number[]>
   /**
    * Issue #102 phase 3 — a history request tapped while the room had no
    * DataChannel yet (§10.3): parked fire-and-forget like sendChat's
@@ -1525,7 +1591,18 @@ onSessionIdentityRegenerated(function invalidateFileTransfersOnIdentityRegenerat
 // Join / leave / reconnect
 // ---------------------------------------------------------------------------
 
-/** In-flight joins keyed by name+NUL+password — concurrent calls share one. */
+/**
+ * Issue #294 (task 4) — the sealed-join options object: `joinRoom(name, {
+ * mode: 'sealed', passphrase })`. The passphrase never leaves this object —
+ * it is held on the connection in session memory only (the `password`
+ * custody rules, verbatim) and is never persisted, logged or linked.
+ */
+export interface SealedJoinOptions {
+  mode: 'sealed'
+  passphrase: string
+}
+
+/** In-flight joins keyed by name+NUL+mode+NUL+secret — concurrent calls share one. */
 const pendingJoins = new Map<string, Promise<RoomConnection>>()
 
 /** RF-02 — records a joined room as recent (names only) when rememberRooms. */
@@ -1541,7 +1618,9 @@ function recordRecentRoom(name: string): void {
  * recents list, and a password join actively purges the name from the store
  * state and `gritos:rooms` (covering entries recorded earlier as public
  * rooms or by older builds). The room itself keeps showing as active in the
- * sidebar for as long as it stays joined.
+ * sidebar for as long as it stays joined. Issue #294 — sealed joins inherit
+ * the rule whole: their re-entry needs the passphrase, so a recents entry
+ * you cannot re-enter fully is a dead entry.
  */
 function forgetRecentRoom(name: string): void {
   useAppStore.getState().setRecentRooms(dropRecentRoom(useAppStore.getState().recentRooms, name))
@@ -1549,10 +1628,43 @@ function forgetRecentRoom(name: string): void {
 }
 
 /**
+ * Normalizes the join secret into its mode at the joinRoom entry: the
+ * legacy positional password (source-compatible signature, untouched
+ * callers) vs the issue #294 sealed options object. Anything else
+ * (`undefined`, or a non-'sealed' object at runtime) is a public join.
+ */
+function parseJoinSecret(
+  secret: string | SealedJoinOptions | undefined,
+): { password?: string; sealed: SealedJoinOptions | null } {
+  if (secret === undefined || typeof secret === 'string') {
+    return { password: secret, sealed: null }
+  }
+  if (secret.mode === 'sealed') {
+    // The passphrase is typed as required; a defensive `?? ''` keeps the
+    // runtime honest (the empty passphrase is accepted and derived like the
+    // password path accepts the empty password — a weak but real secret).
+    return { password: undefined, sealed: { mode: 'sealed', passphrase: secret.passphrase ?? '' } }
+  }
+  return { password: undefined, sealed: null }
+}
+
+/**
+ * Joins (or reuses an in-flight join of) the named room. The second argument
+ * discriminates the MODE:
+ * - `undefined` or a positional password string — the legacy
+ *   public/password signature, byte-for-byte source-compatible: every
+ *   existing caller keeps passing what it always did (§9.4 derives the id
+ *   from name+password when the string is present, the public branch when
+ *   absent);
+ * - a `SealedJoinOptions` object — the issue #294 sealed join (public
+ *   discovery id, PBKDF2-sealed content).
  * Errors surfaced as rejection reasons are RoomLimitError / RoomNameError /
  * DirectModeError.
  */
-export function joinRoom(name: string, password?: string): Promise<RoomConnection> {
+export function joinRoom(
+  name: string,
+  secret?: string | SealedJoinOptions,
+): Promise<RoomConnection> {
   // Issue #291 (R4) — fail fast while direct mode is on, at the very entry:
   // nothing below (dedup bookkeeping, swarm join, store writes) may run for
   // a join that can never settle its signaling.
@@ -1563,29 +1675,48 @@ export function joinRoom(name: string, password?: string): Promise<RoomConnectio
   if (normalized === null) {
     return Promise.reject(new RoomNameError(name))
   }
-  const key = `${normalized}\u0000${password ?? ''}`
+  const { password, sealed } = parseJoinSecret(secret)
+  // Issue #294 — the dedupe key includes the MODE: a public and a sealed
+  // join of the same name are different joins into different swarms (the
+  // p/s tag keeps the public and sealed namespaces of pendingJoins disjoint
+  // even for equal secrets).
+  const key =
+    sealed === null
+      ? `${normalized}\u0000p\u0000${password ?? ''}`
+      : `${normalized}\u0000s\u0000${sealed.passphrase}`
   const pending = pendingJoins.get(key)
   if (pending !== undefined) return pending
-  const join = doJoinRoom(normalized, password).finally(() => {
+  const join = doJoinRoom(normalized, password, sealed).finally(() => {
     pendingJoins.delete(key)
   })
   pendingJoins.set(key, join)
   return join
 }
 
-async function doJoinRoom(normalized: string, password?: string): Promise<RoomConnection> {
+async function doJoinRoom(
+  normalized: string,
+  password: string | undefined,
+  sealed: SealedJoinOptions | null,
+): Promise<RoomConnection> {
   const settings = useSettingsStore.getState().settings
   if (connections.size >= settings.maxActiveRooms) {
     throw new RoomLimitError(settings.maxActiveRooms)
   }
 
-  const roomId = await deriveRoomId(normalized, password)
+  // Issue #294 — the sealed mode derives its own swarm address
+  // (`deriveSealedRoomId`, the fast `gritos/room-seal/v1/` hash) and its own
+  // content key (`deriveSealedRoomKey`, ONE PBKDF2 pass — never per
+  // message), both domain-separated from the public and password branches.
+  // The modes' roomIds can never collide, so every branch below sees a
+  // `existing` connection that matches THIS join's mode.
+  const roomId =
+    sealed !== null ? await deriveSealedRoomId(normalized) : await deriveRoomId(normalized, password)
   const existing = connections.get(roomId)
   if (existing !== undefined) {
-    // Issue #31 — public joins record the recents entry; password joins
-    // purge it (the roomIds of the two never collide, so `existing` here
-    // always matches the password argument of THIS join).
-    if (password === undefined) recordRecentRoom(normalized)
+    // Issue #31 — public joins record the recents entry; password and
+    // sealed joins purge it (the roomIds of the modes never collide, so
+    // `existing` here always matches the mode of THIS join).
+    if (sealed === null && password === undefined) recordRecentRoom(normalized)
     else forgetRecentRoom(normalized)
     return publicViewOf(existing)
   }
@@ -1606,10 +1737,19 @@ async function doJoinRoom(normalized: string, password?: string): Promise<RoomCo
   // settles fast and works offline; a rejection propagates out of doJoinRoom
   // and surfaces as the join's error exactly like every other join failure.
   const selfInfo = await trysteroRoom.getSelf()
-  // M4 (§9.3) — start the PBKDF2 derivation immediately; consumers await the
-  // promise when sealing/unsealing. Memory-only: it dies with the
-  // connection, and a reload re-derives from the re-entered password (RF-05).
-  const roomKey = password !== undefined ? deriveRoomKey(password, normalized) : null
+  // M4 (§9.3) — start the key derivation immediately; consumers await the
+  // promise when sealing/unsealing. Issue #294 — the sealed room caches the
+  // SAME roomKey slot (one PBKDF2 pass over the domain-separated salt), so
+  // chat seal/open, recovered history, resolveTransferKey and the gossip
+  // re-seal flow through the untouched §9.3 machinery. Memory-only: it dies
+  // with the connection, and a reload re-derives from the re-entered
+  // passphrase (RF-05).
+  const roomKey =
+    sealed !== null
+      ? deriveSealedRoomKey(sealed.passphrase, normalized)
+      : password !== undefined
+        ? deriveRoomKey(password, normalized)
+        : null
   // Consumers surface derivation failures locally; keep the promise from
   // surfacing as an unhandled rejection before the first send/receive.
   roomKey?.catch(() => {
@@ -1619,6 +1759,11 @@ async function doJoinRoom(normalized: string, password?: string): Promise<RoomCo
     roomId,
     name: normalized,
     password,
+    sealedPassphrase: sealed?.passphrase,
+    // Issue #294 — `hasPassword` stays the §9.3/§9.4 password fact: false
+    // for a sealed room, which has NO password (the mode marker is
+    // `Room.sealed`, and the wrong-passphrase UX is placeholders + hint,
+    // never the password recovery form).
     hasPassword: password !== undefined,
     selfPeerId: selfInfo.peerId,
     roomKey,
@@ -1631,6 +1776,11 @@ async function doJoinRoom(normalized: string, password?: string): Promise<RoomCo
     id: roomId,
     name: normalized,
     hasPassword: connection.hasPassword,
+    // Issue #294 — the sealed marker: memory-only Room state like every
+    // flag, set ONLY on sealed joins, absent for public/password rooms. It
+    // dies with the room record (leave/rejoin starts fresh, like the other
+    // per-feed flags).
+    ...(sealed !== null ? { sealed: true } : {}),
     status: 'searching',
     peers: [],
     messages: [],
@@ -1643,8 +1793,9 @@ async function doJoinRoom(normalized: string, password?: string): Promise<RoomCo
   })
 
   // Issue #31 — a password room's name stays session-only: never recorded
-  // as recent, and any previously recorded entry is purged.
-  if (password === undefined) recordRecentRoom(normalized)
+  // as recent, and any previously recorded entry is purged. Issue #294 —
+  // the sealed join inherits the rule (its re-entry needs the passphrase).
+  if (sealed === null && password === undefined) recordRecentRoom(normalized)
   else forgetRecentRoom(normalized)
   return publicViewOf(connection)
 }
@@ -1674,12 +1825,18 @@ export async function reconnectAll(): Promise<void> {
     roomId: connection.roomId,
     name: connection.name,
     password: connection.password,
+    // Issue #294 — the held passphrase re-derives the sealed key on the
+    // rejoin (the password custody pattern, verbatim).
+    sealedPassphrase: connection.sealedPassphrase,
   }))
   for (const { roomId } of snapshot) {
     await leaveRoom(roomId)
   }
-  for (const { name, password } of snapshot) {
-    await joinRoom(name, password)
+  for (const { name, password, sealedPassphrase } of snapshot) {
+    await joinRoom(
+      name,
+      sealedPassphrase !== undefined ? { mode: 'sealed', passphrase: sealedPassphrase } : password,
+    )
   }
 }
 
@@ -2727,6 +2884,8 @@ function createConnection(init: {
   roomId: string
   name: string
   password?: string
+  /** Issue #294 — the sealed-room twin of `password` (session memory only). */
+  sealedPassphrase?: string
   hasPassword: boolean
   /**
    * Issue #142 — the local peerId resolved in doJoinRoom. Issue #154
@@ -2805,6 +2964,7 @@ function createConnection(init: {
     roomId: init.roomId,
     name: init.name,
     password: init.password,
+    sealedPassphrase: init.sealedPassphrase,
     hasPassword: init.hasPassword,
     selfPeerId: init.selfPeerId,
     roomKey: init.roomKey,
@@ -2824,6 +2984,7 @@ function createConnection(init: {
     histReqTimes: new Map<string, number[]>(),
     histTimes: new Map<string, number[]>(),
     historyAskTimes: new Map<string, number[]>(),
+    placeholderTimes: new Map<string, number[]>(),
     pendingHistReq: null,
     recoveredAccepted: 0,
     recoveredChain: Promise.resolve(),
@@ -3249,6 +3410,14 @@ function handleChatEnvelope(
     return
   }
 
+  // Issue #294 — the seal must bind: a keyed room (password or sealed) only
+  // accepts sealed chat. Plaintext chat arriving on a keyed connection is
+  // discarded under §7.3 silence — no append, no receipt, no mention seam —
+  // mirroring the keyless-enc discard above. Zero change for honest peers
+  // (they always seal); for a sealed room it is the rule that keeps a
+  // link-only stranger from injecting readable rows into every member's feed.
+  if (connection.roomKey !== null) return // keyed room: unsealed chat violates the seal (§7.3)
+
   appendRoomChat(connection, envelope, transportPeerId, envelope.body, false)
 
   // §6.4 step 2 — receipt directed to the author (debounced, ≤50 ids).
@@ -3304,6 +3473,14 @@ function appendRoomChat(
  * as the RF-05 placeholder "🔒 mensaje cifrado" with `encrypted: true` —
  * the raw ciphertext NEVER lands in the feed as text. The delivery receipt
  * is emitted either way: receipting is about transport, not readability.
+ *
+ * Issue #294 (hazard 5b) — the failed-seal append is the one feed write a
+ * key-less stranger can force on a keyed connection, so it is bounded by
+ * the per-peer PLACEHOLDER_RATE_CAP rolling budget: a flood of garbage
+ * `enc` envelopes cannot stuff every member's feed with placeholder rows
+ * (500-message FIFO displacement) or ring unread badges beyond the cap.
+ * Only the APPEND is gated — never a successfully opened row — and the
+ * receipt still answers the transport for placeholders the budget dropped.
  */
 async function decryptChatEnvelope(
   connection: RoomInternals,
@@ -3323,9 +3500,27 @@ async function decryptChatEnvelope(
       appendRoomChat(connection, envelope, senderId, text, false)
     }
   } catch {
-    appendRoomChat(connection, envelope, senderId, t('feed.encryptedPlaceholder'), true)
+    // Issue #294 — the placeholder append consumes one slot of the sender's
+    // rolling budget; over-budget failures drop the row but keep the receipt
+    // (transport honesty). Honest single-message failures never hit the cap.
+    if (consumePlaceholderBudget(connection, senderId)) {
+      appendRoomChat(connection, envelope, senderId, t('feed.encryptedPlaceholder'), true)
+    }
   }
   queueReceipt(connection, senderId, envelope.id)
+}
+
+/**
+ * Issue #294 — consumes one slot of `senderId`'s placeholder budget over the
+ * rolling window: true when a placeholder row may be appended.
+ */
+function consumePlaceholderBudget(connection: RoomInternals, senderId: string): boolean {
+  return consumeRollingBudget(
+    connection.placeholderTimes,
+    senderId,
+    PLACEHOLDER_RATE_CAP,
+    PLACEHOLDER_RATE_WINDOW_MS,
+  )
 }
 
 /**

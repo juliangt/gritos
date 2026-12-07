@@ -11,9 +11,19 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
  * Issue #292 — the room section of the onboarding enter form: the
  * destination room's name (with the join popover's live normalization
  * preview and the inline RF-02 validation), the Surprise-me rotator and
- * the Public/Private visibility pick whose Private side reuses the
- * popover's password row (the eye toggle, the encrypted-room hint)
- * verbatim.
+ * the visibility pick whose Private side reuses the popover's password
+ * row (the eye toggle, the encrypted-room hint) verbatim. Issue #294,
+ * task 8 — the pick gains the popover's THIRD segment, Sealed: the same
+ * `sidebar.sealedRoomLabel` label and, at pick time, the same honest
+ * Task-3 pair the popover shows (`sidebar.sealedRoomHint` and the
+ * load-bearing `sidebar.sealedMetadataNote`, the #292 presentation
+ * pattern — disclosures visible while the mode is picked) plus the SAME
+ * reused passphrase row. The password-room promise
+ * (`settings.encryptedRoomHint`) is deliberately withheld on the sealed
+ * side — its first clause (whoever lacks the password cannot find the
+ * room) is false in this mode — exactly like the popover withholds it.
+ * The mode travels as data only: the picker never joins (its R1), and
+ * the enter path owns the sealed refusals and the options-object join.
  *
  * A CONTROLLED section: the name, the mode and the password all live in
  * the parent (Task 4's enter form), which also owns the enter-time checks
@@ -65,32 +75,46 @@ const NAME_MAX_LENGTH = 32
  * target). Rendered once per screen, so a static id is safe. */
 const NAME_ERROR_ID = 'onboarding-room-name-error'
 
-/** The visibility pick's values — Public (today's plain named room) vs
- * Private (the existing §9.3/§9.4 password room). */
-export type RoomMode = 'public' | 'private'
+/** The visibility pick's values — Public (today's plain named room),
+ * Private (the existing §9.3/§9.4 password room) and Sealed (issue #294:
+ * the §9.7 passphrase room whose link finds the swarm while only the
+ * passphrase opens the messages). The labels: the two onboarding keys and
+ * the popover's `sidebar.sealedRoomLabel` — one concept, one word, both
+ * surfaces. */
+export type RoomMode = 'public' | 'private' | 'sealed'
 
 /**
- * Audit G8 — the Private-mode password row, copied from the join popover:
+ * Audit G8 — the secret-mode password row, copied from the join popover:
  * the field plus the show/hide eye toggle (the glyph swaps with the state
  * and is decoration; the accessible name — and tooltip — state the ACTION,
  * flipping with the visibility, and `type` flips password/text so the
- * browser never renders the secret unless asked) followed by the popover's
- * encrypted-room hint, byte-identical (load-bearing privacy copy — no
- * re-wording). The eye's visibility flag is this row's OWN local state, so
- * the reset-on-mode-flip contract falls out of the MOUNT: the row exists
- * only while the mode is Private (the parent renders it conditionally),
- * meaning every re-entry starts hidden again — no effect, no render-phase
- * state fixup. The row holds the A5 40 px floor (min-h-10) with the toggle
- * carrying the shared HIT_AREA box.
+ * browser never renders the secret unless asked). In Private mode the
+ * popover's encrypted-room hint follows, byte-identical (load-bearing
+ * privacy copy — no re-wording); the SAME row serves the Sealed segment
+ * (issue #294, task 8 — the reused sidebar.roomPassword* keys verbatim)
+ * with `showEncryptedRoomHint` false: that hint's first clause (whoever
+ * lacks the password cannot find the room) is the password room's promise
+ * and is false in a sealed room, whose honest disclosures render above
+ * instead — the popover's exact omission, mirrored. The eye's visibility
+ * flag is this row's OWN local state, so the reset-on-mode-flip contract
+ * falls out of the MOUNT: the row exists only while a secret mode is
+ * picked (the parent renders it conditionally), meaning every re-entry
+ * starts hidden again — no effect, no render-phase state fixup. The row
+ * holds the A5 40 px floor (min-h-10) with the toggle carrying the shared
+ * HIT_AREA box.
  */
 function PasswordRow({
   password,
   onPasswordChange,
   disabled,
+  showEncryptedRoomHint,
 }: {
   password: string
   onPasswordChange: (password: string) => void
   disabled: boolean
+  /** Private keeps the popover's encrypted-room hint; Sealed renders its
+   * own honest pair above the row instead (never both promises). */
+  showEncryptedRoomHint: boolean
 }) {
   const t = useT()
   const [showPassword, setShowPassword] = useState(false)
@@ -117,7 +141,9 @@ function PasswordRow({
           {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
         </button>
       </div>
-      <p className="text-xs text-muted">{t('settings.encryptedRoomHint')}</p>
+      {showEncryptedRoomHint && (
+        <p className="text-xs text-muted">{t('settings.encryptedRoomHint')}</p>
+      )}
     </>
   )
 }
@@ -141,7 +167,10 @@ export function RoomPicker({
   mode: RoomMode
   /** Reports the SegmentedControl's selection. */
   onModeChange: (mode: RoomMode) => void
-  /** The parent-owned password draft (meaningful only in Private mode). */
+  /** The parent-owned password draft (meaningful only in a secret mode —
+   * Private and Sealed share it, the popover's precedent: a flip between
+   * the two keeps what was typed, and the custody rule is the parent's
+   * enter path: session memory only, never persisted anywhere). */
   password: string
   /** Reports every password keystroke. */
   onPasswordChange: (password: string) => void
@@ -233,7 +262,9 @@ export function RoomPicker({
         </div>
 
         {/* The visibility pick: the shared SegmentedControl (audit D16 —
-            no native select), named for the onboarding screen. */}
+            no native select), named for the onboarding screen. Issue #294,
+            task 8 — the third segment rides the popover's label key, so
+            the mode is called the same thing on both surfaces. */}
         <SegmentedControl
           name="onboarding-room-mode"
           value={mode}
@@ -241,21 +272,36 @@ export function RoomPicker({
           options={[
             { value: 'public', label: t('onboarding.roomModePublic') },
             { value: 'private', label: t('onboarding.roomModePrivate') },
+            { value: 'sealed', label: t('sidebar.sealedRoomLabel') },
           ]}
         />
 
         {/* R7 — the honest-privacy contract of the CURRENT pick, in plain
             language (a public room's name IS its address; Private the real
-            isolation). */}
-        <p className="text-xs text-muted">
-          {mode === 'public' ? t('onboarding.roomPublicHint') : t('onboarding.roomPrivateHint')}
-        </p>
-
+            isolation; Sealed the #294 pair — what the mode does, then the
+            load-bearing sealed ≠ hidden disclosure, at pick time exactly
+            like the popover renders them under its own control). */}
+        {mode === 'public' && (
+          <p className="text-xs text-muted">{t('onboarding.roomPublicHint')}</p>
+        )}
         {mode === 'private' && (
+          <p className="text-xs text-muted">{t('onboarding.roomPrivateHint')}</p>
+        )}
+        {mode === 'sealed' && (
+          <>
+            <p className="text-xs text-muted">{t('sidebar.sealedRoomHint')}</p>
+            <p className="text-xs text-muted">{t('sidebar.sealedMetadataNote')}</p>
+          </>
+        )}
+
+        {/* The secret-mode row (Private AND Sealed — the same reused keys);
+            only Private keeps the encrypted-room hint (see PasswordRow). */}
+        {mode !== 'public' && (
           <PasswordRow
             password={password}
             onPasswordChange={onPasswordChange}
             disabled={disabled}
+            showEncryptedRoomHint={mode === 'private'}
           />
         )}
 

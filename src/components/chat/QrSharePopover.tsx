@@ -20,7 +20,11 @@ import type { Room } from '../../stores/useAppStore'
  * Issue #100 (Phase 2) — the QR invite popover behind the header's 'QR'
  * button: the exact share link (`buildRoomLink`, room name only — RF-05)
  * rendered as a canvas QR plus the link text below as a selectable fallback
- * and a 'Descargar PNG' export.
+ * and a 'Descargar PNG' export. Issue #294 (task 6) — the link carries the
+ * sealed `s=1` mode marker for sealed rooms (the QR encodes exactly that
+ * copied string, byte-identical), and the popover appends the
+ * `sidebar.sealedShareCaveat` note line so the sharer knows the recipient
+ * is asked for the room password.
  *
  * It reuses the `Modal` primitive (not the inline JoinRoomPopover shape):
  * the QR is a modal read-only surface, and Modal already provides the
@@ -41,8 +45,13 @@ import type { Room } from '../../stores/useAppStore'
 export function QrSharePopover(props: { room: Room; open: boolean; onClose: () => void }) {
   const t = useT()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  // Exactly the string the share button copies — never any password.
-  const link = useMemo(() => buildRoomLink(props.room.name), [props.room.name])
+  // Exactly the string the share button copies — never any password. Issue
+  // #294 (task 6) — a sealed room's link carries the `s=1` mode marker, and
+  // the QR below encodes THIS string byte-identical (no re-encoding).
+  const link = useMemo(
+    () => buildRoomLink(props.room.name, { sealed: props.room.sealed === true }),
+    [props.room.name, props.room.sealed],
+  )
   const matrix = useMemo(() => buildQrMatrix(link), [link])
   // Audit G5 — the CSS display side (an exact multiple of the module grid,
   // ≥ 224 px) and the whole device px per module the backing store paints
@@ -90,6 +99,14 @@ export function QrSharePopover(props: { room: Room; open: boolean; onClose: () =
         <p className="select-all break-all text-center font-mono text-xs text-muted">{link}</p>
         {/* Audit G5 — plain instruction + the same-install disclosure. */}
         <p className="text-center text-xs text-muted">{t('qr.scanNote')}</p>
+        {/* Issue #294 (task 6) — the sealed-room caveat, in the same note
+            stack and presentation as the scan note (the popover's caveat
+            row for password rooms is this stack itself — a password-room
+            link needs no extra line, its link is bare): sealed links tell
+            the sharer that the recipient is asked for the room password. */}
+        {props.room.sealed === true && (
+          <p className="text-center text-xs text-muted">{t('sidebar.sealedShareCaveat')}</p>
+        )}
         {/* Audit A5 — the popover's only control grows a ≥40 px hit area
             (`ACTION_AREA`); the link above stays the selectable fallback.
             Audit C4 — the audit's hoverless primary (accent fill, no hover

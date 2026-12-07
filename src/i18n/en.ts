@@ -762,6 +762,24 @@ export const en = {
   'chat.joinWithPasswordLabel': 'Join with password',
   'chat.passwordJoinPrompt': 'If the room has a password, join with it:',
 
+  /**
+   * Issue #294 — the sealed-room deep-link copy (Task 5 renders these): the
+   * prompt shown BEFORE any connection when a flagged (&s=1) share link
+   * opens — the room's password is asked up front, strictly better than the
+   * password room's deep link (which joins an empty swarm and only then
+   * offers the recovery form above) — and the dismissible inline hint for a
+   * wrong-password join (the sealed swarm is public by design, so the join
+   * succeeds: sealed rows render as placeholders and this calm hint — never
+   * a blocking error — points to re-entering the password). The passphrase
+   * row itself reuses the password-room keys verbatim
+   * (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
+   * settings.emptyRoomPassword) — no re-wording of load-bearing strings.
+   */
+  'chat.sealedDeepLinkPrompt':
+    'The messages of this room are sealed: enter the room password to join and read them.',
+  'chat.sealedWrongPassphraseHint':
+    'Your password is not opening the sealed messages: check it and enter it again.',
+
   /** Room feed accessible name (MessageFeed label; {name} stays literal). */
   'chat.roomFeedLabel': 'Messages in #{name}',
 
@@ -1094,9 +1112,10 @@ export const en = {
   'sidebar.roomNameAria': 'Room name',
   'sidebar.roomNamePlaceholder': 'room-name',
   'sidebar.joinPreview': 'You will join',
-  /** Visible checkbox text (the accessible name is `common.encryptedRoomAria`).
-   * Audit I2 — sentence case. */
-  'sidebar.encryptedRoomText': '🔒 Encrypted room',
+  // Issue #294 (task 5) — the old checkbox label `sidebar.encryptedRoomText`
+  // is gone: the checkbox became the SegmentedControl's Private segment
+  // (labels reuse onboarding.roomModePublic/roomModePrivate; the Sealed
+  // segment is sidebar.sealedRoomLabel below).
   'sidebar.roomPasswordAria': 'Room password',
   'sidebar.roomPasswordPlaceholder': 'Room password',
   /** Audit G8 — the password field's show/hide eye toggle: the accessible
@@ -1104,6 +1123,31 @@ export const en = {
    * field's visibility. */
   'sidebar.showPasswordAria': 'Show password',
   'sidebar.hidePasswordAria': 'Hide password',
+
+  /**
+   * Issue #294 — the sealed room (the third join kind: the link finds the
+   * room, the messages travel sealed under a password that never travels —
+   * RF-05): the mode label (open decision 3), the honest picker hint
+   * (findability vs content sealing, echoing the metadata trade-off) and
+   * THE load-bearing disclosure — sealed ≠ hidden: presence, nickname,
+   * join/leave, typing and IP stay visible to anyone in the swarm; only
+   * message content, files and recovered history are sealed (pinned
+   * verbatim in tests/i18nSpanish.test.ts, like the #292 room hints). The
+   * share/QR caveat nuance (Task 6): the link carries no password, whoever
+   * opens it is asked for the room password to read. The passphrase row
+   * reuses the password-room keys above (sidebar.roomPassword*,
+   * sidebar.show/hidePasswordAria) — the row reads the same in both modes.
+   * `settings.encryptedRoomHint` deliberately does NOT carry over: its
+   * first clause (whoever lacks the password cannot find the room) is the
+   * password room's promise and is false in this mode.
+   */
+  'sidebar.sealedRoomLabel': 'Sealed room',
+  'sidebar.sealedRoomHint':
+    'The link finds the room; the messages travel sealed under a password that never travels. Whoever has the link can see who is in the room, but only the password opens the messages.',
+  'sidebar.sealedMetadataNote':
+    'A sealed room is not hidden: anyone with the link (or anyone who guesses the room name) can see that you are there — your nickname, when you join or leave, when you type and your IP address. Only the messages, files and recovered history stay sealed under the password.',
+  'sidebar.sealedShareCaveat':
+    'The link contains no password: whoever opens it will be asked for the room password to read the messages.',
 
   /** Audit E7 (RF-02) — at the active-room cap the popover offers the
    * one-step swap under the cap notice: the helper line names the pending

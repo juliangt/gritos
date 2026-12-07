@@ -38,7 +38,10 @@ export function useRoomShare(room: Room | null): RoomShare {
 
   const shareRoom = useCallback(() => {
     if (room === null) return
-    const url = buildRoomLink(room.name)
+    // Issue #294 (task 6) — a sealed room's link carries the `s=1` MODE
+    // MARKER (the recipient is prompted for the passphrase at join); the
+    // passphrase itself has no channel here (RF-05).
+    const url = buildRoomLink(room.name, { sealed: room.sealed === true })
     if (typeof navigator.share === 'function') {
       void navigator.share({ title: t('chat.shareTitle', { name: room.name }), url }).catch(() => {
         // Share sheet dismissed — nothing to report.

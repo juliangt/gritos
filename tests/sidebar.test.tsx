@@ -168,9 +168,10 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     fireEvent.change(nameField, { target: { value: 'Mi Sala' } })
     expect(screen.getByText(/You will join/)).toBeInTheDocument()
     expect(screen.getByText('#mi-sala')).toBeInTheDocument()
-    // M4 (RF-05): the password field only exists once 'Encrypted room' is on.
+    // M4 (RF-05) via #294: the password field only exists once the Private
+    // (password) segment of the 3-way mode picker is picked.
     expect(screen.queryByLabelText('Room password')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Encrypted room' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Private' }))
     expect(screen.getByLabelText('Room password')).toBeEnabled()
     // Issue #31 — the hint also discloses that the name is never saved here.
     expect(screen.getByText(ENCRYPTED_ROOM_HINT)).toHaveTextContent(
@@ -558,7 +559,7 @@ describe('At-cap leave & join offer (audit E7)', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ Join' }))
     fireEvent.change(screen.getByLabelText('Room name'), { target: { value: name } })
     if (password !== undefined) {
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Encrypted room' }))
+      fireEvent.click(screen.getByRole('radio', { name: 'Private' }))
       fireEvent.change(screen.getByLabelText('Room password'), { target: { value: password } })
     }
     fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))

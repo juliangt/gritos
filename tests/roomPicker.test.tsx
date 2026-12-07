@@ -86,7 +86,12 @@ function surpriseButton(): HTMLElement {
 
 function modeRadio(mode: RoomMode): HTMLElement {
   return screen.getByRole('radio', {
-    name: mode === 'public' ? en['onboarding.roomModePublic'] : en['onboarding.roomModePrivate'],
+    name:
+      mode === 'public'
+        ? en['onboarding.roomModePublic']
+        : mode === 'private'
+          ? en['onboarding.roomModePrivate']
+          : en['sidebar.sealedRoomLabel'],
   })
 }
 
@@ -223,6 +228,92 @@ describe('RoomPicker mode pick (issue #292, R7)', () => {
   })
 })
 
+describe('RoomPicker sealed segment (issue #294, task 8)', () => {
+  it('renders the third segment with the popover\'s label, unchecked at rest, and selects it exclusively', () => {
+    render(<Harness />)
+
+    // Three segments, the third named by the popover's own key (one
+    // concept, one word, both surfaces); Public stays the resting pick.
+    expect(modeRadio('public')).toBeChecked()
+    expect(modeRadio('private')).not.toBeChecked()
+    expect(modeRadio('sealed')).not.toBeChecked()
+
+    fireEvent.click(modeRadio('sealed'))
+
+    expect(modeRadio('sealed')).toBeChecked()
+    expect(modeRadio('public')).not.toBeChecked()
+    expect(modeRadio('private')).not.toBeChecked()
+
+    // And the pick is exclusive against the other secret mode too.
+    fireEvent.click(modeRadio('private'))
+    expect(modeRadio('private')).toBeChecked()
+    expect(modeRadio('sealed')).not.toBeChecked()
+  })
+
+  it('picking Sealed shows BOTH honest disclosures and the reused password row — without the password-room promise', () => {
+    render(<Harness />)
+
+    fireEvent.click(modeRadio('sealed'))
+
+    // The Task-3 pair at pick time (the #292 disclosure presentation):
+    // what the mode does, then the load-bearing sealed ≠ hidden note.
+    expect(screen.getByText(en['sidebar.sealedRoomHint'])).toBeInTheDocument()
+    expect(screen.getByText(en['sidebar.sealedMetadataNote'])).toBeInTheDocument()
+    // Neither plain-mode hint stands next to them.
+    expect(screen.queryByText(en['onboarding.roomPublicHint'])).toBeNull()
+    expect(screen.queryByText(en['onboarding.roomPrivateHint'])).toBeNull()
+    // The reused row (sidebar.roomPassword* keys verbatim), and the
+    // popover's exact omission: settings.encryptedRoomHint is the password
+    // room's promise (whoever lacks the password cannot find the room) and
+    // is FALSE in this mode — never rendered on the sealed side.
+    expect(passwordInput()).toBeInTheDocument()
+    expect(screen.queryByText(en['settings.encryptedRoomHint'])).toBeNull()
+
+    // Private keeps its own hint; the sealed pair yields.
+    fireEvent.click(modeRadio('private'))
+    expect(screen.getByText(en['settings.encryptedRoomHint'])).toBeInTheDocument()
+    expect(screen.queryByText(en['sidebar.sealedRoomHint'])).toBeNull()
+    expect(screen.queryByText(en['sidebar.sealedMetadataNote'])).toBeNull()
+  })
+
+  it('the sealed row is live and shares the eye contract: keystrokes reach onPasswordChange, the eye flips type and its name', () => {
+    render(<Harness initialMode="sealed" />)
+
+    // The row is live (the parent owns the enter-time checks — the picker
+    // invents no empty-passphrase alert here, same split as Private).
+    fireEvent.change(passwordInput(), { target: { value: 'frase' } })
+    expect(passwordInput()).toHaveValue('frase')
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    // The G8 eye: hidden at rest, type flips, the accessible name states
+    // the ACTION, and a fresh sealed row starts hidden again after a flip
+    // away and back (the mount-reset contract).
+    expect(passwordInput()).toHaveAttribute('type', 'password')
+    fireEvent.click(screen.getByRole('button', { name: en['sidebar.showPasswordAria'] }))
+    expect(passwordInput()).toHaveAttribute('type', 'text')
+    expect(
+      screen.getByRole('button', { name: en['sidebar.hidePasswordAria'] }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(modeRadio('public'))
+    fireEvent.click(modeRadio('sealed'))
+    expect(passwordInput()).toHaveAttribute('type', 'password')
+    expect(screen.getByRole('button', { name: en['sidebar.showPasswordAria'] })).toBeInTheDocument()
+  })
+
+  it('keeps R1 in reverse: the picker renders and validates but never joins, sealed included', () => {
+    // The suite-wide afterEach already asserts fake.joinRoomFn stayed
+    // call-free across EVERY test here; this test exists so the sealed
+    // interactions (segment pick, typing, the eye) are exercised under it.
+    render(<Harness initialMode="sealed" />)
+    fireEvent.click(modeRadio('sealed'))
+    fireEvent.change(passwordInput(), { target: { value: 'frase' } })
+    fireEvent.click(screen.getByRole('button', { name: en['sidebar.showPasswordAria'] }))
+    fireEvent.change(nameInput(), { target: { value: 'sellada' } })
+    expect(screen.getByText('#sellada')).toBeInTheDocument()
+  })
+})
+
 describe('RoomPicker eye toggle (issue #292, audit G8 recipe)', () => {
   it('flips the input type between password and text and the accessible name between show/hide', () => {
     render(<Harness initialMode="private" />)
@@ -272,6 +363,7 @@ describe('RoomPicker disabled state (issue #292)', () => {
     // The radios disable through the native disabled-fieldset floor.
     expect(modeRadio('public')).toBeDisabled()
     expect(modeRadio('private')).toBeDisabled()
+    expect(modeRadio('sealed')).toBeDisabled()
     expect(passwordInput()).toBeDisabled()
     expect(screen.getByRole('button', { name: en['sidebar.showPasswordAria'] })).toBeDisabled()
   })
@@ -318,6 +410,9 @@ describe('RoomPicker es locale (issue #119)', () => {
     const field = screen.getByLabelText(es['onboarding.roomNameAria'])
     expect(field).toHaveAttribute('placeholder', es['onboarding.roomPlaceholder'])
     expect(screen.getByRole('radio', { name: es['onboarding.roomModePublic'] })).toBeInTheDocument()
+    // Issue #294 task 8 — the third segment translates through the reused
+    // sidebar.sealedRoomLabel (the popover's own es value).
+    expect(screen.getByRole('radio', { name: es['sidebar.sealedRoomLabel'] })).toBeInTheDocument()
     expect(screen.getByText(es['onboarding.roomPrivateHint'])).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: es['onboarding.roomSurpriseAria'] }),

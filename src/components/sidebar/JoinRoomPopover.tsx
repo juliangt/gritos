@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { normalizeRoomName } from '../../lib/p2p/roomManager'
+import { useEffect, useId, useState, type FormEvent } from 'react'
+import { normalizeRoomName, type SealedJoinOptions } from '../../lib/p2p/roomManager'
 import { MAX_ACTIVE_ROOMS, MIN_ACTIVE_ROOMS } from '../../lib/validateSettings'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { Spinner } from '../common/Spinner'
 import { ConfirmDialog } from '../common/ConfirmDialog'
+import { SegmentedControl } from '../common/SegmentedControl'
 import { EyeIcon, EyeOffIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import { useRoomManager } from '../../hooks/useRoomManager'
@@ -12,10 +13,25 @@ import { useAppStore, type Room } from '../../stores/useAppStore'
 
 /**
  * '[+ Unirse]' popover (RF-02/RF-05): free-name join with live normalization
- * preview and inline validation (no error modal). The optional encrypted-
- * room password hides behind the 'encrypted room' toggle with the one-line
- * explanation; when the toggle is on a non-empty password is required —
- * the room key and the §9.4 roomId both derive from it. Room-cap rejections
+ * preview and inline validation (no error modal). The join MODE is a 3-way
+ * SegmentedControl (issue #294, open decision 1 — the #288/#292 precedent):
+ * Public (today's plain named room), Private (the existing §9.3/§9.4
+ * password room — the old checkbox, restated as the middle segment with its
+ * row and hint unchanged) and Sealed (the passphrase room whose link finds
+ * the swarm while only the passphrase opens the messages). Both secret
+ * modes reveal the SAME password row (the reused sidebar.roomPassword*
+ * keys, the G8 show/hide eye); Private keeps `settings.encryptedRoomHint`,
+ * while Sealed renders the honest Task-3 pair — `sidebar.sealedRoomHint`
+ * (the link finds the room, the passphrase never travels) and the
+ * load-bearing `sidebar.sealedMetadataNote` (sealed ≠ hidden) — directly
+ * under the control, visible at pick time exactly like #292's picker shows
+ * its privacy note. A non-empty secret is required in both secret modes
+ * (the reused `settings.emptyRoomPassword` inline error); a sealed submit
+ * calls the manager's options-object join (`{ mode: 'sealed', passphrase }`)
+ * so the id and the content key derive under the sealed prefixes. In every
+ * other respect the modes join alike: a wrong secret is NOT a join error
+ * (the room simply never finds peers — for sealed rooms the wrong-passphrase
+ * hint in the room view covers it). Room-cap rejections
  * surface the exact manager message ('Active room limit reached (N)' under
  * the en locale — the errors.* templates): the popover's own submit sets it as the local error, and `managerError`
  * carries one raised outside (issue #87: a suggested-room join rejected by
@@ -27,8 +43,9 @@ import { useAppStore, type Room } from '../../stores/useAppStore'
  * field (issue #41: the deep-link password recovery form).
  *
  * Audit D17 — the submit gives visible busy feedback while the join runs:
- * password rooms spend a user-noticeable PBKDF2 derivation inside `submit`,
- * so the button swaps to the shared G4 Spinner + 'Joining…' on top of its
+ * password rooms spend a user-noticeable PBKDF2 derivation inside `submit`
+ * (a sealed join costs one PBKDF2 pass — the same window), so the button
+ * swaps to the shared G4 Spinner + 'Joining…' on top of its
  * disabled dim. The same `busy` flag gates re-entrant submits (an early
  * return before any manager call), so the join can never double-fire;
  * failure restores the resting button under the error line, success hands
@@ -68,8 +85,28 @@ import { useAppStore, type Room } from '../../stores/useAppStore'
  * page content, not sidebar floats. The E7 offer list caps at a max-height
  * and scrolls internally (the shared hook ignores scrolls scoped to the
  * popover itself), so a big cap cannot stretch the popover past the
- * viewport.
+ * viewport. Issue #294 — the swap target carries the picked MODE too (the
+ * typed secret object): a capped sealed submit swaps back into the SEALED
+ * swarm, never the public namespace a bare name would reach.
  */
+
+/**
+ * Issue #294 — a swap target (and generally "a join to redo") carries the
+ * picked MODE: `sealed` rides the passphrase as the manager's options
+ * object, otherwise the legacy positional password (undefined = public).
+ */
+interface SwapTarget {
+  name: string
+  password?: string
+  sealed?: boolean
+}
+
+function joinSecretOf(target: SwapTarget): string | SealedJoinOptions | undefined {
+  return target.sealed === true
+    ? { mode: 'sealed', passphrase: target.password ?? '' }
+    : target.password
+}
+
 export function JoinRoomPopover(props: {
   /** Called with the joined roomId; joinRoomFocused already focuses it. */
   onJoined?: (roomId: string) => void
@@ -92,19 +129,29 @@ export function JoinRoomPopover(props: {
   attemptedName?: string
 }) {
   const t = useT()
+  // Issue #294 — the per-instance radio-group name (two popover mounts can
+  // coexist: the sidebar's and ChatLayout's inline ones), so the arrows
+  // rove inside THIS control only.
+  const modeControlName = useId()
   const [name, setName] = useState(props.initialName ?? '')
-  const [encrypted, setEncrypted] = useState(false)
+  // Issue #294 (decision 1) — the join mode: Public | Private (password) |
+  // Sealed. 'private' is the old checkbox's on state (the §9.3/§9.4
+  // password room), 'sealed' the new third mode.
+  const [mode, setMode] = useState<'public' | 'private' | 'sealed'>('public')
   const [password, setPassword] = useState('')
   // Audit G8 — the password field's visibility (the eye toggle): false
   // renders `type="password"`, true `type="text"`. Independent of `password`
-  // itself, so a flip never touches what is typed.
+  // itself, so a flip never touches what is typed. Shared by the Private and
+  // Sealed rows (the same reused row), so a re-entry of either mode keeps
+  // the field's last visibility — the popover-level precedent.
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   // Audit E7 — the pending room to swap in after the popover's own submit
-  // hit the cap (name already normalized; password only for the encrypted
-  // toggle). Null unless the LAST own error was the cap error.
-  const [typedTarget, setTypedTarget] = useState<{ name: string; password?: string } | null>(null)
+  // hit the cap (name already normalized; the secret carries the MODE —
+  // a sealed submit must swap back into the sealed swarm). Null unless the
+  // LAST own error was the cap error.
+  const [typedTarget, setTypedTarget] = useState<SwapTarget | null>(null)
   // The swap in flight: id + name of the room being left (drives the busy
   // row). The name is captured at click time because the leave drops the
   // room from the store mid-sequence — the busy row must survive it (the
@@ -155,9 +202,10 @@ export function JoinRoomPopover(props: {
   const capError = displayError !== null && isRoomCapError(displayError) ? displayError : null
 
   // The room a 'Leave & join' row swaps in. Same precedence as the alert:
-  // the popover's own capped submit swaps in the typed name/password; a cap
-  // rejection raised outside (managerError) swaps in the attempted
-  // suggested/recents name (a public join — no password exists there).
+  // the popover's own capped submit swaps in the typed name/secret (mode
+  // included); a cap rejection raised outside (managerError) swaps in the
+  // attempted suggested/recents name (a public join — no secret exists
+  // there).
   const attempted =
     props.attemptedName !== undefined ? normalizeRoomName(props.attemptedName) : null
   const leaveJoinTarget =
@@ -194,7 +242,9 @@ export function JoinRoomPopover(props: {
       setTypedTarget(null)
       return
     }
-    if (encrypted && password === '') {
+    // Both secret modes require a non-empty secret — the same reused inline
+    // error the password room always raised.
+    if (mode !== 'public' && password === '') {
       setError(t('settings.emptyRoomPassword'))
       setTypedTarget(null)
       return
@@ -202,16 +252,25 @@ export function JoinRoomPopover(props: {
     setBusy(true)
     const { roomId, error: joinError } = await joinRoomFocused(
       normalized,
-      encrypted ? password : undefined,
+      mode === 'sealed'
+        ? { mode: 'sealed', passphrase: password }
+        : mode === 'private'
+          ? password
+          : undefined,
     )
     setBusy(false)
     if (joinError !== null) {
       setError(joinError)
       // Audit E7 — remember what the capped submit was trying to join, so
-      // the offer rows can carry the typed name/password through the swap.
+      // the offer rows can carry the typed name/secret through the swap
+      // (mode included — issue #294).
       setTypedTarget(
         isRoomCapError(joinError)
-          ? { name: normalized, password: encrypted ? password : undefined }
+          ? {
+              name: normalized,
+              password: mode === 'public' ? undefined : password,
+              sealed: mode === 'sealed',
+            }
           : null,
       )
       return
@@ -227,16 +286,13 @@ export function JoinRoomPopover(props: {
   // room focused); failure surfaces through the existing alert path, where
   // the offer list yields to the non-cap error — the slot is free, so the
   // typed join can simply be retried.
-  const runSwap = async (
-    room: { id: string; name: string },
-    target: { name: string; password?: string },
-  ) => {
+  const runSwap = async (room: { id: string; name: string }, target: SwapTarget) => {
     if (busy || swapRoom !== null) return
     setSwapRoom(room)
     await leaveRoom(room.id)
     const { roomId: joinedId, error: joinError } = await joinRoomFocused(
       target.name,
-      target.password,
+      joinSecretOf(target),
     )
     setSwapRoom(null)
     if (joinError !== null) {
@@ -246,7 +302,7 @@ export function JoinRoomPopover(props: {
     if (joinedId !== null) props.onJoined?.(joinedId)
   }
 
-  const requestSwap = (room: Room, target: { name: string; password?: string }) => {
+  const requestSwap = (room: Room, target: SwapTarget) => {
     if (busy || swapRoom !== null) return
     // B7 — the swap's leave is as destructive as the list's ✕: a room that
     // still holds messages asks first, an empty one swaps immediately.
@@ -284,31 +340,50 @@ export function JoinRoomPopover(props: {
           <span className="font-mono text-text">#{normalized ?? '—'}</span>
         </p>
       )}
-      {/* Audit A5 — the whole label is the click target for the small
-          native checkbox; min-h-10 holds the row at the 40 px floor. */}
-      <label className="flex min-h-10 items-center gap-1.5 text-xs text-muted">
-        <input
-          type="checkbox"
-          aria-label={t('common.encryptedRoomAria')}
-          checked={encrypted}
-          onChange={(event) => {
-            setEncrypted(event.target.checked)
-            setError(null)
-          }}
-          className="h-3.5 w-3.5 accent-accent"
-        />
-        <span>{t('sidebar.encryptedRoomText')}</span>
-      </label>
-      {encrypted && (
+      {/* Issue #294 (decision 1) — the 3-way mode pick on the shared
+          SegmentedControl (the #288/#292 precedent; audit D16 — never a
+          native select). Native radio semantics: the segments are real
+          inputs in one named group, only the checked one joins the Tab
+          order, and the visible cue is the peer-focus outline the component
+          draws itself. The old 'encrypted room' checkbox is the Private
+          segment now. */}
+      <SegmentedControl
+        name={modeControlName}
+        value={mode}
+        onChange={(next) => {
+          setMode(next)
+          setError(null)
+        }}
+        options={[
+          { value: 'public', label: t('onboarding.roomModePublic') },
+          { value: 'private', label: t('onboarding.roomModePrivate') },
+          { value: 'sealed', label: t('sidebar.sealedRoomLabel') },
+        ]}
+      />
+      {mode === 'sealed' && (
+        <>
+          {/* Issue #294 — BOTH honest disclosures render at pick time,
+              directly under the control (the #292 picker's privacy-note
+              presentation): what the mode does, then the load-bearing
+              sealed ≠ hidden line. `settings.encryptedRoomHint` is
+              deliberately NOT carried over — its first clause (whoever
+              lacks the password cannot find the room) is the password
+              room's promise and is false in this mode. */}
+          <p className="text-xs text-muted">{t('sidebar.sealedRoomHint')}</p>
+          <p className="text-xs text-muted">{t('sidebar.sealedMetadataNote')}</p>
+        </>
+      )}
+      {mode !== 'public' && (
         <>
           {/* Audit G8 — the password row: the field plus the show/hide eye
               toggle (the glyph swaps with the state and is aria-hidden
               decoration; the accessible name — and tooltip — state the
               ACTION, flipping with the visibility, and `type` flips
               password/text so the browser never renders the secret unless
-              asked). The row holds the A5 40 px floor (min-h-10), like the
-              checkbox row above, with the toggle carrying the shared
-              HIT_AREA box. */}
+              asked). The row holds the A5 40 px floor (min-h-10), with the
+              toggle carrying the shared HIT_AREA box. The SAME row serves
+              the Private and Sealed modes (the reused sidebar.roomPassword*
+              keys verbatim — issue #294). */}
           <div className="flex min-h-10 items-center gap-1">
             <input
               aria-label={t('sidebar.roomPasswordAria')}
@@ -334,7 +409,7 @@ export function JoinRoomPopover(props: {
               {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
             </button>
           </div>
-          <p className="text-xs text-muted">{t('settings.encryptedRoomHint')}</p>
+          {mode === 'private' && <p className="text-xs text-muted">{t('settings.encryptedRoomHint')}</p>}
         </>
       )}
       {(error !== null || managerError !== null) && (
