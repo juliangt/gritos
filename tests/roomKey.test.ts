@@ -6,6 +6,8 @@ import {
   decryptRoomMessage,
   deriveRoomKey,
   deriveRoomSalt,
+  deriveSealedRoomKey,
+  deriveSealedRoomSalt,
   encryptRoomMessage,
 } from '../src/lib/crypto/roomKey'
 import {
@@ -30,6 +32,15 @@ import { regenerateIdentity } from '../src/lib/crypto/identity'
  * leaf, above `roomKey.ts` in the import graph — but it is pinned HERE too:
  * it is the second deliberate PBKDF2 gate of a password room and must stay
  * domain-separated from this module's §9.3 pass.
+ *
+ * Issue #294 — the SEALED room shares this module's exact §9.3 recipe with
+ * a domain-separated salt: `deriveSealedRoomSalt` /
+ * `deriveSealedRoomKey`. Its salt vectors are pinned against the same
+ * independent reference (shasum -a 256):
+ *   sealedSalt = SHA-256('gritos/room-seal-key/v1/' + name)
+ * The keys stay non-extractable, so their vectors are behavioral: what one
+ * derivation seals, an equal one opens; a different secret, name or mode
+ * fails to open.
  */
 
 async function hexToBytes(hex: string): Promise<Uint8Array> {
@@ -241,5 +252,72 @@ describe('identity-regeneration invariance (RF-05)', () => {
     )
     const sealedAfter = await encryptRoomMessage(keyAfter, 'tras regenerar')
     await expect(decryptRoomMessage(keyBefore, sealedAfter)).resolves.toBe('tras regenerar')
+  })
+})
+
+describe('deriveSealedRoomSalt (issue #294)', () => {
+  it('matches the hardcoded reference vectors', async () => {
+    await expect(deriveSealedRoomSalt('lobby')).resolves.toEqual(
+      await hexToBytes('4fa6345cad599d294da834ca2922c3e718a3aeb65572aa4942657b0031fc50b0'),
+    )
+    await expect(deriveSealedRoomSalt('mi-sala')).resolves.toEqual(
+      await hexToBytes('7fa01415587cc1cf84a7d06a5b7207200af62e51313126386a90fe8fddb48fae'),
+    )
+  })
+
+  it('is deterministic, 32 bytes, and domain-separated from the password salt', async () => {
+    const first = await deriveSealedRoomSalt('sala')
+    const second = await deriveSealedRoomSalt('sala')
+    expect(second).toEqual(first)
+    expect(first).toHaveLength(32)
+    // The whole point of `gritos/room-seal-key/v1/`: the same name must
+    // yield a DIFFERENT salt than the §9.3 password room (and with it, a
+    // different content key).
+    expect(first).not.toEqual(await deriveRoomSalt('sala'))
+    expect(await deriveSealedRoomSalt('sala')).not.toEqual(
+      await deriveSealedRoomSalt('salas'),
+    )
+  })
+})
+
+describe('deriveSealedRoomKey (issue #294)', () => {
+  it('derives the SAME key in different clients for the same passphrase+name', async () => {
+    // The keys are non-extractable; equality is proven through AES-GCM,
+    // exactly as the §9.3 suite above proves it for the password room. The
+    // sealed mode reuses the same sealing helpers, so the wire shape is
+    // identical too.
+    const [keyA, keyB] = await Promise.all([
+      deriveSealedRoomKey('shared-passphrase', 'secret-room'),
+      deriveSealedRoomKey('shared-passphrase', 'secret-room'),
+    ])
+    const sealed = await encryptRoomMessage(keyA, 'hola sala sellada')
+    await expect(decryptRoomMessage(keyB, sealed)).resolves.toBe('hola sala sellada')
+  })
+
+  it('rejects a wrong passphrase', async () => {
+    const good = await deriveSealedRoomKey('buena', 'sala')
+    const bad = await deriveSealedRoomKey('mala', 'sala')
+    const sealed = await encryptRoomMessage(good, 'secreto')
+    await expect(decryptRoomMessage(bad, sealed)).rejects.toThrowError()
+  })
+
+  it('rejects a different name', async () => {
+    const keyA = await deriveSealedRoomKey('same-passphrase', 'sala')
+    const keyB = await deriveSealedRoomKey('same-passphrase', 'otra')
+    const sealed = await encryptRoomMessage(keyA, 'contenido')
+    await expect(decryptRoomMessage(keyB, sealed)).rejects.toThrowError()
+  })
+
+  it('never matches the password-room key for the same pair (cross-mode)', async () => {
+    // The salt domain separation (`gritos/room-seal-key/v1/` vs
+    // `gritos/room-salt/v1/`) must reach the keys: what a sealed room
+    // seals, the password room cannot open with the same secret, and vice
+    // versa.
+    const sealedKey = await deriveSealedRoomKey('same-secret', 'sala')
+    const passwordKey = await deriveRoomKey('same-secret', 'sala')
+    const sealedBySealed = await encryptRoomMessage(sealedKey, 'solo la sellada')
+    await expect(decryptRoomMessage(passwordKey, sealedBySealed)).rejects.toThrowError()
+    const sealedByPassword = await encryptRoomMessage(passwordKey, 'solo la password')
+    await expect(decryptRoomMessage(sealedKey, sealedByPassword)).rejects.toThrowError()
   })
 })

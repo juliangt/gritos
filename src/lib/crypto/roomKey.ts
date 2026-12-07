@@ -4,7 +4,7 @@ import {
   encryptDm,
   type SealedPayload,
 } from './dm'
-import { PBKDF2_ITERATIONS } from './hashes'
+import { PBKDF2_ITERATIONS, SEALED_ROOM_SALT_PREFIX } from './hashes'
 
 /**
  * Password-protected rooms — spec.md §9.3:
@@ -30,6 +30,16 @@ import { PBKDF2_ITERATIONS } from './hashes'
  * salt, the same work factor — so the relay-visible topic cannot be tested
  * without paying it either. §9.3's room key is untouched by that fix: this
  * module's derivations and the sealed-message format are exactly as above.
+ *
+ * Issue #294 adds the SEALED-room branch of the SAME recipe: the share link
+ * finds the swarm through a fast public discovery id (hashes.ts), while the
+ * content is sealed under `deriveSealedRoomKey` — §9.3 step 2 verbatim
+ * (PBKDF2-SHA256, the shared `PBKDF2_ITERATIONS`, non-extractable
+ * AES-GCM-256) with the salt domain-separated under `SEALED_ROOM_SALT_PREFIX`
+ * (hashes.ts, imported here — this module must never shadow the §9.4 leaf).
+ * One PBKDF2 pass per join, never per message; the same (name, passphrase)
+ * never yields the same key as the password room, and the same sealing
+ * helpers seal both modes' messages.
  *
  * Everything runs on Web Crypto (`crypto.subtle`); no hand-rolled
  * primitives.
@@ -66,20 +76,19 @@ export async function deriveRoomSalt(roomName: string): Promise<Uint8Array> {
 }
 
 /**
- * §9.3 step 2 — derives the room key with PBKDF2-SHA256 (600 000
- * iterations, the room salt, 32 bytes) → non-extractable AES-GCM-256
- * `CryptoKey` usable for encrypt/decrypt. Depends only on the password and
- * the room name — never on the identity (RF-05 identity-regeneration
- * invariance).
+ * §9.3 step 2, shared tail of BOTH room modes: PBKDF2-SHA256
+ * (`PBKDF2_ITERATIONS`, the given domain-separated salt, 32 bytes) →
+ * non-extractable AES-GCM-256 `CryptoKey` usable for encrypt/decrypt.
+ * Factored out so the password key and the sealed key cannot drift apart:
+ * the only difference between the modes is the salt.
  */
-export async function deriveRoomKey(
-  password: string,
-  roomName: string,
+async function deriveAesGcmKeyFromSalt(
+  secret: string,
+  salt: Uint8Array,
 ): Promise<CryptoKey> {
-  const salt = await deriveRoomSalt(roomName)
   const baseKey = await crypto.subtle.importKey(
     'raw',
-    textEncoder.encode(password) as BufferSource,
+    textEncoder.encode(secret) as BufferSource,
     'PBKDF2',
     false,
     ['deriveKey'],
@@ -95,6 +104,57 @@ export async function deriveRoomKey(
     { name: 'AES-GCM', length: 256 },
     false,
     ['encrypt', 'decrypt'],
+  )
+}
+
+/**
+ * §9.3 step 2 — derives the room key with PBKDF2-SHA256 (600 000
+ * iterations, the room salt, 32 bytes) → non-extractable AES-GCM-256
+ * `CryptoKey` usable for encrypt/decrypt. Depends only on the password and
+ * the room name — never on the identity (RF-05 identity-regeneration
+ * invariance).
+ */
+export async function deriveRoomKey(
+  password: string,
+  roomName: string,
+): Promise<CryptoKey> {
+  return deriveAesGcmKeyFromSalt(password, await deriveRoomSalt(roomName))
+}
+
+/**
+ * Issue #294 — the sealed-room content-key salt, symmetric to
+ * `deriveRoomSalt`: `SHA-256(SEALED_ROOM_SALT_PREFIX + name)` as 32 raw
+ * bytes, deterministic and public (it only prevents per-room rainbow
+ * tables; it is not secret). The distinct prefix is what keeps the sealed
+ * key different from the password key for the same (secret, name).
+ */
+export async function deriveSealedRoomSalt(
+  roomName: string,
+): Promise<Uint8Array> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    textEncoder.encode(SEALED_ROOM_SALT_PREFIX + roomName),
+  )
+  return new Uint8Array(digest)
+}
+
+/**
+ * Issue #294 — sealed-room content key: THE SAME §9.3 recipe as
+ * `deriveRoomKey` (PBKDF2-SHA256, the shared `PBKDF2_ITERATIONS`, 32 bytes
+ * → non-extractable AES-GCM-256, `encryptRoomMessage`/`decryptRoomMessage`
+ * helpers unchanged) with the salt domain-separated under
+ * `SEALED_ROOM_SALT_PREFIX`. One PBKDF2 pass per join — never per message.
+ * A pure function of (passphrase, name): independent of the identity
+ * (RF-05), and deliberately a DIFFERENT key than the password room's for
+ * the same pair — what one mode seals, the other can never open.
+ */
+export async function deriveSealedRoomKey(
+  passphrase: string,
+  roomName: string,
+): Promise<CryptoKey> {
+  return deriveAesGcmKeyFromSalt(
+    passphrase,
+    await deriveSealedRoomSalt(roomName),
   )
 }
 
