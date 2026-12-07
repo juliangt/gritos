@@ -10,7 +10,8 @@ import { NICKNAME_ADJECTIVES, NICKNAME_NOUNS } from '../src/lib/nickname'
  *  1. the load-bearing PRIVACY DISCLOSURES verbatim (P2P/IP exposure, the
  *     TURN storage notes, the panic final confirmation, the TOFU
  *     key-change warning, the file-encryption warnings, the onboarding
- *     room visibility disclosures #292) — a mistranslated disclosure is a
+ *     room visibility disclosures #292, the sealed-room metadata
+ *     disclosure #294) — a mistranslated disclosure is a
  *     privacy problem, so these are exact-text pins, not prose checks,
  *  2. the GLOSSARY invariants from the es.ts header (relay stays the
  *     loanword, room is always «sala», knock is «solicitud de contacto»,
@@ -141,6 +142,16 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     )
     expect(es['onboarding.roomPrivateHint']).toBe(
       'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
+    )
+  })
+
+  it('pins the sealed-room metadata disclosure (#294)', () => {
+    // The sealed room's load-bearing honest line — sealed ≠ hidden: anyone
+    // with the link (or a name guess) sees presence, nickname, join/leave,
+    // typing and IP; only the messages, files and recovered history are
+    // sealed. Verbatim like the other honest-state disclosures.
+    expect(es['sidebar.sealedMetadataNote']).toBe(
+      'Una sala sellada no es oculta: cualquiera con el enlace (o que adivine el nombre de la sala) puede ver que estás ahí — tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP. Solo los mensajes, los archivos y el historial recuperado quedan sellados bajo la contraseña.',
     )
   })
 
@@ -341,6 +352,73 @@ describe('network diagnostics copy (issue #295)', () => {
     expect(es['settings.handshakeFailuresCountOne']).toBe('{count} fallo de handshake')
     expect(en['settings.handshakeFailuresCountOther']).toBe('{count} handshake failures')
     expect(es['settings.handshakeFailuresCountOther']).toBe('{count} fallos de handshake')
+  })
+})
+
+describe('sealed-room copy (issue #294)', () => {
+  it('pins the six sealed-room keys verbatim in both dictionaries', () => {
+    // The mode label (open decision 3: "Sealed room"/«sala sellada»), the
+    // honest picker hint (the link finds the room; the messages travel
+    // sealed under a password that never travels; the metadata trade-off
+    // echoed), the load-bearing metadata disclosure (pinned again in the
+    // privacy-disclosures describe above), the flagged-deep-link prompt
+    // (asks for the password BEFORE any connection) and the calm
+    // wrong-password hint (the join succeeds — the swarm is public by
+    // design — so it never reads as a blocking error). The share caveat
+    // states the nuance: the link carries no password, whoever opens it is
+    // asked for it to read. Tasks 5–6 render these keys, so the exact copy
+    // travels pinned through both dictionaries. No chip key: this feature
+    // has none.
+    expect(en['sidebar.sealedRoomLabel']).toBe('Sealed room')
+    expect(es['sidebar.sealedRoomLabel']).toBe('Sala sellada')
+    expect(en['sidebar.sealedRoomHint']).toBe(
+      'The link finds the room; the messages travel sealed under a password that never travels. Whoever has the link can see who is in the room, but only the password opens the messages.',
+    )
+    expect(es['sidebar.sealedRoomHint']).toBe(
+      'El enlace encuentra la sala; los mensajes viajan sellados bajo una contraseña que nunca viaja. Quien tenga el enlace puede ver quién está en la sala, pero solo la contraseña abre los mensajes.',
+    )
+    expect(en['sidebar.sealedMetadataNote']).toBe(
+      'A sealed room is not hidden: anyone with the link (or anyone who guesses the room name) can see that you are there — your nickname, when you join or leave, when you type and your IP address. Only the messages, files and recovered history stay sealed under the password.',
+    )
+    expect(es['sidebar.sealedMetadataNote']).toBe(
+      'Una sala sellada no es oculta: cualquiera con el enlace (o que adivine el nombre de la sala) puede ver que estás ahí — tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP. Solo los mensajes, los archivos y el historial recuperado quedan sellados bajo la contraseña.',
+    )
+    expect(en['sidebar.sealedShareCaveat']).toBe(
+      'The link contains no password: whoever opens it will be asked for the room password to read the messages.',
+    )
+    expect(es['sidebar.sealedShareCaveat']).toBe(
+      'El enlace no contiene ninguna contraseña: quien lo abra tendrá que escribir la contraseña de la sala para leer los mensajes.',
+    )
+    expect(en['chat.sealedDeepLinkPrompt']).toBe(
+      'The messages of this room are sealed: enter the room password to join and read them.',
+    )
+    expect(es['chat.sealedDeepLinkPrompt']).toBe(
+      'Los mensajes de esta sala están sellados: escribe la contraseña de la sala para entrar y poder leerlos.',
+    )
+    expect(en['chat.sealedWrongPassphraseHint']).toBe(
+      'Your password is not opening the sealed messages: check it and enter it again.',
+    )
+    expect(es['chat.sealedWrongPassphraseHint']).toBe(
+      'Tu contraseña no está abriendo los mensajes sellados: revísala y escríbela de nuevo.',
+    )
+  })
+
+  it('keeps the reused password-room row untouched for the sealed passphrase row', () => {
+    // The guard of the reuse decision: `sidebar.sealedPassphraseLabel` is
+    // deliberately NOT added — the sealed passphrase row reuses the
+    // password-room keys verbatim (the #292 precedent of no re-wording of
+    // load-bearing strings), so one concept keeps one word
+    // («contraseña») across both room kinds. The show/hide a11y pair and
+    // the empty-password inline error are reused too (their wording fits:
+    // a sealed room's content IS encrypted).
+    expect(en['sidebar.roomPasswordPlaceholder']).toBe('Room password')
+    expect(es['sidebar.roomPasswordPlaceholder']).toBe('Contraseña de la sala')
+    expect(en['sidebar.showPasswordAria']).toBe('Show password')
+    expect(es['sidebar.showPasswordAria']).toBe('Mostrar contraseña')
+    expect(en['sidebar.hidePasswordAria']).toBe('Hide password')
+    expect(es['sidebar.hidePasswordAria']).toBe('Ocultar contraseña')
+    expect(en['settings.emptyRoomPassword']).toBe('Write a password for the encrypted room')
+    expect(es['settings.emptyRoomPassword']).toBe('Escribe una contraseña para la sala cifrada')
   })
 })
 
