@@ -454,3 +454,176 @@ describe('key lifecycle (RF-05: memory only)', () => {
     expect(dumped).toContain('"hasPassword":true')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #294 (task 2) — receive-path hardening: the seal must bind. A keyed
+// room (password here; sealed rooms arrive with task 4 on the same
+// machinery) only accepts SEALED chat, and the placeholder append — the one
+// feed write a key-less stranger can still force — is bounded per peer by
+// the rolling PLACEHOLDER_RATE_CAP budget.
+// ---------------------------------------------------------------------------
+
+describe('keyed-room receive hardening (issue #294)', () => {
+  it('discards a plaintext (enc:false) chat in a keyed room: no append, no receipt, no trace', async () => {
+    const { roomId, room } = await joinB()
+    room.peerJoin('peer-a')
+    // Hazard 5a — an enc:false envelope rides the same chat action honest
+    // peers use; the keyed connection must reject it whole (§7.3 silence).
+    const injected = createEnvelope({
+      from: 'peer-a',
+      nick: 'invasor',
+      kind: 'chat',
+      enc: false,
+      body: 'texto plano inyectado',
+    })
+    room.receive('chat', injected, 'peer-a')
+    await flushCrypto()
+
+    expect(storedRoom(roomId).messages).toHaveLength(0)
+    // Silence means silence: no receipt either (the keyless-enc discard
+    // parity), and nothing — row or mention — ever touched the store.
+    await waitForReceiptDebounce()
+    expect(room.action('receipt').sends).toHaveLength(0)
+    expect(JSON.stringify(useAppStore.getState())).not.toContain('texto plano inyectado')
+  })
+
+  it('still appends and receipts plaintext chat in a KEYLESS public room (unchanged)', async () => {
+    const connection = await manager.joinRoom('publica')
+    const room = fake.rooms[fake.rooms.length - 1]
+    room.peerJoin('peer-a')
+    const envelope = createEnvelope({
+      from: 'peer-a',
+      nick: 'zorro-bravo',
+      kind: 'chat',
+      enc: false,
+      body: 'hola en claro',
+    })
+    room.receive('chat', envelope, 'peer-a')
+    await vi.waitFor(() => expect(storedRoom(connection.roomId).messages).toHaveLength(1))
+    expect(storedRoom(connection.roomId).messages[0]).toMatchObject({
+      id: envelope.id,
+      text: 'hola en claro',
+      encrypted: false,
+    })
+    await waitForReceiptDebounce()
+    expect(room.lastSend('receipt').data).toEqual({ ids: [envelope.id] })
+  })
+
+  it('bounds placeholder floods: 20/min per peer, excess dropped but receipted, budget recovers after the window', async () => {
+    // The task-2 decision for the issue's open question 4: 20/min/peer.
+    expect(manager.PLACEHOLDER_RATE_CAP).toBe(20)
+
+    // Date-only fake clock: the rolling budget runs on Date.now, while the
+    // Web Crypto tails and the debounced receipt keep REAL timers (the
+    // recipe at the top of this file — fake timers never pump crypto).
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const { roomId, room } = await joinB()
+      room.peerJoin('peer-a')
+
+      // A key-less stranger blasts 25 failing enc envelopes within one
+      // window: seals under a foreign password never open against the
+      // room key, so every one of them would append a placeholder.
+      const strangerKey = await deriveRoomKey('clave-ajena', ROOM)
+      const flood = []
+      for (let i = 0; i < 25; i++) {
+        const sealed = await encryptRoomMessage(strangerKey, `basura-${i}`)
+        flood.push(
+          createEnvelope({
+            from: 'peer-a',
+            nick: 'invasor',
+            kind: 'chat',
+            enc: true,
+            iv: sealed.iv,
+            body: sealed.payload,
+          }),
+        )
+      }
+      for (const envelope of flood) room.receive('chat', envelope, 'peer-a')
+      await flushCrypto()
+
+      // Exactly PLACEHOLDER_RATE_CAP placeholder rows landed; the flood
+      // could not stuff the feed further (no readable rows either).
+      const messages = storedRoom(roomId).messages
+      expect(messages).toHaveLength(manager.PLACEHOLDER_RATE_CAP)
+      expect(
+        messages.every(
+          (message) => message.encrypted && message.text === ENCRYPTED_MESSAGE_PLACEHOLDER,
+        ),
+      ).toBe(true)
+
+      // Transport honesty: the receipt answers ALL 25 deliveries, including
+      // the 5 placeholders the budget dropped.
+      await waitForReceiptDebounce()
+      const receiptedIds = room
+        .action('receipt')
+        .sends.flatMap((send) => (send.data as { ids: string[] }).ids)
+      expect(new Set(receiptedIds)).toEqual(new Set(flood.map((envelope) => envelope.id)))
+
+      // After the window rolls over the budget is whole again: one more
+      // failing envelope renders its placeholder (the cap is rolling, not
+      // a lifetime quota).
+      vi.setSystemTime(Date.now() + manager.PLACEHOLDER_RATE_WINDOW_MS + 1)
+      const late = await encryptRoomMessage(strangerKey, 'basura tardía')
+      room.receive(
+        'chat',
+        createEnvelope({
+          from: 'peer-a',
+          nick: 'invasor',
+          kind: 'chat',
+          enc: true,
+          iv: late.iv,
+          body: late.payload,
+        }),
+        'peer-a',
+      )
+      await flushCrypto()
+      expect(storedRoom(roomId).messages).toHaveLength(manager.PLACEHOLDER_RATE_CAP + 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a wrong-password peer still renders one placeholder per honest message, receipts included', async () => {
+    // Requirement: the budget never swallows honest traffic. A peer that
+    // joined with the wrong password sees a placeholder for EVERY message
+    // sealed with the room's real key — 3 messages, 3 placeholders, 3
+    // receipts, all comfortably inside PLACEHOLDER_RATE_CAP.
+    const connection = await manager.joinRoom(ROOM, 'clave-equivocada')
+    const room = fake.rooms[fake.rooms.length - 1]
+    room.peerJoin('peer-a')
+    const honestKey = await deriveRoomKey(PASSWORD, ROOM)
+    const honest = []
+    for (let i = 0; i < 3; i++) {
+      const sealed = await encryptRoomMessage(honestKey, `honesto-${i}`)
+      honest.push(
+        createEnvelope({
+          from: 'peer-a',
+          nick: 'zorro-bravo',
+          kind: 'chat',
+          enc: true,
+          iv: sealed.iv,
+          body: sealed.payload,
+        }),
+      )
+    }
+    for (const envelope of honest) room.receive('chat', envelope, 'peer-a')
+    await vi.waitFor(() => expect(storedRoom(connection.roomId).messages).toHaveLength(3))
+
+    const messages = storedRoom(connection.roomId).messages
+    expect(
+      messages.every(
+        (message) => message.encrypted && message.text === ENCRYPTED_MESSAGE_PLACEHOLDER,
+      ),
+    ).toBe(true)
+
+    await waitForReceiptDebounce()
+    // The failure tails queue receipts in their async COMPLETION order, not
+    // the receive order — compare as a set (every message answered exactly).
+    const receiptedIds = room
+      .action('receipt')
+      .sends.flatMap((send) => (send.data as { ids: string[] }).ids)
+    expect(receiptedIds).toHaveLength(honest.length)
+    expect(new Set(receiptedIds)).toEqual(new Set(honest.map((envelope) => envelope.id)))
+  })
+})

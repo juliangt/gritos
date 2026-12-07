@@ -230,6 +230,19 @@ import {
  * §12.2 seam, wired at module load like the react/history subscriptions),
  * and the panic path calls the engine's abortAll directly (lib/panic.ts).
  *
+ * Issue #294 — receive-path hardening for keyed rooms (password rooms today,
+ * sealed rooms once they exist): a room holding a room key only accepts
+ * SEALED chat — an `enc:false` chat envelope arriving on a keyed connection
+ * is discarded under §7.3 silence (no append, no receipt, no mention seam),
+ * so a link-only stranger can never inject readable rows into a swarm it
+ * joined without the key. And because a failed seal is the one feed write a
+ * key-less stranger can still force (each garbage `enc` envelope would
+ * otherwise append an encrypted placeholder), placeholder appends are
+ * bounded per peer with the rolling PLACEHOLDER_RATE_CAP budget — excess is
+ * dropped, though the receipt still answers the transport (receipts answer
+ * delivery, never readability). Honest peers are untouched: they always
+ * seal, and a genuinely failed single message stays well inside the cap.
+ *
  * Testability: the Trystero `joinRoom` function sits behind an injectable
  * factory (`setJoinRoomFactory`) so tests drive the manager with a fake.
  *
@@ -321,6 +334,26 @@ export const HISTORY_RATE_WINDOW_MS = 60_000
  */
 export const HISTORY_ASK_RATE_CAP = 1
 export const HISTORY_ASK_RATE_WINDOW_MS = 60_000
+
+/**
+ * Issue #294 — a peer may force at most this many encrypted-placeholder
+ * feed rows per peer per rolling PLACEHOLDER_RATE_WINDOW_MS (the
+ * `consumeRollingBudget` discipline of every receive-path cap above). The
+ * failed-seal append is the one feed write a key-less stranger can still
+ * force on a keyed connection (a sealed room is joinable without the key),
+ * and unbounded it would flood every member's feed with placeholder rows
+ * (500-message FIFO displacement) and unread badges. 20/min/peer is loose
+ * enough that honest traffic never notices — a wrong-password session
+ * renders one placeholder per received message, and one-off seal failures
+ * are single events — and tight enough to bound the flood. The cap gates
+ * ONLY the placeholder append: successfully opened rows are never capped,
+ * and the receipt still answers the transport for dropped placeholders
+ * (receipts answer delivery, not readability).
+ */
+export const PLACEHOLDER_RATE_CAP = 20
+
+/** Rolling window over which PLACEHOLDER_RATE_CAP applies. */
+export const PLACEHOLDER_RATE_WINDOW_MS = 60_000
 
 /**
  * Issue #102 phase 3 — the RECIPIENT-side recovery cap: at most this many
@@ -544,6 +577,16 @@ interface RoomInternals extends RoomConnection {
    * (the receivers' caps are the durable defense).
    */
   readonly historyAskTimes: Map<string, number[]>
+  /**
+   * Issue #294 — timestamps of the encrypted-placeholder appends already
+   * accepted per peer (each queue holds at most PLACEHOLDER_RATE_CAP
+   * entries), bounding the placeholder flood a key-less stranger can force
+   * on a keyed connection. The same rolling-window discipline as
+   * reactTimes: kept across peer leaves — clearing on leave would let
+   * rejoin churn reset the cap — and freed with the connection
+   * (memory-only).
+   */
+  readonly placeholderTimes: Map<string, number[]>
   /**
    * Issue #102 phase 3 — a history request tapped while the room had no
    * DataChannel yet (§10.3): parked fire-and-forget like sendChat's
@@ -2824,6 +2867,7 @@ function createConnection(init: {
     histReqTimes: new Map<string, number[]>(),
     histTimes: new Map<string, number[]>(),
     historyAskTimes: new Map<string, number[]>(),
+    placeholderTimes: new Map<string, number[]>(),
     pendingHistReq: null,
     recoveredAccepted: 0,
     recoveredChain: Promise.resolve(),
@@ -3249,6 +3293,14 @@ function handleChatEnvelope(
     return
   }
 
+  // Issue #294 — the seal must bind: a keyed room (password or sealed) only
+  // accepts sealed chat. Plaintext chat arriving on a keyed connection is
+  // discarded under §7.3 silence — no append, no receipt, no mention seam —
+  // mirroring the keyless-enc discard above. Zero change for honest peers
+  // (they always seal); for a sealed room it is the rule that keeps a
+  // link-only stranger from injecting readable rows into every member's feed.
+  if (connection.roomKey !== null) return // keyed room: unsealed chat violates the seal (§7.3)
+
   appendRoomChat(connection, envelope, transportPeerId, envelope.body, false)
 
   // §6.4 step 2 — receipt directed to the author (debounced, ≤50 ids).
@@ -3304,6 +3356,14 @@ function appendRoomChat(
  * as the RF-05 placeholder "🔒 mensaje cifrado" with `encrypted: true` —
  * the raw ciphertext NEVER lands in the feed as text. The delivery receipt
  * is emitted either way: receipting is about transport, not readability.
+ *
+ * Issue #294 (hazard 5b) — the failed-seal append is the one feed write a
+ * key-less stranger can force on a keyed connection, so it is bounded by
+ * the per-peer PLACEHOLDER_RATE_CAP rolling budget: a flood of garbage
+ * `enc` envelopes cannot stuff every member's feed with placeholder rows
+ * (500-message FIFO displacement) or ring unread badges beyond the cap.
+ * Only the APPEND is gated — never a successfully opened row — and the
+ * receipt still answers the transport for placeholders the budget dropped.
  */
 async function decryptChatEnvelope(
   connection: RoomInternals,
@@ -3323,9 +3383,27 @@ async function decryptChatEnvelope(
       appendRoomChat(connection, envelope, senderId, text, false)
     }
   } catch {
-    appendRoomChat(connection, envelope, senderId, t('feed.encryptedPlaceholder'), true)
+    // Issue #294 — the placeholder append consumes one slot of the sender's
+    // rolling budget; over-budget failures drop the row but keep the receipt
+    // (transport honesty). Honest single-message failures never hit the cap.
+    if (consumePlaceholderBudget(connection, senderId)) {
+      appendRoomChat(connection, envelope, senderId, t('feed.encryptedPlaceholder'), true)
+    }
   }
   queueReceipt(connection, senderId, envelope.id)
+}
+
+/**
+ * Issue #294 — consumes one slot of `senderId`'s placeholder budget over the
+ * rolling window: true when a placeholder row may be appended.
+ */
+function consumePlaceholderBudget(connection: RoomInternals, senderId: string): boolean {
+  return consumeRollingBudget(
+    connection.placeholderTimes,
+    senderId,
+    PLACEHOLDER_RATE_CAP,
+    PLACEHOLDER_RATE_WINDOW_MS,
+  )
 }
 
 /**
