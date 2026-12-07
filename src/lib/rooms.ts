@@ -11,6 +11,7 @@
  */
 
 import { t } from '../i18n/index'
+import type { LinkPath } from './p2p/transportStats'
 import {
   connectionStatusText,
   type AppState,
@@ -93,10 +94,12 @@ export const INSECURE_CONTEXT_BANNER_TEXT = t('chat.insecureContextBanner')
  * wording, so the header renders the short `chat.statusErrorShort` label
  * instead and the banner keeps owning the detail (the header dot's
  * tooltip/accessible name carries the full sentence — see ChatHeader).
- * Locale-live: resolves on every call.
+ * Issue #295 (R6) — a connected room whose sampled transport is determinable
+ * gains the transport suffix through `connectionStatusText` (the room's
+ * `linkSummary`). Locale-live: resolves on every call.
  */
 export function roomStatusText(
-  room: Pick<Room, 'hasPassword' | 'status' | 'name' | 'peers'>,
+  room: Pick<Room, 'hasPassword' | 'status' | 'name' | 'peers' | 'linkSummary'>,
 ): string {
   if (room.hasPassword && room.status === 'error') {
     return t('errors.roomNotFound', { name: room.name })
@@ -104,7 +107,31 @@ export function roomStatusText(
   if (room.status === 'error') {
     return t('chat.statusErrorShort')
   }
-  return connectionStatusText(room.status, room.peers.length)
+  return connectionStatusText(room.status, room.peers.length, room.linkSummary)
+}
+
+/**
+ * Issue #295 (R6) — the per-peer transport detail for the status dot's
+ * tooltip/accessible name: counts the determinable paths of the room's last
+ * sample and composes them from the EXISTING `chat.linkDirect`/`chat.linkRelay`
+ * keys and the numbers — no new i18n key ('2 direct P2P · 1 via TURN').
+ * Null when nothing is determinable (no sample, every path 'unknown', or an
+ * empty room): the dot keeps its plain label — honesty over completeness.
+ * Locale-live: resolves on every call.
+ */
+export function roomLinkDetail(room: Pick<Room, 'linkPaths'>): string | null {
+  const paths: Record<string, LinkPath> = room.linkPaths ?? {}
+  let direct = 0
+  let relay = 0
+  for (const path of Object.values(paths)) {
+    if (path === 'direct') direct += 1
+    else if (path === 'relay') relay += 1
+  }
+  if (direct === 0 && relay === 0) return null
+  const parts: string[] = []
+  if (direct > 0) parts.push(`${direct} ${t('chat.linkDirect')}`)
+  if (relay > 0) parts.push(`${relay} ${t('chat.linkRelay')}`)
+  return parts.join(' · ')
 }
 
 /**

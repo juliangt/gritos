@@ -104,6 +104,86 @@ describe('ChatHeader — peer count through the tPlural pair', () => {
   })
 })
 
+describe('ChatHeader — the #295 transport fact renders through the keys', () => {
+  it('appends the sampled transport fact to the status line when connected (R6)', () => {
+    const connected = (overrides: Partial<Room> = {}): Room => ({
+      ...roomWithPeers([peer('a'), peer('b')]),
+      ...overrides,
+    })
+    // The sampled summary flows through the store field the
+    // useTransportSample action writes (the status text reads it from the
+    // room record — the same composition the unit pins cover).
+    const { rerender } = render(
+      <ChatHeader room={connected({ linkSummary: 'direct' })} onToggleSidebar={() => {}} />,
+    )
+    expect(screen.getByText('Connected · 2 people with you · direct P2P')).toBeInTheDocument()
+
+    rerender(<ChatHeader room={connected({ linkSummary: 'relay' })} onToggleSidebar={() => {}} />)
+    expect(screen.getByText('Connected · 2 people with you · via TURN')).toBeInTheDocument()
+
+    rerender(<ChatHeader room={connected({ linkSummary: 'mixed' })} onToggleSidebar={() => {}} />)
+    expect(screen.getByText('Connected · 2 people with you · direct + TURN')).toBeInTheDocument()
+
+    // Honesty over completeness: 'unknown' and absent render the base line.
+    rerender(<ChatHeader room={connected({ linkSummary: 'unknown' })} onToggleSidebar={() => {}} />)
+    expect(screen.getByText('Connected · 2 people with you')).toBeInTheDocument()
+    rerender(<ChatHeader room={connected()} onToggleSidebar={() => {}} />)
+    expect(screen.getByText('Connected · 2 people with you')).toBeInTheDocument()
+
+    // Never while searching/error, even with a (stale) sample on record.
+    rerender(
+      <ChatHeader
+        room={connected({ status: 'searching', peers: [] })}
+        onToggleSidebar={() => {}}
+      />,
+    )
+    expect(screen.getByText('Looking for people…')).toBeInTheDocument()
+    rerender(
+      <ChatHeader
+        room={connected({ status: 'error', peers: [], linkSummary: 'direct' })}
+        onToggleSidebar={() => {}}
+      />,
+    )
+    expect(screen.getByText('Connection problem')).toBeInTheDocument()
+  })
+
+  it('the dot gains the per-peer detail (roomLinkDetail) and is locale-live', () => {
+    const room: Room = {
+      ...roomWithPeers([peer('a'), peer('b')]),
+      linkSummary: 'mixed',
+      linkPaths: { 'peer-a': 'direct', 'peer-b': 'relay', 'peer-c': 'unknown' },
+    }
+    const { rerender } = render(<ChatHeader room={room} onToggleSidebar={() => {}} />)
+    // 'unknown' entries never count: the detail speaks about the determinable
+    // paths only, composed from the chat.link* keys and the numbers.
+    expect(screen.getByRole('img', { name: '1 direct P2P · 1 via TURN' })).toHaveAttribute(
+      'title',
+      '1 direct P2P · 1 via TURN',
+    )
+
+    setLocale('es')
+    rerender(<ChatHeader room={room} onToggleSidebar={() => {}} />)
+    expect(screen.getByText('Conectado · 2 personas contigo · directo + TURN')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '1 P2P directo · 1 vía TURN' })).toBeInTheDocument()
+
+    setLocale('en')
+    rerender(<ChatHeader room={room} onToggleSidebar={() => {}} />)
+    expect(screen.getByText('Connected · 2 people with you · direct + TURN')).toBeInTheDocument()
+  })
+
+  it('without a determinable sample the dot keeps its plain connected label', () => {
+    // All-unknown sample → roomLinkDetail is null → no detail anywhere.
+    render(
+      <ChatHeader
+        room={{ ...roomWithPeers([peer('a')]), linkPaths: { 'peer-a': 'unknown' } }}
+        onToggleSidebar={() => {}}
+      />,
+    )
+    expect(screen.getByRole('img', { name: 'connected' })).toBeInTheDocument()
+    expect(screen.getByText('Connected · 1 person with you')).toBeInTheDocument()
+  })
+})
+
 describe('Badge — unread pill through the plural pair', () => {
   it('renders 1 unread / 2 unread through common.unreadCount', () => {
     const { rerender } = render(<Badge count={1} />)

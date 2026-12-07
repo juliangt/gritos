@@ -1,10 +1,15 @@
 import { create } from 'zustand'
-import { t, tPlural, type LanguageSetting } from '../i18n/index'
+import { t, tPlural, type LanguageSetting, type TranslationKey } from '../i18n/index'
 // Issue #291 — the direct-mode transport seam. The import is circular by
 // design (roomManager wires events INTO this store): both sides only touch
 // each other inside function bodies, never at module-evaluation time.
 import { setDirectMode as setTransportDirectMode } from '../lib/p2p/roomManager'
 import { REACT_EMOJIS, type ReactEmoji } from '../lib/p2p/protocol'
+// Issue #295 — the transport taxonomy types and the pure room-level
+// aggregation. Strictly pure and RTC-free (no Trystero surface, R1 intact):
+// the store only summarizes plain data sampled elsewhere (the
+// useTransportSample hook, through the roomManager seam).
+import { summarizeLink, type LinkPath, type LinkSummary } from '../lib/p2p/transportStats'
 
 /**
  * Base state types — spec.md §8.1.
@@ -341,6 +346,30 @@ export interface Room {
    */
   handshakeFailures?: number
   /**
+   * Issue #295 (R6/R9) — the room's sampled transport fact, the aggregate
+   * over the per-peer link paths (`linkPaths`): all determinable peers
+   * direct → 'direct', all relay → 'relay', a mix → 'mixed'; 'unknown' never
+   * lands here (the sampler only writes determinable-or-empty samples and
+   * the status line renders NOTHING for 'unknown'/absent — honesty over
+   * completeness). Fed by the useTransportSample hook's read-only polling
+   * (on peer join/leave and a light 10 s cadence while `connected`; the
+   * hook calls the roomManager seam, R1). Memory-only, like every Room
+   * field (never persisted, never notified); a leave/rejoin starts a fresh
+   * room without it. Optional so Room literals written before it existed
+   * stay valid.
+   */
+  linkSummary?: LinkSummary
+  /**
+   * Issue #295 (R6/R9) — the last read-only transport sample, per Trystero
+   * peer id: peerId → 'direct' | 'relay' | 'unknown'. The raw data behind
+   * `linkSummary`, kept so the status dot's tooltip can compose the
+   * per-peer detail ('2 direct P2P · 1 via TURN', lib/rooms
+   * `roomLinkDetail`). Same memory-only per-room semantics as
+   * `linkSummary`; refreshed on the same join/leave + cadence triggers.
+   * Optional so Room literals written before it existed stay valid.
+   */
+  linkPaths?: Record<string, LinkPath>
+  /**
    * Audit D6 (P2) — how many of this feed's trailing rows were unread the
    * last time this view was OPENED: captured in `setActiveView` the moment
    * BEFORE the badge itself clears (the clearing semantics are untouched —
@@ -627,6 +656,24 @@ export function applyReactionsToMessages(
 }
 
 /**
+ * Issue #295 — deep-equality over one transport sample (peerId → LinkPath),
+ * the guarded-write check of `setRoomLinkSample`: the light cadence re-polls
+ * the same truth every 10 s, and an unchanged sample must not churn the
+ * store (and through it, every subscribed component). Key order is not an
+ * identity signal (the sampler rebuilds the object each poll), so the
+ * comparison is per-key.
+ */
+function sameLinkPaths(
+  a: Record<string, LinkPath> | undefined,
+  b: Record<string, LinkPath>,
+): boolean {
+  if (a === undefined) return false
+  const aKeys = Object.keys(a)
+  if (aKeys.length !== Object.keys(b).length) return false
+  return aKeys.every((key) => a[key] === b[key])
+}
+
+/**
  * spec §10.3 — exact connection status header texts (audit H4: human-first
  * wording), including the best-effort transition state (searching with
  * peers already discovered but no DataChannel yet): "Encontradas N personas
@@ -638,15 +685,37 @@ export function applyReactionsToMessages(
  * the seeded `common.peerCount` convention). Locale-live: resolves on every
  * call, so non-React callers (roomStatusText, the debug panel) see the
  * current locale.
+ *
+ * Issue #295 (R6) — `linkSummary` appends ONE additional §10.3 fact to the
+ * `connected` line: the room's sampled transport ("Connected · 3 people
+ * with you · direct P2P"). It never duplicates the peer count or any other
+ * row's fact (audit E1) — the transport is a new dimension — and renders
+ * only when determinable: 'unknown' or an omitted argument render the base
+ * line unchanged (honesty over completeness). It is ignored outside
+ * `connected` (never while searching/error), and stays locale-live.
  */
-export function connectionStatusText(status: RoomStatus, peerCount: number): string {
+export function connectionStatusText(
+  status: RoomStatus,
+  peerCount: number,
+  linkSummary?: LinkSummary,
+): string {
   switch (status) {
     case 'searching':
       return peerCount > 0
         ? tPlural('chat.connectingStatus', peerCount)
         : t('chat.searchingStatus')
-    case 'connected':
-      return tPlural('chat.connectedStatus', peerCount)
+    case 'connected': {
+      const base = tPlural('chat.connectedStatus', peerCount)
+      const linkKey: TranslationKey | null =
+        linkSummary === 'direct'
+          ? 'chat.linkDirect'
+          : linkSummary === 'relay'
+            ? 'chat.linkRelay'
+            : linkSummary === 'mixed'
+              ? 'chat.linkMixed'
+              : null
+      return linkKey === null ? base : `${base} · ${t(linkKey)}`
+    }
     case 'error':
       return t('chat.networkErrorBanner')
   }
@@ -720,6 +789,16 @@ export interface AppActions {
    * different cause). Unknown roomId no-ops.
    */
   bumpRoomHandshakeFailures: (roomId: string) => void
+  /**
+   * Issue #295 (R6/R7) — stores one read-only transport sample for the room:
+   * `paths` is the per-peer map the useTransportSample hook reads through the
+   * roomManager seam (`getRoomTransport`), summarized into `linkSummary` with
+   * the pure `summarizeLink`. Guarded write: unknown roomId no-ops, and an
+   * identical re-sample (the light cadence re-polls the same truth) leaves
+   * the state reference untouched, so the 10 s poll causes no render churn.
+   * Memory-only Room state like the fields themselves.
+   */
+  setRoomLinkSample: (roomId: string, paths: Record<string, LinkPath>) => void
   addPeer: (roomId: string, peer: Peer) => void
   updatePeer: (roomId: string, peerId: string, patch: Partial<Peer>) => void
   removePeer: (roomId: string, peerId: string) => void
@@ -991,6 +1070,21 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
           ...state.rooms,
           [roomId]: { ...room, handshakeFailures: (room.handshakeFailures ?? 0) + 1 },
         },
+      }
+    }),
+
+  // Issue #295 (R6) — the transport sample: summarize with the pure
+  // aggregator, then write guarded (see the interface docblock). 'unknown'
+  // summaries ARE stored (an all-unknown sample is the honest "nothing
+  // determinable yet" fact the status line then renders as nothing).
+  setRoomLinkSample: (roomId, paths) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      const summary = summarizeLink(Object.values(paths))
+      if (room.linkSummary === summary && sameLinkPaths(room.linkPaths, paths)) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, linkSummary: summary, linkPaths: paths } },
       }
     }),
 

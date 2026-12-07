@@ -52,12 +52,18 @@ describe('per-room latency loops (RF-06)', () => {
     // room, so nothing would ever ping here.
     render(<ChatLayout />)
 
-    // Nothing before the first cadence tick.
-    await vi.advanceTimersByTimeAsync(0)
+    // Nothing before the first cadence tick. The advances run inside act:
+    // the timers now also fire the #295 transport sampler, whose read-only
+    // store write re-renders the shell.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
     expect(pingTargets(lobby)).toEqual([])
     expect(pingTargets(dev)).toEqual([])
 
-    await vi.advanceTimersByTimeAsync(5_000)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
     expect(pingTargets(lobby)).toContain('peer-a')
     expect(pingTargets(dev)).toContain('peer-b')
   })
@@ -68,14 +74,18 @@ describe('per-room latency loops (RF-06)', () => {
     lobby.peerJoin('peer-a')
     render(<ChatLayout />)
 
-    await vi.advanceTimersByTimeAsync(5_000)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
     expect(pingTargets(lobby)).toContain('peer-a')
 
     const sendsBefore = pingTargets(lobby).length
     await act(async () => {
       await manager.leaveRoom(connection.roomId)
     })
-    await vi.advanceTimersByTimeAsync(10_000)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
     expect(pingTargets(lobby).length).toBe(sendsBefore)
   })
 })

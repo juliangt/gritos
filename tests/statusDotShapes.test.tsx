@@ -85,6 +85,67 @@ describe('StatusDot — shape language (audit A8)', () => {
   })
 })
 
+describe('StatusDot — the blocked verdict and the transport detail (issue #295)', () => {
+  const BLOCKED_NAME = 'connection attempts failing'
+  const BLOCKED_TOOLTIP =
+    'People are found but the connections keep failing — your network may block direct P2P (CGNAT or firewall).'
+
+  it('the blocked latch swaps the searching dot name/tooltip for the blocked fragments', () => {
+    render(<StatusDot status="searching" iceBlocked />)
+    const dot = screen.getByRole('img', { name: BLOCKED_NAME })
+    // The pinned sentence rides the tooltip (the #125 latch's exact pattern:
+    // name states the composed state, tooltip the full sentence).
+    expect(dot).toHaveAttribute('title', BLOCKED_TOOLTIP)
+    // Open question 2 — the spinner shape is KEPT: it IS still trying; the
+    // text layers carry the verdict, no new dot shape.
+    expect(dot.firstElementChild).toHaveClass(
+      'rounded-full',
+      'border-[1.5px]',
+      'border-warning',
+      'border-t-transparent',
+      'motion-safe:animate-spin',
+    )
+    expect(dot.firstElementChild).not.toHaveClass('bg-success')
+  })
+
+  it('blocked outranks peerless when both flags somehow arrive (defensive)', () => {
+    // The store latches them apart in both directions (issue #295 task 2);
+    // the dot still pins the precedence so the blocked verdict can never be
+    // masked by a stale hint.
+    render(<StatusDot status="searching" iceBlocked peerless />)
+    const dot = screen.getByRole('img', { name: BLOCKED_NAME })
+    expect(dot).toHaveAttribute('title', BLOCKED_TOOLTIP)
+    expect(screen.queryByRole('img', { name: 'looking for people — the room may be empty' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'looking for people' })).not.toBeInTheDocument()
+  })
+
+  it('without the latch every dot stays byte-identical to the pre-#295 rendering', () => {
+    render(<StatusDot status="searching" />)
+    expect(screen.getByRole('img', { name: 'looking for people' })).toHaveAttribute(
+      'title',
+      'Looking for people on the Nostr relays…',
+    )
+    render(<StatusDot status="connected" />)
+    expect(screen.getByRole('img', { name: 'connected' })).toBeInTheDocument()
+  })
+
+  it('the transport detail overrides the connected dot name/tooltip (R6)', () => {
+    // The composed per-peer counts (lib/rooms roomLinkDetail's exact output).
+    render(<StatusDot status="connected" linkDetail="2 direct P2P · 1 via TURN" />)
+    const dot = screen.getByRole('img', { name: '2 direct P2P · 1 via TURN' })
+    expect(dot).toHaveAttribute('title', '2 direct P2P · 1 via TURN')
+    // The shape language is untouched: still the solid success dot.
+    expect(dot.firstElementChild).toHaveClass('rounded-full', 'bg-success')
+    expect(dot.firstElementChild).not.toHaveClass('motion-safe:animate-spin')
+  })
+
+  it('the transport detail never leaks outside the connected state', () => {
+    render(<StatusDot status="searching" linkDetail="2 direct P2P · 1 via TURN" />)
+    // The detail is ignored while searching: the honest state stands.
+    expect(screen.getByRole('img', { name: 'looking for people' })).toBeInTheDocument()
+  })
+})
+
 describe('LatencyMark — per-peer latency marks (audit A8, RF-06)', () => {
   it.each([
     [100, false, 'good latency · 100 ms', '100 ms', ['bg-success']],

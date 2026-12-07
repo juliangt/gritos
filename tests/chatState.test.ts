@@ -16,7 +16,7 @@ import {
   type Room,
 } from '../src/stores/useAppStore'
 import { REACT_EMOJIS } from '../src/lib/p2p/protocol'
-import { INVALID_ROOM_NAME_TEXT, SUGGESTED_ROOMS } from '../src/lib/rooms'
+import { INVALID_ROOM_NAME_TEXT, SUGGESTED_ROOMS, roomLinkDetail } from '../src/lib/rooms'
 import {
   FIFO_SEPARATOR_TEXT,
   RECOVERED_SEPARATOR_TEXT,
@@ -457,6 +457,65 @@ describe('connection status texts (spec §10.3 exact)', () => {
     expect(connectionStatusText('error', 0)).toBe(
       "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
     )
+  })
+})
+
+describe('roomLinkDetail (issue #295 — the dot\'s per-peer transport detail)', () => {
+  it('counts only the determinable paths, composing from the chat.link* keys', () => {
+    expect(
+      roomLinkDetail({ linkPaths: { a: 'direct', b: 'direct', c: 'relay', d: 'unknown' } }),
+    ).toBe('2 direct P2P · 1 via TURN')
+    expect(roomLinkDetail({ linkPaths: { a: 'relay', b: 'relay' } })).toBe('2 via TURN')
+    expect(roomLinkDetail({ linkPaths: { a: 'direct' } })).toBe('1 direct P2P')
+    // Nothing determinable (absent sample, empty map, all unknown) → null:
+    // the dot keeps its plain label — honesty over completeness.
+    expect(roomLinkDetail({})).toBeNull()
+    expect(roomLinkDetail({ linkPaths: {} })).toBeNull()
+    expect(roomLinkDetail({ linkPaths: { a: 'unknown', b: 'unknown' } })).toBeNull()
+  })
+})
+
+describe('setRoomLinkSample (issue #295 — the guarded transport-sample write)', () => {
+  beforeEach(() => {
+    // The store is module-global; start every test pristine.
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+  })
+
+  function seedRoom() {
+    useAppStore.setState({ rooms: { 'room-1': makeRoom({ status: 'connected' }) } })
+  }
+
+  it('stores the sample and its summarizeLink aggregate', () => {
+    seedRoom()
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'direct', b: 'relay', c: 'unknown' })
+    let room = useAppStore.getState().rooms['room-1']
+    expect(room?.linkPaths).toEqual({ a: 'direct', b: 'relay', c: 'unknown' })
+    // 'unknown' entries are ignored by the aggregate: a mix of determinable
+    // paths is 'mixed'.
+    expect(room?.linkSummary).toBe('mixed')
+
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'unknown' })
+    room = useAppStore.getState().rooms['room-1']
+    expect(room?.linkSummary).toBe('unknown')
+    expect(room?.linkPaths).toEqual({ a: 'unknown' })
+  })
+
+  it('an identical re-sample leaves the state reference untouched (no cadence churn)', () => {
+    seedRoom()
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'direct', b: 'relay' })
+    const before = useAppStore.getState().rooms['room-1']
+    // A fresh object with the same content — the 10 s poll rebuilds it.
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'direct', b: 'relay' })
+    expect(useAppStore.getState().rooms['room-1']).toBe(before)
+
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'relay', b: 'relay' })
+    expect(useAppStore.getState().rooms['room-1']).not.toBe(before)
+    expect(useAppStore.getState().rooms['room-1']?.linkSummary).toBe('relay')
+  })
+
+  it('unknown roomId no-ops', () => {
+    useAppStore.getState().setRoomLinkSample('ghost', { a: 'direct' })
+    expect(useAppStore.getState().rooms).toEqual({})
   })
 })
 

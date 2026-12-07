@@ -87,6 +87,52 @@ describe('migrated builders resolve the exact legacy strings (en)', () => {
     expect(tPlural('chat.connectedStatus', 1)).toBe(t('chat.connectedStatusOne', { count: 1 }))
   })
 
+  it('appends the #295 transport fact as ONE additional §10.3 fact (R6)', () => {
+    // The suffix rides the same `·` separator and never duplicates the peer
+    // count (audit E1): the base line is the row above, the transport the
+    // new dimension.
+    expect(connectionStatusText('connected', 3, 'direct')).toBe(
+      'Connected · 3 people with you · direct P2P',
+    )
+    expect(connectionStatusText('connected', 3, 'relay')).toBe(
+      'Connected · 3 people with you · via TURN',
+    )
+    expect(connectionStatusText('connected', 3, 'mixed')).toBe(
+      'Connected · 3 people with you · direct + TURN',
+    )
+    // Honesty over completeness: 'unknown' (or no sample) renders nothing.
+    expect(connectionStatusText('connected', 3, 'unknown')).toBe(
+      'Connected · 3 people with you',
+    )
+    expect(connectionStatusText('connected', 3)).toBe('Connected · 3 people with you')
+    // Never outside `connected`: searching/error ignore the sample even
+    // when one exists.
+    expect(connectionStatusText('searching', 3, 'direct')).toBe('Found 3 people — connecting…')
+    expect(connectionStatusText('searching', 0, 'direct')).toBe('Looking for people…')
+    expect(connectionStatusText('error', 3, 'direct')).toBe(en['chat.networkErrorBanner'])
+    // Singular grammar survives the suffix.
+    expect(connectionStatusText('connected', 1, 'direct')).toBe(
+      'Connected · 1 person with you · direct P2P',
+    )
+  })
+
+  it('resolves the transport suffix live through the chat.link* keys (locale-live)', () => {
+    setLocale('es')
+    expect(connectionStatusText('connected', 3, 'direct')).toBe(
+      'Conectado · 3 personas contigo · P2P directo',
+    )
+    expect(connectionStatusText('connected', 3, 'relay')).toBe(
+      'Conectado · 3 personas contigo · vía TURN',
+    )
+    expect(connectionStatusText('connected', 3, 'mixed')).toBe(
+      'Conectado · 3 personas contigo · directo + TURN',
+    )
+    setLocale('en')
+    expect(connectionStatusText('connected', 3, 'direct')).toBe(
+      'Connected · 3 people with you · direct P2P',
+    )
+  })
+
   it('keeps the RNF-07 banner wording identical through the rooms shim and the key', () => {
     expect(NETWORK_ERROR_BANNER_TEXT).toBe(
       "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",

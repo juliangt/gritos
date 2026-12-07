@@ -1,5 +1,5 @@
 import type { Room } from '../../stores/useAppStore'
-import { roomStatusText } from '../../lib/rooms'
+import { roomLinkDetail, roomStatusText } from '../../lib/rooms'
 import { useT } from '../../i18n/index'
 import { useUiStore } from '../../stores/useUiStore'
 import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
@@ -146,11 +146,19 @@ export function ChatHeader(props: {
               E1 — in the tracker-error state the visible text is the short
               `chat.statusErrorShort` label (roomStatusText), and the dot's
               tooltip/accessible name carries the full §10.3 sentence so the
-              banner stays the only place repeating it. */}
+              banner stays the only place repeating it. Issue #295 (R6) — a
+              connected room appends the transport fact to the same line
+              (roomStatusText → the sampled `linkSummary`), and the dot's
+              tooltip/accessible name gains the per-peer detail
+              (roomLinkDetail); the blocked latch (R3) swaps the dot's
+              name/tooltip for the blocked fragments while the spinner
+              shape stays. */}
           <div className="order-last flex min-w-0 basis-full items-center gap-2 max-sm:flex-wrap sm:order-none sm:basis-auto">
             <StatusDot
               status={props.room.status}
               peerless={props.room.peerlessHint === true}
+              iceBlocked={props.room.iceBlocked === true}
+              linkDetail={roomLinkDetail(props.room) ?? undefined}
               errorDetail={
                 props.room.status === 'error' && !props.room.hasPassword
                   ? t('chat.networkErrorBanner')
