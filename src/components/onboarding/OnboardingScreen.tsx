@@ -102,6 +102,16 @@ const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
  *   no-half-entered discipline — no join, the reused
  *   `settings.emptyRoomPassword` inline error). The #41 unflagged paths
  *   (the recovery-armed join and the plain join) are byte-for-byte today.
+ *   Task 8 — the picker's own third segment extends R2/R4/R5 to Sealed:
+ *   picking it renders the honest Task-3 disclosures in the picker and
+ *   the SAME empty-secret refusal (a sealed enter without a passphrase
+ *   never joins — `roomMode !== 'public'`), and the join goes out as the
+ *   options object so the id and key derive under the sealed prefixes.
+ *   R1 still owns the deep-link screen: the picker does not even render
+ *   there, so a flagged link's prompt flow can never fight the choice
+ *   (the drafts hold their initial values and are ignored). The
+ *   passphrase is session memory only (R8) — never persisted anywhere —
+ *   and a sealed join's Recents purge is the manager's #31 path.
  */
 export function OnboardingScreen() {
   const t = useT()
@@ -191,7 +201,7 @@ export function OnboardingScreen() {
     // the choice is ignored ENTIRELY (no flip, no chosen-room join) and
     // today's sequence below runs byte-for-byte (the section is not even
     // rendered, so the drafts hold their initial values).
-    let chosenRoom: { name: string; password?: string } | null = null
+    let chosenRoom: { name: string; password?: string; sealed?: boolean } | null = null
     if (linkedRoom === null) {
       // R4 + review — the UNTOUCHED default (an empty field, or the lobby
       // name the field arrives written with) = today's behavior
@@ -208,9 +218,11 @@ export function OnboardingScreen() {
           setRoomError(t('settings.invalidRoomName'))
           return
         }
-        // R2 — Private is the §9.3/§9.4 password room: the empty-password
-        // refusal reuses the popover's exact inline error.
-        if (roomMode === 'private' && roomPassword === '') {
+        // R2 — both secret modes (Private the §9.3/§9.4 password room,
+        // issue #294 task 8: Sealed the §9.7 passphrase room) require a
+        // non-empty secret: the empty-passphrase refusal reuses the
+        // popover's exact inline error — no join, no half-entered state.
+        if (roomMode !== 'public' && roomPassword === '') {
           setRoomError(t('settings.emptyRoomPassword'))
           return
         }
@@ -220,10 +232,11 @@ export function OnboardingScreen() {
         // the chosen room from being joined alongside `#lobby` now and on
         // every later visit (R6). No new settings field, no ChatLayout
         // change, and the password never persists (R8; #31 keeps private
-        // names out of Recents).
+        // AND sealed names out of Recents — the manager's purge).
         chosenRoom = {
           name: normalizedRoom,
-          password: roomMode === 'private' ? roomPassword : undefined,
+          password: roomMode === 'public' ? undefined : roomPassword,
+          sealed: roomMode === 'sealed',
         }
         setSettings({ autoJoinLobby: false })
       }
@@ -234,13 +247,23 @@ export function OnboardingScreen() {
     try {
       await enterWithNickname(nickname)
       if (chosenRoom !== null) {
-        // R5 — the chosen room INSTEAD of the lobby (the private mode's
-        // two PBKDF2 passes ride the existing 'Entering…' busy state).
+        // R5 — the chosen room INSTEAD of the lobby (the secret modes' PBKDF2
+        // passes ride the existing 'Entering…' busy state; a sealed join
+        // costs one, the §9.7 key derivation). Issue #294 task 8 — the
+        // sealed mode goes out as the manager's options object (the popover's
+        // `joinSecretOf` recipe verbatim), so the id and the content key
+        // derive under the sealed prefixes; the legacy positional password
+        // serves Private, and Public joins bare.
         // `joinRoomFocused` resolves `{ error }` instead of rejecting, so
         // a failed join degrades exactly like today's lobby failure: the
         // identity stays, the chat opens and the no-room empty state
         // offers the join form.
-        await joinRoomFocused(chosenRoom.name, chosenRoom.password)
+        await joinRoomFocused(
+          chosenRoom.name,
+          chosenRoom.sealed
+            ? { mode: 'sealed', passphrase: chosenRoom.password ?? '' }
+            : chosenRoom.password,
+        )
       } else if (useSettingsStore.getState().settings.autoJoinLobby) {
         await joinRoomFocused('lobby')
       }

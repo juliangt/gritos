@@ -12,7 +12,7 @@ import {
   setJoinRoomFactory,
   type TrysteroJoinRoom,
 } from '../src/lib/p2p/roomManager'
-import { deriveRoomId } from '../src/lib/crypto/hashes'
+import { deriveRoomId, deriveSealedRoomId } from '../src/lib/crypto/hashes'
 import { useAppStore } from '../src/stores/useAppStore'
 import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
 import { IDENTITY_STORAGE_KEY } from '../src/lib/crypto/identity'
@@ -65,6 +65,10 @@ const roomSurpriseButton = () =>
   screen.getByRole('button', { name: en['onboarding.roomSurpriseAria'] })
 const privateRadio = () =>
   screen.getByRole('radio', { name: en['onboarding.roomModePrivate'] })
+/** Issue #294 task 8 — the picker's third segment, named by the popover's
+ * own key (one concept, one word, both surfaces). */
+const sealedRadio = () =>
+  screen.getByRole('radio', { name: en['sidebar.sealedRoomLabel'] })
 const roomPasswordInput = () =>
   screen.getByLabelText(en['sidebar.roomPasswordAria']) as HTMLInputElement
 /** The raw `gritos:settings` JSON (the persist middleware writes it
@@ -729,5 +733,158 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
     // Nothing flipped — in the store or on disk.
     expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
     expect(persistedSettings().autoJoinLobby).toBe(true)
+  })
+})
+
+describe('OnboardingScreen room section — the sealed segment (issue #294, task 8)', () => {
+  it('picking Sealed shows the honest Task-3 disclosures and the reused passphrase row — never the password-room promise', () => {
+    render(<OnboardingScreen />)
+
+    // The untouched default still holds: the skip hint promises the lobby
+    // even under Sealed (the default path ignores the mode, R4 — same as
+    // Private), and only the die replaces it.
+    expect(screen.getByText(en['onboarding.roomSkipHint'])).toBeInTheDocument()
+    fireEvent.click(sealedRadio())
+
+    expect(sealedRadio()).toBeChecked()
+    expect(screen.getByText(en['sidebar.sealedRoomHint'])).toBeInTheDocument()
+    expect(screen.getByText(en['sidebar.sealedMetadataNote'])).toBeInTheDocument()
+    expect(roomPasswordInput()).toBeInTheDocument()
+    // The popover's exact omission, mirrored: the encrypted-room hint is
+    // the password room's promise and is false in a sealed room.
+    expect(screen.queryByText(en['settings.encryptedRoomHint'])).toBeNull()
+    // The die still redraws under Sealed (name guessability = findability,
+    // disclosed by the metadata note; R3 unchanged).
+    fireEvent.click(roomSurpriseButton())
+    expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/)
+    expect(roomInput().value).not.toBe('lobby')
+  })
+
+  it('refuses Enter on a sealed room with an empty passphrase: the reused alert, no identity, no join', () => {
+    render(<OnboardingScreen />)
+    // A drawn name — the untouched lobby default would take the default
+    // path and skip the sealed checks entirely.
+    fireEvent.click(roomSurpriseButton())
+    fireEvent.click(sealedRadio())
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    // The parent's enter-time refusal (the reused settings.emptyRoomPassword
+    // inline error), BEFORE the identity exists — no half-entered state.
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.emptyRoomPassword'])
+    expect(useAppStore.getState().identity).toBeNull()
+    expect(localStorage.getItem(IDENTITY_STORAGE_KEY)).toBeNull()
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Enter →' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Entering…' })).not.toBeInTheDocument()
+  })
+
+  it('joins the sealed room via the options object: the sealed-prefix swarm, the store flagged, Recents clean, nothing persisted', async () => {
+    render(<OnboardingScreen />)
+    const drawn = 'bodega-sellada'
+    fireEvent.change(roomInput(), { target: { value: drawn } })
+    fireEvent.click(sealedRadio())
+    fireEvent.change(roomPasswordInput(), { target: { value: 'frase-secreta' } })
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    // The options-object join is observable through the id: the sealed
+    // prefix — NOT the public id and NOT the §9.4 password id (a positional
+    // password would have dialed that swarm instead).
+    const sealedRoomId = await deriveSealedRoomId(drawn)
+    const publicRoomId = await deriveRoomId(drawn)
+    const passwordRoomId = await deriveRoomId(drawn, 'frase-secreta')
+    expect(sealedRoomId).not.toEqual(publicRoomId)
+    expect(sealedRoomId).not.toEqual(passwordRoomId)
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: sealedRoomId })
+    })
+    expect(fake.configs[0]?.roomId).toBe(sealedRoomId)
+    expect(useAppStore.getState().rooms[sealedRoomId]).toMatchObject({
+      name: drawn,
+      sealed: true,
+      hasPassword: false,
+    })
+    // Issue #31 — a sealed join's name never enters Recents (the manager's
+    // purge; the same discipline as a private join).
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(useAppStore.getState().recentRooms).toEqual([])
+    // R8 — the passphrase never lands anywhere: not in the settings store,
+    // not in any localStorage key, not in the URL.
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(false)
+    expect(localStorage.getItem(SETTINGS_STORAGE_KEY)).not.toContain('frase-secreta')
+    for (const key of Object.keys(localStorage)) {
+      expect(localStorage.getItem(key)).not.toContain('frase-secreta')
+    }
+    expect(window.location.hash).not.toContain('frase-secreta')
+  })
+
+  it('the random generator works on sealed: the drawn name is the room that gets joined (sealed derivation)', async () => {
+    render(<OnboardingScreen />)
+    // Sealed FIRST, then the die — the draw must survive the mode.
+    fireEvent.click(sealedRadio())
+    fireEvent.click(roomSurpriseButton())
+    const drawn = roomInput().value
+    expect(drawn).not.toBe('lobby')
+    fireEvent.change(roomPasswordInput(), { target: { value: 'frase' } })
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    const sealedRoomId = await deriveSealedRoomId(drawn)
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: sealedRoomId })
+    })
+    expect(useAppStore.getState().rooms[sealedRoomId]).toMatchObject({ name: drawn, sealed: true })
+    expect(fake.configs[0]?.roomId).toBe(sealedRoomId)
+  })
+
+  it('R1 stays sealed-aware: a flagged link still owns the join — the picker never renders, nothing flipped', async () => {
+    window.history.pushState({}, '', '/#room=enlace&s=1')
+    render(<OnboardingScreen />)
+
+    // The section (its three segments included) does not render; the
+    // linked-room hint and the sealed prompt stand alone — the picker's
+    // selection cannot fight the prompt flow (Task 5 owns the join).
+    expect(screen.queryByLabelText(en['onboarding.roomNameAria'])).toBeNull()
+    expect(screen.queryByRole('radio', { name: en['sidebar.sealedRoomLabel'] })).toBeNull()
+    expect(screen.getByText('#enlace')).toBeInTheDocument()
+    expect(screen.getByText(en['chat.sealedDeepLinkPrompt'])).toBeInTheDocument()
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    // Empty link passphrase: the reused refusal, before any join.
+    submitForm()
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.emptyRoomPassword'])
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+
+    fireEvent.change(roomPasswordInput(), { target: { value: 'frase' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    // Today's sequence + the sealed carry-through: lobby per the DEFAULT
+    // setting (nothing flipped — the link screen never makes a 1b choice)
+    // and then the LINKED room joined SEALED.
+    const lobbyRoomId = await deriveRoomId('lobby')
+    const linkedSealedId = await deriveSealedRoomId('enlace')
+    await waitFor(() => {
+      expect(fake.joinRoomFn).toHaveBeenCalledTimes(2)
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: linkedSealedId })
+    })
+    expect(useAppStore.getState().rooms[lobbyRoomId]?.name).toBe('lobby')
+    expect(useAppStore.getState().rooms[linkedSealedId]).toMatchObject({
+      name: 'enlace',
+      sealed: true,
+    })
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
+    expect(persistedSettings().autoJoinLobby).toBe(true)
+    expect(window.location.hash).toBe('')
   })
 })
