@@ -10,12 +10,13 @@ import {
   DEFAULT_RELAY_URLS,
   resetManagerForTests,
   setJoinRoomFactory,
+  type TrysteroJoinRoom,
 } from '../src/lib/p2p/roomManager'
 import { deriveRoomId } from '../src/lib/crypto/hashes'
 import { useAppStore } from '../src/stores/useAppStore'
-import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
 import { IDENTITY_STORAGE_KEY } from '../src/lib/crypto/identity'
-import { installFakeTrystero } from './fakeTrystero'
+import { installFakeTrystero, type FakeTrysteroRoom } from './fakeTrystero'
 import faviconSvg from '../public/favicon.svg?raw'
 
 // Real timers: vitest fake timers swallow Node's webcrypto resolution under
@@ -51,6 +52,25 @@ const customRadio = () => screen.getByRole('radio', { name: en['onboarding.relay
 const relayAddInput = () =>
   screen.getByLabelText(en['onboarding.relaysAddLabel']) as HTMLInputElement
 const relayAddButton = () => screen.getByRole('button', { name: en['onboarding.relaysAddButton'] })
+
+// Issue #292 — the room section's controls, addressed the way the
+// RoomPicker suite addresses them (the en dictionary pins the strings; the
+// accessible names distinguish them from the nickname field/button).
+const roomInput = () =>
+  screen.getByLabelText(en['onboarding.roomNameAria']) as HTMLInputElement
+/** Empties the room choice — the skip path (R4), so Enter behaves exactly
+ * as today (lobby per `autoJoinLobby`, nothing flipped). */
+const clearRoomField = () => fireEvent.change(roomInput(), { target: { value: '' } })
+const roomSurpriseButton = () =>
+  screen.getByRole('button', { name: en['onboarding.roomSurpriseAria'] })
+const privateRadio = () =>
+  screen.getByRole('radio', { name: en['onboarding.roomModePrivate'] })
+const roomPasswordInput = () =>
+  screen.getByLabelText(en['sidebar.roomPasswordAria']) as HTMLInputElement
+/** The raw `gritos:settings` JSON (the persist middleware writes it
+ * synchronously — the settingsPersistence suite's seam). */
+const persistedSettings = () =>
+  JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as Record<string, unknown>
 
 describe('OnboardingScreen (RF-01, spec §10.2)', () => {
   it('renders the spec layout: mark, logo, field, Surprise me, Enter →', () => {
@@ -238,6 +258,9 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
 
   it('Entrar persists the identity profile and auto-joins #lobby', async () => {
     render(<OnboardingScreen />)
+    // Issue #292 — the room field arrives prefilled; the EMPTY choice is
+    // this test's subject (R4), so it is cleared first.
+    clearRoomField()
     fireEvent.change(input(), { target: { value: '  zorro   bravo ' } })
     submitForm()
 
@@ -267,6 +290,8 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
   it('does not join #lobby when autoJoinLobby is off', async () => {
     useSettingsStore.getState().setSettings({ autoJoinLobby: false })
     render(<OnboardingScreen />)
+    // Issue #292 — the empty choice (R4): today's no-join behavior.
+    clearRoomField()
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     submitForm()
 
@@ -282,6 +307,9 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
 describe('OnboardingScreen relay picker (issue #288)', () => {
   it('joins with no relayConfig while the app defaults are in effect (untouched first visit)', async () => {
     render(<OnboardingScreen />)
+    // Issue #292 — the lobby auto-join is the subject; clear the prefilled
+    // room so the empty choice (R4) keeps today's sequence.
+    clearRoomField()
     submitForm()
 
     // The lobby auto-join is the session's first connection; with no user
@@ -345,6 +373,8 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
     fireEvent.click(customRadio())
     fireEvent.click(screen.getByRole('checkbox', { name: DEFAULT_RELAY_URLS[0] as string }))
 
+    // Issue #292 — the empty room choice (R4): nothing may join at all.
+    clearRoomField()
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     submitForm()
 
@@ -443,5 +473,222 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
     // The summary derives from storage alone (R4): the collapsed picker
     // announces the persisted count on the fresh mount.
     expect(screen.getByRole('button', { name: 'Relays: 1 chosen' })).toBeInTheDocument()
+  })
+})
+
+describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
+  it('renders the section with a generated prefill (R3): re-renders never redraw it and the lobby promises stand down', () => {
+    render(<OnboardingScreen />)
+    // R3 — the prefill is a real generator draw (noun-adjective), already
+    // in the field on the first paint.
+    expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+$/)
+    expect(screen.getByText(`#${roomInput().value}`)).toBeInTheDocument()
+    // R3 — a re-render (the mode flip) must not redraw the name: one draw
+    // per screen, only the Surprise button rotates it.
+    const drawn = roomInput().value
+    fireEvent.click(privateRadio())
+    expect(roomInput().value).toBe(drawn)
+    fireEvent.click(screen.getByRole('radio', { name: en['onboarding.roomModePublic'] }))
+    expect(roomInput().value).toBe(drawn)
+    // R4 — the skip hint only promises the lobby for an EMPTY field, so
+    // the non-empty prefill keeps it off…
+    expect(screen.queryByText(en['onboarding.roomSkipHint'])).toBeNull()
+    // …and the lobby note is likewise gone next to a chosen room (it would
+    // promise what Enter no longer does).
+    expect(screen.queryByText(en['onboarding.lobbyHint'])).toBeNull()
+  })
+
+  it('joins the prefilled room INSTEAD of #lobby and flips autoJoinLobby off (decision 1b)', async () => {
+    render(<OnboardingScreen />)
+    const drawn = roomInput().value
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    const roomId = await deriveRoomId(drawn)
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: roomId })
+    })
+    // Exactly the drawn room, focused; the single join of the sequence.
+    expect(useAppStore.getState().rooms[roomId]).toMatchObject({ name: drawn })
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+    expect(fake.configs[0]?.roomId).toBe(roomId)
+    // NO `#lobby` room exists — the choice replaced it.
+    for (const room of Object.values(useAppStore.getState().rooms)) {
+      expect(room.name).not.toBe('lobby')
+    }
+    // R5 public join → the name lands in Recents (rememberRooms default on).
+    expect(useAppStore.getState().recentRooms).toContain(drawn)
+    // Decision 1b — the flip in the store AND under `gritos:settings`.
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(false)
+    expect(persistedSettings().autoJoinLobby).toBe(false)
+  })
+
+  it('joins the Private room WITH the password: the §9.4 id derives from name+password and Recents stay clean', async () => {
+    render(<OnboardingScreen />)
+    const drawn = roomInput().value
+    fireEvent.click(privateRadio())
+    fireEvent.change(roomPasswordInput(), { target: { value: 'clave-secreta' } })
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    // R2 — the ordinary §9.4 password-room path: the swarm id is a function
+    // of (name, password) — a wrong password could never find this swarm.
+    const passwordRoomId = await deriveRoomId(drawn, 'clave-secreta')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: passwordRoomId })
+    })
+    expect(fake.configs[0]?.roomId).toBe(passwordRoomId)
+    expect(useAppStore.getState().rooms[passwordRoomId]).toMatchObject({
+      name: drawn,
+      hasPassword: true,
+    })
+    // Issue #31 — the password-room name never enters Recents.
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(useAppStore.getState().recentRooms).toEqual([])
+    // R8 — the password itself never touches settings storage.
+    expect(localStorage.getItem(SETTINGS_STORAGE_KEY)).not.toContain('clave-secreta')
+  })
+
+  it('refuses Enter on a Private room with an empty password: the reused alert, no identity, no join', () => {
+    render(<OnboardingScreen />)
+    fireEvent.click(privateRadio())
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    // The parent's enter-time refusal (the picker invents no empty-password
+    // alert — the roomPicker suite pins that split).
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.emptyRoomPassword'])
+    expect(useAppStore.getState().identity).toBeNull()
+    expect(localStorage.getItem(IDENTITY_STORAGE_KEY)).toBeNull()
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    // No half-entered state: onboarding stands, nothing busy.
+    expect(screen.getByRole('button', { name: 'Enter →' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Entering…' })).not.toBeInTheDocument()
+  })
+
+  it('Surprise rotates: the LAST drawn name is the room that gets joined', async () => {
+    render(<OnboardingScreen />)
+    const initial = roomInput().value
+    fireEvent.click(roomSurpriseButton())
+    const afterOne = roomInput().value
+    expect(afterOne).not.toBe(initial)
+    fireEvent.click(roomSurpriseButton())
+    const final = roomInput().value
+    expect(final).not.toBe(afterOne)
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    // The submitted room is derived from the field's value at submit time.
+    const roomId = await deriveRoomId(final)
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: roomId })
+    })
+    expect(useAppStore.getState().rooms[roomId]?.name).toBe(final)
+    expect(fake.configs[0]?.roomId).toBe(roomId)
+  })
+
+  it('blocks Enter on an invalid room name: the reused alert, no identity, no join', () => {
+    render(<OnboardingScreen />)
+    fireEvent.change(roomInput(), { target: { value: 'no!!!' } })
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    // Two alerts carry the same reused message: the picker's per-keystroke
+    // feedback and the parent's enter-time refusal (R4's popover discipline).
+    const alerts = screen.getAllByRole('alert')
+    expect(alerts.length).toBeGreaterThan(0)
+    for (const alert of alerts) {
+      expect(alert).toHaveTextContent(en['settings.invalidRoomName'])
+    }
+    expect(useAppStore.getState().identity).toBeNull()
+    expect(localStorage.getItem(IDENTITY_STORAGE_KEY)).toBeNull()
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Enter →' })).toBeEnabled()
+  })
+
+  it('keeps the disabled "Entering…" busy state while the private join is pending', async () => {
+    render(<OnboardingScreen />)
+    fireEvent.click(privateRadio())
+    fireEvent.change(roomPasswordInput(), { target: { value: 'clave-larga' } })
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+
+    // Hold the join INSIDE the fake room's getSelf — the manager awaits it
+    // before registering the connection, so `joinRoomFocused` (and the busy
+    // window with it) stays open. R5 — the two PBKDF2 passes ride this
+    // state; the test's gate stands in for their wall time.
+    let releaseJoin!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseJoin = resolve
+    })
+    setJoinRoomFactory(((config: unknown, roomId: string) => {
+      const room = fake.joinRoomFn(config, roomId) as unknown as FakeTrysteroRoom
+      const gated = Object.create(room) as FakeTrysteroRoom
+      gated.getSelf = () => gate.then(() => room.getSelf())
+      return gated as unknown as FakeTrysteroRoom
+    }) as unknown as TrysteroJoinRoom)
+
+    submitForm()
+
+    // The join started (identity created, room id derived) but is held:
+    // the busy state covers it.
+    await waitFor(() => {
+      expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+    })
+    expect(screen.getByRole('button', { name: 'Entering…' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Enter →' })).not.toBeInTheDocument()
+
+    releaseJoin()
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    const drawn = roomInput().value
+    const roomId = await deriveRoomId(drawn, 'clave-larga')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: roomId })
+    })
+  })
+
+  it('R1: a #room= deep link hides the section and keeps today’s sequence — the choice ignored, nothing flipped', async () => {
+    window.history.pushState({}, '', '/#room=enlace')
+    render(<OnboardingScreen />)
+
+    // The section does not render; the linked-room hint stands alone.
+    expect(screen.queryByLabelText(en['onboarding.roomNameAria'])).toBeNull()
+    expect(screen.queryByRole('button', { name: en['onboarding.roomSurpriseAria'] })).toBeNull()
+    expect(screen.getByText('#enlace')).toBeInTheDocument()
+    // Today's layout: the lobby note still stands (R1 runs it untouched).
+    expect(screen.getByText(en['onboarding.lobbyHint'])).toBeInTheDocument()
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    // Today's sequence: lobby per the DEFAULT setting + the linked room.
+    const lobbyRoomId = await deriveRoomId('lobby')
+    const linkedRoomId = await deriveRoomId('enlace')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: linkedRoomId })
+    })
+    await waitFor(() => {
+      expect(fake.joinRoomFn).toHaveBeenCalledTimes(2)
+    })
+    expect(useAppStore.getState().rooms[lobbyRoomId]?.name).toBe('lobby')
+    // Nothing flipped — in the store or on disk.
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
+    expect(persistedSettings().autoJoinLobby).toBe(true)
   })
 })
