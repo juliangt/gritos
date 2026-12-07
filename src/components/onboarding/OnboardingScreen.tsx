@@ -29,8 +29,9 @@ const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
  * First-visit onboarding (RF-01, spec §10.2): centered screen over the
  * theme background with the favicon mark (the shared BrandMark, audit
  * G1 — extracted for reuse by C9), the typographic logo, the
- * nickname field with the random-nickname helper, the 'Surprise me'
- * generator and the 'Enter →' action. Entering persists the identity
+ * nickname field with the random-nickname helper and its inline die
+ * generator (issue #292 review — icon-only, riding the field row), the
+ * room section and the 'Enter →' action. Entering persists the identity
  * profile and — when `autoJoinLobby` is on — joins #lobby, which becomes
  * the initial active view. A '#room' deep link (issue #41) is carried
  * through: after the nickname is chosen the linked room is joined and
@@ -124,14 +125,17 @@ export function OnboardingScreen() {
   const theme = useSettingsStore((state) => state.settings.theme)
   const setSettings = useSettingsStore((state) => state.setSettings)
 
+  // The nickname generator callback, handed to NicknameInput's inline die
+  // (the glyph button rides the field row; the accessible name is the
+  // shared onboarding.surpriseButton string).
   const surprise = () => {
     setValue(generateNickname())
     setError(null)
   }
 
-  // Issue #292 — the room section's INJECTED draw (R3): only this button
-  // redraws, and a fresh name retires any enter-time room error (the same
-  // contract the nickname generator holds).
+  // Issue #292 — the room section's INJECTED draw (R3): only the room
+  // field's inline die redraws, and a fresh name retires any enter-time
+  // room error (the same contract the nickname generator holds).
   const surpriseRoom = () => {
     setRoomName(generateRoomName())
     setRoomError(null)
@@ -296,6 +300,7 @@ export function OnboardingScreen() {
             }}
             error={error}
             disabled={entering}
+            onSurprise={surprise}
           />
         </label>
 
@@ -339,17 +344,11 @@ export function OnboardingScreen() {
           </>
         )}
 
-        {/* Audit A5 — both onboarding actions were ~36 px tall; the
-            ACTION_AREA floor brings them to 40 px. */}
+        {/* Issue #292 review — both generator controls moved inline into
+            their own fields (NicknameInput's and RoomPicker's die glyphs),
+            so this row carries only the primary action. Audit A5 — the
+            ACTION_AREA floor stays on it. */}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={surprise}
-            disabled={entering}
-            className={buttonStyle('secondary', 'px-3 py-2 text-sm') + ` ${ACTION_AREA}`}
-          >
-            {t('onboarding.surpriseButton')}
-          </button>
           <button
             type="submit"
             disabled={entering}

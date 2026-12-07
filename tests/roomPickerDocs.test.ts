@@ -57,7 +57,6 @@ const SECTION_KEYS = [
   'onboarding.roomNameAria',
   'onboarding.roomPlaceholder',
   'onboarding.roomSurpriseAria',
-  'onboarding.surpriseButton',
   'onboarding.roomModePublic',
   'onboarding.roomModePrivate',
   'onboarding.roomPublicHint',
@@ -81,7 +80,9 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // RF-01 — choosing the entry room is an onboarding acceptance criterion,
     // with decision 1b's consequence spelled out.
     expect(specRaw).toContain('The entry room can be chosen on this same screen (issue #292)')
-    expect(specRaw).toContain('rotated by "Surprise me", or a typed name')
+    expect(specRaw).toContain(
+      'rotated by the field\'s inline "Generate another room name" die, or a typed name',
+    )
     expect(specRaw).toContain('Private being the existing §9.3/§9.4 password room')
     expect(specRaw).toContain('a `#room=` deep link keeps precedence over the choice')
     expect(specRaw).toContain('turns `autoJoinLobby` off once at enter (decision 1b)')
@@ -89,7 +90,13 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // §10.2 — the layout listing, in wireframe order, between the nickname
     // field and the action row.
     expect(specRaw).toContain('the room picker — directly below the nickname field (issue #292)')
-    expect(specRaw).toContain('prefilled ONCE with a generated `noun-adjective` name')
+    expect(specRaw).toContain(
+      'prefilled ONCE with a generated four-word name (`noun-adjective-noun-adjective`',
+    )
+    // The review's icon-only dice: both generator controls are glyphs
+    // riding their own field rows, named for screen readers.
+    expect(specRaw).toContain('an icon-only glyph control riding the field row')
+    expect(specRaw).toContain('The action row carries only the primary "Enter →" button')
     expect(specRaw).toContain('live `#normalized` preview')
     expect(specRaw).toContain('rendered only while `autoJoinLobby` is on')
     // The R1 boundary, restated: the docs must never claim the picker joins

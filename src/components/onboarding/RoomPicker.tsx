@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
+import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { SegmentedControl } from '../common/SegmentedControl'
 import { EyeIcon, EyeOffIcon } from '../common/icons'
@@ -32,20 +32,22 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
  * from here would drag trystero and i18n into the onboarding bundle.
  *
  * Structure, per the issue: one fieldset (the native disabled floor, the
- * RelayPicker mode-group idiom) under the roomLegend — the name field
- * (its accessible name is roomNameAria: two room-name inputs exist in the
- * app, so the visible label deliberately does NOT carry the name), the
- * Surprise button (likewise its own name — two 'Surprise me' buttons live
- * on this screen), the SegmentedControl mode pick (audit D16 — never a
- * native select), the honest-privacy hint (R7), the Private-only password
- * row with the eye toggle (audit G8's recipe: `type` flips
- * password/text, the accessible name states the ACTION), the
- * `autoJoinLobby`-gated skip hint (it promises the lobby, so it must not
- * render when the setting forbids it — the same condition as
- * onboarding.lobbyHint) and the invalid-name alert wired to the field via
- * aria-invalid + aria-describedby. It renders NO form: the section mounts
- * INSIDE the enter form, and a nested form would bubble its submits
- * upward (the RelayPicker's outside-the-form precedent).
+ * RelayPicker mode-group idiom) under the roomLegend — the name field with
+ * its INLINE die rotator (the accessible name is roomNameAria: two
+ * room-name inputs exist in the app, so the visible label deliberately
+ * does NOT carry the name; the die carries roomSurpriseAria, its own name,
+ * so the two identically-glyphed generator controls stay distinguishable —
+ * issue #292 review: icon-only, riding the row's end), the
+ * SegmentedControl mode pick (audit D16 — never a native select), the
+ * honest-privacy hint (R7), the Private-only password row with the eye
+ * toggle (audit G8's recipe: `type` flips password/text, the accessible
+ * name states the ACTION), the `autoJoinLobby`-gated skip hint (it
+ * promises the lobby, so it must not render when the setting forbids it —
+ * the same condition as onboarding.lobbyHint) and the invalid-name alert
+ * wired to the field via aria-invalid + aria-describedby. It renders NO
+ * form: the section mounts INSIDE the enter form, and a nested form would
+ * bubble its submits upward (the RelayPicker's outside-the-form
+ * precedent).
  */
 
 /**
@@ -165,8 +167,8 @@ export function RoomPicker({
     <section className="flex flex-col gap-2">
       {/* The disabled floor natively (a disabled fieldset disables every
           form control inside it — inputs and the radio group alike); the
-          two buttons below still carry an explicit disabled, mirroring the
-          RelayPicker's mixed usage. */}
+          two glyph buttons (die, eye) still carry an explicit disabled,
+          mirroring the RelayPicker's mixed usage. */}
       <fieldset disabled={disabled} className="flex flex-col gap-2">
         <legend className="text-sm font-medium">{t('onboarding.roomLegend')}</legend>
 
@@ -174,25 +176,50 @@ export function RoomPicker({
             aria-label carries the destination context (two room-name
             inputs exist in the app — the sidebar join form has the other).
             maxLength is the RF-02 cap itself, the NicknameInput G1
-            precedent: the browser stops typing at the rule's edge. */}
+            precedent: the browser stops typing at the rule's edge.
+            Issue #292 review — the rotator moved INLINE into the row's end
+            (a glyph-only die, the join popover's password-row recipe: input
+            flex-1, ghost button with the shared HIT_AREA box), so the
+            control sits with the text it feeds instead of floating below
+            the section. The die is decoration (aria-hidden); the accessible
+            name — and tooltip — is roomSurpriseAria, which keeps this
+            control distinct from the nickname field's identically-glyphed
+            one. The draw itself is injected — the handler owns nothing but
+            the call. */}
         <div className="flex flex-col gap-1">
           <label htmlFor="onboarding-room-name" className="text-sm font-medium">
             {t('onboarding.roomLabel')}
           </label>
-          <input
-            id="onboarding-room-name"
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            aria-label={t('onboarding.roomNameAria')}
-            maxLength={NAME_MAX_LENGTH}
-            placeholder={t('onboarding.roomPlaceholder')}
-            value={name}
-            aria-invalid={nameInvalid}
-            aria-describedby={nameInvalid ? NAME_ERROR_ID : undefined}
-            onChange={(event) => onNameChange(event.target.value)}
-            className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
-          />
+          <div className="flex min-h-10 items-center gap-1">
+            <input
+              id="onboarding-room-name"
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={t('onboarding.roomNameAria')}
+              maxLength={NAME_MAX_LENGTH}
+              placeholder={t('onboarding.roomPlaceholder')}
+              value={name}
+              aria-invalid={nameInvalid}
+              aria-describedby={nameInvalid ? NAME_ERROR_ID : undefined}
+              onChange={(event) => onNameChange(event.target.value)}
+              className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
+            />
+            <button
+              type="button"
+              onClick={() => surprise()}
+              disabled={disabled}
+              aria-label={t('onboarding.roomSurpriseAria')}
+              title={t('onboarding.roomSurpriseAria')}
+              className={
+                buttonStyle('ghost', 'px-1.5 text-lg leading-none text-muted hover:text-text') +
+                ` ${HIT_AREA}`
+              }
+            >
+              {/* Decoration only — the accessible name states the action. */}
+              <span aria-hidden="true">🎲</span>
+            </button>
+          </div>
           {/* The join popover's live normalization preview, verbatim: the
               recipe '#' + normalized while typing, '—' when the rule
               refuses (its own inline of the same check feeds it). */}
@@ -202,23 +229,6 @@ export function RoomPicker({
               <span className="font-mono text-text">#{validName ? normalized : '—'}</span>
             </p>
           )}
-        </div>
-
-        {/* The Surprise button: same visible text as the nickname
-            generator's, so it carries its own accessible name (and tooltip)
-            to stay distinguishable. The draw itself is injected — this
-            handler owns nothing but the call. */}
-        <div>
-          <button
-            type="button"
-            onClick={() => surprise()}
-            disabled={disabled}
-            aria-label={t('onboarding.roomSurpriseAria')}
-            title={t('onboarding.roomSurpriseAria')}
-            className={buttonStyle('secondary', 'px-3 py-2 text-sm') + ` ${ACTION_AREA}`}
-          >
-            {t('onboarding.surpriseButton')}
-          </button>
         </div>
 
         {/* The visibility pick: the shared SegmentedControl (audit D16 —
