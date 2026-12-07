@@ -39,10 +39,19 @@ const MOBILE_ACTION_AREA =
  * row renders with the exact pre-B2 class list.
  */
 
-/** Fine selector: erroring room ids as a primitive (comma-joined). */
+/**
+ * Fine selector: erroring room ids as a primitive (comma-joined).
+ *
+ * Issue #291 (R5) — a room latching `directPeerLost` is a disconnection the
+ * user chose (the relays are parked), so it must never render as a network
+ * error: the red banner skips exactly (and only) the latched rooms. Any
+ * `error` from a non-direct cause still renders red — including one that
+ * predates the toggle (the latch only arms over `searching` rooms), which
+ * is why the filter keys on the latch, not on the mode.
+ */
 function selectErrorRoomIds(state: AppState): string {
   return Object.values(state.rooms)
-    .filter((room) => room.status === 'error')
+    .filter((room) => room.status === 'error' && room.directPeerLost !== true)
     .map((room) => room.id)
     .join(',')
 }

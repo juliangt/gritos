@@ -102,6 +102,57 @@ describe('Network error banner (RNF-07)', () => {
   })
 })
 
+describe('direct-mode suppression (issue #291, R5)', () => {
+  // R5 — a disconnection the user chose (direct mode parked the relays and
+  // the room latched `directPeerLost`) never renders as a network error.
+  // The fine selector skips exactly (and only) the latched rooms: an `error`
+  // from any non-direct cause still renders red — including one predating
+  // the toggle, which is why the filter keys on the latch, not on the mode.
+
+  it('a latched room never renders the red banner, even while its status would render one', () => {
+    seed([room('r1', 'lobby', { status: 'error', directPeerLost: true })])
+    const { container } = render(<NetworkErrorBanner />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('an error without the latch still renders red as today', () => {
+    seed([room('r1', 'lobby', { status: 'error' })])
+    render(<NetworkErrorBanner />)
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
+    )
+  })
+
+  it('only the latched rooms are skipped: an errored sibling still renders red', () => {
+    seed([
+      room('r1', 'lobby', { status: 'error', directPeerLost: true }),
+      room('r2', 'dev', { status: 'error' }),
+    ])
+    render(<NetworkErrorBanner />)
+
+    // One banner for the one non-latched erroring room — the direct banner
+    // (DirectModeBanner suite) owns the latched one.
+    const statuses = screen.getAllByRole('status')
+    expect(statuses).toHaveLength(1)
+    expect(statuses[0]).toHaveTextContent(
+      "Can't reach the network that helps people find this room — check your connection, or configure alternative relays in Settings.",
+    )
+  })
+
+  it('clearing the latch lets the red banner return for the still-errored room', () => {
+    seed([room('r1', 'lobby', { status: 'error', directPeerLost: true })])
+    const { rerender } = render(<NetworkErrorBanner />)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    // Re-enable clears the latch (task 2's pass); if the room still sits in
+    // `error` (a fresh non-direct window wrote it), the red banner is back.
+    seed([room('r1', 'lobby', { status: 'error' })])
+    rerender(<NetworkErrorBanner />)
+    expect(screen.getByRole('status')).toBeInTheDocument()
+  })
+})
+
 describe('Network error banner — mobile layout (audit B2)', () => {
   // jsdom has no viewport, so the ≤640 px branch is asserted through the
   // Tailwind classes that implement it (the chatHeaderMobile.test.tsx

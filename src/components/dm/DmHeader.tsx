@@ -8,6 +8,7 @@ import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { showToast } from '../common/toastStore'
 import { CheckIcon, GearIcon, MenuIcon } from '../common/icons'
+import { DirectModeChip } from '../chat/DirectModeBanner'
 
 /**
  * DM header (spec RF-04/§10.1): the peer's nickname, its fingerprint in the
@@ -129,6 +130,12 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
                 ? tPlural('common.peerCount', 1)
                 : t('dm.peerDisconnected')}
             </span>
+            {/* Issue #291 (R6) — the direct-mode chip in the DM surface too:
+                always visible while the mode parks the relays, next to the
+                connection state (the only header this view mounts — the
+                room-surface twin lives in ChatHeader's status group).
+                Display-only v1 — see DirectModeChip. */}
+            <DirectModeChip />
           </div>
           {/* Audit B3 — under 640 px the pinned fingerprint+notice pair wraps
               into rows instead of one truncated line: the fingerprint breaks

@@ -6,6 +6,7 @@ import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { DirectModeChip } from './DirectModeBanner'
 import { QrSharePopover } from './QrSharePopover'
 import { RoomSwitcher } from './RoomSwitcher'
 import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
@@ -159,6 +160,15 @@ export function ChatHeader(props: {
             <span className="min-w-0 text-xs text-muted sm:truncate">
               {roomStatusText(props.room)}
             </span>
+            {/* Issue #291 (R6) — the direct-mode chip rides the status group
+                of every room surface, next to the connection status, for as
+                long as the mode parks the relays: one element in the group,
+                so it renders in the §10.1 desktop row AND in B1's full-width
+                phone status row (the group keeps its order-last/basis-full
+                classes; the chip may wrap to its own line under real width
+                pressure, `max-sm:flex-wrap` already allows it). Display-only
+                v1 — see DirectModeChip. */}
+            <DirectModeChip />
           </div>
           <button
             type="button"
