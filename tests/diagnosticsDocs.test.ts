@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import limitationsRaw from '../docs/limitations.md?raw'
+import qaChecklistRaw from '../docs/qa-checklist.md?raw'
+import runbookRaw from '../docs/runbook-trackers.md?raw'
 import specRaw from '../docs/spec.md?raw'
 import iceBlockedBannerRaw from '../src/components/chat/IceBlockedBanner.tsx?raw'
 import networkErrorBannerRaw from '../src/components/chat/NetworkErrorBanner.tsx?raw'
@@ -6,6 +9,8 @@ import statusDotRaw from '../src/components/common/StatusDot.tsx?raw'
 import chatHeaderRaw from '../src/components/chat/ChatHeader.tsx?raw'
 import chatLayoutRaw from '../src/components/chat/ChatLayout.tsx?raw'
 import networkTabRaw from '../src/components/settings/NetworkTab.tsx?raw'
+import roomManagerRaw from '../src/lib/p2p/roomManager.ts?raw'
+import transportStatsRaw from '../src/lib/p2p/transportStats.ts?raw'
 import roomsRaw from '../src/lib/rooms.ts?raw'
 import appStoreRaw from '../src/stores/useAppStore.ts?raw'
 import liveStatusRaw from '../src/hooks/useLiveNetworkStatus.ts?raw'
@@ -22,7 +27,7 @@ import { es } from '../src/i18n/es'
  * the keys (never duplicated literals) while staying inside the seam rules
  * (R1: no banner imports the library; R7: the sampler only touches the
  * roomManager seam). The rest of the diagnostics doc suite (limitations,
- * runbook, QA matrix) lands with task 6 in this same file's scope.
+ * runbook, QA matrix) lives in this same file's task-6 describe below.
  */
 
 /** The i18n keys this task renders and §10.3 pins. */
@@ -213,5 +218,200 @@ describe('network diagnostics live-status source pins (issue #295, task 5)', () 
     // not fork a second sampling path (one sampler per concern). The
     // guard matches CALLS, not docblock mentions of the rule itself.
     expect(liveStatusRaw).not.toMatch(/getRoomTransport\s*\(/)
+  })
+})
+
+/**
+ * Issue #295 (task 6) — the docs half of the feature, in the
+ * directModeDocs recipe: the §10.3 contract prose is pinned to the exact
+ * behaviors the sources implement (the latch's mutual exclusion both ways,
+ * the heuristic's branch ORDER, the parked branch's precedence, the
+ * read-only live-status seam), the limitations/runbook claims are pinned to
+ * the seams that make them true, and the QA-ND manual matrix is pinned to
+ * the facts it exists to prove. Markdown and sources read through vite's
+ * `?raw` transform — the assertions run against the exact bytes on disk.
+ */
+describe('network diagnostics docs and drift guards (issue #295, task 6)', () => {
+  it('§10.3 pins the live-status section through verbatim en dictionary strings', () => {
+    // Task 5 rendered these strings; task 6 owes their §10.3 pins (the
+    // task-5 suite deferred them here). Each quote names its key.
+    expect(specRaw).toContain(`"Live status" (\`settings.liveStatusTitle\`)`)
+    expect(specRaw).toContain(`"${en['settings.liveStatusTitle']}"`)
+    expect(specRaw).toContain(`"${en['settings.relayRowOpen']}" (\`settings.relayRowOpen\`)`)
+    expect(specRaw).toContain(`"${en['settings.relayRowClosed']}" (\`settings.relayRowClosed\`)`)
+    expect(specRaw).toContain(
+      `"${en['settings.handshakeFailuresCountOne']}" / "${en['settings.handshakeFailuresCountOther']}" (\`settings.handshakeFailuresCount\`)`,
+    )
+  })
+
+  it('§10.3 states the latch-vs-status contract and the mutual-exclusion rule', () => {
+    // R3 — 'error' keeps meaning "relays unreachable"; blocked is its mirror
+    // image; the expiry re-arms instead of writing 'error' over the latch.
+    expect(specRaw).toContain('`error` keeps meaning "relays unreachable"')
+    expect(specRaw).toContain('relay sockets healthy while joins keep failing')
+    expect(specRaw).toContain('re-arms its window instead of writing `error`')
+    // Mutual exclusion is store-enforced BOTH ways; the parked branch of
+    // #291 coexists without competing (its expiry runs first and its
+    // precondition — unreachable relays — excludes the blocked branch).
+    expect(specRaw).toContain('store-enforced in BOTH directions')
+    expect(specRaw).toContain('latching the verdict clears the hint, latching the hint clears the verdict')
+    expect(specRaw).toContain('runs first and latches `directPeerLost`')
+    expect(specRaw).toContain('error > iceBlocked > the parked peer-lost banner')
+    // The clear triggers and R9's next-attempt re-judgment.
+    expect(specRaw).toContain('The latch clears on a peer join')
+    expect(specRaw).toContain('through "Reconnect all" (a leave + rejoin)')
+    expect(specRaw).toContain('the moment `settings.iceServers` changes')
+    expect(specRaw).toContain("R9's next-attempt re-judgment")
+    // R11 — the issue diagnoses; nothing retries on its own.
+    expect(specRaw).toContain('No auto-retry exists anywhere in the feature (R11)')
+    expect(specRaw).toContain('it never builds a watchdog')
+  })
+
+  it('§10.3 states the live-status section contract: read-only, parked = offline', () => {
+    expect(specRaw).toContain('display-only and read-only (R7)')
+    expect(specRaw).toContain('it opens NO socket and probes nothing')
+    expect(specRaw).toContain('a parked (#291), connecting or closed socket renders "offline"')
+    expect(specRaw).toContain('the parked pool needs no special casing')
+    // R6's honesty rule reaches the live-status room rows too, and the
+    // handshake tally is diagnostics, not alarm; the poll is not a watchdog.
+    expect(specRaw).toContain('rendering NOTHING when undeterminable')
+    expect(specRaw).toContain('rendered above zero only: diagnostics, not alarm')
+    expect(specRaw).toContain('never a watchdog (R11)')
+  })
+
+  it('the limitations item is backed by the classifier source (taxonomy honesty)', () => {
+    // The diagnosed-and-actionable claim, in the doc.
+    expect(limitationsRaw).toContain('diagnosed and actionable instead of a silent spin')
+    expect(limitationsRaw).toContain('the status dot reads "connection attempts failing"')
+    expect(limitationsRaw).toContain('verify its URLs and credentials instead')
+    expect(limitationsRaw).toContain('the two are mutually exclusive')
+    expect(limitationsRaw).toContain('so an added TURN re-judges on the next attempt')
+    expect(limitationsRaw).toContain('Nothing retries automatically')
+    // Fact 5's taxonomy note: 'relay' can only come from the user's own
+    // TURN server — pinned against the classifier's relay rule (a relay
+    // candidate on the selected pair, never inferred from configuration).
+    expect(limitationsRaw).toContain('a "via TURN" indicator can only ever reflect')
+    expect(transportStatsRaw).toContain(
+      "`'relay'` iff the local OR the remote candidate of the selected pair is",
+    )
+    expect(transportStatsRaw).toContain(`isRelayPair(pair) ? 'relay' : 'direct'`)
+    expect(transportStatsRaw).toContain(
+      `pair.local.candidateType === 'relay' || pair.remote.candidateType === 'relay'`,
+    )
+    // The render-nothing honesty: 'unknown' is a real member, never guessed.
+    expect(limitationsRaw).toContain('renders nothing rather than guessing')
+    expect(transportStatsRaw).toContain(`'unknown' is a real member: diagnostics omit rather than guess`)
+    // And the selection rule the honesty rests on: the selected pair, the
+    // unique measured fallback, mDNS hosts staying direct.
+    expect(transportStatsRaw).toContain('Prefer the pair with `selected === true`')
+    expect(transportStatsRaw).toContain("UNIQUE pair with `state === 'succeeded'` AND a")
+    expect(transportStatsRaw).toContain("are ordinary host candidates and stay 'direct'")
+  })
+
+  it('the runbook branches match the heuristic source, in the same order', () => {
+    // The four branches, in the runbook's operator voice.
+    expect(runbookRaw).toContain('## The 15 s expiry, branch by branch (issues #125, #291, #295)')
+    expect(runbookRaw).toContain('**Direct mode holds and the relays are parked (issue #291):**')
+    expect(runbookRaw).toContain("**Sockets healthy, but peers' connections keep failing (issue #295):**")
+    expect(runbookRaw).toContain('`error` keeps meaning "relays unreachable"')
+    expect(runbookRaw).toContain('a room is never diagnosed as both blocked and empty')
+    expect(runbookRaw).toContain('genuinely dead relay pool')
+    expect(runbookRaw).toContain('it clears when a peer actually joins')
+    expect(runbookRaw).toContain('Nothing retries on its own')
+    // The Live-status pointer keeps the read-only promise.
+    expect(runbookRaw).toContain('opens and probes no socket of its own')
+    // The SOURCE branch order the runbook documents: parked (direct mode +
+    // unreachable) first; then the reachable branch, where failure evidence
+    // (the latch) wins over the peerless hint and neither writes 'error';
+    // the error write exists only as the reachable branch's fall-through.
+    const parkedAt = roomManagerRaw.indexOf('if (isDirectMode() && !trackersReachable()) {')
+    const reachableAt = roomManagerRaw.indexOf('if (trackersReachable()) {')
+    const blockedAt = roomManagerRaw.indexOf('if (room?.iceBlocked === true) {')
+    const hintAt = roomManagerRaw.indexOf('setRoomPeerlessHint(connection.roomId, true)')
+    const errorAt = roomManagerRaw.indexOf("setConnectionStatus(connection, 'error')")
+    expect(parkedAt).toBeGreaterThan(-1)
+    expect(reachableAt).toBeGreaterThan(parkedAt)
+    expect(blockedAt).toBeGreaterThan(reachableAt)
+    expect(hintAt).toBeGreaterThan(blockedAt)
+    expect(errorAt).toBeGreaterThan(hintAt)
+  })
+
+  it('the latch claims hold against the store and the parked seam', () => {
+    // Mutual exclusion, both directions, in the store's guarded writes.
+    expect(appStoreRaw).toContain('peerlessHint: true, iceBlocked: false, iceTurnConfigured: false')
+    expect(appStoreRaw).toContain(`iceBlocked: true,\n              iceTurnConfigured: turnConfigured,\n              peerlessHint: false,`)
+    // The handshake tally counts and never latches (task 5's muted count).
+    expect(appStoreRaw).toContain('the handshake-failure tally: counts, never latches')
+    expect(appStoreRaw).toContain('bumpRoomHandshakeFailures')
+    // The parked seam stays the one transport switch (R1, #291), and the
+    // iceServers subscriber is the invalidation the docs promise.
+    expect(roomManagerRaw).toContain(`setRelayConnectivity(on ? 'offline' : 'auto')`)
+    expect(roomManagerRaw).toContain(
+      'if (state.settings.iceServers === prevState.settings.iceServers) return',
+    )
+    // Peer join disproves the latch; reconnectAll leaves + rejoins (so the
+    // record — latch included — dies and re-judges fresh).
+    expect(roomManagerRaw).toContain('setRoomIceBlocked(connection.roomId, false)')
+    expect(roomManagerRaw).toContain('await leaveRoom(roomId)')
+  })
+
+  it('the read-only live-status claim holds against the plain-data seam (R7)', () => {
+    expect(roomManagerRaw).toContain(
+      'export function getRelaySocketStates(): Record<string, RelaySocketState>',
+    )
+    // The shape is exactly url → { open }, derived from readyState; the
+    // parked pool reports open: false like any non-OPEN socket.
+    expect(roomManagerRaw).toContain('states[url] = { open: socket.readyState === 1 }')
+    expect(roomManagerRaw).toContain('A parked (direct mode), connecting or closed socket reports')
+    expect(roomManagerRaw).toContain('"offline" is the honest rendering of every non-OPEN')
+    // No socket construction anywhere in the manager: diagnostics read the
+    // pool the library already holds.
+    expect(roomManagerRaw).not.toContain('new WebSocket')
+  })
+
+  it('ships the manual QA matrix (QA-ND-1..11) in docs/qa-checklist.md', () => {
+    expect(qaChecklistRaw).toContain('## Network diagnostics (issue #295)')
+    expect(qaChecklistRaw.match(/QA-ND-\d+/g) ?? []).toHaveLength(11)
+    for (let n = 1; n <= 11; n += 1) {
+      expect(qaChecklistRaw).toContain(`QA-ND-${n}`)
+    }
+    // The facts the matrix exists to prove, in words.
+    expect(qaChecklistRaw).toContain('must never open or probe a socket of their own')
+    expect(qaChecklistRaw).toContain('suffix renders NOTHING')
+    expect(qaChecklistRaw).toContain('the spinner SHAPE kept')
+    expect(qaChecklistRaw).toContain('mutually exclusive per room')
+    expect(qaChecklistRaw).toContain('Adding a TURN server usually fixes it.')
+    expect(qaChecklistRaw).toContain("check the TURN server's URLs and credentials in Settings → Network")
+    expect(qaChecklistRaw).toContain('the latch clears — a join succeeds')
+    expect(qaChecklistRaw).toContain('within one 5 s poll')
+    expect(qaChecklistRaw).toContain('opens ZERO new WS connections')
+    expect(qaChecklistRaw).toContain('No horizontal overflow')
+    expect(qaChecklistRaw).toContain('`motion-safe:` guard')
+    expect(qaChecklistRaw).toContain('"P2P directo"')
+  })
+
+  it('every #295 key exists in BOTH dictionaries (§10.10 parity)', () => {
+    // Tasks 4+5's rendered keys together — the docs quote the en values, so
+    // a key drifting on either side breaks this loudly.
+    const ALL_295_KEYS = [
+      'chat.linkDirect',
+      'chat.linkRelay',
+      'chat.linkMixed',
+      'chat.statusIceBlocked',
+      'chat.iceBlockedTooltip',
+      'chat.iceBlockedBannerNoTurn',
+      'chat.iceBlockedBannerWithTurn',
+      'chat.iceBlockedAddTurn',
+      'wizard.bannerShortcut',
+      'settings.liveStatusTitle',
+      'settings.relayRowOpen',
+      'settings.relayRowClosed',
+      'settings.handshakeFailuresCountOne',
+      'settings.handshakeFailuresCountOther',
+    ] as const
+    for (const key of ALL_295_KEYS) {
+      expect(en[key as keyof typeof en]).toBeTruthy()
+      expect(es[key as keyof typeof es]).toBeTruthy()
+    }
   })
 })
