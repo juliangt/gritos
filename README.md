@@ -41,6 +41,7 @@ A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling 
 
 - **Public rooms** — join by name (`#lobby`, `#general`…), up to 6 simultaneous, unread badges, leave/rejoin without dropping other connections.
 - **Password-protected rooms** — the name only hashes to the same discovery id for peers sharing the password; chat is AES-GCM encrypted on top of the transport, and the password never persists.
+- **Sealed rooms** — the share link finds the swarm, but the messages stay sealed under an out-of-band passphrase that never travels (typed at join, session-only). Sealed ≠ hidden: anyone with the link can see you're there — only the content is protected.
 - **QR invites** — scan-to-join links that encode exactly the share link and never the password.
 - **Markdown & mentions** — a safe subset (bold, italic, code, http/https links); raw HTML is escaped. Mentions can raise desktop notifications.
 - **Presence** — live peer list with 🟢/🟡/🔴/⚪ latency dots, typing indicators, join/leave lines, ✓/✓✓ receipts.
