@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { NicknameInput } from './NicknameInput'
+import { RelayPicker } from './RelayPicker'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { Spinner } from '../common/Spinner'
@@ -43,6 +44,12 @@ import { LANGUAGE_OPTIONS, THEME_OPTIONS } from '../settings/appearanceOptions'
  *   the label carries the state, the D17 idiom): the enter sequence spans
  *   keypair generation, the vault write and the auto-join round-trips, so
  *   the wait is user-noticeable.
+ * - Issue #288 — the relay picker renders next to the P2P callout below
+ *   the enter form, disabled while entering. The enter path itself is
+ *   untouched: the lobby/deep-link joins already re-read the stored relay
+ *   list at join time (`buildSwarmConfig`), so a choice made in the
+ *   picker reaches the first connection with no enter-code change (the
+ *   picker only writes settings storage — its R1).
  */
 export function OnboardingScreen() {
   const t = useT()
@@ -221,14 +228,26 @@ export function OnboardingScreen() {
             {t('onboarding.linkedRoomSuffix')}
           </p>
         )}
-        {/* Audit G1 — the issue #35 disclosure as an info callout (the
-            FeedbackToast info recipe: surface + accent left border, message
-            text stays muted). The string is contract-pinned (security docs,
-            i18n suites) and must stay byte-identical. */}
+      </form>
+
+      {/* Audit G1 — the issue #35 disclosure as an info callout (the
+          FeedbackToast info recipe: surface + accent left border, message
+          text stays muted). The string is contract-pinned (security docs,
+          i18n suites) and must stay byte-identical.
+          Issue #288 — the relay picker sits directly below the callout so
+          the two network disclosures read as one block. Both live OUTSIDE
+          the enter form on purpose: the picker embeds its own manual-entry
+          form, and a nested form would bubble the relay submits up to the
+          enter form (adding a relay must never enter a room). R1 holds:
+          `enter` reads nothing from the picker; the lobby/deep-link joins
+          re-read the stored list at join time (`buildSwarmConfig`), so a
+          choice made here reaches the first connection as-is. */}
+      <div className="flex w-full max-w-sm flex-col gap-2">
         <p className="rounded-lg border border-border border-l-4 border-l-accent bg-surface px-3 py-2 text-xs text-muted">
           {t('settings.p2pDisclosure')}
         </p>
-      </form>
+        <RelayPicker disabled={entering} />
+      </div>
     </main>
   )
 }

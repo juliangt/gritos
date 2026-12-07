@@ -1,5 +1,6 @@
 import {
   clearUserIdentity,
+  defaultRelayUrls,
   getRelaySockets,
   joinRoom as trysteroJoinRoom,
   type JoinRoomConfig,
@@ -235,6 +236,14 @@ import {
  * authors and recovered rows) — but never refreshes a label, and the §9.5
  * duplicate-nickname disambiguation (RF-06) runs on the announced source.
  */
+
+/**
+ * Issue #288 — Trystero's default Nostr relay pool, re-exported as the
+ * catalog seam: lib/relays.ts and the relay picker read it from here so
+ * nothing else imports trystero (plan §3: this module is the app's single
+ * Trystero surface).
+ */
+export const DEFAULT_RELAY_URLS: readonly string[] = defaultRelayUrls
 
 /** RF-02 — normalized names: 1–32 chars of [a-z0-9_-]. */
 export const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/

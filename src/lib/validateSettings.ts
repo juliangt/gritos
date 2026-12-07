@@ -43,7 +43,13 @@
  * survive verbatim, anything else falls back to 'send' (the untouched
  * Enter-sends behavior). Audit E10: the sidebar's Suggested-section
  * disclosure joins the boolean pass like `notifications`/`rememberRooms` —
- * type-checked, defaulting to expanded (the untouched sidebar).
+ * type-checked, defaulting to expanded (the untouched sidebar). Issue #288:
+ * the relay rule is tightened (no fragments, no credentials, non-empty
+ * host — see `isValidTrackerUrl`) and the list gains an identity key
+ * (`relayIdentityKey`), a single entry gate (`validateRelayEntry`) and a
+ * `MAX_RELAYS` cap applied LAST in `normalizeTrackers`, so junk or legacy
+ * entries ahead of a real relay cannot consume its slot and empty the
+ * list.
  */
 
 import { canonicalFingerprint } from './crypto/dm'
@@ -61,6 +67,14 @@ export const MAX_ACTIVE_ROOMS = 6
 
 /** Issue #95 — mute-list cap: at most 100 muted fingerprints. */
 export const MAX_MUTED_FINGERPRINTS = 100
+
+/**
+ * Issue #288 — relay-list cap: at most 5 Nostr relays per settings record.
+ * Enforced by `normalizeTrackers` (rehydration/import — first MAX_RELAYS
+ * survivors win) and `validateRelayEntry` (new entries — the cap refuses,
+ * it never evicts an existing relay to make room).
+ */
+export const MAX_RELAYS = 5
 
 /** §8.1 — the only theme values the app knows (RF-10). */
 const THEMES: readonly ThemeChoice[] = ['light', 'dark', 'system']
@@ -132,15 +146,24 @@ function parseUrl(value: string): URL | null {
 }
 
 /**
- * Relay rule (issue #132: "trackers" now means Nostr relays): parses as a
- * URL, `wss:` scheme, something after it. The rule itself predates the
- * transport swap and is unchanged — WebTorrent's `wss://` trackers and
- * Nostr's relays happen to share the same shape, so the migration only had
- * to add the blocklist eviction below.
+ * Relay rule (issue #132: "trackers" now means Nostr relays; tightened by
+ * issue #288): parses as a URL, `wss:` scheme (plain `ws://` stays
+ * rejected — relay signaling must be encrypted), non-empty host, and none
+ * of the things a relay identity never carries: no fragment (`url.hash`)
+ * and no userinfo (`username`/`password`). Uppercase scheme/host spellings
+ * pass — the WHATWG parser lowercases both — as do explicit paths, queries
+ * and the default `:443` port; surrounding whitespace is trimmed first.
  */
 function isValidTrackerUrl(value: string): boolean {
   const url = parseUrl(value.trim())
-  return url !== null && url.protocol === 'wss:' && url.href !== url.protocol
+  return (
+    url !== null &&
+    url.protocol === 'wss:' &&
+    url.host !== '' &&
+    url.hash === '' &&
+    url.username === '' &&
+    url.password === ''
+  )
 }
 
 /**
@@ -148,9 +171,27 @@ function isValidTrackerUrl(value: string): boolean {
  * issue #132 (Nostr relays) rather than for the persisted `trackers` field
  * name. Both names delegate to the identical rule; nothing else about it
  * changed. See the module docblock for why the field name stays `trackers`.
+ * Note the legacy WebTorrent blocklist is a separate eviction pass, not
+ * part of this rule — see `validateRelayEntry` for the full decision.
  */
 export function isValidRelayUrl(value: string): boolean {
   return isValidTrackerUrl(value)
+}
+
+/**
+ * Issue #288 — comparison key deciding whether two spellings are the same
+ * relay: the WHATWG `href` of the parsed URL. The parser lowercases scheme
+ * and host, strips the default `:443` port and serializes an empty path as
+ * `/`, so `wss://relay.example`, `wss://relay.example/`,
+ * `wss://relay.example:443` and `WSS://RELAY.example` are one relay, while
+ * distinct paths and queries stay distinct relays. Callers validate before
+ * comparing, so the fallback for unparseable input (the trimmed raw string
+ * — which validation would reject anyway) is unreachable in practice; it
+ * keeps this function total, like the rest of the module.
+ */
+export function relayIdentityKey(url: string): string {
+  const parsed = parseUrl(url)
+  return parsed === null ? url.trim() : parsed.href
 }
 
 /**
@@ -164,19 +205,86 @@ function isLegacyWebTorrentTracker(value: string): boolean {
   return url !== null && LEGACY_TRACKER_KEYS.has(legacyTrackerKey(url))
 }
 
+/** Why `validateRelayEntry` refused a candidate relay, in check order. */
+export type RelayEntryReason = 'malformed' | 'not-allowed' | 'legacy-tracker' | 'duplicate' | 'full'
+
+/** Issue #288 — result of gatekeeping one candidate relay entry. */
+export type RelayEntryResult =
+  | { ok: true; url: string }
+  | { ok: false; reason: RelayEntryReason }
+
 /**
- * Keeps only well-formed `wss://` relay URLs, trimmed, with the legacy
- * WebTorrent trackers evicted (issue #132). The eviction is surgical: a
- * user-configured relay like `wss://relay.damus.io` survives untouched, and
- * a list that was only legacy trackers normalizes to `[]` — which lets
- * `@trystero-p2p/nostr`'s `defaultRelayUrls` take over.
+ * Issue #288 — the single decision for adding one relay to the user's
+ * list: `{ ok: true, url }` carries the trimmed user string (never a
+ * canonicalized respelling — the stored value stays what the user typed)
+ * when the entry is accepted, `{ ok: false, reason }` otherwise. The
+ * checks run in a fixed order so a caller can always explain the first
+ * problem:
+ *
+ * 1. `malformed` — unparseable, not `wss:` (plain `ws://` stays rejected)
+ *    or an empty host (`wss://`, `wss://relay example`).
+ * 2. `not-allowed` — well-formed but carries a fragment or credentials.
+ * 3. `legacy-tracker` — one of the retired WebTorrent trackers (see
+ *    `LEGACY_WEBTORRENT_TRACKERS`).
+ * 4. `duplicate` — `relayIdentityKey` matches an entry of `current`.
+ * 5. `full` — `current` already holds MAX_RELAYS entries; the cap refuses
+ *    (it never evicts), so adding is the only mutation this gate allows.
+ */
+export function validateRelayEntry(
+  candidate: string,
+  current: readonly string[],
+): RelayEntryResult {
+  const trimmed = candidate.trim()
+  const url = parseUrl(trimmed)
+  if (url === null || url.protocol !== 'wss:' || url.host === '') {
+    return { ok: false, reason: 'malformed' }
+  }
+  if (url.hash !== '' || url.username !== '' || url.password !== '') {
+    return { ok: false, reason: 'not-allowed' }
+  }
+  if (isLegacyWebTorrentTracker(trimmed)) {
+    return { ok: false, reason: 'legacy-tracker' }
+  }
+  // Defensive: JS callers may pass anything as `current`; treat it as an
+  // empty list rather than throwing, like the rest of the module.
+  const known = Array.isArray(current) ? current : []
+  const identity = url.href
+  if (known.some((entry) => relayIdentityKey(entry) === identity)) {
+    return { ok: false, reason: 'duplicate' }
+  }
+  if (known.length >= MAX_RELAYS) {
+    return { ok: false, reason: 'full' }
+  }
+  return { ok: true, url: trimmed }
+}
+
+/**
+ * Keeps only well-formed `wss://` relay URLs (trimmed, no fragments, no
+ * credentials — see `isValidTrackerUrl`), evicts the legacy WebTorrent
+ * trackers (issue #132), then dedupes on `relayIdentityKey` (duplicates
+ * keep the first spelling the user typed) and caps at MAX_RELAYS — in that
+ * fixed order, with the cap LAST so junk, legacy or duplicate entries
+ * ahead of a real relay cannot consume its slot and empty the list: a list
+ * with survivors is only ever truncated, never emptied by the cap. A list
+ * with no valid entry at all still normalizes to `[]` — the documented
+ * default that lets `@trystero-p2p/nostr`'s `defaultRelayUrls` take over.
  */
 function normalizeTrackers(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
-  return raw
+  const valid = raw
     .filter((entry): entry is string => typeof entry === 'string' && isValidTrackerUrl(entry))
     .map((entry) => entry.trim())
     .filter((entry) => !isLegacyWebTorrentTracker(entry))
+  const unique: string[] = []
+  const seen = new Set<string>()
+  for (const entry of valid) {
+    const identity = relayIdentityKey(entry)
+    if (seen.has(identity)) continue
+    seen.add(identity)
+    unique.push(entry)
+  }
+  // The cap runs last (see the docblock above).
+  return unique.slice(0, MAX_RELAYS)
 }
 
 const ICE_PROTOCOLS: readonly string[] = ['stun:', 'turn:', 'turns:']

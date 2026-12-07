@@ -587,3 +587,24 @@ Execution notes (honesty):
   the drawer's ✕ can visually overlap the header ⚙ behind the drawer's
   backdrop edge, and the disconnected-DM guidance column is tall by design
   (G2's two-path wording). No action taken.
+
+## Relay picker (issue #288) — two origins, DevTools → Network → WS filter
+
+Manual matrix for the home-screen relay picker (issue #288). Execute with at
+least 2 tabs on separate origins (see the honesty notes above) and DevTools →
+Network filtered to WS; relay reachability is probed with the runbook's
+`wscat` check ([runbook-trackers.md](runbook-trackers.md)). Fill in Pass/Fail
+and the browser used during manual execution.
+
+| #        | Action                                                                                                                 | Expected                                                                                      | Pass/Fail | Browser |
+| -------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------- | ------- |
+| QA-RP-1  | First visit with the WS filter open. Tick relays and add a custom one. Do not press Enter.                              | Zero `wss://` connections.                                                                    |           |         |
+| QA-RP-2  | Choose exactly one reachable relay outside the bundled list (probe it with the runbook's `wscat` check), then Enter.    | Exactly one WS, to that host; none to a bundled host.                                         |           |         |
+| QA-RP-3  | Two fresh profiles, the same single custom relay, the same room.                                                        | They discover each other.                                                                     |           |         |
+| QA-RP-4  | Two fresh profiles, disjoint custom relays, the same room.                                                              | They never see each other; each stays on "Looking for people…".                               |           |         |
+| QA-RP-5  | Default mode, no interaction, Enter.                                                                                    | Five WS connections, all to hosts of the bundled list.                                        |           |         |
+| QA-RP-6  | Add an unreachable `wss://` relay, Enter.                                                                               | The error banner appears after about 15 s; "Open settings" shows the relay in Network.        |           |         |
+| QA-RP-7  | Choose relays, reload before Enter.                                                                                     | The summary shows the chosen count.                                                           |           |         |
+| QA-RP-8  | Keyboard only: reach the disclosure, expand, switch mode, tick, add, remove.                                            | A visible focus ring throughout; errors are announced.                                        |           |         |
+| QA-RP-9  | 375 px wide, `es`, the longest bundled host and a long custom URL.                                                      | No horizontal overflow.                                                                       |           |         |
+| QA-RP-10 | Panic wipe.                                                                                                             | Back on the home screen with "the app's defaults".                                            |           |         |

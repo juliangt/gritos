@@ -61,6 +61,7 @@ A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling 
 
 - **Slash commands** — `/nick` `/room` `/dm` `/me` `/rooms` `/clear` `/leave` `/help`, with inline autocomplete; unknown verbs are never sent.
 - **Emoji reactions** — seven whitelisted reactions aggregated under the bubble; cosmetic, never persisted.
+- **Relay picker at first run** — a collapsed "Relays" disclosure on the home screen: keep the bundled defaults or pick your own discovery relays before the first connection exists (catalog checkboxes or hand-added `wss://` URLs, up to 5); a chosen list replaces the defaults and persists instantly.
 - **Privacy controls** — mute by fingerprint, panic wipe, identity regeneration, transport-identity reset; only five `gritos:*` keys ever touch `localStorage`.
 - **Installable PWA** — offline app shell, exact connection states, explicit "new version available" toast.
 

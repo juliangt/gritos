@@ -203,6 +203,21 @@ export const en = {
   'settings.iceError': 'ICE servers must start with stun: or turn:',
   'settings.maxRoomsError': 'The active-room limit must be between 1 and 6.',
 
+  /**
+   * Issue #288 — the new relay-entry refusals: one honest line per
+   * `validateRelayEntry` reason beyond `malformed` (which keeps the
+   * `settings.trackerError` wss:// rule text above — the whole story for an
+   * unparseable entry). Surfaced through `relayEntryErrorText`
+   * (settings/messages.ts); `{max}` is MAX_RELAYS (validateSettings) — a
+   * param, never typed into the copy.
+   */
+  'settings.relayErrorNotAllowed':
+    "Relay URLs can't include a #fragment or a user:password part.",
+  'settings.relayErrorLegacyTracker':
+    "That address isn't a Nostr relay: it belongs to the old BitTorrent network.",
+  'settings.relayErrorDuplicate': 'That relay is already in your list.',
+  'settings.relayErrorFull': 'You can add up to {max} relays.',
+
   /** Network tab — empty-config hints and the reconnect semantics note. */
   'settings.emptyTrackersHint': 'Empty list: Trystero’s default Nostr relays are used.',
   'settings.emptyIceHint': 'Empty list: Trystero’s default ICE configuration is used.',
@@ -1532,6 +1547,36 @@ export const en = {
   'onboarding.linkedRoomSuffix': 'from the shared link.',
   /** Web Crypto unavailable (non-secure context): the honest inline error. */
   'onboarding.insecureContextError': 'Could not create the local identity (insecure context).',
+
+  /**
+   * Issue #288 — the relay picker on the onboarding screen: the chosen-count
+   * summary (`…One`/`…Other` tPlural pair beside the defaults line), the
+   * group legend and the default/custom mode labels, the two honest hints,
+   * the privacy note, and the custom-list chrome (both group legends, the
+   * empty state, the add form, the per-row remove control and the cap
+   * hint). `{count}`, `{max}` and `{url}` are params ({max} is MAX_RELAYS
+   * from validateSettings) — never typed into the copy.
+   */
+  'onboarding.relaysSummaryDefault': "Relays: the app's defaults",
+  'onboarding.relaysSummaryOne': 'Relays: {count} chosen',
+  'onboarding.relaysSummaryOther': 'Relays: {count} chosen',
+  'onboarding.relaysLegend': 'Relays used to find people',
+  'onboarding.relaysModeDefault': 'Default',
+  'onboarding.relaysModeCustom': 'Choose relays',
+  'onboarding.relaysDefaultHint':
+    'The app uses the public relays it ships with, so you can meet anyone. Messages never pass through relays: they only help peers find each other.',
+  'onboarding.relaysCustomHint':
+    "Only the relays you choose are contacted. People using other relays won't find you here, so agree on a relay with the people you want to meet.",
+  'onboarding.relaysPrivacyNote':
+    'Relay operators see your IP address and when you connect, never the content of your messages.',
+  'onboarding.relaysYoursLegend': 'Your relays',
+  'onboarding.relaysCatalogLegend': 'Public relays included in the app',
+  'onboarding.relaysEmptyHint': "No relay chosen yet: until you add one, the app's defaults are used.",
+  'onboarding.relaysAddLabel': 'Relay URL',
+  'onboarding.relaysAddPlaceholder': 'wss://relay.example',
+  'onboarding.relaysAddButton': 'Add relay',
+  'onboarding.relaysRemoveButton': 'Remove {url}',
+  'onboarding.relaysCapHint': 'You can choose up to {max} relays.',
 
   // -------------------------------------------------------------------------
   // notifications — desktop notifications (spec §10.5/RF-09): the exact

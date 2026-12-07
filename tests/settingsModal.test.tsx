@@ -18,8 +18,11 @@ import {
   TRACKER_ERROR_TEXT,
   TURN_CREDENTIAL_MEMORY_HINT,
   TURN_CREDENTIAL_STORAGE_HINT,
+  relayEntryErrorText,
 } from '../src/components/settings/messages'
 import { en } from '../src/i18n/en'
+import { t } from '../src/i18n/index'
+import { LEGACY_WEBTORRENT_TRACKERS, MAX_RELAYS } from '../src/lib/validateSettings'
 import {
   createSessionIdentity,
   exportIdentityJwks,
@@ -436,6 +439,121 @@ describe('Red tab (RF-07)', () => {
       identity: 'none',
       relayConfig: { urls: ['wss://nuevo.ejemplo'] },
     })
+  })
+})
+
+describe('Network tab — shared relay gate (issue #288)', () => {
+  /** MAX_RELAYS distinct valid relays, the way the store would hold them. */
+  function capRelays(): string[] {
+    return Array.from({ length: MAX_RELAYS }, (_, index) => `wss://relay-${index + 1}.example`)
+  }
+
+  it('accepts an uppercase WSS:// spelling and saves it verbatim', () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
+    fireEvent.change(screen.getByLabelText('Relay 1'), {
+      target: { value: 'WSS://Relay.Example' },
+    })
+
+    // The WHATWG parser lowercases scheme and host, but the stored value
+    // stays what the user typed — the old prefix check refused this spelling
+    // and the next rehydration would have dropped it.
+    expect(useSettingsStore.getState().settings.trackers).toEqual(['WSS://Relay.Example'])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('refuses a URL with a space (unparseable host) with the wss:// message and saves nothing', () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
+    fireEvent.change(screen.getByLabelText('Relay 1'), {
+      target: { value: 'wss://relay example' },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(relayEntryErrorText('malformed'))
+    expect(useSettingsStore.getState().settings.trackers).toEqual([])
+  })
+
+  it('refuses an edit that duplicates another row with the duplicate message (en dictionary)', () => {
+    useSettingsStore.getState().setSettings({
+      trackers: ['wss://uno.ejemplo', 'wss://dos.ejemplo'],
+    })
+    renderModal()
+
+    // Editing relay 1 INTO relay 2's spelling (any equivalent casing) is a
+    // duplicate of ROW 2 — while the row's own previous spelling is excluded
+    // from the comparison and cannot self-report.
+    fireEvent.change(screen.getByLabelText('Relay 1'), {
+      target: { value: 'WSS://DOS.ejemplo' },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.relayErrorDuplicate'])
+    expect(useSettingsStore.getState().settings.trackers).toEqual([
+      'wss://uno.ejemplo',
+      'wss://dos.ejemplo',
+    ])
+  })
+
+  it('commits an in-place edit to a new valid relay (the update path never self-duplicates)', () => {
+    useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
+    renderModal()
+
+    fireEvent.change(screen.getByLabelText('Relay 1'), {
+      target: { value: 'wss://dos.ejemplo' },
+    })
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(useSettingsStore.getState().settings.trackers).toEqual(['wss://dos.ejemplo'])
+  })
+
+  it('refuses a #fragment URL with the not-allowed message and saves nothing', () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
+    fireEvent.change(screen.getByLabelText('Relay 1'), {
+      target: { value: 'wss://relay.example/#frag' },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(relayEntryErrorText('not-allowed'))
+    expect(useSettingsStore.getState().settings.trackers).toEqual([])
+  })
+
+  it('refuses a user:password URL with the not-allowed message and saves nothing', () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
+    fireEvent.change(screen.getByLabelText('Relay 1'), {
+      target: { value: 'wss://user:pass@relay.example' },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(relayEntryErrorText('not-allowed'))
+    expect(useSettingsStore.getState().settings.trackers).toEqual([])
+  })
+
+  it('refuses a legacy WebTorrent tracker with the legacy message and saves nothing', () => {
+    renderModal()
+    fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
+    fireEvent.change(screen.getByLabelText('Relay 1'), {
+      target: { value: LEGACY_WEBTORRENT_TRACKERS[0] },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(relayEntryErrorText('legacy-tracker'))
+    expect(useSettingsStore.getState().settings.trackers).toEqual([])
+  })
+
+  it('at the MAX_RELAYS cap Add relay disables with the cap hint, and removing a row re-enables it', () => {
+    useSettingsStore.getState().setSettings({ trackers: capRelays() })
+    renderModal()
+
+    const addButton = screen.getByRole('button', { name: 'Add relay' })
+    expect(addButton).toBeDisabled()
+    expect(screen.getByText(t('settings.relayErrorFull', { max: MAX_RELAYS }))).toBeInTheDocument()
+
+    // Removing one row frees a slot: the shortened list persists, the hint
+    // goes and the button comes back.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove relay 1' }))
+    expect(useSettingsStore.getState().settings.trackers).toHaveLength(MAX_RELAYS - 1)
+    expect(addButton).toBeEnabled()
+    expect(
+      screen.queryByText(t('settings.relayErrorFull', { max: MAX_RELAYS })),
+    ).not.toBeInTheDocument()
   })
 })
 

@@ -72,6 +72,7 @@ The user opens the URL and, if there is no local identity, is presented with a c
 - After entering, if `autoJoinLobby` is on (default yes), the app automatically joins `#lobby`.
 - The identity (nickname + keys) is stored in `localStorage`; on later visits it is not asked again.
 - The nickname can be changed at any time from settings; the change is announced to connected peers.
+- The relays used to find peers can be chosen on this same screen before the first connection exists (issue #288): a collapsed relay-picker disclosure below the P2P callout offers the bundled public-relay catalog or hand-picked `wss://` URLs (§10.2); the choice persists instantly and never blocks "Enter".
 
 ### RF-02 · Rooms
 
@@ -149,7 +150,7 @@ A modal with three tabs. Every change is saved to `localStorage` instantly.
 **Network**
 
 - Auto-join `#lobby` on start (on/off, default on).
-- Custom relays (editable list of `wss://` URLs — since issue #132 they are Nostr relay URLs; audit I1 unified the user-facing term to "relays"). If the list is empty, Trystero's default relays are used; if the user defines a list, it **replaces** the defaults.
+- Custom relays (editable list of `wss://` URLs — since issue #132 they are Nostr relay URLs; audit I1 unified the user-facing term to "relays"). If the list is empty, Trystero's default relays are used; if the user defines a list, it **replaces** the defaults. Since issue #288 the rule is shared with the §10.2 home-screen picker: BOTH entry surfaces and the stored-list normalizer run the ONE validation gate (`validateRelayEntry` — malformed → not-allowed → legacy-tracker → duplicate → full, in that fixed order) and the ONE cap (`MAX_RELAYS` = 5, which refuses a new relay rather than evicting one; on rehydration/import `normalizeTrackers` applies the cap LAST so junk ahead of a real relay cannot consume its slot and empty the list), every change saves to `localStorage` instantly like the rest of the modal, and a list emptied back to the defaults falls back visibly (the picker's summary flips to "the app's defaults").
 - Custom ICE (STUN/TURN) servers (an editable `stun:host:port` / `turn:host:port` list with user and password for TURN). Empty list = Trystero's default configuration.
 - Active-room limit (1–6, default 4).
 - Note in the tab: "Network changes are applied when the rooms reconnect", with a "Reconnect all" button.
@@ -548,7 +549,7 @@ Aesthetic: minimalist, fast, clean. Moderate information density, system sans ty
 
 ### 10.2 Onboarding (first visit)
 
-A centered screen over the theme background: the app mark (the favicon artwork) above the "gritos" typographic logo, the "Your nickname" field with a "Leave empty for a random nickname" helper and a live `N/24` length counter, a secondary "Surprise me" button, the primary "Enter →" button, quick language and theme pickers in the top-right corner (the same options and write paths as Settings → Appearance), and the P2P IP disclosure (9.5, issue #35) as an info callout (audit G1). One-line text: "No server, no accounts: your messages travel directly between browsers and disappear on reload."
+A centered screen over the theme background: the app mark (the favicon artwork) above the "gritos" typographic logo, the "Your nickname" field with a "Leave empty for a random nickname" helper and a live `N/24` length counter, a secondary "Surprise me" button, the primary "Enter →" button, quick language and theme pickers in the top-right corner (the same options and write paths as Settings → Appearance), the P2P IP disclosure (9.5, issue #35) as an info callout (audit G1), and — directly below the callout (issue #288) — the relay picker: a collapsed disclosure whose button text names what is in effect ("Relays: the app's defaults" / "Relays: N chosen"); expanded, it offers the Default / "Choose relays" mode pick (choosing Default empties the list — the fallback to the bundled defaults is visible), the user's relays with a per-row remove button, the bundled public-relay catalog as checkboxes (once the list holds `MAX_RELAYS` = 5 the unchecked boxes disable behind a cap hint), a manual `wss://` entry form whose refusals render inline, and a privacy note. The picker only edits the stored relay list (RF-07) and never joins a room, so "Enter" is never blocked. One-line text: "No server, no accounts: your messages travel directly between browsers and disappear on reload."
 
 ### 10.3 Connection states (exact texts)
 

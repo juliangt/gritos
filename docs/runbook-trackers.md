@@ -41,6 +41,8 @@ A healthy relay answers with at least an `["EOSE", "test"]` frame — the reques
 
 ## Self-help: alternative relays
 
+Since issue #288 this choice no longer waits for an error: the **home screen** (first visit included) carries a collapsed "Relays" disclosure directly below the P2P callout, where you can keep the app's defaults or pick your own relays **before the first connection exists** — ticking entries of the bundled catalog or adding `wss://` URLs by hand (up to 5). The choice persists instantly, and the same list later shows up under Settings → Network; the steps below work either way.
+
 1. Open **Settings → Network** (or press "Open settings" on the banner itself).
 2. Under "Add relay", add one or more working `wss://` relay URLs (your own if you have them; only URLs starting with `wss://` are accepted).
 3. Press **Reconnect all**: network changes are not applied until the active rooms reconnect.

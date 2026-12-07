@@ -118,6 +118,18 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     )
   })
 
+  it('pins the onboarding relay disclosures (#288)', () => {
+    // The relay picker's privacy note (what a relay operator can and cannot
+    // see) and the discovery cost of a custom list (who will and will not
+    // find you) — both load-bearing, so verbatim pins.
+    expect(es['onboarding.relaysPrivacyNote']).toBe(
+      'Quien opera un relay ve tu dirección IP y cuándo te conectas, nunca el contenido de tus mensajes.',
+    )
+    expect(es['onboarding.relaysCustomHint']).toBe(
+      'Solo se contacta con los relays que elijas. Las personas que usen otros relays no te encontrarán aquí, así que queda con ellas en un relay común.',
+    )
+  })
+
   it('pins the collapsed knock-pill copy (audit G7, #272)', () => {
     expect(es['contact.knockPillCountOne']).toBe('{count} solicitud de contacto')
     expect(es['contact.knockPillCountOther']).toBe('{count} solicitudes de contacto')
@@ -129,6 +141,27 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     // field's visibility — the imperative pair, en/es compile-enforced.
     expect(es['sidebar.showPasswordAria']).toBe('Mostrar contraseña')
     expect(es['sidebar.hidePasswordAria']).toBe('Ocultar contraseña')
+  })
+})
+
+describe('relay picker copy (issue #288)', () => {
+  it('pins the four relay-entry refusals verbatim', () => {
+    // One es line per `validateRelayEntry` reason beyond `malformed`
+    // (which keeps the `settings.trackerError` wss:// rule text); the cap
+    // line carries the `{max}` param (MAX_RELAYS), never a typed number.
+    expect(es['settings.relayErrorNotAllowed']).toBe(
+      'Las URLs de los relays no pueden incluir un #fragmento ni una parte usuario:contraseña.',
+    )
+    expect(es['settings.relayErrorLegacyTracker']).toBe(
+      'Esa dirección no es un relay Nostr: pertenece a la red BitTorrent antigua.',
+    )
+    expect(es['settings.relayErrorDuplicate']).toBe('Ese relay ya está en tu lista.')
+    expect(es['settings.relayErrorFull']).toBe('Puedes añadir hasta {max} relays.')
+  })
+
+  it('pins the chosen-relays summary plural pair in both es forms', () => {
+    expect(es['onboarding.relaysSummaryOne']).toBe('Relays: {count} elegido')
+    expect(es['onboarding.relaysSummaryOther']).toBe('Relays: {count} elegidos')
   })
 })
 

@@ -9,6 +9,12 @@ import { Spinner } from '../common/Spinner'
 import { StyledSelect } from '../common/StyledSelect'
 import { CloseIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
+import {
+  MAX_RELAYS,
+  validateRelayEntry,
+  type RelayEntryReason,
+} from '../../lib/validateSettings'
+import { relayEntryErrorText } from './messages'
 import { Toggle } from './Toggle'
 
 /**
@@ -30,12 +36,41 @@ import { Toggle } from './Toggle'
  * Reconnect-all button holds the shared Spinner + 'Reconnecting…' busy state
  * for the whole leave→rejoin sweep (it awaits reconnectAll through the hook
  * seam now, and the early return gates double-submits from either path).
+ * Issue #288: both relay paths — filling the add row and editing an existing
+ * one — route through lib/validateSettings.ts' `validateRelayEntry`, so each
+ * refusal renders its own honest line (`relayEntryErrorText`; uppercase
+ * `WSS://` spellings pass, fragments/credentials/legacy BitTorrent
+ * trackers/duplicates are refused specifically) and at the MAX_RELAYS cap
+ * the Add-relay button disables with the cap hint beside it.
  */
 
-/** wss:// scheme + something after it. */
-function isValidTrackerUrl(value: string): boolean {
-  const trimmed = value.trim()
-  return trimmed.startsWith('wss://') && trimmed.length > 'wss://'.length
+/**
+ * Issue #288 — the per-row relay gate, replacing the old starts-with
+ * `wss://` check: the row's value runs through the shared
+ * `validateRelayEntry` (lib/validateSettings.ts) so every refusal —
+ * malformed, not-allowed, legacy-tracker, duplicate, full — surfaces with
+ * its own honest line instead of one generic scheme error, and spellings
+ * the parser accepts but the prefix check rejected (`WSS://Relay.Example`)
+ * save instead of being dropped by the next rehydration.
+ *
+ * `current` is the REST of the draft in its saved form (trimmed, blanks
+ * dropped) with the row's own entry excluded: updating a saved relay is
+ * compared against the other rows only, so an in-place edit never
+ * self-reports as a duplicate of the spelling it is replacing, while a true
+ * copy of another row still does. Blank rows are the add row's empty draft,
+ * not entries, and stay exempt. Null for a blank or accepted row; the
+ * `RelayEntryReason` otherwise — the same enum `relayEntryErrorText`
+ * renders.
+ */
+function refusedRelayReason(draft: readonly string[], index: number): RelayEntryReason | null {
+  const value = draft[index]?.trim() ?? ''
+  if (value === '') return null
+  const others = draft
+    .filter((_, i) => i !== index)
+    .map((url) => url.trim())
+    .filter((url) => url !== '')
+  const result = validateRelayEntry(value, others)
+  return result.ok ? null : result.reason
 }
 
 /** stun:/turn: scheme + something after it. */
@@ -132,10 +167,19 @@ export function NetworkTab() {
   const [maxRoomsDraft, setMaxRoomsDraft] = useState(String(settings.maxActiveRooms))
   const [maxRoomsError, setMaxRoomsError] = useState<string | null>(null)
 
+  // Issue #288 — the single inline alert names the FIRST refusing row
+  // (top-down) with that row's own honest line; the per-row gate is the
+  // same `refusedRelayReason` the commit checks below run, so what the
+  // alert reports is exactly what blocks the store write.
   const trackerError =
-    trackerDraft.some((url) => url.trim() !== '' && !isValidTrackerUrl(url)) === true
-      ? t('settings.trackerError')
-      : null
+    trackerDraft
+      .map((_, index) => refusedRelayReason(trackerDraft, index))
+      .find((reason) => reason !== null) ?? null
+  // Issue #288 — the relay-list cap, on the SAVED list: once it holds
+  // MAX_RELAYS relays the add button disables (the entry gate refuses, it
+  // never evicts) and the cap hint explains why, reusing the `full`
+  // refusal's copy with MAX_RELAYS single-sourced from validateSettings.
+  const atRelayCap = settings.trackers.length >= MAX_RELAYS
   const iceError =
     iceDraft.some((row) => row.url.trim() !== '' && !isValidIceUrl(row.url)) === true
       ? t('settings.iceError')
@@ -149,7 +193,10 @@ export function NetworkTab() {
   const updateTrackerRow = (index: number, value: string): void => {
     const next = trackerDraft.map((url, i) => (i === index ? value : url))
     setTrackerDraft(next)
-    if (next.every((url) => url.trim() === '' || isValidTrackerUrl(url))) {
+    // Issue #288 — the commit gate is the same shared entry gate (one
+    // decision per row, see refusedRelayReason): a refused row keeps its
+    // text in the draft and the whole saved list untouched.
+    if (next.every((_, i) => refusedRelayReason(next, i) === null)) {
       setSettings({
         trackers: next.map((url) => url.trim()).filter((url) => url !== ''),
       })
@@ -161,7 +208,7 @@ export function NetworkTab() {
   const removeTrackerRow = (index: number): void => {
     const next = trackerDraft.filter((_, i) => i !== index)
     setTrackerDraft(next)
-    if (next.every((url) => url.trim() === '' || isValidTrackerUrl(url))) {
+    if (next.every((_, i) => refusedRelayReason(next, i) === null)) {
       setSettings({ trackers: next.map((url) => url.trim()).filter((url) => url !== '') })
     }
   }
@@ -264,7 +311,7 @@ export function NetworkTab() {
               value={url}
               placeholder="wss://relay.example:443"
               aria-label={t('settings.trackerRowLabel', { index: index + 1 })}
-              aria-invalid={url.trim() !== '' && !isValidTrackerUrl(url)}
+              aria-invalid={refusedRelayReason(trackerDraft, index) !== null}
               onChange={(event) => updateTrackerRow(index, event.target.value)}
               className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
             />
@@ -281,12 +328,16 @@ export function NetworkTab() {
         ))}
         {trackerError !== null && (
           <p role="alert" className="text-xs text-danger">
-            {trackerError}
+            {relayEntryErrorText(trackerError)}
           </p>
+        )}
+        {atRelayCap && (
+          <p className="text-xs text-muted">{t('settings.relayErrorFull', { max: MAX_RELAYS })}</p>
         )}
         <button
           type="button"
           onClick={addTrackerRow}
+          disabled={atRelayCap}
           className={buttonStyle('secondary', 'self-start px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
         >
           {t('settings.addTracker')}
