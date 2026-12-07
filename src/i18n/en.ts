@@ -1549,6 +1549,55 @@ export const en = {
   'onboarding.insecureContextError': 'Could not create the local identity (insecure context).',
 
   /**
+   * Issue #292 — the room section of the enter form (between the nickname
+   * field and the action row): the destination room's name (pre-filled ONCE
+   * with a generated noun-adjective name, rotatable by the Surprise button)
+   * and its visibility — Public (today's plain named room) or Private (the
+   * existing §9.3/§9.4 password room). The Private password row REUSES the
+   * join popover's keys (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
+   * settings.emptyRoomPassword, settings.encryptedRoomHint) — no re-wording
+   * of load-bearing privacy strings.
+   */
+
+  /** The section's group legend, the onboarding.relaysLegend sibling. */
+  'onboarding.roomLegend': 'Your room',
+  /** The visible label; the accessible name (roomNameAria) carries the
+   * destination context instead, so the field cannot be confused with the
+   * sidebar join form's room-name input. */
+  'onboarding.roomLabel': 'Room name',
+  /** Example placeholder — a REAL generator draw (noun `fog` + adjective
+   * `still` of lib/nickname's wordlists), identical in both locales like
+   * 'zorro-bravo': generated names are protocol data, only the frame
+   * translates. tests/i18nSpanish.test.ts pins the example honest. */
+  'onboarding.roomPlaceholder': 'e.g. fog-still',
+  /** Accessible name: two room-name inputs exist in the app (this one and
+   * the sidebar join form), so this names its onboarding role. */
+  'onboarding.roomNameAria': 'Room name for your first chat',
+  /** Accessible name of the section's Surprise button — same visible text
+   * as the nickname generator's, so it carries its own name to stay
+   * distinguishable to screen readers. */
+  'onboarding.roomSurpriseAria': 'Generate another room name',
+  /** The visibility pick: the labels name the two REAL kinds — Private IS
+   * the existing password room, no third kind hides behind them. */
+  'onboarding.roomModePublic': 'Public',
+  'onboarding.roomModePrivate': 'Private',
+  /** R7 — the honest-privacy contract in plain language, pinned verbatim in
+   * tests/i18nSpanish.test.ts: a public room is a namespace (its name IS the
+   * address; the random prefill only makes an accidental meeting unlikely,
+   * never impossible), Private the real isolation. */
+  'onboarding.roomPublicHint':
+    'A public room is open to anyone who knows or guesses its name. For a room only your people can find, choose Private and share the password with them.',
+  /** R7 — §9.4 in plain language: the discovery address derives from name
+   * and password TOGETHER, and §9.3 seals the messages with it. Pinned
+   * verbatim in tests/i18nSpanish.test.ts. */
+  'onboarding.roomPrivateHint':
+    'With a password, the name is combined with it: only people you give BOTH to can join, and messages travel encrypted.',
+  /** Shown under the same `autoJoinLobby` condition as onboarding.lobbyHint:
+   * an empty room name skips the section, so Enter behaves exactly as today
+   * — the hint must not promise the lobby when the setting forbids it. */
+  'onboarding.roomSkipHint': 'Leave the name empty to skip this: you will join #lobby as usual.',
+
+  /**
    * Issue #288 — the relay picker on the onboarding screen: the chosen-count
    * summary (`…One`/`…Other` tPlural pair beside the defaults line), the
    * group legend and the default/custom mode labels, the two honest hints,

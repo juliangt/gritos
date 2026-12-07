@@ -12,7 +12,7 @@
  * Generated names are protocol data (they normalize through
  * `normalizeRoomName` into the RF-02 room namespace and are joined as
  * Trystero room ids), not UI copy — deliberately NOT localized, so no
- * i18n import (the same rule the nickname module documents). No
+ * i18n import — the same rule the nickname module documents. No
  * `lib/p2p/roomManager` import either: that module is the app's single
  * Trystero surface and would drag trystero + i18n into a pure module.
  * Compliance with the room-name rules is asserted in
