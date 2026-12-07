@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Sidebar } from '../sidebar/Sidebar'
 import { ChatHeader } from './ChatHeader'
 import { MessageFeed } from './MessageFeed'
@@ -18,10 +18,11 @@ import { QuickSwitcher } from './QuickSwitcher'
 import { SettingsModal } from '../settings/SettingsModal'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { BrandMark } from '../common/BrandMark'
+import { Spinner } from '../common/Spinner'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
-import { CloseIcon } from '../common/icons'
-import { useAppStore } from '../../stores/useAppStore'
+import { CloseIcon, EyeIcon, EyeOffIcon } from '../common/icons'
+import { useAppStore, type Room } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useUiStore } from '../../stores/useUiStore'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
@@ -38,7 +39,11 @@ import { useT } from '../../i18n/index'
 import { clearRoomHash, parseContactHash, parseRoomHash } from '../../lib/shareLinks'
 import { joinRoom, requestHistory } from '../../lib/p2p/roomManager'
 import { dmFeedLabel } from '../../lib/feed'
-import { SUGGESTED_ROOMS, switcherEntries } from '../../lib/rooms'
+import {
+  SUGGESTED_ROOMS,
+  sealedWrongPassphraseHintVisible,
+  switcherEntries,
+} from '../../lib/rooms'
 
 /**
  * Spec §10.1 — when this matches, the sidebar becomes an overlay drawer.
@@ -162,6 +167,167 @@ function NoRoomEmptyState() {
 }
 
 /**
+ * Issue #294 — the sealed deep-link passphrase prompt, rendered INSTEAD of
+ * any join while a flagged (`&s=1`) share link is pending: the room's
+ * swarm is public by design, so the passphrase must be collected BEFORE the
+ * manager ever dials — a flagged-link recipient never joins unreadable by
+ * accident (strictly better than the password room's deep link, which
+ * joins an empty swarm and only then offers the recovery form). The
+ * passphrase row reuses the password-room keys verbatim
+ * (sidebar.roomPasswordAria/Placeholder, the show/hide eye); an empty
+ * passphrase refuses the join with the reused `settings.emptyRoomPassword`
+ * inline error; the typed passphrase goes out as the manager's options
+ * object (`{ mode: 'sealed', passphrase }`) and never touches the URL,
+ * storage or a log (RF-05). A manager rejection (cap, invalid name)
+ * surfaces on the same alert line — the D17 busy idiom covers the one
+ * PBKDF2 pass. Dismissing the prompt joins nothing: the shell stays where
+ * it was.
+ */
+function SealedJoinPrompt(props: {
+  /** The RF-02-normalized room name parsed from the (already consumed) hash. */
+  name: string
+  onJoined: (roomId: string) => void
+  onDismiss: () => void
+}) {
+  const t = useT()
+  const [passphrase, setPassphrase] = useState('')
+  const [showPassphrase, setShowPassphrase] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const { joinRoomFocused } = useRoomManager()
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (busy) return
+    if (passphrase === '') {
+      setError(t('settings.emptyRoomPassword'))
+      return
+    }
+    setBusy(true)
+    const { roomId, error: joinError } = await joinRoomFocused(props.name, {
+      mode: 'sealed',
+      passphrase,
+    })
+    setBusy(false)
+    if (joinError !== null) {
+      setError(joinError)
+      return
+    }
+    if (roomId !== null) props.onJoined(roomId)
+  }
+
+  return (
+    <section
+      aria-label={t('sidebar.sealedRoomLabel')}
+      className="flex flex-col items-center gap-2 border-b border-border bg-surface px-3 py-3"
+    >
+      <p className="max-w-md text-center text-xs text-muted">{t('chat.sealedDeepLinkPrompt')}</p>
+      <div className="w-full max-w-xs">
+        <form
+          aria-label={t('chat.joinWithPasswordLabel')}
+          onSubmit={(event) => void submit(event)}
+          className="flex flex-col gap-2 rounded-lg border border-border-strong bg-surface p-2 shadow-elevated-md"
+        >
+          {/* The reused password row (the popover's G8 recipe): the field
+              plus the show/hide eye, accessible names stating the ACTION. */}
+          <div className="flex min-h-10 items-center gap-1">
+            <input
+              aria-label={t('sidebar.roomPasswordAria')}
+              autoFocus
+              type={showPassphrase ? 'text' : 'password'}
+              placeholder={t('sidebar.roomPasswordPlaceholder')}
+              spellCheck={false}
+              value={passphrase}
+              onChange={(event) => {
+                setPassphrase(event.target.value)
+                setError(null)
+              }}
+              className="min-w-0 flex-1 rounded-md border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassphrase((shown) => !shown)}
+              aria-label={
+                showPassphrase ? t('sidebar.hidePasswordAria') : t('sidebar.showPasswordAria')
+              }
+              title={
+                showPassphrase ? t('sidebar.hidePasswordAria') : t('sidebar.showPasswordAria')
+              }
+              className={buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`}
+            >
+              {showPassphrase ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+            </button>
+          </div>
+          {error !== null && (
+            <p role="alert" className="text-xs text-danger">
+              {error}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={busy}
+              className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+            >
+              {busy ? (
+                <span className="flex items-center gap-1.5">
+                  <Spinner className="h-3 w-3 shrink-0 border-current" />
+                  {t('common.joining')}
+                </span>
+              ) : (
+                t('common.join')
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={props.onDismiss}
+              className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+            >
+              {t('common.cancel')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * Issue #294 — the dismissible wrong-passphrase hint for a sealed room:
+ * the join succeeded (the swarm is public by design), peers are visible and
+ * their sealed rows keep rendering as placeholders — the calm inline hint
+ * says the passphrase is not opening the messages and points at re-entering
+ * it. It NEVER blocks the composer and never produces an error state (a
+ * `role="status"` polite strip, not an alert). Visibility is the shared
+ * `sealedWrongPassphraseHintVisible` predicate (placeholder-dominated feed
+ * + peers present, derived from store state); the dismissal is this
+ * component's own memory-only state, reset by the mount key (the active
+ * room's id) whenever the user switches rooms.
+ */
+function SealedPassphraseHint(props: { room: Room }) {
+  const t = useT()
+  const [dismissed, setDismissed] = useState(false)
+  if (dismissed || !sealedWrongPassphraseHintVisible(props.room)) return null
+  return (
+    <div
+      role="status"
+      className="flex items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1.5"
+    >
+      <p className="min-w-0 flex-1 text-xs text-muted">{t('chat.sealedWrongPassphraseHint')}</p>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label={t('common.dismissNotice')}
+        title={t('common.dismissNotice')}
+        className={buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`}
+      >
+        <CloseIcon size={16} />
+      </button>
+    </div>
+  )
+}
+
+/**
  * Chat shell (spec §10.1): collapsible sidebar (persisted collapse state
  * under `gritos:ui`, Ctrl/Cmd+B shortcut, overlay drawer on narrow/short
  * viewports) around
@@ -237,6 +403,18 @@ export function ChatLayout() {
   // cannot find peers (linked password rooms are indistinguishable from
   // nonexistent ones until then, RF-05).
   const [linkedRoomName, setLinkedRoomName] = useState<string | null>(null)
+  // Issue #294 — a flagged (`&s=1`) deep link parks here instead of
+  // joining: the sealed prompt collects the passphrase BEFORE any manager
+  // call (see SealedJoinPrompt). Read ONCE in this lazy initializer (the
+  // contactFlow/linkedRoom precedent — no setState inside the boot effect),
+  // guarded like the join effect below: outside a secure context a flagged
+  // link routes nothing. The hash consumption stays in the boot effect, so
+  // a reload never re-triggers the flow.
+  const [sealedPrompt, setSealedPrompt] = useState<{ name: string } | null>(() => {
+    if (!window.isSecureContext) return null
+    const linked = parseRoomHash(window.location.hash)
+    return linked !== null && linked.sealed ? { name: linked.name } : null
+  })
 
   useNotifications()
   // Audit G6 (issue #271) — offers landing in a non-active conversation
@@ -274,14 +452,21 @@ export function ChatLayout() {
   // reload must never re-trigger the join) and never carries the password
   // (RF-05); a failed join (cap, invalid name) degrades to the current
   // behavior — the sidebar remains available.
+  // Issue #294 — a SEALED-flagged link (`&s=1`) never auto-joins: the
+  // prompt was armed by the `sealedPrompt` initializer above, so this
+  // effect only consumes the hash and stands down on the flagged branch.
+  // Deliberately no `linkedRoomName` arming on the sealed path either —
+  // the #41 recovery form is the password-room flow, while a sealed room's
+  // unreadable state speaks through the wrong-passphrase hint.
   useEffect(() => {
     if (!window.isSecureContext) return
-    const name = parseRoomHash(window.location.hash)
+    const linked = parseRoomHash(window.location.hash)
     clearRoomHash()
-    if (name === null) return
-    void joinRoom(name)
+    if (linked === null) return
+    if (linked.sealed) return
+    void joinRoom(linked.name)
       .then((connection) => {
-        setLinkedRoomName(name)
+        setLinkedRoomName(linked.name)
         useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
       })
       .catch(() => {
@@ -597,6 +782,19 @@ export function ChatLayout() {
             inbound knock on teardown, so stale cards must not resurface
             when the channel comes back. */}
         <KnockConsentCards key={globalDm ? 'global-dm-on' : 'global-dm-off'} />
+        {/* Issue #294 — the sealed deep-link prompt (see SealedJoinPrompt):
+            rendered while a flagged link is pending, before any room view
+            exists — joining waits for the passphrase. */}
+        {sealedPrompt !== null && (
+          <SealedJoinPrompt
+            name={sealedPrompt.name}
+            onJoined={(roomId) => {
+              setSealedPrompt(null)
+              useAppStore.getState().setActiveView({ kind: 'room', id: roomId })
+            }}
+            onDismiss={() => setSealedPrompt(null)}
+          />
+        )}
         {/* Issue #41 — a room entered through a share link that exhausted
             the not-found heuristic may simply need its password (RF-05:
             indistinguishable from a nonexistent room): offer the regular
@@ -708,6 +906,13 @@ export function ChatLayout() {
           <NoRoomEmptyState />
         ) : (
           <>
+            {/* Issue #294 — the wrong-passphrase hint rides above the feed
+                (the key namespace keeps it distinct from the feed's —
+                duplicate sibling keys would make React drop one — while
+                still remounting per room id, so a switch resets its
+                per-view dismissal); it is a calm status strip and never
+                blocks the composer. */}
+            <SealedPassphraseHint key={`sealed-hint:${activeRoom.id}`} room={activeRoom} />
             <MessageFeed
               key={activeRoom.id}
               messages={activeRoom.messages}

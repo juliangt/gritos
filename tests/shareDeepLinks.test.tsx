@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
 import { joinRoom, resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
-import { deriveRoomId } from '../src/lib/crypto/hashes'
+import { deriveRoomId, deriveSealedRoomId } from '../src/lib/crypto/hashes'
+import { EMPTY_ROOM_PASSWORD_TEXT } from '../src/lib/rooms'
 import { useAppStore, type Identity } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { installFakeTrystero } from './fakeTrystero'
+import { t } from '../src/i18n/index'
 
 /**
  * Issue #41 — '#room=<name>' deep links end to end: a returning visitor
@@ -16,6 +18,12 @@ import { installFakeTrystero } from './fakeTrystero'
  * through onboarding, failures degrade to the current behavior, and a link
  * to a password room ends in the regular password join flow — never in the
  * URL or localStorage.
+ *
+ * Issue #294 (task 5) — SEALED-flagged links ('&s=1') prompt for the
+ * passphrase BEFORE any join on both deep-link paths: the shell parks on
+ * the sealed prompt (no manager call, hash consumed), onboarding collects
+ * the passphrase in the enter form and refuses an empty one before the
+ * identity exists. The password-room recovery flow above is untouched.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -175,7 +183,7 @@ describe('deep links — password rooms (RF-05)', () => {
     const recovery = await screen.findByRole('region', { name: 'Join with password' })
     expect(within(recovery).getByLabelText('Room name')).toHaveValue('secreta')
 
-    fireEvent.click(within(recovery).getByLabelText('Encrypted room'))
+    fireEvent.click(within(recovery).getByRole('radio', { name: 'Private' }))
     fireEvent.change(within(recovery).getByLabelText('Room password'), {
       target: { value: 'clave-secreta' },
     })
@@ -211,5 +219,138 @@ describe('deep links — password rooms (RF-05)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: 'Join with password' })).not.toBeInTheDocument()
     })
+  })
+
+  it('the unflagged password-room link keeps its day-one behavior next to the sealed flag (degradation guard)', async () => {
+    // The #294 parser change must not perturb the plain links: an unflagged
+    // link still auto-joins (public namespace) and arms the recovery form.
+    useAppStore.getState().setIdentity(IDENTITY)
+    window.history.pushState({}, '', '/#room=secreta')
+    render(<App />)
+
+    const publicRoomId = await deriveRoomId('secreta')
+    await waitFor(() => {
+      expect(useAppStore.getState().rooms[publicRoomId]).toBeDefined()
+    })
+    expect(window.location.hash).toBe('')
+    useAppStore.getState().setRoomStatus(publicRoomId, 'error')
+    expect(await screen.findByRole('region', { name: 'Join with password' })).toBeInTheDocument()
+  })
+})
+
+describe('deep links — sealed rooms (issue #294)', () => {
+  it('chat shell: prompts for the passphrase BEFORE any join, refuses empty, then joins sealed', async () => {
+    useAppStore.getState().setIdentity(IDENTITY)
+    window.history.pushState({}, '', '/#room=sellada&s=1')
+    render(<App />)
+
+    // The prompt stands (the sealed flag routed here, not into a join) and
+    // the hash is consumed, but NO manager call ever dialed the sealed
+    // swarm — only the lobby auto-join may appear in the configs.
+    expect(await screen.findByText(t('chat.sealedDeepLinkPrompt'))).toBeInTheDocument()
+    expect(window.location.hash).toBe('')
+    const sealedId = await deriveSealedRoomId('sellada')
+    expect(fake.configs.some((entry) => entry.roomId === sealedId)).toBe(false)
+    expect(useAppStore.getState().rooms[sealedId]).toBeUndefined()
+
+    // Empty passphrase: the reused inline error, still no join.
+    fireEvent.submit(screen.getByRole('form', { name: 'Join with password' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(EMPTY_ROOM_PASSWORD_TEXT)
+    expect(fake.configs.some((entry) => entry.roomId === sealedId)).toBe(false)
+
+    // Any non-empty passphrase goes out as the options-object join (a
+    // WRONG one joins too — the swarm is public by design; the unreadable
+    // result speaks through the placeholders + hint, never a blocking
+    // error).
+    fireEvent.change(screen.getByLabelText('Room password'), {
+      target: { value: 'frase' },
+    })
+    fireEvent.submit(screen.getByRole('form', { name: 'Join with password' }))
+
+    await waitFor(() => {
+      expect(fake.configs.some((entry) => entry.roomId === sealedId)).toBe(true)
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: sealedId })
+    })
+    expect(useAppStore.getState().rooms[sealedId]?.sealed).toBe(true)
+    expect(useAppStore.getState().rooms[sealedId]?.hasPassword).toBe(false)
+    // RF-05: the passphrase never lands in the URL or storage.
+    expect(window.location.hash).not.toContain('frase')
+    for (const key of Object.keys(localStorage)) {
+      expect(localStorage.getItem(key)).not.toContain('frase')
+    }
+  })
+
+  it('chat shell: dismissing the prompt joins nothing', async () => {
+    useAppStore.getState().setIdentity(IDENTITY)
+    useSettingsStore.getState().setSettings({ autoJoinLobby: false })
+    window.history.pushState({}, '', '/#room=sellada&s=1')
+    render(<App />)
+
+    await screen.findByText(t('chat.sealedDeepLinkPrompt'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => {
+      expect(screen.queryByText(t('chat.sealedDeepLinkPrompt'))).not.toBeInTheDocument()
+    })
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    expect(useAppStore.getState().activeView).toBeNull()
+  })
+
+  it('onboarding: the flagged link renders the passphrase form and refuses an empty passphrase before the identity', async () => {
+    window.history.pushState({}, '', '/#room=pueblo&s=1')
+    render(<App />)
+
+    // The linked-room hint and the sealed prompt render; the #292 room
+    // section still does not (R1: the deep link wins, now sealed-aware).
+    expect(screen.getByText('#pueblo')).toBeInTheDocument()
+    expect(screen.getByText(t('chat.sealedDeepLinkPrompt'))).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: 'Public' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Room password')).toBeInTheDocument()
+
+    // Enter with an empty passphrase: the reused inline error, BEFORE the
+    // identity exists (no half-entered state) and before any join.
+    fireEvent.change(screen.getByLabelText('Your nickname'), {
+      target: { value: 'zorro-bravo' },
+    })
+    fireEvent.submit(screen.getByRole('form', { name: 'Enter the room' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(EMPTY_ROOM_PASSWORD_TEXT)
+    expect(useAppStore.getState().identity).toBeNull()
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+
+    // With the passphrase, Enter creates the identity and joins SEALED
+    // (the options object — the sealed-prefix swarm, store room flagged).
+    fireEvent.change(screen.getByLabelText('Room password'), {
+      target: { value: 'frase' },
+    })
+    fireEvent.submit(screen.getByRole('form', { name: 'Enter the room' }))
+
+    const sealedId = await deriveSealedRoomId('pueblo')
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: sealedId })
+    })
+    expect(useAppStore.getState().rooms[sealedId]?.sealed).toBe(true)
+    expect(useAppStore.getState().rooms[sealedId]?.hasPassword).toBe(false)
+    expect(window.location.hash).toBe('')
+    expect(window.location.hash).not.toContain('frase')
+  })
+
+  it('onboarding: an unflagged link keeps the plain carry-through (no passphrase asked)', async () => {
+    window.history.pushState({}, '', '/#room=duo')
+    render(<App />)
+
+    expect(screen.getByText('#duo')).toBeInTheDocument()
+    expect(screen.queryByText(t('chat.sealedDeepLinkPrompt'))).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Room password')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Your nickname'), {
+      target: { value: 'zorro-bravo' },
+    })
+    fireEvent.submit(screen.getByRole('form', { name: 'Enter the room' }))
+
+    const linkedRoomId = await deriveRoomId('duo')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: linkedRoomId })
+    })
+    expect(useAppStore.getState().rooms[linkedRoomId]?.sealed).toBeUndefined()
   })
 })

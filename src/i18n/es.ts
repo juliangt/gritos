@@ -784,7 +784,10 @@ export const es: Translations = {
   'sidebar.roomNameAria': 'Nombre de la sala',
   'sidebar.roomNamePlaceholder': 'nombre-sala',
   'sidebar.joinPreview': 'Te unirás a',
-  'sidebar.encryptedRoomText': '🔒 Sala cifrada',
+  // Issue #294 (task 5) — the old checkbox label `sidebar.encryptedRoomText`
+  // is gone: the checkbox became the SegmentedControl's Private segment
+  // (labels reuse onboarding.roomModePublic/roomModePrivate; the Sealed
+  // segment is sidebar.sealedRoomLabel below).
   'sidebar.roomPasswordAria': 'Contraseña de la sala',
   'sidebar.roomPasswordPlaceholder': 'Contraseña de la sala',
   // Auditoría G8 — el botón ojo de mostrar/ocultar la contraseña: el nombre

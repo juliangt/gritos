@@ -2,11 +2,12 @@ import { useRef, useState, type FormEvent } from 'react'
 import { NicknameInput } from './NicknameInput'
 import { RoomPicker, type RoomMode } from './RoomPicker'
 import { RelayPicker } from './RelayPicker'
-import { ACTION_AREA } from '../common/hitArea'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { Spinner } from '../common/Spinner'
 import { StyledSelect } from '../common/StyledSelect'
 import { BrandMark } from '../common/BrandMark'
+import { EyeIcon, EyeOffIcon } from '../common/icons'
 import { generateNickname, isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { DEFAULT_ROOM_NAME, generateRoomName, isDefaultRoomDraft } from '../../lib/roomNames'
 import { useRoomManager } from '../../hooks/useRoomManager'
@@ -93,6 +94,14 @@ const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
  *   R7 — the honest privacy copy is the picker's (Task 2's strings);
  *   R8 — no new `gritos:*` key: the only persistence is the existing
  *   `autoJoinLobby` setting flip, and the password is never stored.
+ * - Issue #294 — a SEALED-flagged ('&s=1') deep link keeps R1's shape and
+ *   adds the passphrase prompt: the linked-room hint gains the
+ *   `chat.sealedDeepLinkPrompt` line and the reused password row, the join
+ *   goes out as the options object (`{ mode: 'sealed', passphrase }`), and
+ *   an empty passphrase refuses Enter BEFORE the identity exists (the
+ *   no-half-entered discipline — no join, the reused
+ *   `settings.emptyRoomPassword` inline error). The #41 unflagged paths
+ *   (the recovery-armed join and the plain join) are byte-for-byte today.
  */
 export function OnboardingScreen() {
   const t = useT()
@@ -104,8 +113,16 @@ export function OnboardingScreen() {
   // `entering === false`. The ref is the real gate; the state drives UI.
   const busyRef = useRef(false)
   // Issue #41 — room requested by a share link, read once on mount for the
-  // hint line (the join re-reads the hash on 'Enter').
+  // hint line (the join re-reads the hash on 'Enter'). Issue #294 — the
+  // parse now also carries the sealed flag: a flagged link renders the
+  // passphrase prompt below and its join goes out as the options object.
   const [linkedRoom] = useState(() => parseRoomHash(window.location.hash))
+  // Issue #294 — the sealed deep-link passphrase draft (and its G8 eye
+  // state), collected INSIDE the enter form when the link is flagged: the
+  // join only happens on 'Enter', so the field IS the before-join prompt.
+  // Session memory only — it never persists (R8 custody, verbatim).
+  const [linkedPassphrase, setLinkedPassphrase] = useState('')
+  const [showLinkedPassphrase, setShowLinkedPassphrase] = useState(false)
   // Issue #292 — the room section's drafts, ALL parent-owned (the picker is
   // controlled). The field arrives written with the shared lobby default
   // (issue #292 review): today's destination is the visible starting state,
@@ -151,6 +168,19 @@ export function OnboardingScreen() {
     const nickname = normalized === '' ? generateNickname() : normalized
     if (!isValidNickname(nickname)) {
       setError(t('errors.nicknameInvalid'))
+      return
+    }
+
+    // Issue #41 — the authoritative hash re-read (the mount read is
+    // display-only). One read serves both the #294 sealed refusal below and
+    // the join at the end of the sequence.
+    const linked = parseRoomHash(window.location.hash)
+    // Issue #294 — a flagged link REQUIRES the passphrase before any join:
+    // the refusal lands here, before the identity exists (the same
+    // no-half-entered discipline as the checks above) — the reused inline
+    // error, no join, nothing flipped.
+    if (linked !== null && linked.sealed && linkedPassphrase === '') {
+      setRoomError(t('settings.emptyRoomPassword'))
       return
     }
 
@@ -219,10 +249,14 @@ export function OnboardingScreen() {
       // above may still join per settings; the link wins the focus). The
       // hash is consumed so a reload never re-triggers the join. A failed
       // join (cap) degrades to the lobby default.
-      const linkedName = parseRoomHash(window.location.hash)
-      if (linkedName !== null) {
+      // Issue #294 — the flagged link joins SEALED, carrying the passphrase
+      // collected in the form (the options-object join).
+      if (linked !== null) {
         clearRoomHash()
-        await joinRoomFocused(linkedName)
+        await joinRoomFocused(
+          linked.name,
+          linked.sealed ? { mode: 'sealed', passphrase: linkedPassphrase } : undefined,
+        )
       }
       // Identity in the store switches App to the chat layout.
       if (useAppStore.getState().identity === null) {
@@ -337,15 +371,18 @@ export function OnboardingScreen() {
               surprise={surpriseRoom}
               disabled={entering}
             />
-            {/* The enter-time refusal (invalid name / empty Private
-                password) — the parent's OWN alert line, distinct from the
-                picker's per-keystroke invalid-name feedback. */}
-            {roomError !== null && (
-              <p role="alert" className="text-xs text-danger">
-                {roomError}
-              </p>
-            )}
           </>
+        )}
+
+        {/* The enter-time refusal (invalid name / empty Private password /
+            issue #294: empty sealed deep-link passphrase) — the parent's OWN
+            alert line, distinct from the picker's per-keystroke invalid-name
+            feedback. Rendered on deep-link screens too: a flagged link's
+            empty-passphrase refusal must be visible there. */}
+        {roomError !== null && (
+          <p role="alert" className="text-xs text-danger">
+            {roomError}
+          </p>
         )}
 
         {/* Issue #292 review — both generator controls moved inline into
@@ -380,11 +417,61 @@ export function OnboardingScreen() {
           <p className="text-center text-xs text-muted">{t('onboarding.lobbyHint')}</p>
         )}
         {linkedRoom !== null && (
-          <p className="text-center text-xs text-muted">
-            {t('onboarding.linkedRoomPrefix')}{' '}
-            <span className="font-mono text-text">#{linkedRoom}</span>{' '}
-            {t('onboarding.linkedRoomSuffix')}
-          </p>
+          <>
+            <p className="text-center text-xs text-muted">
+              {t('onboarding.linkedRoomPrefix')}{' '}
+              <span className="font-mono text-text">#{linkedRoom.name}</span>{' '}
+              {t('onboarding.linkedRoomSuffix')}
+            </p>
+            {/* Issue #294 — the sealed deep-link prompt (the enter-form
+                shape of SealedJoinPrompt): the BEFORE-join passphrase
+                collection. The reused password row (the popover's G8 recipe:
+                sidebar.roomPassword* keys, the show/hide eye with accessible
+                names stating the ACTION, the A5 40 px floor) under the
+                Task-3 prompt line; plain fields only — no nested form inside
+                the enter form (the RoomPicker discipline). Typing clears a
+                stale refusal like every other draft here. */}
+            {linkedRoom.sealed && (
+              <>
+                <p className="text-center text-xs text-muted">
+                  {t('chat.sealedDeepLinkPrompt')}
+                </p>
+                <div className="flex min-h-10 items-center gap-1">
+                  <input
+                    aria-label={t('sidebar.roomPasswordAria')}
+                    type={showLinkedPassphrase ? 'text' : 'password'}
+                    placeholder={t('sidebar.roomPasswordPlaceholder')}
+                    spellCheck={false}
+                    value={linkedPassphrase}
+                    onChange={(event) => {
+                      setLinkedPassphrase(event.target.value)
+                      setRoomError(null)
+                    }}
+                    className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLinkedPassphrase((shown) => !shown)}
+                    aria-label={
+                      showLinkedPassphrase
+                        ? t('sidebar.hidePasswordAria')
+                        : t('sidebar.showPasswordAria')
+                    }
+                    title={
+                      showLinkedPassphrase
+                        ? t('sidebar.hidePasswordAria')
+                        : t('sidebar.showPasswordAria')
+                    }
+                    className={
+                      buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`
+                    }
+                  >
+                    {showLinkedPassphrase ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+                  </button>
+                </div>
+              </>
+            )}
+          </>
         )}
       </form>
 

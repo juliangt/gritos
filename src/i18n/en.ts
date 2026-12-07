@@ -1112,9 +1112,10 @@ export const en = {
   'sidebar.roomNameAria': 'Room name',
   'sidebar.roomNamePlaceholder': 'room-name',
   'sidebar.joinPreview': 'You will join',
-  /** Visible checkbox text (the accessible name is `common.encryptedRoomAria`).
-   * Audit I2 — sentence case. */
-  'sidebar.encryptedRoomText': '🔒 Encrypted room',
+  // Issue #294 (task 5) — the old checkbox label `sidebar.encryptedRoomText`
+  // is gone: the checkbox became the SegmentedControl's Private segment
+  // (labels reuse onboarding.roomModePublic/roomModePrivate; the Sealed
+  // segment is sidebar.sealedRoomLabel below).
   'sidebar.roomPasswordAria': 'Room password',
   'sidebar.roomPasswordPlaceholder': 'Room password',
   /** Audit G8 — the password field's show/hide eye toggle: the accessible
