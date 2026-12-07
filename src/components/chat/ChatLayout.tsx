@@ -6,6 +6,7 @@ import { TypingBar } from './TypingBar'
 import { ChatInput } from './ChatInput'
 import { FileTransferCards } from './FileTransferCards'
 import { NetworkErrorBanner } from './NetworkErrorBanner'
+import { IceBlockedBanner } from './IceBlockedBanner'
 import { DirectModeBanner } from './DirectModeBanner'
 import { JoinRoomPopover } from '../sidebar/JoinRoomPopover'
 import { DmHeader } from '../dm/DmHeader'
@@ -26,6 +27,7 @@ import { useUiStore } from '../../stores/useUiStore'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { useLatency } from '../../hooks/useLatency'
+import { useTransportSample } from '../../hooks/useTransportSample'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useExpirySweep } from '../../hooks/useExpirySweep'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
@@ -55,6 +57,16 @@ const MOBILE_QUERY = '(max-width: 960px), (max-height: 500px)'
 /** Invisible mount that runs the RF-06 ping/pong loop of ONE active room. */
 function RoomLatencyLoop(props: { roomId: string }) {
   useLatency(props.roomId)
+  return null
+}
+
+/**
+ * Invisible mount that samples ONE room's transport paths (issue #295,
+ * R6/R7): read-only `getStats()` polling through the roomManager seam,
+ * feeding the header's transport suffix and the dot's per-peer detail.
+ */
+function RoomTransportSample(props: { roomId: string }) {
+  useTransportSample(props.roomId)
   return null
 }
 
@@ -487,6 +499,12 @@ export function ChatLayout() {
       {Object.keys(rooms).map((roomId) => (
         <RoomLatencyLoop key={roomId} roomId={roomId} />
       ))}
+      {/* Issue #295 — the transport sample runs per room too (read-only,
+          R7): the header suffix and dot detail render from its store
+          fields whether or not the room is focused. */}
+      {Object.keys(rooms).map((roomId) => (
+        <RoomTransportSample key={roomId} roomId={roomId} />
+      ))}
 
       {desktopAsideVisible && <aside className="shrink-0">{sidebar}</aside>}
 
@@ -556,14 +574,21 @@ export function ChatLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <NetworkErrorBanner onOpenManualDm={() => setManualWizardOpen(true)} />
+        {/* Issue #295 (R3) — the blocked-diagnostic banner joins the slot
+            between the red and direct-mode ones, the R3 priority rule:
+            error > iceBlocked > peerless. The ice selector skips `error`
+            rooms (a relay death must surface red) and the peerless state
+            never renders a banner (its hint rides the status dot), so per
+            room at most one of the three speaks. */}
+        <IceBlockedBanner onOpenManualDm={() => setManualWizardOpen(true)} />
         {/* Issue #291 (R5) — the direct-mode peer-lost banner shares this
             slot as the red banner's calm sibling: the same "any room"
             window over the per-room `directPeerLost` latches, never the red
             vocabulary (a parked pool is a state the user chose). The fixed
-            render order is the priority rule — error first, direct second —
-            and the two are mutually exclusive per room
-            (NetworkErrorBanner's selector skips latched rooms), so no room
-            can light both. */}
+            render order is the priority rule — error first, then the
+            #295 blocked banner, then direct — and the latched rooms stay
+            mutually exclusive per banner (NetworkErrorBanner's selector
+            skips direct-latched rooms, the ice one skips `error` rooms). */}
         <DirectModeBanner />
         {/* Issue #105 — inbound-knock consent cards: a non-blocking strip
             answerable wherever the user is; nothing renders while the

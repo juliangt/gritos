@@ -2,13 +2,15 @@ import { useMemo, useState } from 'react'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useAppStore } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
+import { useLiveNetworkStatus } from '../../hooks/useLiveNetworkStatus'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { Spinner } from '../common/Spinner'
 import { StyledSelect } from '../common/StyledSelect'
 import { CloseIcon } from '../common/icons'
-import { useT } from '../../i18n/index'
+import { tPlural, useT, type TranslationKey } from '../../i18n/index'
+import type { LinkSummary } from '../../lib/p2p/transportStats'
 import {
   MAX_RELAYS,
   validateRelayEntry,
@@ -51,6 +53,21 @@ import { Toggle } from './Toggle'
  * already-open rooms); the saved list stays readable, only editing locks,
  * and the switch itself is never in the disabled set — turning the mode
  * OFF from here is the recovery path.
+ *
+ * Issue #295 (task 5): a "Live status" section sits right after the
+ * direct-mode switch — as close to "under the relay list" as #291's
+ * insertion allows, so the relay rows answer the list's and the switch's
+ * question ("which relays am I using / am I actually connected to") in one
+ * place, and the parked-socket consequence is visible directly below the
+ * switch that causes it. Display-only diagnostics (R7): per-relay rows
+ * read the roomManager's `getRelaySocketStates()` through the polling
+ * `useLiveNetworkStatus` hook (never opens or probes a socket — a parked
+ * or absent socket renders as "offline"), and per-active-room rows read
+ * what the store already holds (Task 4's sampled `linkSummary` — never
+ * re-sampled here — and Task 2's `handshakeFailures` counter as a muted
+ * count above 0). No actions, no editing; undeterminable transport renders
+ * nothing (R6's honesty rule); when no relays are configured and none are
+ * pooled, the section reuses the relay group's defaults note verbatim.
  */
 
 /**
@@ -80,6 +97,83 @@ function refusedRelayReason(draft: readonly string[], index: number): RelayEntry
     .filter((url) => url !== '')
   const result = validateRelayEntry(value, others)
   return result.ok ? null : result.reason
+}
+
+/**
+ * Issue #295 (task 5) — the relay-row shape vocabulary (audit A8/C8: shape
+ * + text, never color alone), speaking StatusDot's language: the solid
+ * dot — the set's only filled circle — for "connected", the hollow ring
+ * (LatencyMark's no-data shape) for "offline". The adjacent text carries
+ * the state; the mark is aria-hidden so rows announce once.
+ */
+const RELAY_OPEN_DOT_CLASSES = 'inline-block h-2 w-2 shrink-0 rounded-full bg-success'
+const RELAY_CLOSED_RING_CLASSES =
+  'inline-block h-2 w-2 shrink-0 rounded-full border-[1.5px] border-border-strong'
+
+/**
+ * Issue #295 (task 5) — the room row's transport summary reuses the
+ * header's `chat.link*` keys (task 3's vocabulary, no duplicates).
+ * 'unknown' and an absent sample map to nothing — the row renders the
+ * room name alone, honesty over completeness (R6's render-nothing rule,
+ * the same branch `connectionStatusText` takes).
+ */
+const LINK_SUMMARY_KEYS: Partial<Record<LinkSummary, TranslationKey>> = {
+  direct: 'chat.linkDirect',
+  relay: 'chat.linkRelay',
+  mixed: 'chat.linkMixed',
+}
+
+/**
+ * Issue #295 (task 5) — the "Live status" section (display-only
+ * diagnostics; see the tab docblock for the placement decision). One row
+ * per pooled relay socket (url + shape-coded connected/offline text) and
+ * one per active room (name + transport summary + the muted
+ * handshake-failure count above 0). No actions, no editing — the section
+ * holds no interactive element at all. With no relays configured AND an
+ * empty pool it reuses the relay group's defaults note verbatim (the
+ * library's default Nostr relays are exactly what would pool on the next
+ * join); with configured relays but no pooled sockets it renders nothing
+ * beyond the heading — there is no honest live fact yet.
+ */
+function LiveStatusSection() {
+  const t = useT()
+  const settings = useSettingsStore((state) => state.settings)
+  const live = useLiveNetworkStatus()
+  return (
+    <section className="flex flex-col gap-1">
+      <h3 className="text-sm font-semibold">{t('settings.liveStatusTitle')}</h3>
+      {live.relays.length === 0 && settings.trackers.length === 0 && (
+        <p className="text-xs text-muted">{t('settings.emptyTrackersHint')}</p>
+      )}
+      {live.relays.map((relay) => (
+        <div key={relay.url} className="flex items-center gap-1.5 text-xs">
+          <span
+            aria-hidden="true"
+            className={relay.open ? RELAY_OPEN_DOT_CLASSES : RELAY_CLOSED_RING_CLASSES}
+          />
+          <span className="min-w-0 flex-1 truncate font-mono">{relay.url}</span>
+          <span className="shrink-0 text-muted">
+            {relay.open ? t('settings.relayRowOpen') : t('settings.relayRowClosed')}
+          </span>
+        </div>
+      ))}
+      {live.rooms.map((room) => {
+        const linkKey =
+          room.linkSummary === undefined ? undefined : LINK_SUMMARY_KEYS[room.linkSummary]
+        return (
+          <div key={room.roomId} className="flex items-center gap-1.5 text-xs">
+            <span className="min-w-0 flex-1 truncate">#{room.name}</span>
+            {linkKey !== undefined && <span className="shrink-0">{t(linkKey)}</span>}
+            {room.handshakeFailures > 0 && (
+              <span className="shrink-0 text-muted">
+                {tPlural('settings.handshakeFailuresCount', room.handshakeFailures)}
+              </span>
+            )}
+          </div>
+        )
+      })}
+    </section>
+  )
 }
 
 /** stun:/turn: scheme + something after it. */
@@ -385,6 +479,11 @@ export function NetworkTab() {
         hint={t('settings.directModeHint')}
         onChange={setDirectMode}
       />
+
+      {/* Issue #295 (task 5) — the live-status section, directly below the
+          switch whose parked mode its relay rows make visible (see the
+          LiveStatusSection docblock). Display-only: no action, no editing. */}
+      <LiveStatusSection />
 
       <fieldset className="flex flex-col gap-1">
         <legend className="text-sm font-medium">{t('settings.iceServersHeading')}</legend>

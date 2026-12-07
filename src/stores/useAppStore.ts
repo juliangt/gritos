@@ -1,10 +1,15 @@
 import { create } from 'zustand'
-import { t, tPlural, type LanguageSetting } from '../i18n/index'
+import { t, tPlural, type LanguageSetting, type TranslationKey } from '../i18n/index'
 // Issue #291 — the direct-mode transport seam. The import is circular by
 // design (roomManager wires events INTO this store): both sides only touch
 // each other inside function bodies, never at module-evaluation time.
 import { setDirectMode as setTransportDirectMode } from '../lib/p2p/roomManager'
 import { REACT_EMOJIS, type ReactEmoji } from '../lib/p2p/protocol'
+// Issue #295 — the transport taxonomy types and the pure room-level
+// aggregation. Strictly pure and RTC-free (no Trystero surface, R1 intact):
+// the store only summarizes plain data sampled elsewhere (the
+// useTransportSample hook, through the roomManager seam).
+import { summarizeLink, type LinkPath, type LinkSummary } from '../lib/p2p/transportStats'
 
 /**
  * Base state types — spec.md §8.1.
@@ -307,6 +312,64 @@ export interface Room {
    */
   directPeerLost?: boolean
   /**
+   * Issue #295 (R3/R4) — latched verdict that this room's WebRTC connections
+   * keep failing while peers ARE being found: a library `peer-connect-failed`
+   * error arrived for this room (SDP was exchanged but the connection never
+   * reached `connected` — the CGNAT/firewall case). A latch, NOT a
+   * `RoomStatus`: `error` keeps meaning "relays unreachable", and a blocked
+   * room over healthy relays stays `searching`. Mutually exclusive with
+   * `peerlessHint` (their causes differ: a blocked room is not an empty one)
+   * — latching this clears the hint and the hint latching clears this.
+   * Memory-only, like every Room field (never persisted, never notified).
+   * Cleared when a peer joins, on leave (the record itself dies with the
+   * connection), when `settings.iceServers` changes and by reconnectAll's
+   * leave→rejoin (R9: the next attempt re-judges). Optional so Room literals
+   * written before the flag existed stay valid.
+   */
+  iceBlocked?: boolean
+  /**
+   * Issue #295 (R8) — the `turnConfigured` flag the LIBRARY computed on the
+   * `peer-connect-failed` error that latched `iceBlocked` (true iff any
+   * turn:/turns: URL sits among the room's turnConfig/rtcConfig.iceServers).
+   * Plumbed, not inferred; meaningful only while `iceBlocked` stands (the
+   * blocked branch reads it to discriminate the guidance). Memory-only, and
+   * reset with the latch it belongs to.
+   */
+  iceTurnConfigured?: boolean
+  /**
+   * Issue #295 — how many `handshake-failed` errors this room received,
+   * WITHOUT latching anything (an identity-handshake failure is a different
+   * cause from ICE blocking): the Network tab (task 5) surfaces it as a
+   * muted, diagnostics-only count. Like every Room counter it is
+   * memory-only, never decrements, and a leave/rejoin starts a fresh room
+   * at 0.
+   */
+  handshakeFailures?: number
+  /**
+   * Issue #295 (R6/R9) — the room's sampled transport fact, the aggregate
+   * over the per-peer link paths (`linkPaths`): all determinable peers
+   * direct → 'direct', all relay → 'relay', a mix → 'mixed'; 'unknown' never
+   * lands here (the sampler only writes determinable-or-empty samples and
+   * the status line renders NOTHING for 'unknown'/absent — honesty over
+   * completeness). Fed by the useTransportSample hook's read-only polling
+   * (on peer join/leave and a light 10 s cadence while `connected`; the
+   * hook calls the roomManager seam, R1). Memory-only, like every Room
+   * field (never persisted, never notified); a leave/rejoin starts a fresh
+   * room without it. Optional so Room literals written before it existed
+   * stay valid.
+   */
+  linkSummary?: LinkSummary
+  /**
+   * Issue #295 (R6/R9) — the last read-only transport sample, per Trystero
+   * peer id: peerId → 'direct' | 'relay' | 'unknown'. The raw data behind
+   * `linkSummary`, kept so the status dot's tooltip can compose the
+   * per-peer detail ('2 direct P2P · 1 via TURN', lib/rooms
+   * `roomLinkDetail`). Same memory-only per-room semantics as
+   * `linkSummary`; refreshed on the same join/leave + cadence triggers.
+   * Optional so Room literals written before it existed stay valid.
+   */
+  linkPaths?: Record<string, LinkPath>
+  /**
    * Audit D6 (P2) — how many of this feed's trailing rows were unread the
    * last time this view was OPENED: captured in `setActiveView` the moment
    * BEFORE the badge itself clears (the clearing semantics are untouched —
@@ -593,6 +656,24 @@ export function applyReactionsToMessages(
 }
 
 /**
+ * Issue #295 — deep-equality over one transport sample (peerId → LinkPath),
+ * the guarded-write check of `setRoomLinkSample`: the light cadence re-polls
+ * the same truth every 10 s, and an unchanged sample must not churn the
+ * store (and through it, every subscribed component). Key order is not an
+ * identity signal (the sampler rebuilds the object each poll), so the
+ * comparison is per-key.
+ */
+function sameLinkPaths(
+  a: Record<string, LinkPath> | undefined,
+  b: Record<string, LinkPath>,
+): boolean {
+  if (a === undefined) return false
+  const aKeys = Object.keys(a)
+  if (aKeys.length !== Object.keys(b).length) return false
+  return aKeys.every((key) => a[key] === b[key])
+}
+
+/**
  * spec §10.3 — exact connection status header texts (audit H4: human-first
  * wording), including the best-effort transition state (searching with
  * peers already discovered but no DataChannel yet): "Encontradas N personas
@@ -604,15 +685,37 @@ export function applyReactionsToMessages(
  * the seeded `common.peerCount` convention). Locale-live: resolves on every
  * call, so non-React callers (roomStatusText, the debug panel) see the
  * current locale.
+ *
+ * Issue #295 (R6) — `linkSummary` appends ONE additional §10.3 fact to the
+ * `connected` line: the room's sampled transport ("Connected · 3 people
+ * with you · direct P2P"). It never duplicates the peer count or any other
+ * row's fact (audit E1) — the transport is a new dimension — and renders
+ * only when determinable: 'unknown' or an omitted argument render the base
+ * line unchanged (honesty over completeness). It is ignored outside
+ * `connected` (never while searching/error), and stays locale-live.
  */
-export function connectionStatusText(status: RoomStatus, peerCount: number): string {
+export function connectionStatusText(
+  status: RoomStatus,
+  peerCount: number,
+  linkSummary?: LinkSummary,
+): string {
   switch (status) {
     case 'searching':
       return peerCount > 0
         ? tPlural('chat.connectingStatus', peerCount)
         : t('chat.searchingStatus')
-    case 'connected':
-      return tPlural('chat.connectedStatus', peerCount)
+    case 'connected': {
+      const base = tPlural('chat.connectedStatus', peerCount)
+      const linkKey: TranslationKey | null =
+        linkSummary === 'direct'
+          ? 'chat.linkDirect'
+          : linkSummary === 'relay'
+            ? 'chat.linkRelay'
+            : linkSummary === 'mixed'
+              ? 'chat.linkMixed'
+              : null
+      return linkKey === null ? base : `${base} · ${t(linkKey)}`
+    }
     case 'error':
       return t('chat.networkErrorBanner')
   }
@@ -669,6 +772,33 @@ export interface AppActions {
    * Unknown roomId no-ops.
    */
   setRoomDirectPeerLost: (roomId: string, lost: boolean) => void
+  /**
+   * Issue #295 (R3/R8) — latches/clears the room's `iceBlocked` verdict,
+   * recording the library-reported `turnConfigured` flag alongside. Latching
+   * (true) also clears the room's `peerlessHint`: the blocked verdict and the
+   * empty-room hint are mutually exclusive per room (a blocked room is not an
+   * empty one). Clearing resets `iceTurnConfigured` with the latch it
+   * belongs to. Memory-only Room state like the fields themselves. Unknown
+   * roomId no-ops.
+   */
+  setRoomIceBlocked: (roomId: string, blocked: boolean, turnConfigured?: boolean) => void
+  /**
+   * Issue #295 — records one `handshake-failed` occurrence for the room
+   * (increments the memory-only `handshakeFailures` counter; deliberately
+   * does NOT latch the blocked verdict — an identity-handshake failure is a
+   * different cause). Unknown roomId no-ops.
+   */
+  bumpRoomHandshakeFailures: (roomId: string) => void
+  /**
+   * Issue #295 (R6/R7) — stores one read-only transport sample for the room:
+   * `paths` is the per-peer map the useTransportSample hook reads through the
+   * roomManager seam (`getRoomTransport`), summarized into `linkSummary` with
+   * the pure `summarizeLink`. Guarded write: unknown roomId no-ops, and an
+   * identical re-sample (the light cadence re-polls the same truth) leaves
+   * the state reference untouched, so the 10 s poll causes no render churn.
+   * Memory-only Room state like the fields themselves.
+   */
+  setRoomLinkSample: (roomId: string, paths: Record<string, LinkPath>) => void
   addPeer: (roomId: string, peer: Peer) => void
   updatePeer: (roomId: string, peerId: string, patch: Partial<Peer>) => void
   removePeer: (roomId: string, peerId: string) => void
@@ -865,7 +995,20 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
   setRoomPeerlessHint: (roomId, hint) =>
     set((state) => {
       const room = state.rooms[roomId]
-      if (!room || room.peerlessHint === hint) return state
+      if (!room) return state
+      if (hint && room.iceBlocked === true) {
+        // Issue #295 (R3/R4) — mutual exclusion, hint direction: a room
+        // latching the empty-room hint cannot keep the blocked verdict (the
+        // causes differ — an empty room is not a blocked one — and only one
+        // diagnosis may stand at a time).
+        return {
+          rooms: {
+            ...state.rooms,
+            [roomId]: { ...room, peerlessHint: true, iceBlocked: false, iceTurnConfigured: false },
+          },
+        }
+      }
+      if (room.peerlessHint === hint) return state
       return {
         rooms: { ...state.rooms, [roomId]: { ...room, peerlessHint: hint } },
       }
@@ -878,6 +1021,70 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       if (!room || room.directPeerLost === lost) return state
       return {
         rooms: { ...state.rooms, [roomId]: { ...room, directPeerLost: lost } },
+      }
+    }),
+
+  // Issue #295 (R3/R4) — same guarded-write discipline; latching the blocked
+  // verdict carries the library's turnConfigured flag (R8) and clears the
+  // mutually exclusive peerless hint.
+  setRoomIceBlocked: (roomId, blocked, turnConfigured = false) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      if (blocked) {
+        if (
+          room.iceBlocked === true &&
+          room.iceTurnConfigured === turnConfigured &&
+          room.peerlessHint !== true
+        ) {
+          return state
+        }
+        return {
+          rooms: {
+            ...state.rooms,
+            [roomId]: {
+              ...room,
+              iceBlocked: true,
+              iceTurnConfigured: turnConfigured,
+              peerlessHint: false,
+            },
+          },
+        }
+      }
+      if (room.iceBlocked === false && room.iceTurnConfigured === false) return state
+      return {
+        rooms: {
+          ...state.rooms,
+          [roomId]: { ...room, iceBlocked: false, iceTurnConfigured: false },
+        },
+      }
+    }),
+
+  // Issue #295 — the handshake-failure tally: counts, never latches.
+  bumpRoomHandshakeFailures: (roomId) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      return {
+        rooms: {
+          ...state.rooms,
+          [roomId]: { ...room, handshakeFailures: (room.handshakeFailures ?? 0) + 1 },
+        },
+      }
+    }),
+
+  // Issue #295 (R6) — the transport sample: summarize with the pure
+  // aggregator, then write guarded (see the interface docblock). 'unknown'
+  // summaries ARE stored (an all-unknown sample is the honest "nothing
+  // determinable yet" fact the status line then renders as nothing).
+  setRoomLinkSample: (roomId, paths) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      const summary = summarizeLink(Object.values(paths))
+      if (room.linkSummary === summary && sameLinkPaths(room.linkPaths, paths)) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, linkSummary: summary, linkPaths: paths } },
       }
     }),
 

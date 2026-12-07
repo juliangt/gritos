@@ -323,6 +323,22 @@ export const es: Translations = {
     'Desconecta todos los relays. Las conversaciones actuales siguen entre pares; nadie nuevo puede encontrarte hasta que lo apagues.',
   'settings.directModeLockedHint': 'Apaga el modo directo para editar la lista de relays.',
 
+  // Issue #295 — la sección «Estado en vivo» de Ajustes → Red (la tarea 5 la
+  // renderiza): el título de la sección bajo la lista de relays y el
+  // vocabulario de las filas por relay (un socket aparcado o ausente se
+  // muestra como «sin conexión»: la resolución de la R8 de #288, sondeo de
+  // solo lectura que nunca abre sockets). Las filas por sala REUTILIZAN las
+  // claves `chat.link*`, y la acción de conexión manual del banner reutiliza
+  // el atajo existente del banner: sin duplicados aquí.
+  'settings.liveStatusTitle': 'Estado en vivo',
+  'settings.relayRowOpen': 'conectado',
+  'settings.relayRowClosed': 'sin conexión',
+  // Issue #295 (task 5) — the muted per-room handshake-failure count (the
+  // `…One`/`…Other` tPlural convention; diagnostics, not alarm). "handshake"
+  // stays the technical loanword, matching the banner copy's register.
+  'settings.handshakeFailuresCountOne': '{count} fallo de handshake',
+  'settings.handshakeFailuresCountOther': '{count} fallos de handshake',
+
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
   'settings.turnOption': 'TURN',
@@ -435,6 +451,28 @@ export const es: Translations = {
   'chat.directPeerLostBanner':
     'Modo directo: los relays están apagados y nadie está conectado. Reactiva los relays para encontrar gente.',
   'chat.directPeerLostReenable': 'Reactivar relays',
+
+  // Issue #295 — la copia del diagnóstico de red (las tareas 4–5 la
+  // renderizan): el dato de transporte por sala junto a la línea de estado
+  // de la cabecera (`linkDirect`/`linkRelay`/`linkMixed`; también lo
+  // reutilizan las filas de sala del estado en vivo de la pestaña Red), el
+  // fragmento de bloqueo del punto (`statusIceBlocked`, con la forma de
+  // spinner conservada) y su tooltip (`iceBlockedTooltip`), las dos
+  // variantes serenas del banner discriminadas por la bandera
+  // `turnConfigured` de la biblioteca (R8: traída, no inferida) y la acción
+  // de añadir TURN del banner. La acción de conexión manual reutiliza el
+  // atajo existente del banner: sin clave nueva aquí.
+  'chat.linkDirect': 'P2P directo',
+  'chat.linkRelay': 'vía TURN',
+  'chat.linkMixed': 'directo + TURN',
+  'chat.statusIceBlocked': 'los intentos de conexión fallan',
+  'chat.iceBlockedTooltip':
+    'Se encuentra gente pero las conexiones siguen fallando — tu red puede estar bloqueando el P2P directo (CGNAT o firewall).',
+  'chat.iceBlockedBannerNoTurn':
+    'Se encuentra gente, pero las conexiones siguen fallando — tu red puede estar bloqueando el P2P directo (CGNAT o un firewall corporativo). Añadir un servidor TURN suele arreglarlo.',
+  'chat.iceBlockedBannerWithTurn':
+    'Se encuentra gente, pero las conexiones siguen fallando — revisa las URLs y credenciales de tu servidor TURN en Ajustes → Red.',
+  'chat.iceBlockedAddTurn': 'Añadir un servidor TURN',
 
   // Phase 3 — the header/composer inline chrome.
 

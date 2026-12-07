@@ -291,9 +291,12 @@ describe('Red tab (RF-07)', () => {
 
   it('shows the defaults hint and validates the wss:// scheme on trackers', () => {
     renderModal()
+    // Issue #295 (task 5): the live-status section reuses the exact key, so
+    // with an empty list the wording renders twice (relay group + live
+    // section) — both instances pinned, the group's own one first.
     expect(
-      screen.getByText('Empty list: Trystero’s default Nostr relays are used.'),
-    ).toBeInTheDocument()
+      screen.getAllByText('Empty list: Trystero’s default Nostr relays are used.'),
+    ).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
     const input = screen.getByLabelText('Relay 1')
@@ -314,8 +317,8 @@ describe('Red tab (RF-07)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove relay 1' }))
     expect(useSettingsStore.getState().settings.trackers).toEqual([])
     expect(
-      screen.getByText('Empty list: Trystero’s default Nostr relays are used.'),
-    ).toBeInTheDocument()
+      screen.getAllByText('Empty list: Trystero’s default Nostr relays are used.'),
+    ).toHaveLength(2)
   })
 
   it('adds STUN and TURN ICE servers with credentials', () => {
@@ -694,6 +697,210 @@ describe('Network tab — direct mode switch + locked controls (issue #291, task
     expect(useAppStore.getState().directMode).toBe(true)
     expect(manager.isDirectMode()).toBe(true)
     expect(screen.getAllByText(es['settings.directModeLockedHint'])).toHaveLength(2)
+  })
+})
+
+describe('Network tab — live status section (issue #295, task 5)', () => {
+  /** The section, addressed through its heading (the E5 section vocabulary). */
+  function liveSection(headingName: string = en['settings.liveStatusTitle']): HTMLElement {
+    return screen.getByRole('heading', { name: headingName }).closest('section') as HTMLElement
+  }
+
+  /** Seeds one active room record straight into the store. */
+  function seedRoom(overrides: Partial<Room> = {}): Room {
+    return {
+      id: 'r1',
+      name: 'lobby',
+      hasPassword: false,
+      status: 'connected',
+      peers: [],
+      messages: [],
+      typing: {},
+      unread: 0,
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      historyAskDismissed: false,
+      ...overrides,
+    }
+  }
+
+  afterEach(() => {
+    manager.setRelaySocketsProvider(null)
+  })
+
+  it('renders the section between the direct-mode switch and the ICE group', () => {
+    renderModal()
+    const heading = screen.getByRole('heading', { name: en['settings.liveStatusTitle'] })
+    const directSwitch = screen.getByRole('checkbox', { name: en['settings.directModeLabel'] })
+    const iceFieldset = screen.getByText('ICE servers (STUN/TURN)').closest('fieldset')
+    expect(iceFieldset).not.toBeNull()
+    // The #295 slot: as close to "under the relay list" as #291's insertion
+    // allows — the parked mode's consequence (offline relay rows) reads
+    // directly below the switch that causes it.
+    expect(
+      directSwitch.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      heading.compareDocumentPosition(iceFieldset as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('renders one row per pooled relay: shape-coded mark + keyed text, never color alone', () => {
+    manager.setRelaySocketsProvider(() => ({
+      'wss://zeta.example': { readyState: 1 },
+      'wss://alpha.example': { readyState: 3 },
+    }))
+    renderModal()
+
+    const section = liveSection()
+    // Deterministic order (by url), the url verbatim, the state text beside it.
+    expect(within(section).getAllByText(/wss:\/\//).map((row) => row.textContent)).toEqual([
+      'wss://alpha.example',
+      'wss://zeta.example',
+    ])
+    // Shape vocabulary (audit A8/C8): the open row's mark is the solid
+    // success dot — the set's only filled circle — the closed one the
+    // hollow ring; the text carries the state either way.
+    const openRow = screen.getByText('wss://zeta.example').closest('div') as HTMLElement
+    expect(within(openRow).getByText(en['settings.relayRowOpen'])).toBeInTheDocument()
+    const openMark = openRow.firstElementChild as HTMLElement
+    expect(openMark).toHaveClass('rounded-full', 'bg-success')
+    expect(openMark).not.toHaveClass('border-[1.5px]')
+
+    const closedRow = screen.getByText('wss://alpha.example').closest('div') as HTMLElement
+    expect(within(closedRow).getByText(en['settings.relayRowClosed'])).toBeInTheDocument()
+    const closedMark = closedRow.firstElementChild as HTMLElement
+    expect(closedMark).toHaveClass('rounded-full', 'border-[1.5px]')
+    expect(closedMark).not.toHaveClass('bg-success')
+  })
+
+  it('no relays configured and an empty pool → the muted defaults note (reused verbatim)', () => {
+    renderModal()
+    const section = liveSection()
+    // No live rows yet (nothing has pooled) and the exact
+    // `settings.emptyTrackersHint` wording — no new key.
+    expect(within(section).queryByText(/wss:\/\//)).not.toBeInTheDocument()
+    expect(within(section).getByText(en['settings.emptyTrackersHint'])).toBeInTheDocument()
+  })
+
+  it('configured relays but an empty pool → no rows and no defaults note (nothing honest yet)', () => {
+    useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
+    renderModal()
+    const section = liveSection()
+    // The defaults note would be a lie here — the configured relays are
+    // what will pool — so the section holds just the heading.
+    expect(within(section).queryByText(/wss:\/\//)).not.toBeInTheDocument()
+    expect(within(section).queryByText(en['settings.emptyTrackersHint'])).not.toBeInTheDocument()
+  })
+
+  it('renders one row per active room: name + transport summary + muted handshake count', () => {
+    useAppStore.setState({
+      rooms: {
+        r1: seedRoom({ id: 'r1', name: 'lobby', linkSummary: 'direct', handshakeFailures: 2 }),
+        r2: seedRoom({ id: 'r2', name: 'dev', linkSummary: 'mixed' }),
+      },
+    })
+    renderModal()
+
+    const lobbyRow = screen.getByText('#lobby').closest('div') as HTMLElement
+    expect(within(lobbyRow).getByText(en['chat.linkDirect'])).toBeInTheDocument()
+    // The muted diagnostic (the {count} tPlural convention), only above 0.
+    const count = within(lobbyRow).getByText('2 handshake failures')
+    expect(count).toHaveClass('text-muted')
+
+    const devRow = screen.getByText('#dev').closest('div') as HTMLElement
+    expect(within(devRow).getByText(en['chat.linkMixed'])).toBeInTheDocument()
+    expect(within(devRow).queryByText(/handshake failure/)).not.toBeInTheDocument()
+  })
+
+  it('undeterminable transport renders nothing — the row is the name alone (R6)', () => {
+    useAppStore.setState({
+      rooms: {
+        r1: seedRoom({ id: 'r1', name: 'lobby' }), // no sample yet
+        r2: seedRoom({ id: 'r2', name: 'dev', linkSummary: 'unknown' }), // sampled, undeterminable
+        r3: seedRoom({ id: 'r3', name: 'priv', handshakeFailures: 1 }),
+      },
+    })
+    renderModal()
+
+    const section = liveSection()
+    expect(within(section).queryByText(en['chat.linkDirect'])).not.toBeInTheDocument()
+    expect(within(section).queryByText(en['chat.linkRelay'])).not.toBeInTheDocument()
+    expect(within(section).queryByText(en['chat.linkMixed'])).not.toBeInTheDocument()
+    // The count stands alone when the transport is undeterminable — the two
+    // facts are independent (task 2's counter never latches anything).
+    const privRow = screen.getByText('#priv').closest('div') as HTMLElement
+    expect(within(privRow).getByText('1 handshake failure')).toBeInTheDocument()
+  })
+
+  it('direct mode on: parked sockets (readyState !== 1) render offline — no special casing', () => {
+    useAppStore.setState({ directMode: true })
+    manager.setRelaySocketsProvider(() => ({
+      'wss://parked.example': { readyState: 3 },
+    }))
+    renderModal()
+
+    const parkedRow = screen.getByText('wss://parked.example').closest('div') as HTMLElement
+    expect(within(parkedRow).getByText(en['settings.relayRowClosed'])).toBeInTheDocument()
+    expect(within(parkedRow).queryByText(en['settings.relayRowOpen'])).not.toBeInTheDocument()
+  })
+
+  it('the section is display-only diagnostics: no interactive element at all', () => {
+    manager.setRelaySocketsProvider(() => ({ 'wss://relay.example': { readyState: 1 } }))
+    useAppStore.setState({ rooms: { r1: seedRoom({ handshakeFailures: 1 }) } })
+    renderModal()
+    const section = liveSection()
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(section).queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(within(section).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(section).queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
+  it('the section refreshes on the light cadence: a relay death lands within one poll', () => {
+    vi.useFakeTimers()
+    try {
+      let sockets: Record<string, { readyState: number }> = {
+        'wss://relay.example': { readyState: 1 },
+      }
+      manager.setRelaySocketsProvider(() => sockets)
+      renderModal()
+      const section = liveSection()
+      expect(within(section).getByText(en['settings.relayRowOpen'])).toBeInTheDocument()
+
+      // The kill-a-relay smoke (issue exit criteria), deterministically:
+      // the row flips on the next 5 s tick, no interaction needed.
+      sockets = { 'wss://relay.example': { readyState: 3 } }
+      act(() => {
+        vi.advanceTimersByTime(5_000)
+      })
+      expect(within(section).getByText(en['settings.relayRowClosed'])).toBeInTheDocument()
+      expect(within(section).queryByText(en['settings.relayRowOpen'])).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('is locale-live (es): the section, the row states and the count flip with the locale', () => {
+    manager.setRelaySocketsProvider(() => ({
+      'wss://open.example': { readyState: 1 },
+      'wss://closed.example': { readyState: 3 },
+    }))
+    useAppStore.setState({
+      rooms: {
+        r1: seedRoom({ id: 'r1', name: 'lobby', linkSummary: 'relay', handshakeFailures: 2 }),
+      },
+    })
+    setLocale('es')
+    renderModal()
+
+    const section = liveSection(es['settings.liveStatusTitle'])
+    expect(within(section).getByText(es['settings.liveStatusTitle'])).toBeInTheDocument()
+    expect(within(section).getByText(es['settings.relayRowOpen'])).toBeInTheDocument()
+    expect(within(section).getByText(es['settings.relayRowClosed'])).toBeInTheDocument()
+    expect(within(section).getByText(es['chat.linkRelay'])).toBeInTheDocument()
+    expect(within(section).getByText('2 fallos de handshake')).toBeInTheDocument()
   })
 })
 

@@ -46,6 +46,24 @@ import { WarningIcon } from './icons'
  * the visible status line dropped (`chat.statusSearchingDetail` — "on the
  * Nostr relays"); the peerless latch still overrides it with the issue-#125
  * sentence, and `connected`/`error` keep their label as the tooltip.
+ *
+ * Issue #295 (task 4) — two new optional inputs, both resolved through `t`
+ * at render time like every label here:
+ *
+ *  - `iceBlocked` (R3) — while a `searching` room latches the blocked
+ *    verdict (peers found, handshakes failing over healthy relays), the
+ *    dot's accessible name becomes the blocked fragment
+ *    (`chat.statusIceBlocked`) and the tooltip the pinned sentence
+ *    (`chat.iceBlockedTooltip`) — the #125 latch's exact pattern. The
+ *    spinner shape is KEPT (Open question 2: it IS still trying; the text
+ *    layers carry the verdict, no new dot shape). Blocked outranks peerless
+ *    (the store latches them apart; the component stays defensive).
+ *  - `linkDetail` (R6) — the composed per-peer transport counts
+ *    ("2 direct P2P · 1 via TURN", lib/rooms `roomLinkDetail`): while the
+ *    room is `connected` it overrides the label and tooltip like E1's
+ *    `errorDetail` does for errors, so the per-peer detail survives on
+ *    demand next to the summary fact in the status line. Without it every
+ *    dot stays byte-identical to the pre-#295 rendering.
  */
 const STATUS_LABEL_KEYS: Record<RoomStatus, TranslationKey> = {
   searching: 'chat.statusSearching',
@@ -69,24 +87,44 @@ export function StatusDot({
   status,
   peerless = false,
   errorDetail,
+  iceBlocked = false,
+  linkDetail,
 }: {
   status: RoomStatus
   peerless?: boolean
   /** Audit E1 — full §10.3 sentence for the header's error dot (see above). */
   errorDetail?: string
+  /** Issue #295 (R3) — the room's latched blocked verdict (see above). */
+  iceBlocked?: boolean
+  /** Issue #295 (R6) — composed per-peer transport detail (see above). */
+  linkDetail?: string
 }) {
   const t = useT()
-  const peerlessSearching = peerless && status === 'searching'
+  // Issue #295 — the blocked verdict outranks the peerless hint (mutually
+  // exclusive latches at the store level; the component stays defensive).
+  const blockedSearching = iceBlocked && status === 'searching'
+  const peerlessSearching = peerless && status === 'searching' && !blockedSearching
   // Audit E1 — the detail overrides only in the `error` state (the only one
   // ChatHeader passes it for); every other dot resolves the label keys.
   const detail = status === 'error' && errorDetail !== undefined ? errorDetail : null
+  // Issue #295 (R6) — the transport detail overrides only in `connected`.
+  const link = status === 'connected' && linkDetail !== undefined ? linkDetail : null
   const label =
-    detail ?? (peerlessSearching ? t('chat.statusSearchingPeerless') : t(STATUS_LABEL_KEYS[status]))
+    detail ??
+    link ??
+    (blockedSearching
+      ? t('chat.statusIceBlocked')
+      : peerlessSearching
+        ? t('chat.statusSearchingPeerless')
+        : t(STATUS_LABEL_KEYS[status]))
   const title =
     detail ??
-    (peerlessSearching
-      ? t('chat.peerlessHint')
-      : t(STATUS_TITLE_KEYS[status] ?? STATUS_LABEL_KEYS[status]))
+    link ??
+    (blockedSearching
+      ? t('chat.iceBlockedTooltip')
+      : peerlessSearching
+        ? t('chat.peerlessHint')
+        : t(STATUS_TITLE_KEYS[status] ?? STATUS_LABEL_KEYS[status]))
   return (
     <span
       role="img"

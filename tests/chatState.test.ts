@@ -16,7 +16,7 @@ import {
   type Room,
 } from '../src/stores/useAppStore'
 import { REACT_EMOJIS } from '../src/lib/p2p/protocol'
-import { INVALID_ROOM_NAME_TEXT, SUGGESTED_ROOMS } from '../src/lib/rooms'
+import { INVALID_ROOM_NAME_TEXT, SUGGESTED_ROOMS, roomLinkDetail } from '../src/lib/rooms'
 import {
   FIFO_SEPARATOR_TEXT,
   RECOVERED_SEPARATOR_TEXT,
@@ -460,6 +460,65 @@ describe('connection status texts (spec §10.3 exact)', () => {
   })
 })
 
+describe('roomLinkDetail (issue #295 — the dot\'s per-peer transport detail)', () => {
+  it('counts only the determinable paths, composing from the chat.link* keys', () => {
+    expect(
+      roomLinkDetail({ linkPaths: { a: 'direct', b: 'direct', c: 'relay', d: 'unknown' } }),
+    ).toBe('2 direct P2P · 1 via TURN')
+    expect(roomLinkDetail({ linkPaths: { a: 'relay', b: 'relay' } })).toBe('2 via TURN')
+    expect(roomLinkDetail({ linkPaths: { a: 'direct' } })).toBe('1 direct P2P')
+    // Nothing determinable (absent sample, empty map, all unknown) → null:
+    // the dot keeps its plain label — honesty over completeness.
+    expect(roomLinkDetail({})).toBeNull()
+    expect(roomLinkDetail({ linkPaths: {} })).toBeNull()
+    expect(roomLinkDetail({ linkPaths: { a: 'unknown', b: 'unknown' } })).toBeNull()
+  })
+})
+
+describe('setRoomLinkSample (issue #295 — the guarded transport-sample write)', () => {
+  beforeEach(() => {
+    // The store is module-global; start every test pristine.
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+  })
+
+  function seedRoom() {
+    useAppStore.setState({ rooms: { 'room-1': makeRoom({ status: 'connected' }) } })
+  }
+
+  it('stores the sample and its summarizeLink aggregate', () => {
+    seedRoom()
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'direct', b: 'relay', c: 'unknown' })
+    let room = useAppStore.getState().rooms['room-1']
+    expect(room?.linkPaths).toEqual({ a: 'direct', b: 'relay', c: 'unknown' })
+    // 'unknown' entries are ignored by the aggregate: a mix of determinable
+    // paths is 'mixed'.
+    expect(room?.linkSummary).toBe('mixed')
+
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'unknown' })
+    room = useAppStore.getState().rooms['room-1']
+    expect(room?.linkSummary).toBe('unknown')
+    expect(room?.linkPaths).toEqual({ a: 'unknown' })
+  })
+
+  it('an identical re-sample leaves the state reference untouched (no cadence churn)', () => {
+    seedRoom()
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'direct', b: 'relay' })
+    const before = useAppStore.getState().rooms['room-1']
+    // A fresh object with the same content — the 10 s poll rebuilds it.
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'direct', b: 'relay' })
+    expect(useAppStore.getState().rooms['room-1']).toBe(before)
+
+    useAppStore.getState().setRoomLinkSample('room-1', { a: 'relay', b: 'relay' })
+    expect(useAppStore.getState().rooms['room-1']).not.toBe(before)
+    expect(useAppStore.getState().rooms['room-1']?.linkSummary).toBe('relay')
+  })
+
+  it('unknown roomId no-ops', () => {
+    useAppStore.getState().setRoomLinkSample('ghost', { a: 'direct' })
+    expect(useAppStore.getState().rooms).toEqual({})
+  })
+})
+
 describe('latency mark kind (RF-06, audit A8)', () => {
   it('maps all four bands deterministically (good/mid/poor/none)', () => {
     expect(latencyMarkKind(null, false)).toBe('none')
@@ -754,5 +813,103 @@ describe('direct mode session state (issue #291, task 2)', () => {
 
     useAppStore.getState().setRoomDirectPeerLost('room-1', false)
     expect(useAppStore.getState().rooms['room-1']?.directPeerLost).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #295 (R3/R8) — the iceBlocked latch fields and their guarded
+// setters: memory-only Room state (persistence asserted in
+// localStorageInvariant.test.ts), mutually exclusive with the #125
+// peerlessHint, plus the handshake-failure tally that counts without
+// latching.
+// ---------------------------------------------------------------------------
+
+describe('iceBlocked latch and handshake tally (issue #295, task 2)', () => {
+  beforeEach(() => {
+    // The store is module-global; start every test pristine.
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+  })
+
+  it('setRoomIceBlocked latches with the recorded turnConfigured and clears the peerless hint', () => {
+    useAppStore.getState().upsertRoom(makeRoom({ peerlessHint: true }))
+
+    useAppStore.getState().setRoomIceBlocked('room-1', true, true)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(true)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(true)
+    // R3/R4 — the blocked verdict and the empty-room hint cannot coexist.
+    expect(useAppStore.getState().rooms['room-1']?.peerlessHint).toBe(false)
+  })
+
+  it('latching defaults turnConfigured to false when the error omits it', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+
+    useAppStore.getState().setRoomIceBlocked('room-1', true)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(true)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(false)
+  })
+
+  it('clearing resets the flag with the latch it belongs to', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+    useAppStore.getState().setRoomIceBlocked('room-1', true, true)
+
+    useAppStore.getState().setRoomIceBlocked('room-1', false)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(false)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(false)
+  })
+
+  it('the hint direction: latching peerlessHint clears a latched iceBlocked', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+    useAppStore.getState().setRoomIceBlocked('room-1', true, true)
+
+    useAppStore.getState().setRoomPeerlessHint('room-1', true)
+    expect(useAppStore.getState().rooms['room-1']?.peerlessHint).toBe(true)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(false)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(false)
+  })
+
+  it('clearing the hint leaves a latched iceBlocked alone (only latching flips)', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+    useAppStore.getState().setRoomIceBlocked('room-1', true, true)
+
+    // Clearing the hint (the peer-join path writes false) is not a hint
+    // latch: the blocked verdict must survive it — the mutual exclusion is
+    // between the two LATCHES, not between any writes.
+    useAppStore.getState().setRoomPeerlessHint('room-1', false)
+    expect(useAppStore.getState().rooms['room-1']?.peerlessHint).toBe(false)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(true)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(true)
+  })
+
+  it('is guarded: same-value writes keep the state identity, unknown rooms no-op', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+
+    useAppStore.getState().setRoomIceBlocked('room-1', true, false)
+    const latched = useAppStore.getState().rooms['room-1']
+    expect(latched?.iceBlocked).toBe(true)
+
+    // Same-value write returns the identical state object.
+    useAppStore.getState().setRoomIceBlocked('room-1', true, false)
+    expect(useAppStore.getState().rooms['room-1']).toBe(latched)
+
+    // Unknown rooms never appear.
+    expect(() => useAppStore.getState().setRoomIceBlocked('nope', true)).not.toThrow()
+    expect(useAppStore.getState().rooms['nope']).toBeUndefined()
+
+    useAppStore.getState().setRoomIceBlocked('room-1', false)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(false)
+  })
+
+  it('bumpRoomHandshakeFailures counts from zero without latching, unknown rooms no-op', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+
+    useAppStore.getState().bumpRoomHandshakeFailures('room-1')
+    useAppStore.getState().bumpRoomHandshakeFailures('room-1')
+    useAppStore.getState().bumpRoomHandshakeFailures('room-1')
+    expect(useAppStore.getState().rooms['room-1']?.handshakeFailures).toBe(3)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBeUndefined()
+    expect(useAppStore.getState().rooms['room-1']?.status).toBe('connected')
+
+    expect(() => useAppStore.getState().bumpRoomHandshakeFailures('nope')).not.toThrow()
+    expect(useAppStore.getState().rooms['nope']).toBeUndefined()
   })
 })
