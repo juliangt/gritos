@@ -206,10 +206,10 @@ describe('onboarding room section copy (issue #292)', () => {
       'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
     )
     expect(en['onboarding.roomSkipHint']).toBe(
-      'Leave the name empty to skip this: you will join #lobby as usual.',
+      'This is the shared #lobby: leave it as is (or empty) and you will join it as usual.',
     )
     expect(es['onboarding.roomSkipHint']).toBe(
-      'Déjalo vacío para saltarlo: entrarás en #lobby como siempre.',
+      'Este es el #lobby compartido: déjalo tal cual (o vacío) y entrarás en él como siempre.',
     )
   })
 

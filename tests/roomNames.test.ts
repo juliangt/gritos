@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { generateNickname, NICKNAME_ADJECTIVES, NICKNAME_NOUNS } from '../src/lib/nickname'
 import { normalizeRoomName, ROOM_NAME_PATTERN } from '../src/lib/p2p/roomManager'
-import { generateRoomName } from '../src/lib/roomNames'
+import {
+  DEFAULT_ROOM_NAME,
+  generateRoomName,
+  isDefaultRoomDraft,
+} from '../src/lib/roomNames'
 
 /**
  * Issue #292 — the room generator re-uses the nickname wordlists verbatim
@@ -118,5 +122,35 @@ describe('roomNames wordlists (issue #292: modulo-indexing safety)', () => {
       expect(name.length).toBeLessThanOrEqual(32)
       expect(normalizeRoomName(name)).toBe(name)
     }
+  })
+})
+
+describe('the lobby default draft (issue #292 review)', () => {
+  it('pins the default name and the untouched-draft predicate', () => {
+    // The field arrives written with the shared default room itself: the
+    // visible starting state IS today's destination, so Enter on the
+    // untouched default must never become a decision-1b "choice".
+    expect(DEFAULT_ROOM_NAME).toBe('lobby')
+    // A drawn name can never BE the default (four segments vs one), so a
+    // die press is always a real choice.
+    for (let i = 0; i < 50; i += 1) {
+      expect(generateRoomName()).not.toBe(DEFAULT_ROOM_NAME)
+    }
+  })
+
+  it('isDefaultRoomDraft accepts the untouched states and refuses real choices', () => {
+    // Untouched: the literal default (any case/whitespace — the same
+    // trimming the RF-02 normalization applies) or an emptied field.
+    expect(isDefaultRoomDraft('lobby')).toBe(true)
+    expect(isDefaultRoomDraft('  LOBBY  ')).toBe(true)
+    expect(isDefaultRoomDraft('')).toBe(true)
+    expect(isDefaultRoomDraft('   ')).toBe(true)
+    // A real choice: any drawn or typed room name.
+    expect(isDefaultRoomDraft('midnight-owl')).toBe(false)
+    expect(isDefaultRoomDraft('fog-still-fox-bold')).toBe(false)
+    expect(isDefaultRoomDraft('no!!!')).toBe(false)
+    // 'lobby'-prefixed names are NOT the default — only the literal name.
+    expect(isDefaultRoomDraft('lobby2')).toBe(false)
+    expect(isDefaultRoomDraft('my-lobby')).toBe(false)
   })
 })

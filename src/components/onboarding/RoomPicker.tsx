@@ -3,6 +3,7 @@ import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { SegmentedControl } from '../common/SegmentedControl'
 import { EyeIcon, EyeOffIcon } from '../common/icons'
+import { isDefaultRoomDraft } from '../../lib/roomNames'
 import { useT } from '../../i18n/index'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 
@@ -258,11 +259,13 @@ export function RoomPicker({
           />
         )}
 
-        {/* The skip hint, gated on the lobby setting: an empty name means
-            Enter behaves as today (join #lobby), so the hint must not
-            promise that when autoJoinLobby forbids it. Whitespace-only
-            counts as empty — the parent's normalization will skip it too. */}
-        {name.trim() === '' && autoJoinLobby && (
+        {/* The skip hint, gated on the lobby setting: the UNTOUCHED default
+            (the lobby name the field arrives written with, or an emptied
+            field) means Enter behaves as today (join #lobby), so the hint
+            must not promise that when autoJoinLobby forbids it. The ONE
+            default predicate is shared with the screen's enter path, so
+            field, hints and join can never disagree. */}
+        {isDefaultRoomDraft(name) && autoJoinLobby && (
           <p className="text-xs text-muted">{t('onboarding.roomSkipHint')}</p>
         )}
 

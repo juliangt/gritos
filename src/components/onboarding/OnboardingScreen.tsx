@@ -8,7 +8,7 @@ import { Spinner } from '../common/Spinner'
 import { StyledSelect } from '../common/StyledSelect'
 import { BrandMark } from '../common/BrandMark'
 import { generateNickname, isValidNickname, normalizeNickname } from '../../lib/nickname'
-import { generateRoomName } from '../../lib/roomNames'
+import { DEFAULT_ROOM_NAME, generateRoomName, isDefaultRoomDraft } from '../../lib/roomNames'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useAppStore, type ThemeChoice } from '../../stores/useAppStore'
@@ -78,8 +78,9 @@ const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
  *   entirely, running today's sequence untouched (nothing flipped);
  *   R2 — Private is the existing §9.3/§9.4 password room, joined through
  *   the ordinary `joinRoomFocused` password argument (no new crypto);
- *   R3 — one draw per screen: the prefill generates ONCE in the
- *   mount-once initializer and only the Surprise button redraws;
+ *   R3 — one draw per screen: the field arrives written with the shared
+ *   lobby default (issue #292 review — today's destination, visible) and
+ *   only the inline die redraws it;
  *   R4 — an empty (or whitespace) name is today's behavior byte-for-byte,
  *   while an invalid name blocks Enter with the join popover's inline
  *   error, the same discipline as the nickname check;
@@ -106,12 +107,12 @@ export function OnboardingScreen() {
   // hint line (the join re-reads the hash on 'Enter').
   const [linkedRoom] = useState(() => parseRoomHash(window.location.hash))
   // Issue #292 — the room section's drafts, ALL parent-owned (the picker is
-  // controlled). The prefill draws ONCE in this mount-once initializer
-  // (R3): re-renders, mode flips and Surprise presses never re-draw except
-  // through the explicit callback below. With a '#room' deep link (R1) the
-  // section does not render, so these stay at their initial values and are
-  // ignored by `enter`.
-  const [roomName, setRoomName] = useState(() => generateRoomName())
+  // controlled). The field arrives written with the shared lobby default
+  // (issue #292 review): today's destination is the visible starting state,
+  // and only the inline die replaces it with a drawn four-word name. With a
+  // '#room' deep link (R1) the section does not render, so these stay at
+  // their initial values and are ignored by `enter`.
+  const [roomName, setRoomName] = useState(() => DEFAULT_ROOM_NAME)
   const [roomMode, setRoomMode] = useState<RoomMode>('public')
   const [roomPassword, setRoomPassword] = useState('')
   const [roomError, setRoomError] = useState<string | null>(null)
@@ -162,10 +163,13 @@ export function OnboardingScreen() {
     // rendered, so the drafts hold their initial values).
     let chosenRoom: { name: string; password?: string } | null = null
     if (linkedRoom === null) {
-      // R4 — empty (or whitespace) name = today's behavior byte-for-byte:
-      // no room branch at all, lobby per `autoJoinLobby`, nothing flipped.
+      // R4 + review — the UNTOUCHED default (an empty field, or the lobby
+      // name the field arrives written with) = today's behavior
+      // byte-for-byte: no room branch at all, lobby per `autoJoinLobby`,
+      // nothing flipped — writing `lobby` in the field must not turn the
+      // default first visit into a "choice".
       const trimmedRoom = roomName.trim()
-      if (trimmedRoom !== '') {
+      if (trimmedRoom !== '' && !isDefaultRoomDraft(roomName)) {
         // RF-02 normalization (trim → lowercase → whitespace runs '-'),
         // then the manager's own pattern; an invalid name blocks Enter
         // with the join popover's inline error.
@@ -368,10 +372,11 @@ export function OnboardingScreen() {
         </div>
         {/* Issue #292 — the #lobby note keeps its `autoJoinLobby` condition
             but must never promise the lobby next to a chosen room: with a
-            room name filled, Enter joins THAT room (and flips the setting),
-            so the note only stands for a deep-link screen (today's layout,
-            R1) or an empty choice (the skip the section's own hint offers). */}
-        {autoJoinLobby && (linkedRoom !== null || roomName.trim() === '') && (
+            drawn/typed room name in the field, Enter joins THAT room (and
+            flips the setting), so the note only stands for a deep-link
+            screen (today's layout, R1) or the untouched lobby default (the
+            skip the section's own hint offers). */}
+        {autoJoinLobby && (linkedRoom !== null || isDefaultRoomDraft(roomName)) && (
           <p className="text-center text-xs text-muted">{t('onboarding.lobbyHint')}</p>
         )}
         {linkedRoom !== null && (

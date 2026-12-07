@@ -1,8 +1,9 @@
 /**
- * Random room-name generator for the home-room picker — issue #292:
+ * Room-name helpers for the home-room picker — issue #292: the generator
  * draws four-word room names ('noun-adjective-noun-adjective', e.g.
- * 'fog-still-fox-bold') so a new room can start from one friendly
- * suggested name instead of a blank input.
+ * 'fog-still-fox-bold') and the default-draft predicate pins what the
+ * field's untouched state means, so a new room can start from the shared
+ * lobby default or one friendly suggested name instead of a blank input.
  *
  * Decision 2 of issue #292 — ONE curated source of words: the wordlists
  * are `NICKNAME_NOUNS`/`NICKNAME_ADJECTIVES` from `lib/nickname.ts`,
@@ -65,4 +66,26 @@ export function generateRoomName(): string {
   }
   lastRoomName = candidate
   return candidate
+}
+
+/**
+ * The draft the room field arrives written with (issue #292 review): the
+ * shared default room itself, `lobby` — protocol data like every room
+ * name, deliberately NOT localized. Pressing Enter on this untouched
+ * default (or on an emptied field) is TODAY'S behavior: the `autoJoinLobby`
+ * setting decides, and the decision-1b flip never fires — only a name the
+ * user actually drew or typed is a choice.
+ */
+export const DEFAULT_ROOM_NAME = 'lobby'
+
+/**
+ * True when the room draft still IS the default path — an empty field or
+ * the literal `lobby` default above (case/whitespace-insensitive, the same
+ * trimming the RF-02 normalization applies). OnboardingScreen's enter and
+ * both hint conditions read this ONE predicate so the field, the notes and
+ * the join can never disagree about what the default is.
+ */
+export function isDefaultRoomDraft(name: string): boolean {
+  const normalized = name.trim().toLowerCase()
+  return normalized === '' || normalized === DEFAULT_ROOM_NAME
 }

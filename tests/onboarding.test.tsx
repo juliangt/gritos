@@ -477,31 +477,60 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
 })
 
 describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
-  it('renders the section with a generated prefill (R3): re-renders never redraw it and the lobby promises stand down', () => {
+  it('arrives written with the lobby default: hints promise it, only the die redraws (R3), choices stand the promises down', () => {
     render(<OnboardingScreen />)
-    // R3 — the prefill is a real generator draw (two noun-adjective
-    // pairs, the four-word review shape), already in the field on the
-    // first paint.
-    expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/)
-    expect(screen.getByText(`#${roomInput().value}`)).toBeInTheDocument()
-    // R3 — a re-render (the mode flip) must not redraw the name: one draw
-    // per screen, only the Surprise button rotates it.
-    const drawn = roomInput().value
+    // The review's default: the field arrives written with the shared
+    // lobby itself — today's destination, visible from the first paint.
+    expect(roomInput().value).toBe('lobby')
+    expect(screen.getByText('#lobby')).toBeInTheDocument()
+    // The untouched default IS the lobby path, so both promises stand:
+    // the section's skip hint and the action-row lobby note.
+    expect(screen.getByText(en['onboarding.roomSkipHint'])).toBeInTheDocument()
+    expect(screen.getByText(en['onboarding.lobbyHint'])).toBeInTheDocument()
+    // R3 — a re-render (the mode flip) must not redraw the default: only
+    // the die rotates it.
     fireEvent.click(privateRadio())
-    expect(roomInput().value).toBe(drawn)
+    expect(roomInput().value).toBe('lobby')
     fireEvent.click(screen.getByRole('radio', { name: en['onboarding.roomModePublic'] }))
-    expect(roomInput().value).toBe(drawn)
-    // R4 — the skip hint only promises the lobby for an EMPTY field, so
-    // the non-empty prefill keeps it off…
+    expect(roomInput().value).toBe('lobby')
+    // A die press replaces the default with a real drawn name — and the
+    // lobby promises stand down (Enter would join THAT room, flipping the
+    // setting; the notes must not promise what Enter no longer does).
+    fireEvent.click(roomSurpriseButton())
+    expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/)
     expect(screen.queryByText(en['onboarding.roomSkipHint'])).toBeNull()
-    // …and the lobby note is likewise gone next to a chosen room (it would
-    // promise what Enter no longer does).
     expect(screen.queryByText(en['onboarding.lobbyHint'])).toBeNull()
   })
 
-  it('joins the prefilled room INSTEAD of #lobby and flips autoJoinLobby off (decision 1b)', async () => {
+  it('Enter on the untouched lobby default keeps today’s behavior: #lobby joins, nothing flipped', async () => {
     render(<OnboardingScreen />)
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
+    expect(roomInput().value).toBe('lobby')
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    // Today's destination: #lobby joined AND focused, the single join.
+    const lobbyRoomId = await deriveRoomId('lobby')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: lobbyRoomId })
+    })
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+    expect(fake.configs[0]?.roomId).toBe(lobbyRoomId)
+    // Writing `lobby` in the field is NOT a decision-1b choice: the
+    // setting stays on (a wiped/second visit still auto-joins the lobby).
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
+    expect(persistedSettings().autoJoinLobby).toBe(true)
+  })
+
+  it('joins the drawn room INSTEAD of #lobby and flips autoJoinLobby off (decision 1b)', async () => {
+    render(<OnboardingScreen />)
+    fireEvent.click(roomSurpriseButton())
     const drawn = roomInput().value
+    expect(drawn).not.toBe('lobby')
     expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
 
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
@@ -531,7 +560,10 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 
   it('joins the Private room WITH the password: the §9.4 id derives from name+password and Recents stay clean', async () => {
     render(<OnboardingScreen />)
-    const drawn = roomInput().value
+    // A typed name — the untouched lobby default would take the default
+    // path, not the private join.
+    const drawn = 'cueva-secreta'
+    fireEvent.change(roomInput(), { target: { value: drawn } })
     fireEvent.click(privateRadio())
     fireEvent.change(roomPasswordInput(), { target: { value: 'clave-secreta' } })
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
@@ -560,6 +592,9 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 
   it('refuses Enter on a Private room with an empty password: the reused alert, no identity, no join', () => {
     render(<OnboardingScreen />)
+    // A drawn name — the untouched lobby default would take the default
+    // path and skip the Private checks entirely.
+    fireEvent.click(roomSurpriseButton())
     fireEvent.click(privateRadio())
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     submitForm()
@@ -621,6 +656,9 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 
   it('keeps the disabled "Entering…" busy state while the private join is pending', async () => {
     render(<OnboardingScreen />)
+    // A typed name — the untouched lobby default would take the default
+    // path, not the private join under test.
+    fireEvent.change(roomInput(), { target: { value: 'sala-lenta' } })
     fireEvent.click(privateRadio())
     fireEvent.change(roomPasswordInput(), { target: { value: 'clave-larga' } })
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })

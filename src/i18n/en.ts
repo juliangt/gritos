@@ -1550,11 +1550,12 @@ export const en = {
 
   /**
    * Issue #292 — the room section of the enter form (between the nickname
-   * field and the action row): the destination room's name (pre-filled ONCE
-   * with a generated four-word name, rotatable by the inline dice control)
-   * and its visibility — Public (today's plain named room) or Private (the
-   * existing §9.3/§9.4 password room). The Private password row REUSES the
-   * join popover's keys (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
+   * field and the action row): the destination room's name (arriving
+   * written with the shared lobby default, redrawn as a four-word name by
+   * the inline dice control) and its visibility — Public (today's plain
+   * named room) or Private (the existing §9.3/§9.4 password room). The
+   * Private password row REUSES the join popover's keys
+   * (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
    * settings.emptyRoomPassword, settings.encryptedRoomHint) — no re-wording
    * of load-bearing privacy strings.
    */
@@ -1593,10 +1594,13 @@ export const en = {
    * verbatim in tests/i18nSpanish.test.ts. */
   'onboarding.roomPrivateHint':
     'With a password, the name is combined with it: only people you give BOTH to can join, and messages travel encrypted.',
-  /** Shown under the same `autoJoinLobby` condition as onboarding.lobbyHint:
-   * an empty room name skips the section, so Enter behaves exactly as today
-   * — the hint must not promise the lobby when the setting forbids it. */
-  'onboarding.roomSkipHint': 'Leave the name empty to skip this: you will join #lobby as usual.',
+  /** Shown while the draft IS the untouched default — the lobby name the
+   * field arrives written with, or an emptied field — under the same
+   * `autoJoinLobby` condition as onboarding.lobbyHint: Enter then behaves
+   * exactly as today, and the hint must not promise the lobby when the
+   * setting forbids it. */
+  'onboarding.roomSkipHint':
+    'This is the shared #lobby: leave it as is (or empty) and you will join it as usual.',
 
   /**
    * Issue #288 — the relay picker on the onboarding screen: the chosen-count

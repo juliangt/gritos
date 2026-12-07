@@ -80,8 +80,12 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // RF-01 — choosing the entry room is an onboarding acceptance criterion,
     // with decision 1b's consequence spelled out.
     expect(specRaw).toContain('The entry room can be chosen on this same screen (issue #292)')
+    // The lobby default (the review's "lobby written in the field"): the
+    // untouched draft is today's behavior, never a decision-1b choice.
+    expect(specRaw).toContain('arrives written with the shared `lobby` default')
+    expect(specRaw).toContain('choosing a room OTHER than the lobby default')
     expect(specRaw).toContain(
-      'rotated by the field\'s inline "Generate another room name" die, or a typed name',
+      'the field\'s inline "Generate another room name" die draws a random four-word name',
     )
     expect(specRaw).toContain('Private being the existing §9.3/§9.4 password room')
     expect(specRaw).toContain('a `#room=` deep link keeps precedence over the choice')
@@ -90,8 +94,9 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // §10.2 — the layout listing, in wireframe order, between the nickname
     // field and the action row.
     expect(specRaw).toContain('the room picker — directly below the nickname field (issue #292)')
+    expect(specRaw).toContain('arriving written with the shared `lobby` default')
     expect(specRaw).toContain(
-      'prefilled ONCE with a generated four-word name (`noun-adjective-noun-adjective`',
+      'redraws it as a random four-word name (`noun-adjective-noun-adjective`',
     )
     // The review's icon-only dice: both generator controls are glyphs
     // riding their own field rows, named for screen readers.

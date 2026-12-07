@@ -1078,11 +1078,12 @@ export const es: Translations = {
   'onboarding.insecureContextError': 'No se pudo crear la identidad local (contexto no seguro).',
 
   // Issue #292 — the room section of the enter form (between the nickname
-  // field and the action row): the destination room's name (pre-filled ONCE
-  // with a generated four-word name, rotatable by the inline dice control)
-  // and its visibility — Pública (today's plain named room) or Privada (the
-  // existing §9.3/§9.4 password room). The Privada password row REUSES the
-  // join popover's keys (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
+  // field and the action row): the destination room's name (arriving
+  // written with the shared lobby default, redrawn as a four-word name by
+  // the inline dice control) and its visibility — Pública (today's plain
+  // named room) or Privada (the existing §9.3/§9.4 password room). The
+  // Privada password row REUSES the join popover's keys
+  // (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
   // settings.emptyRoomPassword, settings.encryptedRoomHint) — no re-wording
   // of load-bearing privacy strings. The two hints are the honest-privacy
   // contract (R7): a public room's name IS its address, Privada the real
@@ -1100,7 +1101,8 @@ export const es: Translations = {
     'Una sala pública está abierta a cualquiera que conozca o adivine su nombre. Para una sala que solo pueda encontrar tu gente, elige Privada y comparte la contraseña solo con tu gente.',
   'onboarding.roomPrivateHint':
     'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
-  'onboarding.roomSkipHint': 'Déjalo vacío para saltarlo: entrarás en #lobby como siempre.',
+  'onboarding.roomSkipHint':
+    'Este es el #lobby compartido: déjalo tal cual (o vacío) y entrarás en él como siempre.',
 
   // Issue #288 — el selector de relays de la pantalla de acceso: el resumen
   // de elegidos (par de plural …One/…Other junto a la línea de

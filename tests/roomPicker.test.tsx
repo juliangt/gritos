@@ -278,11 +278,17 @@ describe('RoomPicker disabled state (issue #292)', () => {
 })
 
 describe('RoomPicker skip hint (issue #292, autoJoinLobby)', () => {
-  it('renders on an empty field only while autoJoinLobby is on, and a non-empty name hides it', () => {
+  it('renders on the untouched default (lobby or empty) only while autoJoinLobby is on, and a real choice hides it', () => {
     render(<Harness />)
     expect(screen.getByText(en['onboarding.roomSkipHint'])).toBeInTheDocument()
 
-    // A non-empty field: the section is no longer skippable.
+    // The literal lobby default (any case) is as skippable as the empty
+    // field — the ONE default predicate drives the hint.
+    fireEvent.change(nameInput(), { target: { value: 'LOBBY' } })
+    expect(screen.getByText(en['onboarding.roomSkipHint'])).toBeInTheDocument()
+
+    // A real choice (a drawn or typed name): the section is no longer
+    // skippable.
     fireEvent.change(nameInput(), { target: { value: 'x' } })
     expect(screen.queryByText(en['onboarding.roomSkipHint'])).toBeNull()
 
@@ -334,8 +340,12 @@ describe('RoomPicker structure (issue #292, static pins)', () => {
     for (const line of importLines) {
       expect(line, `banned module: ${line.trim()}`).not.toMatch(/lib\/p2p\/|hooks\//)
     }
-    // The random draw is injected — the generator module is never named.
-    expect(roomPickerRaw).not.toContain('roomNames')
+    // The random draw is injected — the GENERATOR function is never named
+    // in the picker (issue #292 review: the only roomNames import allowed
+    // is the default-draft predicate the skip hint reads; drawing stays
+    // with the parent).
+    expect(roomPickerRaw).not.toContain('generateRoomName')
+    expect(roomPickerRaw).toContain('isDefaultRoomDraft')
     // Audit D16 — no native select anywhere in the section.
     expect(roomPickerRaw).not.toMatch(/<select[\s>]/)
     // Audit B4 — the retired viewport-height utility must never appear,
