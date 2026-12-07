@@ -756,3 +756,101 @@ describe('direct mode session state (issue #291, task 2)', () => {
     expect(useAppStore.getState().rooms['room-1']?.directPeerLost).toBe(false)
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #295 (R3/R8) — the iceBlocked latch fields and their guarded
+// setters: memory-only Room state (persistence asserted in
+// localStorageInvariant.test.ts), mutually exclusive with the #125
+// peerlessHint, plus the handshake-failure tally that counts without
+// latching.
+// ---------------------------------------------------------------------------
+
+describe('iceBlocked latch and handshake tally (issue #295, task 2)', () => {
+  beforeEach(() => {
+    // The store is module-global; start every test pristine.
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+  })
+
+  it('setRoomIceBlocked latches with the recorded turnConfigured and clears the peerless hint', () => {
+    useAppStore.getState().upsertRoom(makeRoom({ peerlessHint: true }))
+
+    useAppStore.getState().setRoomIceBlocked('room-1', true, true)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(true)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(true)
+    // R3/R4 — the blocked verdict and the empty-room hint cannot coexist.
+    expect(useAppStore.getState().rooms['room-1']?.peerlessHint).toBe(false)
+  })
+
+  it('latching defaults turnConfigured to false when the error omits it', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+
+    useAppStore.getState().setRoomIceBlocked('room-1', true)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(true)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(false)
+  })
+
+  it('clearing resets the flag with the latch it belongs to', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+    useAppStore.getState().setRoomIceBlocked('room-1', true, true)
+
+    useAppStore.getState().setRoomIceBlocked('room-1', false)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(false)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(false)
+  })
+
+  it('the hint direction: latching peerlessHint clears a latched iceBlocked', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+    useAppStore.getState().setRoomIceBlocked('room-1', true, true)
+
+    useAppStore.getState().setRoomPeerlessHint('room-1', true)
+    expect(useAppStore.getState().rooms['room-1']?.peerlessHint).toBe(true)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(false)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(false)
+  })
+
+  it('clearing the hint leaves a latched iceBlocked alone (only latching flips)', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+    useAppStore.getState().setRoomIceBlocked('room-1', true, true)
+
+    // Clearing the hint (the peer-join path writes false) is not a hint
+    // latch: the blocked verdict must survive it — the mutual exclusion is
+    // between the two LATCHES, not between any writes.
+    useAppStore.getState().setRoomPeerlessHint('room-1', false)
+    expect(useAppStore.getState().rooms['room-1']?.peerlessHint).toBe(false)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(true)
+    expect(useAppStore.getState().rooms['room-1']?.iceTurnConfigured).toBe(true)
+  })
+
+  it('is guarded: same-value writes keep the state identity, unknown rooms no-op', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+
+    useAppStore.getState().setRoomIceBlocked('room-1', true, false)
+    const latched = useAppStore.getState().rooms['room-1']
+    expect(latched?.iceBlocked).toBe(true)
+
+    // Same-value write returns the identical state object.
+    useAppStore.getState().setRoomIceBlocked('room-1', true, false)
+    expect(useAppStore.getState().rooms['room-1']).toBe(latched)
+
+    // Unknown rooms never appear.
+    expect(() => useAppStore.getState().setRoomIceBlocked('nope', true)).not.toThrow()
+    expect(useAppStore.getState().rooms['nope']).toBeUndefined()
+
+    useAppStore.getState().setRoomIceBlocked('room-1', false)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBe(false)
+  })
+
+  it('bumpRoomHandshakeFailures counts from zero without latching, unknown rooms no-op', () => {
+    useAppStore.getState().upsertRoom(makeRoom())
+
+    useAppStore.getState().bumpRoomHandshakeFailures('room-1')
+    useAppStore.getState().bumpRoomHandshakeFailures('room-1')
+    useAppStore.getState().bumpRoomHandshakeFailures('room-1')
+    expect(useAppStore.getState().rooms['room-1']?.handshakeFailures).toBe(3)
+    expect(useAppStore.getState().rooms['room-1']?.iceBlocked).toBeUndefined()
+    expect(useAppStore.getState().rooms['room-1']?.status).toBe('connected')
+
+    expect(() => useAppStore.getState().bumpRoomHandshakeFailures('nope')).not.toThrow()
+    expect(useAppStore.getState().rooms['nope']).toBeUndefined()
+  })
+})

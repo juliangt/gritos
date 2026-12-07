@@ -107,6 +107,14 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
     useAppStore
       .getState()
       .setRoomDirectPeerLost(Object.keys(useAppStore.getState().rooms)[0], true)
+    // Issue #295 (R9) — the diagnostics latches are memory-only Room state
+    // too: latching the blocked verdict (with its turnConfigured flag) and
+    // tallying handshake failures must not create a sixth `gritos:*` key nor
+    // ride inside any stored record. The app store is never persisted, so
+    // there is nothing to chase beyond the five-keys assertion below.
+    const diagnosticsRoomId = Object.keys(useAppStore.getState().rooms)[0]
+    useAppStore.getState().setRoomIceBlocked(diagnosticsRoomId, true, true)
+    useAppStore.getState().bumpRoomHandshakeFailures(diagnosticsRoomId)
 
     expect(gritosKeys().sort()).toEqual(
       [
@@ -127,6 +135,10 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
     expect(settings.shareHistory).toBe(true)
     // Issue #291 (R3) — the direct-mode choice is never a settings field.
     expect(settings.directMode).toBeUndefined()
+    // Issue #295 (R9) — nor any diagnostics field (they live only in the
+    // memory-only app store).
+    expect(settings.iceBlocked).toBeUndefined()
+    expect(settings.handshakeFailures).toBeUndefined()
 
     // Key contents stay within the documented shapes — the room password
     // surface is empty for public rooms and no message text is persisted.

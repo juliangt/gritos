@@ -307,6 +307,40 @@ export interface Room {
    */
   directPeerLost?: boolean
   /**
+   * Issue #295 (R3/R4) — latched verdict that this room's WebRTC connections
+   * keep failing while peers ARE being found: a library `peer-connect-failed`
+   * error arrived for this room (SDP was exchanged but the connection never
+   * reached `connected` — the CGNAT/firewall case). A latch, NOT a
+   * `RoomStatus`: `error` keeps meaning "relays unreachable", and a blocked
+   * room over healthy relays stays `searching`. Mutually exclusive with
+   * `peerlessHint` (their causes differ: a blocked room is not an empty one)
+   * — latching this clears the hint and the hint latching clears this.
+   * Memory-only, like every Room field (never persisted, never notified).
+   * Cleared when a peer joins, on leave (the record itself dies with the
+   * connection), when `settings.iceServers` changes and by reconnectAll's
+   * leave→rejoin (R9: the next attempt re-judges). Optional so Room literals
+   * written before the flag existed stay valid.
+   */
+  iceBlocked?: boolean
+  /**
+   * Issue #295 (R8) — the `turnConfigured` flag the LIBRARY computed on the
+   * `peer-connect-failed` error that latched `iceBlocked` (true iff any
+   * turn:/turns: URL sits among the room's turnConfig/rtcConfig.iceServers).
+   * Plumbed, not inferred; meaningful only while `iceBlocked` stands (the
+   * blocked branch reads it to discriminate the guidance). Memory-only, and
+   * reset with the latch it belongs to.
+   */
+  iceTurnConfigured?: boolean
+  /**
+   * Issue #295 — how many `handshake-failed` errors this room received,
+   * WITHOUT latching anything (an identity-handshake failure is a different
+   * cause from ICE blocking): the Network tab (task 5) surfaces it as a
+   * muted, diagnostics-only count. Like every Room counter it is
+   * memory-only, never decrements, and a leave/rejoin starts a fresh room
+   * at 0.
+   */
+  handshakeFailures?: number
+  /**
    * Audit D6 (P2) — how many of this feed's trailing rows were unread the
    * last time this view was OPENED: captured in `setActiveView` the moment
    * BEFORE the badge itself clears (the clearing semantics are untouched —
@@ -669,6 +703,23 @@ export interface AppActions {
    * Unknown roomId no-ops.
    */
   setRoomDirectPeerLost: (roomId: string, lost: boolean) => void
+  /**
+   * Issue #295 (R3/R8) — latches/clears the room's `iceBlocked` verdict,
+   * recording the library-reported `turnConfigured` flag alongside. Latching
+   * (true) also clears the room's `peerlessHint`: the blocked verdict and the
+   * empty-room hint are mutually exclusive per room (a blocked room is not an
+   * empty one). Clearing resets `iceTurnConfigured` with the latch it
+   * belongs to. Memory-only Room state like the fields themselves. Unknown
+   * roomId no-ops.
+   */
+  setRoomIceBlocked: (roomId: string, blocked: boolean, turnConfigured?: boolean) => void
+  /**
+   * Issue #295 — records one `handshake-failed` occurrence for the room
+   * (increments the memory-only `handshakeFailures` counter; deliberately
+   * does NOT latch the blocked verdict — an identity-handshake failure is a
+   * different cause). Unknown roomId no-ops.
+   */
+  bumpRoomHandshakeFailures: (roomId: string) => void
   addPeer: (roomId: string, peer: Peer) => void
   updatePeer: (roomId: string, peerId: string, patch: Partial<Peer>) => void
   removePeer: (roomId: string, peerId: string) => void
@@ -865,7 +916,20 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
   setRoomPeerlessHint: (roomId, hint) =>
     set((state) => {
       const room = state.rooms[roomId]
-      if (!room || room.peerlessHint === hint) return state
+      if (!room) return state
+      if (hint && room.iceBlocked === true) {
+        // Issue #295 (R3/R4) — mutual exclusion, hint direction: a room
+        // latching the empty-room hint cannot keep the blocked verdict (the
+        // causes differ — an empty room is not a blocked one — and only one
+        // diagnosis may stand at a time).
+        return {
+          rooms: {
+            ...state.rooms,
+            [roomId]: { ...room, peerlessHint: true, iceBlocked: false, iceTurnConfigured: false },
+          },
+        }
+      }
+      if (room.peerlessHint === hint) return state
       return {
         rooms: { ...state.rooms, [roomId]: { ...room, peerlessHint: hint } },
       }
@@ -878,6 +942,55 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       if (!room || room.directPeerLost === lost) return state
       return {
         rooms: { ...state.rooms, [roomId]: { ...room, directPeerLost: lost } },
+      }
+    }),
+
+  // Issue #295 (R3/R4) — same guarded-write discipline; latching the blocked
+  // verdict carries the library's turnConfigured flag (R8) and clears the
+  // mutually exclusive peerless hint.
+  setRoomIceBlocked: (roomId, blocked, turnConfigured = false) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      if (blocked) {
+        if (
+          room.iceBlocked === true &&
+          room.iceTurnConfigured === turnConfigured &&
+          room.peerlessHint !== true
+        ) {
+          return state
+        }
+        return {
+          rooms: {
+            ...state.rooms,
+            [roomId]: {
+              ...room,
+              iceBlocked: true,
+              iceTurnConfigured: turnConfigured,
+              peerlessHint: false,
+            },
+          },
+        }
+      }
+      if (room.iceBlocked === false && room.iceTurnConfigured === false) return state
+      return {
+        rooms: {
+          ...state.rooms,
+          [roomId]: { ...room, iceBlocked: false, iceTurnConfigured: false },
+        },
+      }
+    }),
+
+  // Issue #295 — the handshake-failure tally: counts, never latches.
+  bumpRoomHandshakeFailures: (roomId) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      return {
+        rooms: {
+          ...state.rooms,
+          [roomId]: { ...room, handshakeFailures: (room.handshakeFailures ?? 0) + 1 },
+        },
       }
     }),
 

@@ -1038,6 +1038,232 @@ describe('direct mode parked branch (issue #291, task 2)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Issue #295 task 2 — the room's onError subscription and the iceBlocked
+// latch: the CGNAT/firewall verdict over healthy relays, mutually exclusive
+// with the #125 peerless hint, cleared on every next-attempt path (R9).
+// Payload shapes mirror the installed @trystero-p2p/core 0.27 surface
+// (types.d.mts): peer-connect-failed carries turnConfigured, handshake-failed
+// does not.
+// ---------------------------------------------------------------------------
+
+describe('onError subscription and the iceBlocked latch (issue #295, task 2)', () => {
+  const reachableSockets = () => ({ 'wss://tracker.example': { readyState: 1 } })
+
+  it('peer-connect-failed latches iceBlocked with the library turnConfigured flag', async () => {
+    const { room, roomId } = await join('lobby')
+    expect(storedRoom(roomId).iceBlocked).toBeUndefined()
+
+    room.peerConnectFailed('peer-1', false)
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+    expect(storedRoom(roomId).iceTurnConfigured).toBe(false)
+    // R3 — blocked is a latch, not a status: 'error' keeps meaning
+    // "relays unreachable", and the relays are healthy here.
+    expect(storedRoom(roomId).status).toBe('searching')
+  })
+
+  it('turnConfigured true is plumbed verbatim, never inferred (R8)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerConnectFailed('peer-1', true)
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+    expect(storedRoom(roomId).iceTurnConfigured).toBe(true)
+    expect(storedRoom(roomId).status).toBe('searching')
+  })
+
+  it('latching iceBlocked clears a latched peerlessHint (mutual exclusion)', async () => {
+    const { room, roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(reachableSockets)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).peerlessHint).toBe(true)
+
+    // The failing connection is evidence the room is NOT empty: the blocked
+    // verdict replaces the hint in the same stroke.
+    room.peerConnectFailed('peer-1', false)
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+    expect(storedRoom(roomId).peerlessHint).toBe(false)
+  })
+
+  it('handshake-failed bumps the memory-only counter without latching anything', async () => {
+    const { room, roomId } = await join('lobby')
+    room.handshakeFailed('peer-1')
+    room.handshakeFailed('peer-2')
+    expect(storedRoom(roomId).handshakeFailures).toBe(2)
+    // A different cause: no blocked verdict, no status change.
+    expect(storedRoom(roomId).iceBlocked).toBeUndefined()
+    expect(storedRoom(roomId).iceTurnConfigured).toBeUndefined()
+    expect(storedRoom(roomId).status).toBe('searching')
+  })
+
+  it('heuristic expiry with evidence over reachable sockets keeps the verdict, never hint nor error', async () => {
+    const { room, roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(reachableSockets)
+    room.peerConnectFailed('peer-1', false)
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+    expect(storedRoom(roomId).peerlessHint).toBe(false)
+
+    // Sticky across re-armed windows: the verdict re-asserts instead of
+    // degrading into the "may be empty" hint.
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+    expect(storedRoom(roomId).peerlessHint).toBe(false)
+  })
+
+  it('a relay that dies LATER still trips the heuristic into the real error', async () => {
+    const { room, roomId } = await join('lobby')
+    const sockets: Record<string, { readonly readyState: number }> = {
+      'wss://tracker.example': { readyState: 1 },
+    }
+    manager.setRelaySocketsProvider(() => sockets)
+    room.peerConnectFailed('peer-1', false)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+
+    // The blocked branch never suppresses a genuine outage: with every
+    // socket closed the expiry owns the error state again (issue #125).
+    sockets['wss://tracker.example'] = { readyState: 3 }
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('error')
+  })
+
+  it('heuristic expiry with reachable sockets and NO evidence keeps the peerless semantics', async () => {
+    const { roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(reachableSockets)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).peerlessHint).toBe(true)
+    expect(storedRoom(roomId).iceBlocked).toBeUndefined()
+  })
+
+  it('the dropped-mid-searching case: last peer leaves, the next failed attempt latches again', async () => {
+    const { room, roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(reachableSockets)
+    room.peerJoin('peer-1')
+    // The join cleared the verdict to false; the peer left: searching again
+    // with a freshly armed window.
+    room.peerLeave('peer-1')
+    room.peerConnectFailed('peer-2', false)
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+    expect(storedRoom(roomId).peerlessHint).toBe(false)
+  })
+
+  it('a join-cleared latch re-judges fresh: no new evidence, the hint stands (R9)', async () => {
+    const { room, roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(reachableSockets)
+    room.peerConnectFailed('peer-1', false)
+    room.peerJoin('peer-1')
+    room.peerLeave('peer-1')
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).peerlessHint).toBe(true)
+    expect(storedRoom(roomId).iceBlocked).toBe(false)
+  })
+
+  it('a peer join clears the latch', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerConnectFailed('peer-1', false)
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+
+    room.peerJoin('peer-2')
+    expect(storedRoom(roomId).status).toBe('connected')
+    expect(storedRoom(roomId).iceBlocked).toBe(false)
+    expect(storedRoom(roomId).iceTurnConfigured).toBe(false)
+  })
+
+  it('leave drops the latch with the room record and a rejoin starts clean', async () => {
+    const { roomId } = await join('lobby')
+    fake.rooms[0].peerConnectFailed('peer-1', false)
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+
+    await manager.leaveRoom(roomId)
+    expect(useAppStore.getState().rooms[roomId]).toBeUndefined()
+
+    await expect(manager.joinRoom('lobby')).resolves.toBeDefined()
+    expect(storedRoom(roomId).iceBlocked).toBeUndefined()
+    expect(storedRoom(roomId).iceTurnConfigured).toBeUndefined()
+  })
+
+  it('the onError subscription detaches on leave: a stale room cannot latch the rejoined room', async () => {
+    const first = await join('lobby')
+    const staleRoom = first.room
+    await manager.leaveRoom(first.roomId)
+
+    // Same roomId (derived from the name): the fresh record must be judged
+    // by its own room's errors only.
+    const second = await join('lobby')
+    expect(second.roomId).toBe(first.roomId)
+    staleRoom.peerConnectFailed('peer-1', false)
+    expect(storedRoom(second.roomId).iceBlocked).toBeUndefined()
+
+    // The live room's own subscription still works.
+    second.room.peerConnectFailed('peer-9', false)
+    expect(storedRoom(second.roomId).iceBlocked).toBe(true)
+  })
+
+  it('reconnectAll clears the latch: the next attempt re-judges (R9)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerConnectFailed('peer-1', false)
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+
+    await manager.reconnectAll()
+    expect(storedRoom(roomId).iceBlocked).toBeUndefined()
+    expect(storedRoom(roomId).iceTurnConfigured).toBeUndefined()
+    expect(storedRoom(roomId).status).toBe('searching')
+  })
+
+  it('an iceServers settings change clears the latch of every live room', async () => {
+    const lobby = await join('lobby')
+    const dev = await join('dev')
+    lobby.room.peerConnectFailed('peer-1', true)
+    dev.room.handshakeFailed('peer-1')
+    expect(storedRoom(lobby.roomId).iceBlocked).toBe(true)
+
+    useSettingsStore.getState().setSettings({
+      iceServers: [{ urls: 'turn:turn.example:3478' }],
+    })
+    expect(storedRoom(lobby.roomId).iceBlocked).toBe(false)
+    expect(storedRoom(lobby.roomId).iceTurnConfigured).toBe(false)
+    // The tally counts what already happened — config churn does not reset
+    // it (a leave/rejoin starts the fresh room at 0).
+    expect(storedRoom(dev.roomId).handshakeFailures).toBe(1)
+  })
+
+  it('unrelated settings changes leave the latch alone', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerConnectFailed('peer-1', false)
+
+    useSettingsStore.getState().setSettings({ theme: 'dark', maxActiveRooms: 6 })
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+    expect(storedRoom(roomId).iceTurnConfigured).toBe(false)
+  })
+
+  it('the parked branch stays untouched: parked expiry latches directPeerLost, never error', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerConnectFailed('peer-1', false)
+    expect(storedRoom(roomId).iceBlocked).toBe(true)
+
+    manager.setRelaySocketsProvider(() => ({ 'wss://tracker.example': { readyState: 3 } }))
+    manager.setDirectMode(true)
+    // The toggle-on snapshot latches the peerless-searching room at once;
+    // the expiry below re-confirms it (issue #291 semantics, untouched by
+    // the blocked evidence).
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // M2 — outgoing chat queue, receipts batching, system lines, recents
 // ---------------------------------------------------------------------------
 

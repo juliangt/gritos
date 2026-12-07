@@ -7,6 +7,7 @@ import {
   type MessageAction,
   type PeerInfo,
   type Room as TrysteroRoom,
+  type RoomError,
   setRelayConnectivity,
 } from '@trystero-p2p/nostr'
 import { resolveTrysteroAppId } from './appId'
@@ -590,6 +591,12 @@ interface RoomInternals extends RoomConnection {
    */
   unsubscribePeerJoin: () => void
   unsubscribePeerLeave: () => void
+  /**
+   * Issue #295 (task 2) — the room's `onError` subscription handle, the same
+   * 0.27 subscribe-style discipline: teardownConnection invokes it to detach
+   * the typed-error wiring (a torn-down room must deliver no diagnostics).
+   */
+  unsubscribeError: () => void
 }
 
 // ---------------------------------------------------------------------------
@@ -749,6 +756,24 @@ function buildSwarmConfig(settings: Settings): JoinRoomConfig {
   }
   return config
 }
+
+/**
+ * Issue #295 (R9) — `settings.iceServers` is read once per join through
+ * `buildSwarmConfig` above, so a change invalidates every verdict the old
+ * servers produced: the `iceBlocked` latch of every live room clears the
+ * moment the rows change, and the user's next attempt (reconnectAll from
+ * the Network tab, or any manual rejoin) re-judges with the new ICE
+ * configuration. Reference comparison: `setSettings` shallow-merges, so an
+ * untouched iceServers array keeps its identity and unrelated settings
+ * writes never trigger this. The handshake-failure tally is NOT reset — it
+ * counts what already happened, like every per-feed counter.
+ */
+useSettingsStore.subscribe((state, prevState) => {
+  if (state.settings.iceServers === prevState.settings.iceServers) return
+  for (const roomId of Object.keys(useAppStore.getState().rooms)) {
+    useAppStore.getState().setRoomIceBlocked(roomId, false)
+  }
+})
 
 /**
  * Issue #154 — clears the persistent transport identity of the configured
@@ -2769,6 +2794,7 @@ function createConnection(init: {
     typingTimer: null,
     unsubscribePeerJoin: () => {},
     unsubscribePeerLeave: () => {},
+    unsubscribeError: () => {},
   }
 
   // Issue #103 (spec §12.4) — the per-connection context every file
@@ -3009,9 +3035,50 @@ function createConnection(init: {
   connection.unsubscribePeerLeave = trysteroRoom.onPeerLeave((context) =>
     handlePeerLeave(connection, context.peerId),
   )
+  // Issue #295 (task 2, R1) — the room's typed error surface: the ONE place
+  // the app learns about failing peer connections. `peer-connect-failed`
+  // (SDP exchanged but the connection never reached `connected` — the
+  // CGNAT/firewall case) latches the store room's `iceBlocked` verdict
+  // immediately, carrying the library-computed `turnConfigured` flag (R8:
+  // plumbed, not inferred). `handshake-failed` (identity-handshake trouble —
+  // a different cause) only bumps the room's memory-only counter and must
+  // NOT latch the verdict. Remaining codes are out of this task's scope and
+  // drop.
+  connection.unsubscribeError = trysteroRoom.onError((error) =>
+    handleRoomError(connection, error),
+  )
 
   armErrorHeuristic(connection)
   return connection
+}
+
+/**
+ * Issue #295 (task 2) — the room's `onError` deliveries, typed per the
+ * installed library's surface (@trystero-p2p/core 0.27, types.d.mts):
+ * `peer-connect-failed` carries `peerId` plus `turnConfigured` — true iff
+ * any turn:/turns: URL sits among the room's turnConfig/rtcConfig.iceServers,
+ * computed by the LIBRARY on the room config (R8: plumbed, not inferred);
+ * `handshake-failed` carries `peerId`. The library never delivers room
+ * errors after leave (they are gated on the room lifecycle) and the store
+ * setters no-op on unknown rooms, so a leave/error race is inert.
+ *
+ * Evidence note (issue fact 4): the store's `room.peers` gains entries ONLY
+ * on peer JOIN (`handlePeerJoin` → `addPeer`) — peers discovered but never
+ * joined are invisible to the store, so window-counting them would need new
+ * module state for no diagnostic gain. The library's `onError` is the
+ * verified primary trigger (it fires exactly when SDP was exchanged but ICE
+ * never completed); the latch relies on it alone, per the issue's decision.
+ */
+function handleRoomError(connection: RoomInternals, error: RoomError): void {
+  if (error.code === 'peer-connect-failed') {
+    useAppStore.getState().setRoomIceBlocked(connection.roomId, true, error.turnConfigured)
+    return
+  }
+  if (error.code === 'handshake-failed') {
+    // A different cause from ICE blocking: counted for the Network tab's
+    // muted diagnostics (task 5), never latched.
+    useAppStore.getState().bumpRoomHandshakeFailures(connection.roomId)
+  }
 }
 
 function handlePeerJoin(connection: RoomInternals, peerId: string): void {
@@ -3022,6 +3089,10 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   useAppStore.getState().setRoomPeerlessHint(connection.roomId, false)
   // Issue #291 (R5) — a live peer disproves the parked "peer lost" state too.
   useAppStore.getState().setRoomDirectPeerLost(connection.roomId, false)
+  // Issue #295 — a live peer disproves the blocked verdict too: the next
+  // attempt re-judges (R9), and a later failing attempt re-latches through
+  // the onError subscription above.
+  useAppStore.getState().setRoomIceBlocked(connection.roomId, false)
   // Issue #102 phase 3 — a history ask tapped while the room was still
   // hunting goes out now that a DataChannel exists (budget already paid at
   // accept time; the payload dies with the connection if no peer ever
@@ -3546,13 +3617,26 @@ function armErrorHeuristic(connection: RoomInternals): void {
         return
       }
       if (trackersReachable()) {
+        const room = useAppStore.getState().rooms[connection.roomId]
+        // Issue #295 (R3/R4) — failure evidence for this room (the
+        // `iceBlocked` latched by the onError subscription when a
+        // `peer-connect-failed` arrived, turnConfigured already recorded)
+        // wins over the peerless hint: peers ARE being found, their
+        // connections keep failing, and the relays are healthy — the blocked
+        // verdict stands, the hint never latches and 'error' is never
+        // written for this case. The window re-arms so a tracker that dies
+        // LATER still trips the heuristic into the real error.
+        if (room?.iceBlocked === true) {
+          armErrorHeuristic(connection)
+          return
+        }
         // Issue #125 — signaling is up, the room is just peerless: keep
         // hunting instead of firing the error, and re-check after another
         // window so a tracker that dies LATER still trips the heuristic.
         // The hint latches ONLY on a truly empty room: a `searching` room
         // that still lists peers is mid-handshake (found, no DataChannel
         // yet), not empty.
-        if (useAppStore.getState().rooms[connection.roomId]?.peers.length === 0) {
+        if (room?.peers.length === 0) {
           useAppStore.getState().setRoomPeerlessHint(connection.roomId, true)
         }
         armErrorHeuristic(connection)
@@ -3628,9 +3712,12 @@ function teardownConnection(connection: RoomInternals): void {
     connection.typingTimer = null
   }
   // Issue #142 — 0.27 subscriptions detach through their handles (the old
-  // null-assignable listener properties are gone).
+  // null-assignable listener properties are gone). Issue #295 — the room's
+  // onError subscription detaches the same way: no diagnostics fire for a
+  // torn-down room.
   connection.unsubscribePeerJoin()
   connection.unsubscribePeerLeave()
+  connection.unsubscribeError()
 }
 
 /**
