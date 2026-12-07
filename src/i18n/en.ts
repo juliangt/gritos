@@ -450,6 +450,19 @@ export const en = {
     'Disconnects all relays. Current conversations continue peer-to-peer; no new peer can find you until you turn it off.',
   'settings.directModeLockedHint': 'Turn off direct mode to edit the relay list.',
 
+  /**
+   * Issue #295 — the Settings → Network live-status section (Task 5 renders
+   * it): the section heading under the relay list and the per-relay row
+   * vocabulary (a parked or absent socket renders as "offline" — the R8
+   * resolution of #288, read-only polling that never opens sockets). The
+   * section's per-room rows REUSE the `chat.link*` transport keys, and the
+   * blocked banner's manual-connect action reuses the existing
+   * `wizard.bannerShortcut` — no duplicates added here.
+   */
+  'settings.liveStatusTitle': 'Live status',
+  'settings.relayRowOpen': 'connected',
+  'settings.relayRowClosed': 'offline',
+
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
    * and the per-row accessible names live here. */
@@ -604,6 +617,29 @@ export const en = {
   'chat.directPeerLostBanner':
     'Direct mode: relays are off and nobody is connected. Re-enable relays to find people again.',
   'chat.directPeerLostReenable': 'Re-enable relays',
+
+  /**
+   * Issue #295 — the network-diagnostics copy (Tasks 4–5 render these): the
+   * per-room transport fact riding the header status line (`linkDirect`/
+   * `linkRelay`/`linkMixed`, also reused by the Network tab's live-status
+   * room rows), the blocked dot fragment (`statusIceBlocked`, the spinner
+   * shape kept) and its tooltip (`iceBlockedTooltip`), the calm blocked
+   * banner's two variants discriminated by the library's `turnConfigured`
+   * flag (R8 — plumbed, not inferred), and the banner's add-TURN action.
+   * The banner's manual-connect action reuses `wizard.bannerShortcut` — no
+   * new key here.
+   */
+  'chat.linkDirect': 'direct P2P',
+  'chat.linkRelay': 'via TURN',
+  'chat.linkMixed': 'direct + TURN',
+  'chat.statusIceBlocked': 'connection attempts failing',
+  'chat.iceBlockedTooltip':
+    'People are found but the connections keep failing — your network may block direct P2P (CGNAT or firewall).',
+  'chat.iceBlockedBannerNoTurn':
+    'People are being found, but the connections keep failing — your network may block direct P2P (CGNAT or corporate firewall). Adding a TURN server usually fixes it.',
+  'chat.iceBlockedBannerWithTurn':
+    "People are being found, but the connections keep failing — check your TURN server's URLs and credentials in Settings → Network.",
+  'chat.iceBlockedAddTurn': 'Add a TURN server',
 
   /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +

@@ -155,6 +155,17 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     expect(es['chat.directPeerLostReenable']).toBe('Reactivar relays')
   })
 
+  it('pins the ice-blocked no-turn banner (#295, R5)', () => {
+    // The blocked verdict's load-bearing honest line: people ARE being found
+    // while the connections keep failing over healthy relays, the network
+    // (CGNAT/corporate firewall) is the suspected cause and adding a TURN
+    // server is the named fix — verbatim like the other honest-state
+    // disclosures.
+    expect(es['chat.iceBlockedBannerNoTurn']).toBe(
+      'Se encuentra gente, pero las conexiones siguen fallando — tu red puede estar bloqueando el P2P directo (CGNAT o un firewall corporativo). Añadir un servidor TURN suele arreglarlo.',
+    )
+  })
+
   it('pins the collapsed knock-pill copy (audit G7, #272)', () => {
     expect(es['contact.knockPillCountOne']).toBe('{count} solicitud de contacto')
     expect(es['contact.knockPillCountOther']).toBe('{count} solicitudes de contacto')
@@ -272,6 +283,53 @@ describe('direct-mode copy (issue #291)', () => {
     )
     expect(en['chat.directPeerLostReenable']).toBe('Re-enable relays')
     expect(es['chat.directPeerLostReenable']).toBe('Reactivar relays')
+  })
+})
+
+describe('network diagnostics copy (issue #295)', () => {
+  it('pins the eleven network-diagnostics keys verbatim in both dictionaries', () => {
+    // The header transport fact (`chat.link*`, reused by the Network tab's
+    // live-status room rows — no duplicates), the blocked dot fragment and
+    // its tooltip, the banner pair discriminated by the library's
+    // `turnConfigured` flag (R8), its add-TURN action, and the Settings →
+    // Network live-status section vocabulary (the per-relay row states).
+    // Tasks 4–5 render these keys, so the exact copy travels pinned through
+    // both dictionaries. The banner's manual-connect action reuses
+    // `wizard.bannerShortcut` — deliberately no new key here.
+    expect(en['chat.linkDirect']).toBe('direct P2P')
+    expect(es['chat.linkDirect']).toBe('P2P directo')
+    expect(en['chat.linkRelay']).toBe('via TURN')
+    expect(es['chat.linkRelay']).toBe('vía TURN')
+    expect(en['chat.linkMixed']).toBe('direct + TURN')
+    expect(es['chat.linkMixed']).toBe('directo + TURN')
+    expect(en['chat.statusIceBlocked']).toBe('connection attempts failing')
+    expect(es['chat.statusIceBlocked']).toBe('los intentos de conexión fallan')
+    expect(en['chat.iceBlockedTooltip']).toBe(
+      'People are found but the connections keep failing — your network may block direct P2P (CGNAT or firewall).',
+    )
+    expect(es['chat.iceBlockedTooltip']).toBe(
+      'Se encuentra gente pero las conexiones siguen fallando — tu red puede estar bloqueando el P2P directo (CGNAT o firewall).',
+    )
+    expect(en['chat.iceBlockedBannerNoTurn']).toBe(
+      'People are being found, but the connections keep failing — your network may block direct P2P (CGNAT or corporate firewall). Adding a TURN server usually fixes it.',
+    )
+    expect(es['chat.iceBlockedBannerNoTurn']).toBe(
+      'Se encuentra gente, pero las conexiones siguen fallando — tu red puede estar bloqueando el P2P directo (CGNAT o un firewall corporativo). Añadir un servidor TURN suele arreglarlo.',
+    )
+    expect(en['chat.iceBlockedBannerWithTurn']).toBe(
+      "People are being found, but the connections keep failing — check your TURN server's URLs and credentials in Settings → Network.",
+    )
+    expect(es['chat.iceBlockedBannerWithTurn']).toBe(
+      'Se encuentra gente, pero las conexiones siguen fallando — revisa las URLs y credenciales de tu servidor TURN en Ajustes → Red.',
+    )
+    expect(en['chat.iceBlockedAddTurn']).toBe('Add a TURN server')
+    expect(es['chat.iceBlockedAddTurn']).toBe('Añadir un servidor TURN')
+    expect(en['settings.liveStatusTitle']).toBe('Live status')
+    expect(es['settings.liveStatusTitle']).toBe('Estado en vivo')
+    expect(en['settings.relayRowOpen']).toBe('connected')
+    expect(es['settings.relayRowOpen']).toBe('conectado')
+    expect(en['settings.relayRowClosed']).toBe('offline')
+    expect(es['settings.relayRowClosed']).toBe('sin conexión')
   })
 })
 
