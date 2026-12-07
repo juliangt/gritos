@@ -5,8 +5,10 @@ import networkErrorBannerRaw from '../src/components/chat/NetworkErrorBanner.tsx
 import statusDotRaw from '../src/components/common/StatusDot.tsx?raw'
 import chatHeaderRaw from '../src/components/chat/ChatHeader.tsx?raw'
 import chatLayoutRaw from '../src/components/chat/ChatLayout.tsx?raw'
+import networkTabRaw from '../src/components/settings/NetworkTab.tsx?raw'
 import roomsRaw from '../src/lib/rooms.ts?raw'
 import appStoreRaw from '../src/stores/useAppStore.ts?raw'
+import liveStatusRaw from '../src/hooks/useLiveNetworkStatus.ts?raw'
 import transportSampleRaw from '../src/hooks/useTransportSample.ts?raw'
 import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
@@ -161,5 +163,55 @@ describe('network diagnostics §10.3 pins and drift guards (issue #295, task 4)'
       expect(en[key as keyof typeof en]).toBeTruthy()
       expect(es[key as keyof typeof es]).toBeTruthy()
     }
+  })
+})
+
+/**
+ * Issue #295 (task 5) — the Settings → Network live-status section's drift
+ * guards. The section reuses existing frozen strings (the `chat.link*`
+ * keys, `settings.emptyTrackersHint`, task 3's row vocabulary), so no new
+ * §10.3 doc pin is owed here (task 6 owns the doc suite); what this task
+ * genuinely renders NEW is the handshake-failure count — its verbatim
+ * en/es pins travel in the i18nSpanish suite's #295 describe — and these
+ * source-side guards keep the rendering honest: through the keys, never
+ * duplicated literals; through the plain-data roomManager seam (R1),
+ * read-only, never opening or probing a socket (R7), and never
+ * re-sampling what task 4's sampler already owns.
+ */
+describe('network diagnostics live-status source pins (issue #295, task 5)', () => {
+  const TASK5_KEYS = [
+    'settings.liveStatusTitle',
+    'settings.relayRowOpen',
+    'settings.relayRowClosed',
+    'settings.handshakeFailuresCountOne',
+    'settings.handshakeFailuresCountOther',
+  ] as const
+
+  it('the section renders through the keys, reusing the existing vocabulary', () => {
+    expect(networkTabRaw).toContain("t('settings.liveStatusTitle')")
+    expect(networkTabRaw).toContain("t('settings.relayRowOpen')")
+    expect(networkTabRaw).toContain("t('settings.relayRowClosed')")
+    expect(networkTabRaw).toContain("tPlural('settings.handshakeFailuresCount'")
+    expect(networkTabRaw).toContain("t('settings.emptyTrackersHint')")
+    // The room rows reuse the header's link keys (task 3's vocabulary) —
+    // the mapping, never duplicated copy.
+    expect(networkTabRaw).toContain("'chat.linkDirect'")
+    expect(networkTabRaw).toContain("'chat.linkRelay'")
+    expect(networkTabRaw).toContain("'chat.linkMixed'")
+    for (const key of TASK5_KEYS) {
+      expect(en[key as keyof typeof en]).toBeTruthy()
+      expect(es[key as keyof typeof es]).toBeTruthy()
+    }
+  })
+
+  it('the hook reads the plain-data seam only (R1/R7) and never re-samples', () => {
+    expect(liveStatusRaw).toContain('getRelaySocketStates')
+    // No library import, no RTC/WebSocket global, no probe (R1/R7).
+    expect(liveStatusRaw).not.toMatch(/from '@trystero/)
+    expect(liveStatusRaw).not.toMatch(/new WebSocket|RTCPeerConnection/)
+    // Task 4's sampler owns getRoomTransport — the live-status hook must
+    // not fork a second sampling path (one sampler per concern). The
+    // guard matches CALLS, not docblock mentions of the rule itself.
+    expect(liveStatusRaw).not.toMatch(/getRoomTransport\s*\(/)
   })
 })

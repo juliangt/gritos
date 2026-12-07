@@ -331,6 +331,17 @@ describe('network diagnostics copy (issue #295)', () => {
     expect(en['settings.relayRowClosed']).toBe('offline')
     expect(es['settings.relayRowClosed']).toBe('sin conexión')
   })
+
+  it('pins the live-status handshake-failure count verbatim (#295, task 5)', () => {
+    // Task 5's one new copy: the muted per-room diagnostic ("· 2 handshake
+    // failures" — diagnostics, not alarm), rendered with tPlural's
+    // `…One`/`…Other` {count} convention. The es side keeps "handshake" as
+    // the technical loanword, matching the banner copy's register.
+    expect(en['settings.handshakeFailuresCountOne']).toBe('{count} handshake failure')
+    expect(es['settings.handshakeFailuresCountOne']).toBe('{count} fallo de handshake')
+    expect(en['settings.handshakeFailuresCountOther']).toBe('{count} handshake failures')
+    expect(es['settings.handshakeFailuresCountOther']).toBe('{count} fallos de handshake')
+  })
 })
 
 describe('glossary invariants (es.ts header, enforced)', () => {

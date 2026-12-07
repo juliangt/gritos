@@ -2886,3 +2886,57 @@ describe('Nostr transport contract (issue #132)', () => {
     }
   })
 })
+
+describe('getRelaySocketStates seam (issue #295, task 5 — R1/R7)', () => {
+  it('derives plain url → { open } rows from the pooled sockets, readyState 1 only', () => {
+    manager.setRelaySocketsProvider(() => ({
+      'wss://open.example': { readyState: 1 },
+      'wss://connecting.example': { readyState: 0 },
+      'wss://closing.example': { readyState: 2 },
+      'wss://closed.example': { readyState: 3 },
+    }))
+
+    const states = manager.getRelaySocketStates()
+
+    // Every non-OPEN readyState renders as "offline" — including the
+    // parked (closed) sockets of #291's direct mode, no special casing.
+    expect(states).toEqual({
+      'wss://open.example': { open: true },
+      'wss://connecting.example': { open: false },
+      'wss://closing.example': { open: false },
+      'wss://closed.example': { open: false },
+    })
+    // Plain data only: the raw WebSocket objects never leave the manager.
+    for (const state of Object.values(states)) {
+      expect(Object.keys(state)).toEqual(['open'])
+    }
+  })
+
+  it('an empty pool reads as an empty record (the UI notes the defaults then)', () => {
+    manager.setRelaySocketsProvider(() => ({}))
+    expect(manager.getRelaySocketStates()).toEqual({})
+  })
+
+  it('a provider throw degrades to the empty record, never an error surface', () => {
+    manager.setRelaySocketsProvider(() => {
+      throw new Error('socket inspect failed')
+    })
+    expect(manager.getRelaySocketStates()).toEqual({})
+  })
+
+  it('a nullish provider result reads as the empty record (trackersReachable parity)', () => {
+    manager.setRelaySocketsProvider(() => null as unknown as Record<string, { readyState: number }>)
+    expect(manager.getRelaySocketStates()).toEqual({})
+  })
+
+  it('reads the LIVE pool per call — no caching of a diagnostic (R7 read-only)', () => {
+    let sockets: Record<string, { readyState: number }> = {
+      'wss://relay.example': { readyState: 1 },
+    }
+    manager.setRelaySocketsProvider(() => sockets)
+
+    expect(manager.getRelaySocketStates()['wss://relay.example']).toEqual({ open: true })
+    sockets = { 'wss://relay.example': { readyState: 3 } }
+    expect(manager.getRelaySocketStates()['wss://relay.example']).toEqual({ open: false })
+  })
+})

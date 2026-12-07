@@ -333,6 +333,11 @@ export const es: Translations = {
   'settings.liveStatusTitle': 'Estado en vivo',
   'settings.relayRowOpen': 'conectado',
   'settings.relayRowClosed': 'sin conexión',
+  // Issue #295 (task 5) — the muted per-room handshake-failure count (the
+  // `…One`/`…Other` tPlural convention; diagnostics, not alarm). "handshake"
+  // stays the technical loanword, matching the banner copy's register.
+  'settings.handshakeFailuresCountOne': '{count} fallo de handshake',
+  'settings.handshakeFailuresCountOther': '{count} fallos de handshake',
 
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',

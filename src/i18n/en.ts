@@ -462,6 +462,15 @@ export const en = {
   'settings.liveStatusTitle': 'Live status',
   'settings.relayRowOpen': 'connected',
   'settings.relayRowClosed': 'offline',
+  /**
+   * Issue #295 (task 5) — the muted per-room diagnostic next to the room
+   * row: how many `handshake-failed` errors Task 2's memory-only counter
+   * recorded for the room. Diagnostics, not alarm — it renders only when
+   * the count is above 0, through the `…One`/`…Other` `tPlural` convention
+   * (`{count}` token, `common.peerCount` style).
+   */
+  'settings.handshakeFailuresCountOne': '{count} handshake failure',
+  'settings.handshakeFailuresCountOther': '{count} handshake failures',
 
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels

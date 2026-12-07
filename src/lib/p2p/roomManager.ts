@@ -663,6 +663,46 @@ export function trackersReachable(): boolean {
 }
 
 /**
+ * Issue #295 (task 5) — one pooled relay socket's live status as PLAIN data:
+ * `open` is the readyState-derived boolean the Network tab's live-status
+ * rows render (`settings.relayRowOpen`/`relayRowClosed`). Raw WebSocket
+ * objects never leave this module (R1: the UI reads this seam, not the
+ * library — and the DOM `WebSocket` type does not even exist in the node
+ * test environment, the reason `RelaySockets` is structural).
+ */
+export interface RelaySocketState {
+  /** True iff the socket's readyState is OPEN (1). */
+  readonly open: boolean
+}
+
+/**
+ * Issue #295 (task 5) — the pooled relay sockets as url → { open }, the
+ * read-only diagnostic behind the Network tab's live-status section (R7):
+ * it opens NOTHING and probes nothing — it reads the sockets the app
+ * already holds through the same injectable provider `trackersReachable`
+ * uses. A parked (direct mode), connecting or closed socket reports
+ * `open: false` — "offline" is the honest rendering of every non-OPEN
+ * readyState, so #291's parked pool needs no special casing here. The
+ * record only lists sockets the library currently pools: an evicted or
+ * retired relay has no row, and before the first join the record is empty
+ * (the UI notes the library defaults then). Guarded like every seam: a
+ * provider throw degrades to the empty record, never an error surface.
+ */
+export function getRelaySocketStates(): Record<string, RelaySocketState> {
+  let sockets: RelaySockets
+  try {
+    sockets = relaySocketsImpl() ?? {}
+  } catch {
+    return {}
+  }
+  const states: Record<string, RelaySocketState> = {}
+  for (const [url, socket] of Object.entries(sockets)) {
+    states[url] = { open: socket.readyState === 1 }
+  }
+  return states
+}
+
+/**
  * Issue #291 (R1) — direct mode: the user's explicit "no relays" state.
  * `setDirectMode(true)` parks every pooled relay socket through the
  * library's `setRelayConnectivity('offline')` — the sockets close and never
