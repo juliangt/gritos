@@ -1,3 +1,5 @@
+import { HIT_AREA } from '../common/hitArea'
+import { buttonStyle } from '../common/buttonStyles'
 import { NICKNAME_MAX_LENGTH } from '../../lib/nickname'
 import { useT } from '../../i18n/index'
 
@@ -15,29 +17,58 @@ import { useT } from '../../i18n/index'
  * `normalizeNickname`'s cap. Under it, the random-nickname helper ('leave
  * empty' IS an accepted path — the submit generates) and a live
  * length counter aligned right (`tabular-nums` keeps it from wobbling).
+ *
+ * Issue #292 review — the generator control moved INTO the field row (it
+ * used to be a text button in the action row, visually detached from the
+ * input it feeds): a glyph-only die button rides the row's end. The glyph
+ * is decoration (`aria-hidden`); the accessible name — and tooltip — stays
+ * the shared `onboarding.surpriseButton` string, so screen readers hear
+ * exactly what the old button said and the identically-glyphed room-name
+ * control stays distinguishable by its own name (roomSurpriseAria).
  */
 export function NicknameInput(props: {
   value: string
   onValueChange: (value: string) => void
   error: string | null
   disabled?: boolean
+  /** The generator callback; the button renders only when provided. */
+  onSurprise?: () => void
 }) {
   const t = useT()
+  const disabled = props.disabled === true
   return (
     <div className="flex flex-col gap-1">
-      <input
-        aria-label={t('common.yourNickname')}
-        name="nickname"
-        autoComplete="off"
-        spellCheck={false}
-        maxLength={NICKNAME_MAX_LENGTH}
-        placeholder={t('onboarding.nicknamePlaceholder')}
-        value={props.value}
-        disabled={props.disabled === true}
-        aria-invalid={props.error !== null}
-        onChange={(event) => props.onValueChange(event.target.value)}
-        className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
-      />
+      {/* The field row: input plus the inline generator (the join popover's
+          password-row recipe — input flex-1, glyph button with the shared
+          HIT_AREA box on its end). */}
+      <div className="flex min-h-10 items-center gap-1">
+        <input
+          aria-label={t('common.yourNickname')}
+          name="nickname"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={NICKNAME_MAX_LENGTH}
+          placeholder={t('onboarding.nicknamePlaceholder')}
+          value={props.value}
+          disabled={disabled}
+          aria-invalid={props.error !== null}
+          onChange={(event) => props.onValueChange(event.target.value)}
+          className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
+        />
+        {props.onSurprise !== undefined && (
+          <button
+            type="button"
+            onClick={props.onSurprise}
+            disabled={disabled}
+            aria-label={t('onboarding.surpriseButton')}
+            title={t('onboarding.surpriseButton')}
+            className={buttonStyle('ghost', 'px-1.5 text-lg leading-none text-muted hover:text-text') + ` ${HIT_AREA}`}
+          >
+            {/* Decoration only — the accessible name states the action. */}
+            <span aria-hidden="true">🎲</span>
+          </button>
+        )}
+      </div>
       <div className="flex items-baseline justify-between gap-2">
         <p className="text-xs text-muted">{t('onboarding.randomNicknameHint')}</p>
         <span className="text-xs text-muted tabular-nums" aria-hidden="true">

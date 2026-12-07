@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { en, type TranslationKey } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { NICKNAME_ADJECTIVES, NICKNAME_NOUNS } from '../src/lib/nickname'
 
 /**
  * Issue #119 phase 4 — the Spanish review gate. The native-quality pass
@@ -8,9 +9,9 @@ import { es } from '../src/i18n/es'
  *
  *  1. the load-bearing PRIVACY DISCLOSURES verbatim (P2P/IP exposure, the
  *     TURN storage notes, the panic final confirmation, the TOFU
- *     key-change warning, the file-encryption warnings) — a mistranslated
- *     disclosure is a privacy problem, so these are exact-text pins, not
- *     prose checks,
+ *     key-change warning, the file-encryption warnings, the onboarding
+ *     room visibility disclosures #292) — a mistranslated disclosure is a
+ *     privacy problem, so these are exact-text pins, not prose checks,
  *  2. the GLOSSARY invariants from the es.ts header (relay stays the
  *     loanword, room is always «sala», knock is «solicitud de contacto»,
  *     opt-in is «activación voluntaria»), with a dictionary-wide ban on
@@ -130,6 +131,19 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     )
   })
 
+  it('pins the onboarding room visibility disclosures (#292, R7)', () => {
+    // The room section's honest-privacy contract: a public room's name IS
+    // its address (knowing OR guessing it suffices to join) and Privada is
+    // the real isolation (name+password both required to find it, messages
+    // sealed) — both load-bearing, so verbatim pins.
+    expect(es['onboarding.roomPublicHint']).toBe(
+      'Una sala pública está abierta a cualquiera que conozca o adivine su nombre. Para una sala que solo pueda encontrar tu gente, elige Privada y comparte la contraseña solo con tu gente.',
+    )
+    expect(es['onboarding.roomPrivateHint']).toBe(
+      'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
+    )
+  })
+
   it('pins the collapsed knock-pill copy (audit G7, #272)', () => {
     expect(es['contact.knockPillCountOne']).toBe('{count} solicitud de contacto')
     expect(es['contact.knockPillCountOther']).toBe('{count} solicitudes de contacto')
@@ -162,6 +176,56 @@ describe('relay picker copy (issue #288)', () => {
   it('pins the chosen-relays summary plural pair in both es forms', () => {
     expect(es['onboarding.relaysSummaryOne']).toBe('Relays: {count} elegido')
     expect(es['onboarding.relaysSummaryOther']).toBe('Relays: {count} elegidos')
+  })
+})
+
+describe('onboarding room section copy (issue #292)', () => {
+  it('pins the ten room keys verbatim in both dictionaries', () => {
+    expect(en['onboarding.roomLegend']).toBe('Your room')
+    expect(es['onboarding.roomLegend']).toBe('Tu sala')
+    expect(en['onboarding.roomLabel']).toBe('Room name')
+    expect(es['onboarding.roomLabel']).toBe('Nombre de la sala')
+    expect(en['onboarding.roomNameAria']).toBe('Room name for your first chat')
+    expect(es['onboarding.roomNameAria']).toBe('Sala en la que entrarás al iniciar')
+    expect(en['onboarding.roomSurpriseAria']).toBe('Generate another room name')
+    expect(es['onboarding.roomSurpriseAria']).toBe('Generar otro nombre de sala')
+    expect(en['onboarding.roomModePublic']).toBe('Public')
+    expect(es['onboarding.roomModePublic']).toBe('Pública')
+    expect(en['onboarding.roomModePrivate']).toBe('Private')
+    expect(es['onboarding.roomModePrivate']).toBe('Privada')
+    expect(en['onboarding.roomPublicHint']).toBe(
+      'A public room is open to anyone who knows or guesses its name. For a room only your people can find, choose Private and share the password with them.',
+    )
+    expect(es['onboarding.roomPublicHint']).toBe(
+      'Una sala pública está abierta a cualquiera que conozca o adivine su nombre. Para una sala que solo pueda encontrar tu gente, elige Privada y comparte la contraseña solo con tu gente.',
+    )
+    expect(en['onboarding.roomPrivateHint']).toBe(
+      'With a password, the name is combined with it: only people you give BOTH to can join, and messages travel encrypted.',
+    )
+    expect(es['onboarding.roomPrivateHint']).toBe(
+      'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
+    )
+    expect(en['onboarding.roomSkipHint']).toBe(
+      'This is the shared #lobby: leave it as is (or empty) and you will join it as usual.',
+    )
+    expect(es['onboarding.roomSkipHint']).toBe(
+      'Este es el #lobby compartido: déjalo tal cual (o vacío) y entrarás en él como siempre.',
+    )
+  })
+
+  it('keeps the placeholder parity and its example a real generator output', () => {
+    // The placeholder's example is DATA, identical in both locales (the
+    // 'zorro-bravo' rule): fog + still + fox + bold must remain actual
+    // draws of the shared wordlists (generated room names are protocol
+    // data, never localized — the four-word draw is two noun-adjective
+    // pairs). A wordlist edit that drops any of the four words breaks this
+    // pin — the example travels with the lists.
+    expect(en['onboarding.roomPlaceholder']).toBe('e.g. fog-still-fox-bold')
+    expect(es['onboarding.roomPlaceholder']).toBe('p. ej. fog-still-fox-bold')
+    expect(NICKNAME_NOUNS).toContain('fog')
+    expect(NICKNAME_ADJECTIVES).toContain('still')
+    expect(NICKNAME_NOUNS).toContain('fox')
+    expect(NICKNAME_ADJECTIVES).toContain('bold')
   })
 })
 

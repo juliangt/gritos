@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { NicknameInput } from './NicknameInput'
+import { RoomPicker, type RoomMode } from './RoomPicker'
 import { RelayPicker } from './RelayPicker'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -7,6 +8,7 @@ import { Spinner } from '../common/Spinner'
 import { StyledSelect } from '../common/StyledSelect'
 import { BrandMark } from '../common/BrandMark'
 import { generateNickname, isValidNickname, normalizeNickname } from '../../lib/nickname'
+import { DEFAULT_ROOM_NAME, generateRoomName, isDefaultRoomDraft } from '../../lib/roomNames'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useAppStore, type ThemeChoice } from '../../stores/useAppStore'
@@ -15,11 +17,21 @@ import { setLanguagePreference, useT, type LanguageSetting } from '../../i18n/in
 import { LANGUAGE_OPTIONS, THEME_OPTIONS } from '../settings/appearanceOptions'
 
 /**
+ * The RF-02 room-name rule, mirrored from the manager's own pattern (the
+ * RoomPicker docs explain why it is not read from there): 1–32 chars of
+ * lowercase ascii letters, digits, hyphens and underscores. This is the
+ * enter-time gate; the picker mirrors it for its per-keystroke feedback,
+ * and the drift guard is the manager's behavior plus tests/roomNames.test.ts.
+ */
+const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
+
+/**
  * First-visit onboarding (RF-01, spec §10.2): centered screen over the
  * theme background with the favicon mark (the shared BrandMark, audit
  * G1 — extracted for reuse by C9), the typographic logo, the
- * nickname field with the random-nickname helper, the 'Surprise me'
- * generator and the 'Enter →' action. Entering persists the identity
+ * nickname field with the random-nickname helper and its inline die
+ * generator (issue #292 review — icon-only, riding the field row), the
+ * room section and the 'Enter →' action. Entering persists the identity
  * profile and — when `autoJoinLobby` is on — joins #lobby, which becomes
  * the initial active view. A '#room' deep link (issue #41) is carried
  * through: after the nickname is chosen the linked room is joined and
@@ -50,6 +62,37 @@ import { LANGUAGE_OPTIONS, THEME_OPTIONS } from '../settings/appearanceOptions'
  *   list at join time (`buildSwarmConfig`), so a choice made in the
  *   picker reaches the first connection with no enter-code change (the
  *   picker only writes settings storage — its R1).
+ * - Issue #292 — the room section rides INSIDE the enter form (between
+ *   the nickname field and the action row): the RoomPicker's plain fields
+ *   carry no nested-form hazard (unlike RelayPicker, it renders no form
+ *   of its own), so the choice lands in the same submit. The screen owns
+ *   the three drafts plus the room error; the picker renders and
+ *   validates but never joins (its own R1, one step past #288's).
+ *   Decision 1b of the issue: choosing a room flips `autoJoinLobby` off
+ *   once in the enter path — every later visit (ChatLayout's own
+ *   auto-join reads the same setting) lands on the no-room empty state
+ *   with the chosen room under Recents instead of `#lobby`. The behavior
+ *   rules R1–R8 all hold here:
+ *   R1 — a `#room=` deep link wins: the section does not even render
+ *   (the linked-room hint stands alone) and `enter` ignores the choice
+ *   entirely, running today's sequence untouched (nothing flipped);
+ *   R2 — Private is the existing §9.3/§9.4 password room, joined through
+ *   the ordinary `joinRoomFocused` password argument (no new crypto);
+ *   R3 — one draw per screen: the field arrives written with the shared
+ *   lobby default (issue #292 review — today's destination, visible) and
+ *   only the inline die redraws it;
+ *   R4 — an empty (or whitespace) name is today's behavior byte-for-byte,
+ *   while an invalid name blocks Enter with the join popover's inline
+ *   error, the same discipline as the nickname check;
+ *   R5 — Enter joins the chosen room and focuses it INSTEAD of the
+ *   lobby, the PBKDF2 passes riding the existing 'Entering…' busy state;
+ *   a failed join degrades exactly like today's lobby failure
+ *   (`joinRoomFocused` resolves `{ error }` — the chat opens and the
+ *   no-room empty state offers the join form);
+ *   R6 — the lobby auto-join skip falls out of the 1b flip itself;
+ *   R7 — the honest privacy copy is the picker's (Task 2's strings);
+ *   R8 — no new `gritos:*` key: the only persistence is the existing
+ *   `autoJoinLobby` setting flip, and the password is never stored.
  */
 export function OnboardingScreen() {
   const t = useT()
@@ -63,6 +106,16 @@ export function OnboardingScreen() {
   // Issue #41 — room requested by a share link, read once on mount for the
   // hint line (the join re-reads the hash on 'Enter').
   const [linkedRoom] = useState(() => parseRoomHash(window.location.hash))
+  // Issue #292 — the room section's drafts, ALL parent-owned (the picker is
+  // controlled). The field arrives written with the shared lobby default
+  // (issue #292 review): today's destination is the visible starting state,
+  // and only the inline die replaces it with a drawn four-word name. With a
+  // '#room' deep link (R1) the section does not render, so these stay at
+  // their initial values and are ignored by `enter`.
+  const [roomName, setRoomName] = useState(() => DEFAULT_ROOM_NAME)
+  const [roomMode, setRoomMode] = useState<RoomMode>('public')
+  const [roomPassword, setRoomPassword] = useState('')
+  const [roomError, setRoomError] = useState<string | null>(null)
   const { enterWithNickname, joinRoomFocused } = useRoomManager({
     // The identity is created on 'Enter' with the chosen nickname; an
     // anonymous ephemeral identity must not be generated on mount.
@@ -73,9 +126,20 @@ export function OnboardingScreen() {
   const theme = useSettingsStore((state) => state.settings.theme)
   const setSettings = useSettingsStore((state) => state.setSettings)
 
+  // The nickname generator callback, handed to NicknameInput's inline die
+  // (the glyph button rides the field row; the accessible name is the
+  // shared onboarding.surpriseButton string).
   const surprise = () => {
     setValue(generateNickname())
     setError(null)
+  }
+
+  // Issue #292 — the room section's INJECTED draw (R3): only the room
+  // field's inline die redraws, and a fresh name retires any enter-time
+  // room error (the same contract the nickname generator holds).
+  const surpriseRoom = () => {
+    setRoomName(generateRoomName())
+    setRoomError(null)
   }
 
   const enter = async (event: FormEvent<HTMLFormElement>) => {
@@ -90,11 +154,64 @@ export function OnboardingScreen() {
       return
     }
 
+    // Issue #292 — the room branch, resolved BEFORE the identity exists so
+    // there is no half-entered state: every refusal lands here, identity
+    // untouched (the same discipline as the nickname check above).
+    // R1 — a deep link wins: the mount-time read already proved a hash, so
+    // the choice is ignored ENTIRELY (no flip, no chosen-room join) and
+    // today's sequence below runs byte-for-byte (the section is not even
+    // rendered, so the drafts hold their initial values).
+    let chosenRoom: { name: string; password?: string } | null = null
+    if (linkedRoom === null) {
+      // R4 + review — the UNTOUCHED default (an empty field, or the lobby
+      // name the field arrives written with) = today's behavior
+      // byte-for-byte: no room branch at all, lobby per `autoJoinLobby`,
+      // nothing flipped — writing `lobby` in the field must not turn the
+      // default first visit into a "choice".
+      const trimmedRoom = roomName.trim()
+      if (trimmedRoom !== '' && !isDefaultRoomDraft(roomName)) {
+        // RF-02 normalization (trim → lowercase → whitespace runs '-'),
+        // then the manager's own pattern; an invalid name blocks Enter
+        // with the join popover's inline error.
+        const normalizedRoom = trimmedRoom.toLowerCase().replace(/\s+/g, '-')
+        if (!ROOM_NAME_PATTERN.test(normalizedRoom)) {
+          setRoomError(t('settings.invalidRoomName'))
+          return
+        }
+        // R2 — Private is the §9.3/§9.4 password room: the empty-password
+        // refusal reuses the popover's exact inline error.
+        if (roomMode === 'private' && roomPassword === '') {
+          setRoomError(t('settings.emptyRoomPassword'))
+          return
+        }
+        // Decision 1b — choosing a room flips the session's lobby
+        // auto-join off ONCE, BEFORE any join: ChatLayout's own boot
+        // auto-join reads this same setting, so the flip is what keeps
+        // the chosen room from being joined alongside `#lobby` now and on
+        // every later visit (R6). No new settings field, no ChatLayout
+        // change, and the password never persists (R8; #31 keeps private
+        // names out of Recents).
+        chosenRoom = {
+          name: normalizedRoom,
+          password: roomMode === 'private' ? roomPassword : undefined,
+        }
+        setSettings({ autoJoinLobby: false })
+      }
+    }
+
     busyRef.current = true
     setEntering(true)
     try {
       await enterWithNickname(nickname)
-      if (useSettingsStore.getState().settings.autoJoinLobby) {
+      if (chosenRoom !== null) {
+        // R5 — the chosen room INSTEAD of the lobby (the private mode's
+        // two PBKDF2 passes ride the existing 'Entering…' busy state).
+        // `joinRoomFocused` resolves `{ error }` instead of rejecting, so
+        // a failed join degrades exactly like today's lobby failure: the
+        // identity stays, the chat opens and the no-room empty state
+        // offers the join form.
+        await joinRoomFocused(chosenRoom.name, chosenRoom.password)
+      } else if (useSettingsStore.getState().settings.autoJoinLobby) {
         await joinRoomFocused('lobby')
       }
       // Issue #41 — a '#room' deep link survives onboarding: the linked
@@ -187,20 +304,55 @@ export function OnboardingScreen() {
             }}
             error={error}
             disabled={entering}
+            onSurprise={surprise}
           />
         </label>
 
-        {/* Audit A5 — both onboarding actions were ~36 px tall; the
-            ACTION_AREA floor brings them to 40 px. */}
+        {/* Issue #292 — the room section, INSIDE the enter form between the
+            nickname field and the action row: plain fields only, so the
+            nested-form hazard that keeps RelayPicker outside does not apply.
+            R1 — with a deep link the section does not render at all: the
+            linked-room hint below stands alone and `enter` ignores the
+            choice. Every draft handler also clears the enter-time room
+            error (editing the field retires a stale refusal, the nickname
+            input's own contract). */}
+        {linkedRoom === null && (
+          <>
+            <RoomPicker
+              name={roomName}
+              onNameChange={(next) => {
+                setRoomName(next)
+                setRoomError(null)
+              }}
+              mode={roomMode}
+              onModeChange={(mode) => {
+                setRoomMode(mode)
+                setRoomError(null)
+              }}
+              password={roomPassword}
+              onPasswordChange={(next) => {
+                setRoomPassword(next)
+                setRoomError(null)
+              }}
+              surprise={surpriseRoom}
+              disabled={entering}
+            />
+            {/* The enter-time refusal (invalid name / empty Private
+                password) — the parent's OWN alert line, distinct from the
+                picker's per-keystroke invalid-name feedback. */}
+            {roomError !== null && (
+              <p role="alert" className="text-xs text-danger">
+                {roomError}
+              </p>
+            )}
+          </>
+        )}
+
+        {/* Issue #292 review — both generator controls moved inline into
+            their own fields (NicknameInput's and RoomPicker's die glyphs),
+            so this row carries only the primary action. Audit A5 — the
+            ACTION_AREA floor stays on it. */}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={surprise}
-            disabled={entering}
-            className={buttonStyle('secondary', 'px-3 py-2 text-sm') + ` ${ACTION_AREA}`}
-          >
-            {t('onboarding.surpriseButton')}
-          </button>
           <button
             type="submit"
             disabled={entering}
@@ -218,7 +370,13 @@ export function OnboardingScreen() {
             )}
           </button>
         </div>
-        {autoJoinLobby && (
+        {/* Issue #292 — the #lobby note keeps its `autoJoinLobby` condition
+            but must never promise the lobby next to a chosen room: with a
+            drawn/typed room name in the field, Enter joins THAT room (and
+            flips the setting), so the note only stands for a deep-link
+            screen (today's layout, R1) or the untouched lobby default (the
+            skip the section's own hint offers). */}
+        {autoJoinLobby && (linkedRoom !== null || isDefaultRoomDraft(roomName)) && (
           <p className="text-center text-xs text-muted">{t('onboarding.lobbyHint')}</p>
         )}
         {linkedRoom !== null && (

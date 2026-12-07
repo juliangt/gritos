@@ -1077,6 +1077,33 @@ export const es: Translations = {
   'onboarding.linkedRoomSuffix': 'del enlace compartido.',
   'onboarding.insecureContextError': 'No se pudo crear la identidad local (contexto no seguro).',
 
+  // Issue #292 — the room section of the enter form (between the nickname
+  // field and the action row): the destination room's name (arriving
+  // written with the shared lobby default, redrawn as a four-word name by
+  // the inline dice control) and its visibility — Pública (today's plain
+  // named room) or Privada (the existing §9.3/§9.4 password room). The
+  // Privada password row REUSES the join popover's keys
+  // (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
+  // settings.emptyRoomPassword, settings.encryptedRoomHint) — no re-wording
+  // of load-bearing privacy strings. The two hints are the honest-privacy
+  // contract (R7): a public room's name IS its address, Privada the real
+  // isolation — pinned verbatim in tests/i18nSpanish.test.ts. The example in
+  // the placeholder is DATA (a real `fog`+`still`+`fox`+`bold` draw of
+  // lib/nickname's wordlists), identical in both locales like 'zorro-bravo'.
+  'onboarding.roomLegend': 'Tu sala',
+  'onboarding.roomLabel': 'Nombre de la sala',
+  'onboarding.roomPlaceholder': 'p. ej. fog-still-fox-bold',
+  'onboarding.roomNameAria': 'Sala en la que entrarás al iniciar',
+  'onboarding.roomSurpriseAria': 'Generar otro nombre de sala',
+  'onboarding.roomModePublic': 'Pública',
+  'onboarding.roomModePrivate': 'Privada',
+  'onboarding.roomPublicHint':
+    'Una sala pública está abierta a cualquiera que conozca o adivine su nombre. Para una sala que solo pueda encontrar tu gente, elige Privada y comparte la contraseña solo con tu gente.',
+  'onboarding.roomPrivateHint':
+    'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
+  'onboarding.roomSkipHint':
+    'Este es el #lobby compartido: déjalo tal cual (o vacío) y entrarás en él como siempre.',
+
   // Issue #288 — el selector de relays de la pantalla de acceso: el resumen
   // de elegidos (par de plural …One/…Other junto a la línea de
   // predeterminados), la leyenda del grupo y las etiquetas de modo, las dos
