@@ -437,6 +437,19 @@ export const en = {
   'settings.removeTrackerRowLabel': 'Remove relay {index}',
   'settings.removeTrackerTitle': 'Remove relay',
 
+  /**
+   * Issue #291 (R7) — the Settings → Network direct-mode switch, rendered
+   * under the relay list (both answer "which relays am I using"). The hint
+   * states the honest cost of the mode; the locked hint replaces the
+   * relay-list editor and the reconnect/apply control while the mode is on
+   * (edits made while the relays are parked could not reach the woken
+   * sockets of the already-open rooms).
+   */
+  'settings.directModeLabel': 'Direct mode (P2P only)',
+  'settings.directModeHint':
+    'Disconnects all relays. Current conversations continue peer-to-peer; no new peer can find you until you turn it off.',
+  'settings.directModeLockedHint': 'Turn off direct mode to edit the relay list.',
+
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
    * and the per-row accessible names live here. */
@@ -577,6 +590,20 @@ export const en = {
    */
   'chat.insecureContextBanner':
     'Could not connect — WebRTC and encryption require HTTPS or localhost (insecure context). See the README for serving the app over HTTPS.',
+
+  /**
+   * Issue #291 — the direct-mode indicators (Tasks 4–5 render these): the
+   * header chip shown while the mode parks the relays (`directChip` visible
+   * label, `directChipAria` its accessible name/title), and the calm,
+   * neutral peer-lost banner that replaces the red network banner while the
+   * mode is on and the active room runs peerless (R5 — a disconnection the
+   * user chose is never a network error), with its re-enable action.
+   */
+  'chat.directChip': 'Direct',
+  'chat.directChipAria': 'Direct mode: relays disconnected. You only talk with your current peers.',
+  'chat.directPeerLostBanner':
+    'Direct mode: relays are off and nobody is connected. Re-enable relays to find people again.',
+  'chat.directPeerLostReenable': 'Re-enable relays',
 
   /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +

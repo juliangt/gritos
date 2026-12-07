@@ -144,6 +144,17 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     )
   })
 
+  it('pins the direct-mode peer-lost banner and its action (#291, R5)', () => {
+    // R5 — a disconnection the user chose never renders as a network error:
+    // while direct mode parks the relays and the room runs peerless, this
+    // calm honest line (with its re-enable action) replaces the red banner,
+    // so both stay verbatim like the other honest-state disclosures.
+    expect(es['chat.directPeerLostBanner']).toBe(
+      'Modo directo: los relays están apagados y nadie está conectado. Reactiva los relays para encontrar gente.',
+    )
+    expect(es['chat.directPeerLostReenable']).toBe('Reactivar relays')
+  })
+
   it('pins the collapsed knock-pill copy (audit G7, #272)', () => {
     expect(es['contact.knockPillCountOne']).toBe('{count} solicitud de contacto')
     expect(es['contact.knockPillCountOther']).toBe('{count} solicitudes de contacto')
@@ -226,6 +237,41 @@ describe('onboarding room section copy (issue #292)', () => {
     expect(NICKNAME_ADJECTIVES).toContain('still')
     expect(NICKNAME_NOUNS).toContain('fox')
     expect(NICKNAME_ADJECTIVES).toContain('bold')
+  })
+})
+
+describe('direct-mode copy (issue #291)', () => {
+  it('pins the seven direct-mode keys verbatim in both dictionaries', () => {
+    // The Settings → Network switch (under the relay list), its honest hint
+    // and the locked hint for the relay editor (R7), plus the header chip
+    // and the peer-lost banner pair (R5) — Tasks 4–5 render these keys, so
+    // the exact copy travels pinned through both dictionaries.
+    expect(en['settings.directModeLabel']).toBe('Direct mode (P2P only)')
+    expect(es['settings.directModeLabel']).toBe('Modo directo (solo P2P)')
+    expect(en['settings.directModeHint']).toBe(
+      'Disconnects all relays. Current conversations continue peer-to-peer; no new peer can find you until you turn it off.',
+    )
+    expect(es['settings.directModeHint']).toBe(
+      'Desconecta todos los relays. Las conversaciones actuales siguen entre pares; nadie nuevo puede encontrarte hasta que lo apagues.',
+    )
+    expect(en['settings.directModeLockedHint']).toBe('Turn off direct mode to edit the relay list.')
+    expect(es['settings.directModeLockedHint']).toBe('Apaga el modo directo para editar la lista de relays.')
+    expect(en['chat.directChip']).toBe('Direct')
+    expect(es['chat.directChip']).toBe('Directo')
+    expect(en['chat.directChipAria']).toBe(
+      'Direct mode: relays disconnected. You only talk with your current peers.',
+    )
+    expect(es['chat.directChipAria']).toBe(
+      'Modo directo: relays desconectados. Solo hablas con tus pares actuales.',
+    )
+    expect(en['chat.directPeerLostBanner']).toBe(
+      'Direct mode: relays are off and nobody is connected. Re-enable relays to find people again.',
+    )
+    expect(es['chat.directPeerLostBanner']).toBe(
+      'Modo directo: los relays están apagados y nadie está conectado. Reactiva los relays para encontrar gente.',
+    )
+    expect(en['chat.directPeerLostReenable']).toBe('Re-enable relays')
+    expect(es['chat.directPeerLostReenable']).toBe('Reactivar relays')
   })
 })
 
