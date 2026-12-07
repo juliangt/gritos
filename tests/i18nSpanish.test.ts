@@ -215,14 +215,17 @@ describe('onboarding room section copy (issue #292)', () => {
 
   it('keeps the placeholder parity and its example a real generator output', () => {
     // The placeholder's example is DATA, identical in both locales (the
-    // 'zorro-bravo' rule): fog + still must remain actual draws of the
-    // shared wordlists (generated room names are protocol data, never
-    // localized). A wordlist edit that drops either word breaks this pin —
-    // the example travels with the lists.
-    expect(en['onboarding.roomPlaceholder']).toBe('e.g. fog-still')
-    expect(es['onboarding.roomPlaceholder']).toBe('p. ej. fog-still')
+    // 'zorro-bravo' rule): fog + still + fox + bold must remain actual
+    // draws of the shared wordlists (generated room names are protocol
+    // data, never localized — the four-word draw is two noun-adjective
+    // pairs). A wordlist edit that drops any of the four words breaks this
+    // pin — the example travels with the lists.
+    expect(en['onboarding.roomPlaceholder']).toBe('e.g. fog-still-fox-bold')
+    expect(es['onboarding.roomPlaceholder']).toBe('p. ej. fog-still-fox-bold')
     expect(NICKNAME_NOUNS).toContain('fog')
     expect(NICKNAME_ADJECTIVES).toContain('still')
+    expect(NICKNAME_NOUNS).toContain('fox')
+    expect(NICKNAME_ADJECTIVES).toContain('bold')
   })
 })
 

@@ -479,9 +479,10 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
 describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
   it('renders the section with a generated prefill (R3): re-renders never redraw it and the lobby promises stand down', () => {
     render(<OnboardingScreen />)
-    // R3 — the prefill is a real generator draw (noun-adjective), already
-    // in the field on the first paint.
-    expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+$/)
+    // R3 — the prefill is a real generator draw (two noun-adjective
+    // pairs, the four-word review shape), already in the field on the
+    // first paint.
+    expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/)
     expect(screen.getByText(`#${roomInput().value}`)).toBeInTheDocument()
     // R3 — a re-render (the mode flip) must not redraw the name: one draw
     // per screen, only the Surprise button rotates it.

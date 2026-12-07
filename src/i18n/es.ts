@@ -1079,7 +1079,7 @@ export const es: Translations = {
 
   // Issue #292 — the room section of the enter form (between the nickname
   // field and the action row): the destination room's name (pre-filled ONCE
-  // with a generated noun-adjective name, rotatable by the Surprise button)
+  // with a generated four-word name, rotatable by the inline dice control)
   // and its visibility — Pública (today's plain named room) or Privada (the
   // existing §9.3/§9.4 password room). The Privada password row REUSES the
   // join popover's keys (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
@@ -1087,11 +1087,11 @@ export const es: Translations = {
   // of load-bearing privacy strings. The two hints are the honest-privacy
   // contract (R7): a public room's name IS its address, Privada the real
   // isolation — pinned verbatim in tests/i18nSpanish.test.ts. The example in
-  // the placeholder is DATA (a real `fog`+`still` draw of lib/nickname's
-  // wordlists), identical in both locales like 'zorro-bravo'.
+  // the placeholder is DATA (a real `fog`+`still`+`fox`+`bold` draw of
+  // lib/nickname's wordlists), identical in both locales like 'zorro-bravo'.
   'onboarding.roomLegend': 'Tu sala',
   'onboarding.roomLabel': 'Nombre de la sala',
-  'onboarding.roomPlaceholder': 'p. ej. fog-still',
+  'onboarding.roomPlaceholder': 'p. ej. fog-still-fox-bold',
   'onboarding.roomNameAria': 'Sala en la que entrarás al iniciar',
   'onboarding.roomSurpriseAria': 'Generar otro nombre de sala',
   'onboarding.roomModePublic': 'Pública',

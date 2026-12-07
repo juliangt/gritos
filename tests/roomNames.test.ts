@@ -5,23 +5,31 @@ import { generateRoomName } from '../src/lib/roomNames'
 
 /**
  * Issue #292 — the room generator re-uses the nickname wordlists verbatim
- * (decision 2: one curated source), so every draw must be a lowercase
- * noun-adjective pair. The RF-02 room rules (normalizeRoomName /
- * ROOM_NAME_PATTERN, defined in lib/p2p/roomManager.ts) are asserted HERE
- * because the pure generator module itself must not import roomManager
- * (that would drag trystero + i18n into it).
+ * (decision 2: one curated source) into a FOUR-word draw
+ * ('noun-adjective-noun-adjective', the 2026-12-07 review shape). The RF-02
+ * room rules (normalizeRoomName / ROOM_NAME_PATTERN, defined in
+ * lib/p2p/roomManager.ts) are asserted HERE because the pure generator
+ * module itself must not import roomManager (that would drag trystero +
+ * i18n into it).
  */
 
-/** Generated shape: lowercase noun-adjective, ascii charset, one hyphen. */
-const GENERATED_PATTERN = /^[a-z]+-[a-z]+$/
+/** Generated shape: two lowercase noun-adjective pairs, three hyphens. */
+const GENERATED_PATTERN = /^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/
 
 describe('generateRoomName (issue #292: home-room picker)', () => {
-  it('produces valid noun-adjective room names', () => {
+  it('produces valid four-word room names', () => {
     for (let i = 0; i < 200; i += 1) {
       const name = generateRoomName()
       expect(typeof name).toBe('string')
       expect(name).not.toBe('')
       expect(name).toMatch(GENERATED_PATTERN)
+      // Exactly two noun-adjective pairs: the segments alternate kinds.
+      const segments = name.split('-')
+      expect(segments).toHaveLength(4)
+      expect(NICKNAME_NOUNS).toContain(segments[0])
+      expect(NICKNAME_ADJECTIVES).toContain(segments[1])
+      expect(NICKNAME_NOUNS).toContain(segments[2])
+      expect(NICKNAME_ADJECTIVES).toContain(segments[3])
     }
   })
 
@@ -93,18 +101,22 @@ describe('roomNames wordlists (issue #292: modulo-indexing safety)', () => {
     }
   })
 
-  it('every noun-adjective combination passes the RF-02 rules', () => {
-    // Full compliance proof by construction: normalizeRoomName is the
-    // identity on all ~60×60 combinations, none exceeds the 32-char cap.
-    let longest = ''
-    for (const noun of NICKNAME_NOUNS) {
-      for (const adjective of NICKNAME_ADJECTIVES) {
-        const combination = `${noun}-${adjective}`
-        expect(combination).toMatch(ROOM_NAME_PATTERN)
-        expect(normalizeRoomName(combination)).toBe(combination)
-        if (combination.length > longest.length) longest = combination
-      }
+  it('four-word combinations can exceed the cap, so the retry carries the compliance', () => {
+    // The two-word draw fit the 32-char cap by construction; four words do
+    // NOT (the longest pair of nouns + adjectives blows past it), which is
+    // exactly why generateRoomName's retry loop redraws over-length
+    // candidates. Pin both halves of that fact deterministically.
+    const longestNouns = [...NICKNAME_NOUNS].sort((a, b) => b.length - a.length)
+    const longestAdjectives = [...NICKNAME_ADJECTIVES].sort((a, b) => b.length - a.length)
+    const worst = `${longestNouns[0]}-${longestAdjectives[0]}-${longestNouns[1]}-${longestAdjectives[1]}`
+    expect(worst.length).toBeGreaterThan(32)
+    // …and every REAL draw (500 rounds — the retry discipline in action)
+    // stays inside the RF-02 rules.
+    for (let i = 0; i < 500; i += 1) {
+      const name = generateRoomName()
+      expect(name).toMatch(ROOM_NAME_PATTERN)
+      expect(name.length).toBeLessThanOrEqual(32)
+      expect(normalizeRoomName(name)).toBe(name)
     }
-    expect(longest.length).toBeLessThanOrEqual(32)
   })
 })

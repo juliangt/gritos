@@ -1,12 +1,14 @@
 /**
  * Random room-name generator for the home-room picker — issue #292:
- * draws 'noun-adjective' room names (e.g. 'fox-bold') so a new room can
- * start from one friendly suggested name instead of a blank input.
+ * draws four-word room names ('noun-adjective-noun-adjective', e.g.
+ * 'fog-still-fox-bold') so a new room can start from one friendly
+ * suggested name instead of a blank input.
  *
  * Decision 2 of issue #292 — ONE curated source of words: the wordlists
  * are `NICKNAME_NOUNS`/`NICKNAME_ADJECTIVES` from `lib/nickname.ts`,
  * re-used verbatim (they already proved friendly and collision-safe for
- * nicknames per RF-01, and the noun-adjective shape matches).
+ * nicknames per RF-01, and the alternating noun-adjective rhythm carries
+ * over: two pairs per room name).
  *
  * Purity contract of this module: its ONLY import is `lib/nickname.ts`.
  * Generated names are protocol data (they normalize through
@@ -37,21 +39,29 @@ function pick(list: readonly string[]): string {
 }
 
 /**
- * Random 'noun-adjective' room name (e.g. 'fox-bold') for the home-room
- * picker (issue #292). Guaranteed not to repeat the immediately previous
- * ROOM-name draw (retry loop of up to 8 attempts, the same pattern as
- * `generateNickname` — but against this module's own previous-draw
- * state), so consecutive calls always differ.
+ * Random four-word room name ('noun-adjective-noun-adjective', e.g.
+ * 'fog-still-fox-bold') for the home-room picker (issue #292; the four-word
+ * shape is the maintainer's 2026-12-07 review tweak of the original
+ * two-word draw — more entropy per room, the nickname generator stays at
+ * its RF-01-pinned two-word shape). Guaranteed not to repeat the
+ * immediately previous ROOM-name draw (retry loop of up to 8 attempts, the
+ * same pattern as `generateNickname` — but against this module's own
+ * previous-draw state), so consecutive calls always differ.
  *
- * Valid per the RF-02 room rules by construction: the wordlists are
- * lowercase ascii, so `normalizeRoomName` is the identity on every draw,
- * and the longest combination ('lighthouse-talkative', 20 chars) stays
- * well under the ROOM_NAME_PATTERN 32-char cap.
+ * Valid per the RF-02 room rules: the wordlists are lowercase ascii, so
+ * `normalizeRoomName` is the identity on every draw, but four words do NOT
+ * fit the 32-char cap by construction (the worst four words total 41
+ * chars), so the same retry loop also redraws any over-length candidate —
+ * with ~3600² combinations averaging well under the cap, 8 attempts keep
+ * the residual unreachable in practice (tests pin 500 real draws inside
+ * the pattern).
  */
 export function generateRoomName(): string {
-  let candidate = `${pick(NICKNAME_NOUNS)}-${pick(NICKNAME_ADJECTIVES)}`
-  for (let attempt = 0; attempt < 8 && candidate === lastRoomName; attempt += 1) {
-    candidate = `${pick(NICKNAME_NOUNS)}-${pick(NICKNAME_ADJECTIVES)}`
+  const draw = (): string =>
+    `${pick(NICKNAME_NOUNS)}-${pick(NICKNAME_ADJECTIVES)}-${pick(NICKNAME_NOUNS)}-${pick(NICKNAME_ADJECTIVES)}`
+  let candidate = draw()
+  for (let attempt = 0; attempt < 8 && (candidate === lastRoomName || candidate.length > 32); attempt += 1) {
+    candidate = draw()
   }
   lastRoomName = candidate
   return candidate

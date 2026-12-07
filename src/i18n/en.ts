@@ -1551,7 +1551,7 @@ export const en = {
   /**
    * Issue #292 — the room section of the enter form (between the nickname
    * field and the action row): the destination room's name (pre-filled ONCE
-   * with a generated noun-adjective name, rotatable by the Surprise button)
+   * with a generated four-word name, rotatable by the inline dice control)
    * and its visibility — Public (today's plain named room) or Private (the
    * existing §9.3/§9.4 password room). The Private password row REUSES the
    * join popover's keys (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
@@ -1565,17 +1565,18 @@ export const en = {
    * destination context instead, so the field cannot be confused with the
    * sidebar join form's room-name input. */
   'onboarding.roomLabel': 'Room name',
-  /** Example placeholder — a REAL generator draw (noun `fog` + adjective
-   * `still` of lib/nickname's wordlists), identical in both locales like
-   * 'zorro-bravo': generated names are protocol data, only the frame
-   * translates. tests/i18nSpanish.test.ts pins the example honest. */
-  'onboarding.roomPlaceholder': 'e.g. fog-still',
+  /** Example placeholder — a REAL generator draw (nouns `fog`/`fox`,
+   * adjectives `still`/`bold` of lib/nickname's wordlists), identical in
+   * both locales like 'zorro-bravo': generated names are protocol data,
+   * only the frame translates. tests/i18nSpanish.test.ts pins the example
+   * honest. */
+  'onboarding.roomPlaceholder': 'e.g. fog-still-fox-bold',
   /** Accessible name: two room-name inputs exist in the app (this one and
    * the sidebar join form), so this names its onboarding role. */
   'onboarding.roomNameAria': 'Room name for your first chat',
-  /** Accessible name of the section's Surprise button — same visible text
-   * as the nickname generator's, so it carries its own name to stay
-   * distinguishable to screen readers. */
+  /** Accessible name of the section's dice control (a glyph, aria-hidden —
+   * this name IS the control for screen readers) — it distinguishes the
+   * room draw from the nickname generator's own inline control. */
   'onboarding.roomSurpriseAria': 'Generate another room name',
   /** The visibility pick: the labels name the two REAL kinds — Private IS
    * the existing password room, no third kind hides behind them. */
