@@ -41,7 +41,16 @@ import { Toggle } from './Toggle'
  * refusal renders its own honest line (`relayEntryErrorText`; uppercase
  * `WSS://` spellings pass, fragments/credentials/legacy BitTorrent
  * trackers/duplicates are refused specifically) and at the MAX_RELAYS cap
- * the Add-relay button disables with the cap hint beside it.
+ * the Add-relay button disables with the cap hint beside it. Issue #291
+ * (R7): the direct-mode switch sits under the relay list (both answer
+ * "which relays am I using") and acts immediately through the app store's
+ * `setDirectMode` — the same single-truth path the chat banner uses, no
+ * apply step. While the mode parks the relays, the relay-list editor and
+ * the Reconnect-all control render disabled with the locked hint beside
+ * them (edits made while parked could not reach the woken sockets of the
+ * already-open rooms); the saved list stays readable, only editing locks,
+ * and the switch itself is never in the disabled set — turning the mode
+ * OFF from here is the recovery path.
  */
 
 /**
@@ -141,6 +150,12 @@ export function NetworkTab() {
   const setSettings = useSettingsStore((state) => state.setSettings)
   // Never bootstraps an identity; reconnect-all acts on the session only.
   const { reconnectAll } = useRoomManager({ ensureIdentity: false })
+  // Issue #291 — the session-only direct-mode flag and its single UI entry.
+  // The action drives the roomManager transport seam first (park/wake the
+  // relay pool) and then mirrors the choice into the flag, so the switch,
+  // the header chip and the chat banner all read one truth. Never persisted.
+  const directMode = useAppStore((state) => state.directMode)
+  const setDirectMode = useAppStore((state) => state.setDirectMode)
 
   // Audit F3 — "something live": at least one room has actually connected
   // (peers on the mesh) or a DM channel (room-backed, manual or global) is
@@ -284,9 +299,13 @@ export function NetworkTab() {
   // Audit F3 — the B7 consent pattern: with something live, Reconnect-all
   // opens the shared ConfirmDialog first (cancel/Esc/backdrop abort); with
   // nothing live it acts immediately — no pointless dialog. The manager call
-  // itself is untouched.
+  // itself is untouched. Issue #291 (R4/R7) — direct mode refuses the sweep
+  // at the seam (it would tear down the live channels the mode preserves),
+  // so the parked state short-circuits here too: the button renders
+  // disabled, and even a forced click cannot start a sweep whose promise
+  // would only reject.
   const requestReconnectAll = (): void => {
-    if (reconnecting) return
+    if (reconnecting || directMode) return
     if (hasLiveConnections) setReconnectConfirmOpen(true)
     else void runReconnectAll()
   }
@@ -312,13 +331,16 @@ export function NetworkTab() {
               placeholder="wss://relay.example:443"
               aria-label={t('settings.trackerRowLabel', { index: index + 1 })}
               aria-invalid={refusedRelayReason(trackerDraft, index) !== null}
+              disabled={directMode}
+              title={directMode ? t('settings.directModeLockedHint') : undefined}
               onChange={(event) => updateTrackerRow(index, event.target.value)}
               className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
             />
             <button
               type="button"
               aria-label={t('settings.removeTrackerRowLabel', { index: index + 1 })}
-              title={t('settings.removeTrackerTitle')}
+              title={directMode ? t('settings.directModeLockedHint') : t('settings.removeTrackerTitle')}
+              disabled={directMode}
               onClick={() => removeTrackerRow(index)}
               className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
             >
@@ -334,15 +356,35 @@ export function NetworkTab() {
         {atRelayCap && (
           <p className="text-xs text-muted">{t('settings.relayErrorFull', { max: MAX_RELAYS })}</p>
         )}
+        {/* Issue #291 (R7) — the parked-state lock: same disabled + visible
+            hint pattern as the cap above (the repo's disabled-with-reason
+            idiom), with the reason on the tooltip too. The saved list stays
+            readable above — only editing locks. */}
+        {directMode && (
+          <p className="text-xs text-muted">{t('settings.directModeLockedHint')}</p>
+        )}
         <button
           type="button"
           onClick={addTrackerRow}
-          disabled={atRelayCap}
+          disabled={atRelayCap || directMode}
+          title={directMode ? t('settings.directModeLockedHint') : undefined}
           className={buttonStyle('secondary', 'self-start px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
         >
           {t('settings.addTracker')}
         </button>
       </fieldset>
+
+      {/* Issue #291 — the direct-mode switch, under the relay list (both
+          answer "which relays am I using"; the i18n keys were placed in the
+          same slot). Acts immediately through the store's single-truth
+          action — no apply step — and is NEVER disabled: turning the mode
+          off here is the recovery path, so it stays out of the locked set. */}
+      <Toggle
+        label={t('settings.directModeLabel')}
+        checked={directMode}
+        hint={t('settings.directModeHint')}
+        onChange={setDirectMode}
+      />
 
       <fieldset className="flex flex-col gap-1">
         <legend className="text-sm font-medium">{t('settings.iceServersHeading')}</legend>
@@ -476,6 +518,14 @@ export function NetworkTab() {
             {t('settings.pendingChangesNotice')}
           </p>
         )}
+        {/* Issue #291 (R7) — while direct mode parks the relays, the apply
+            path locks with the same reason: reconnectAll leaves and re-joins
+            every room, destroying the live channels the mode preserves (and
+            the seam refuses it — R4). Same disabled + visible-hint pattern
+            as the relay editor above. */}
+        {directMode && (
+          <p className="text-xs text-muted">{t('settings.directModeLockedHint')}</p>
+        )}
         {/* Audits C4 + F3 — the demoted Reconnect-all: a disruptive bulk
             action, not a primary CTA. The shared secondary variant carries
             the complete hover/press/disabled state set. Audit H5 — while the
@@ -484,7 +534,8 @@ export function NetworkTab() {
         <button
           type="button"
           onClick={requestReconnectAll}
-          disabled={reconnecting}
+          disabled={reconnecting || directMode}
+          title={directMode ? t('settings.directModeLockedHint') : undefined}
           className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
         >
           {reconnecting ? (

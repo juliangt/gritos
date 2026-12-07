@@ -21,7 +21,8 @@ import {
   relayEntryErrorText,
 } from '../src/components/settings/messages'
 import { en } from '../src/i18n/en'
-import { t } from '../src/i18n/index'
+import { es } from '../src/i18n/es'
+import { setLocale, t } from '../src/i18n/index'
 import { LEGACY_WEBTORRENT_TRACKERS, MAX_RELAYS } from '../src/lib/validateSettings'
 import {
   createSessionIdentity,
@@ -71,6 +72,10 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  // The direct-mode suites flip the store action, which drives the
+  // roomManager transport seam (and the es locale test leaves Spanish on):
+  // restore the module states so nothing leaks across tests.
+  setLocale('en')
   manager.resetManagerForTests()
   manager.setJoinRoomFactory(null)
   vi.unstubAllGlobals()
@@ -554,6 +559,141 @@ describe('Network tab — shared relay gate (issue #288)', () => {
     expect(
       screen.queryByText(t('settings.relayErrorFull', { max: MAX_RELAYS })),
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('Network tab — direct mode switch + locked controls (issue #291, task 5)', () => {
+  /** The switch, addressed by its visible label (the Toggle row's name). */
+  function directSwitch(): HTMLInputElement {
+    return screen.getByRole('checkbox', {
+      name: en['settings.directModeLabel'],
+    }) as HTMLInputElement
+  }
+
+  it('renders the switch with its hint under the relay list, off and enabled by default', () => {
+    renderModal()
+
+    const switchInput = directSwitch()
+    expect(switchInput).not.toBeChecked()
+    // Never in the disabled set: turning the mode OFF from here is the
+    // recovery path (R7's escape hatch).
+    expect(switchInput).not.toBeDisabled()
+    expect(screen.getByText(en['settings.directModeHint'])).toBeInTheDocument()
+
+    // Placement pins the slot the three i18n keys were inserted at: after
+    // the relay-list fieldset, before the ICE one — both the switch and the
+    // list answer "which relays am I using".
+    const relayFieldset = screen.getByText('Custom relays').closest('fieldset')
+    const iceFieldset = screen.getByText('ICE servers (STUN/TURN)').closest('fieldset')
+    expect(relayFieldset).not.toBeNull()
+    expect(iceFieldset).not.toBeNull()
+    expect(
+      (relayFieldset as HTMLElement).compareDocumentPosition(switchInput) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      switchInput.compareDocumentPosition(iceFieldset as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('toggling acts immediately through the store action and the roomManager seam flips with it', () => {
+    renderModal()
+    expect(useAppStore.getState().directMode).toBe(false)
+    expect(manager.isDirectMode()).toBe(false)
+
+    // No apply/confirm step: the click itself drives the single-truth path
+    // (store action → roomManager seam → the library's relay parking).
+    fireEvent.click(directSwitch())
+    expect(useAppStore.getState().directMode).toBe(true)
+    expect(manager.isDirectMode()).toBe(true)
+
+    fireEvent.click(directSwitch())
+    expect(useAppStore.getState().directMode).toBe(false)
+    expect(manager.isDirectMode()).toBe(false)
+    // R3 — session-only: nothing reached the persisted settings JSON.
+    expect(rawSettings().directMode).toBeUndefined()
+  })
+
+  it('while on: the relay editor locks with the hint and the saved list stays readable', () => {
+    useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
+    renderModal()
+
+    fireEvent.click(directSwitch())
+
+    // Every editing control of the relay list disabled (R7)…
+    expect(screen.getByLabelText('Relay 1')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Remove relay 1' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add relay' })).toBeDisabled()
+    // …the reason visible beside them (the repo's disabled-with-reason
+    // idiom, the cap-hint pattern) — scoped to the relay fieldset, since
+    // the locked reconnect control carries its own copy of the hint too…
+    expect(
+      within(screen.getByText('Custom relays').closest('fieldset') as HTMLElement).getByText(
+        en['settings.directModeLockedHint'],
+      ),
+    ).toBeInTheDocument()
+    // …and the effective list still rendered truthfully (issue #288
+    // semantics unchanged: the rows stay readable, only editing locks).
+    expect(screen.getByLabelText('Relay 1')).toHaveValue('wss://uno.ejemplo')
+    expect(useSettingsStore.getState().settings.trackers).toEqual(['wss://uno.ejemplo'])
+  })
+
+  it('while on: the reconnect/apply control locks with the same reason and no sweep can start', async () => {
+    await manager.joinRoom('lobby')
+    const firstRoom = fake.rooms[0]
+    renderModal()
+
+    fireEvent.click(directSwitch())
+
+    const reconnect = screen.getByRole('button', { name: 'Reconnect all' })
+    expect(reconnect).toBeDisabled()
+    // Both locked groups (relay editor + reconnect) carry the reason.
+    expect(screen.getAllByText(en['settings.directModeLockedHint'])).toHaveLength(2)
+
+    // Even a forced click (React still delivers events to disabled
+    // buttons) starts nothing: the parked guard short-circuits before the
+    // consent dialog, so the established room is never torn down — the
+    // exact channel direct mode exists to preserve (R4 refuses the sweep
+    // at the seam anyway).
+    fireEvent.click(reconnect)
+    expect(screen.queryByText(t('settings.reconnectConfirmBody'))).not.toBeInTheDocument()
+    expect(firstRoom.leave).not.toHaveBeenCalled()
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('the switch itself never locks — toggling off is the recovery path and unlocks everything', () => {
+    useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
+    renderModal()
+
+    fireEvent.click(directSwitch())
+    expect(directSwitch()).not.toBeDisabled()
+    expect(screen.getByLabelText('Relay 1')).toBeDisabled()
+
+    // The recovery path: turning the mode off re-enables every locked
+    // control and retires the hint.
+    fireEvent.click(directSwitch())
+    expect(useAppStore.getState().directMode).toBe(false)
+    expect(manager.isDirectMode()).toBe(false)
+    expect(screen.getByLabelText('Relay 1')).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Remove relay 1' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add relay' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Reconnect all' })).toBeEnabled()
+    expect(screen.queryByText(en['settings.directModeLockedHint'])).not.toBeInTheDocument()
+  })
+
+  it('is locale-live (es): the label, the hint and the locked reason flip with the locale', () => {
+    useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
+    setLocale('es')
+    renderModal()
+
+    // The switch speaks Spanish and still drives the single-truth path.
+    const esSwitch = screen.getByRole('checkbox', { name: es['settings.directModeLabel'] })
+    expect(screen.getByText(es['settings.directModeHint'])).toBeInTheDocument()
+    fireEvent.click(esSwitch)
+    expect(useAppStore.getState().directMode).toBe(true)
+    expect(manager.isDirectMode()).toBe(true)
+    expect(screen.getAllByText(es['settings.directModeLockedHint'])).toHaveLength(2)
   })
 })
 
