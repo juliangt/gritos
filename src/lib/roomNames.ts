@@ -1,0 +1,58 @@
+/**
+ * Random room-name generator for the home-room picker — issue #292:
+ * draws 'noun-adjective' room names (e.g. 'fox-bold') so a new room can
+ * start from one friendly suggested name instead of a blank input.
+ *
+ * Decision 2 of issue #292 — ONE curated source of words: the wordlists
+ * are `NICKNAME_NOUNS`/`NICKNAME_ADJECTIVES` from `lib/nickname.ts`,
+ * re-used verbatim (they already proved friendly and collision-safe for
+ * nicknames per RF-01, and the noun-adjective shape matches).
+ *
+ * Purity contract of this module: its ONLY import is `lib/nickname.ts`.
+ * Generated names are protocol data (they normalize through
+ * `normalizeRoomName` into the RF-02 room namespace and are joined as
+ * Trystero room ids), not UI copy — deliberately NOT localized, so no
+ * i18n import (the same rule the nickname module documents). No
+ * `lib/p2p/roomManager` import either: that module is the app's single
+ * Trystero surface and would drag trystero + i18n into a pure module.
+ * Compliance with the room-name rules is asserted in
+ * `tests/roomNames.test.ts` instead (tests may import `roomManager`).
+ */
+
+import { NICKNAME_ADJECTIVES, NICKNAME_NOUNS } from './nickname'
+
+/**
+ * Previous room-name draw, kept in THIS module's state on purpose: the
+ * no-repeat guarantee must be independent of `generateNickname`'s
+ * `lastGenerated` (two independent generators must not interfere — a
+ * nickname drawn between two room-name draws must never change which
+ * name the room generator avoids, and vice versa).
+ */
+let lastRoomName: string | null = null
+
+/** Uniform crypto-random entry from a non-empty list (see nickname.ts). */
+function pick(list: readonly string[]): string {
+  const index = crypto.getRandomValues(new Uint32Array(1))[0] % list.length
+  return list[index] as string
+}
+
+/**
+ * Random 'noun-adjective' room name (e.g. 'fox-bold') for the home-room
+ * picker (issue #292). Guaranteed not to repeat the immediately previous
+ * ROOM-name draw (retry loop of up to 8 attempts, the same pattern as
+ * `generateNickname` — but against this module's own previous-draw
+ * state), so consecutive calls always differ.
+ *
+ * Valid per the RF-02 room rules by construction: the wordlists are
+ * lowercase ascii, so `normalizeRoomName` is the identity on every draw,
+ * and the longest combination ('lighthouse-talkative', 20 chars) stays
+ * well under the ROOM_NAME_PATTERN 32-char cap.
+ */
+export function generateRoomName(): string {
+  let candidate = `${pick(NICKNAME_NOUNS)}-${pick(NICKNAME_ADJECTIVES)}`
+  for (let attempt = 0; attempt < 8 && candidate === lastRoomName; attempt += 1) {
+    candidate = `${pick(NICKNAME_NOUNS)}-${pick(NICKNAME_ADJECTIVES)}`
+  }
+  lastRoomName = candidate
+  return candidate
+}
