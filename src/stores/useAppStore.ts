@@ -249,6 +249,17 @@ export interface Room {
   /** Normalized name, without '#'. */
   name: string
   hasPassword: boolean
+  /**
+   * Issue #294 — the sealed-room mode marker: true ONLY on rooms joined in
+   * sealed mode (share link finds the swarm, content sealed client-side
+   * under a PBKDF2-derived passphrase key). Memory-only, like every Room
+   * field: never persisted, never notified; set at join time, absent for
+   * public/password rooms, and it dies with the room record (a leave/rejoin
+   * starts a fresh room). Never carries the passphrase itself — that lives
+   * in the manager's session memory only. Optional so Room literals written
+   * before the flag existed stay valid.
+   */
+  sealed?: boolean
   status: RoomStatus
   /** Peers of THIS room only. */
   peers: Peer[]

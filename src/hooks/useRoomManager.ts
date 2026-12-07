@@ -16,6 +16,7 @@ import {
   joinRoom,
   toggleReaction,
   unmuteFromUi,
+  type SealedJoinOptions,
 } from '../lib/p2p/roomManager'
 import {
   cancelManualDm,
@@ -40,11 +41,22 @@ import { useAppStore } from '../stores/useAppStore'
  * (e.g. the RF-02 cap rejection) so callers can show it inline.
  */
 export interface RoomManagerApi {
-  joinRoom: (name: string, password?: string) => Promise<string | null>
-  /** Joins AND focuses the room (setActiveView clears its unread). */
+  /**
+   * Joins a room, resolving to null on success or to a human-readable error
+   * message. The second argument is the legacy positional password
+   * (public/password joins, unchanged callers) or the issue #294 sealed
+   * options object (`{ mode: 'sealed', passphrase }`) — the manager
+   * discriminates the mode (a public and a sealed join of the same name are
+   * different joins into different swarms).
+   */
+  joinRoom: (name: string, password?: string | SealedJoinOptions) => Promise<string | null>
+  /**
+   * Joins AND focuses the room (setActiveView clears its unread). Same
+   * second-argument union as `joinRoom`.
+   */
   joinRoomFocused: (
     name: string,
-    password?: string,
+    password?: string | SealedJoinOptions,
   ) => Promise<{ roomId: string | null; error: string | null }>
   /**
    * RF-02 — closes the room's mesh, frees timers and drops its state.
@@ -144,7 +156,7 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     })
   }, [ensureIdentity])
 
-  const join = useCallback(async (name: string, password?: string) => {
+  const join = useCallback(async (name: string, password?: string | SealedJoinOptions) => {
     try {
       await joinRoom(name, password)
       return null
@@ -153,18 +165,21 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     }
   }, [])
 
-  const joinFocused = useCallback(async (name: string, password?: string) => {
-    try {
-      const connection = await joinRoom(name, password)
-      useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
-      return { roomId: connection.roomId, error: null }
-    } catch (error) {
-      return {
-        roomId: null,
-        error: error instanceof Error ? error.message : 'Unknown error',
+  const joinFocused = useCallback(
+    async (name: string, password?: string | SealedJoinOptions) => {
+      try {
+        const connection = await joinRoom(name, password)
+        useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
+        return { roomId: connection.roomId, error: null }
+      } catch (error) {
+        return {
+          roomId: null,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        }
       }
-    }
-  }, [])
+    },
+    [],
+  )
 
   // Audit E7 — the promise is returned (not swallowed), so callers that
   // need the leave finished before the next step can await it.

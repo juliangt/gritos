@@ -70,8 +70,12 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
     })
 
     // Rooms: joins record recents, nickname change re-persists identity.
+    // Issue #294 — a sealed join rides the same workout: it must not create
+    // any `gritos:*` key nor touch `gritos:rooms` (the #31 purge discipline,
+    // inherited — sealed names are session-only like password names).
     await manager.joinRoom('lobby')
     await manager.joinRoom('dev')
+    await manager.joinRoom('sellada', { mode: 'sealed', passphrase: 'frase-fuera-de-banda' })
     fake.rooms[0].peerJoin('peer-1')
     // Issue #22 — a received `keys` action pins the peer's fingerprint
     // (public value only) under `gritos:tofu`.
@@ -221,5 +225,41 @@ describe('issue #31 — password-room names never persist', () => {
     expect(JSON.parse(localStorage.getItem(ROOMS_STORAGE_KEY) as string)).toEqual({
       recent: ['secreta'],
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #294 — sealed-room names never persist either (the #31 discipline,
+// inherited verbatim): a sealed join purges a recents entry recorded earlier
+// with that name, never creates `gritos:rooms` when absent, and no part of
+// the sealed join — mode flag, passphrase, derived key — lands under any
+// `gritos:*` key.
+// ---------------------------------------------------------------------------
+
+describe('issue #294 — sealed-room joins add no persistence', () => {
+  it('a sealed join purges a pre-existing gritos:rooms entry with that name', async () => {
+    localStorage.setItem(ROOMS_STORAGE_KEY, JSON.stringify({ recent: ['sellada', 'lobby'] }))
+    await manager.joinRoom('sellada', { mode: 'sealed', passphrase: 'frase-fuera-de-banda' })
+
+    expect(JSON.parse(localStorage.getItem(ROOMS_STORAGE_KEY) as string)).toEqual({
+      recent: ['lobby'],
+    })
+    // Nothing about the sealed join itself leaked into storage: neither the
+    // (session-only) name nor the passphrase.
+    expect(localStorage.getItem(ROOMS_STORAGE_KEY)).not.toContain('sellada')
+    expect(localStorage.getItem(ROOMS_STORAGE_KEY)).not.toContain('frase-fuera-de-banda')
+  })
+
+  it('a sealed join never creates gritos:rooms — nor any other gritos:* key', async () => {
+    // The boot persists the settings/ui records (the same environment the
+    // issue #31 password block runs in); the SEALED join must add nothing.
+    const keysBefore = gritosKeys()
+    await manager.joinRoom('sellada', { mode: 'sealed', passphrase: 'frase-fuera-de-banda' })
+
+    expect(localStorage.getItem(ROOMS_STORAGE_KEY)).toBeNull()
+    expect(gritosKeys().filter((key) => !keysBefore.includes(key))).toEqual([])
+    // The passphrase never appears anywhere in storage.
+    expect(JSON.stringify(Object.keys(localStorage))).not.toContain('frase-fuera-de-banda')
+    expect(localStorage.getItem(SETTINGS_STORAGE_KEY)).not.toContain('frase-fuera-de-banda')
   })
 })
