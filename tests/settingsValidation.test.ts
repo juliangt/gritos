@@ -4,7 +4,10 @@ import {
   isValidRelayUrl,
   LEGACY_WEBTORRENT_TRACKERS,
   MAX_MUTED_FINGERPRINTS,
+  MAX_RELAYS,
   normalizeSettings,
+  relayIdentityKey,
+  validateRelayEntry,
 } from '../src/lib/validateSettings'
 import {
   DEFAULT_SETTINGS,
@@ -23,6 +26,11 @@ import {
  * evicted from stored/imported lists (they are BitTorrent servers and must
  * never receive NIP-01 signaling traffic), user-configured relays survive,
  * and a `relays` input alias hydrates settings that speak the new vocabulary.
+ * Issue #288: the relay rule is tightened (no fragments, no credentials,
+ * non-empty host) and the list gains a single-entry gate
+ * (`validateRelayEntry`), an identity key (`relayIdentityKey`) collapsing
+ * the equivalent spellings of one relay, and a MAX_RELAYS cap applied last
+ * in the `normalizeSettings` rehydration pass.
  */
 
 /** Fresh baseline for the pure pass (normalizeSettings never mutates it). */
@@ -381,7 +389,10 @@ describe('normalizeSettings relay eviction and relays alias (issue #132)', () =>
 
   it('keeps user-configured Nostr relays intact', () => {
     // The rule is unchanged for ordinary relays: well-formed wss:// URLs
-    // survive, trimmed — a user-configured list is never rewritten.
+    // survive, trimmed. A user-configured list is never rewritten apart
+    // from the two issue #288 exceptions — duplicates collapse to their
+    // first spelling and a list over MAX_RELAYS is capped — neither of
+    // which touches this under-cap, duplicate-free list.
     expect(
       normalizeSettings(
         { trackers: ['  wss://relay.damus.io  ', 'wss://nos.lol'] },
@@ -478,6 +489,190 @@ describe('normalizeSettings relay eviction and relays alias (issue #132)', () =>
     expect(normalizeSettings({ relays: { 0: 'wss://relay.damus.io' } }, FALLBACK).trackers).toEqual(
       [],
     )
+  })
+})
+
+describe('validateRelayEntry (issue #288)', () => {
+  it.each([
+    // [candidate, the trimmed user string that gets stored on success]
+    ['wss://relay.example', 'wss://relay.example'],
+    ['  wss://relay.example  ', 'wss://relay.example'],
+    ['WSS://Relay.Example', 'WSS://Relay.Example'],
+    ['wss://relay.example:443', 'wss://relay.example:443'],
+    ['wss://relay.example/nostr', 'wss://relay.example/nostr'],
+    ['wss://relay.example?x=1', 'wss://relay.example?x=1'],
+    ['wss://[::1]:9000', 'wss://[::1]:9000'],
+  ])('accepts %j and returns the user string, trimmed', (input, expected) => {
+    expect(isValidRelayUrl(input)).toBe(true)
+    expect(validateRelayEntry(input, [])).toEqual({ ok: true, url: expected })
+  })
+
+  it.each([
+    // [candidate, the first blocking reason in the fixed check order]
+    ['wss://', 'malformed'], // empty host
+    ['ws://relay.example', 'malformed'], // ws:// stays rejected
+    ['http://relay.example', 'malformed'], // wrong scheme
+    ['wss://relay example', 'malformed'], // space breaks the host parse
+    ['wss://user:pass@relay.example', 'not-allowed'], // credentials
+    ['wss://relay.example/#frag', 'not-allowed'], // fragment
+    ['wss://tracker.openwebtorrent.com', 'legacy-tracker'], // retired BitTorrent default
+  ])('rejects %j with reason %j', (input, reason) => {
+    // The base relay rule (isValidRelayUrl) rejects the malformed and
+    // not-allowed shapes too; only the legacy-tracker case stays `true`
+    // there — the blocklist is a separate eviction pass, not the rule.
+    expect(isValidRelayUrl(input)).toBe(reason === 'legacy-tracker')
+    expect(validateRelayEntry(input, [])).toEqual({ ok: false, reason })
+  })
+
+  it('rejects a duplicate spelled any of the four equivalent ways', () => {
+    const current = ['wss://relay.example']
+    for (const spelling of [
+      'wss://relay.example',
+      'wss://relay.example/',
+      'wss://relay.example:443',
+      'WSS://RELAY.example',
+    ]) {
+      expect(validateRelayEntry(spelling, current)).toEqual({ ok: false, reason: 'duplicate' })
+    }
+  })
+
+  it('refuses the MAX_RELAYS+1th entry instead of evicting one', () => {
+    const current = [
+      'wss://one.example',
+      'wss://two.example',
+      'wss://three.example',
+      'wss://four.example',
+      'wss://five.example',
+    ]
+    expect(current).toHaveLength(MAX_RELAYS)
+    expect(validateRelayEntry('wss://six.example', current)).toEqual({ ok: false, reason: 'full' })
+    // The checks run in a fixed order: a duplicate on a full list reports
+    // 'duplicate' (the duplicate check runs before the cap).
+    expect(validateRelayEntry('WSS://ONE.example', current)).toEqual({
+      ok: false,
+      reason: 'duplicate',
+    })
+  })
+
+  it('reports legacy-tracker before duplicate when both would apply', () => {
+    // Fixed order: the blocklist is checked before the duplicate pass.
+    expect(validateRelayEntry('wss://tracker.btorrent.xyz', ['wss://tracker.btorrent.xyz'])).toEqual(
+      { ok: false, reason: 'legacy-tracker' },
+    )
+  })
+})
+
+describe('relayIdentityKey (issue #288)', () => {
+  it('maps the four equivalent spellings of one relay to the same key', () => {
+    const spellings = [
+      'wss://relay.example',
+      'wss://relay.example/',
+      'wss://relay.example:443',
+      'WSS://RELAY.example',
+    ]
+    const keys = spellings.map((spelling) => relayIdentityKey(spelling))
+    expect(new Set(keys).size).toBe(1)
+    // WHATWG serialization: lowercased scheme/host, default port stripped,
+    // empty path normalized to '/'.
+    expect(keys[0]).toBe('wss://relay.example/')
+  })
+
+  it('keeps distinct hosts, paths and queries apart', () => {
+    const keys = [
+      'wss://a.example',
+      'wss://b.example',
+      'wss://a.example/nostr',
+      'wss://a.example?x=1',
+    ].map((spelling) => relayIdentityKey(spelling))
+    expect(new Set(keys).size).toBe(4)
+  })
+})
+
+describe('normalizeTrackers relay hardening (issue #288)', () => {
+  it('evicts fragment and credential entries on rehydration', () => {
+    expect(
+      normalizeSettings(
+        { trackers: ['wss://a.example/#frag', 'wss://user:pass@b.example', 'wss://c.example'] },
+        FALLBACK,
+      ).trackers,
+    ).toEqual(['wss://c.example'])
+  })
+
+  it('collapses duplicates to the first spelling of each relay', () => {
+    expect(
+      normalizeSettings(
+        {
+          trackers: [
+            '  wss://a.example  ',
+            'wss://a.example/',
+            'WSS://A.example:443',
+            'wss://b.example',
+          ],
+        },
+        FALLBACK,
+      ).trackers,
+    ).toEqual(['wss://a.example', 'wss://b.example'])
+  })
+
+  it('returns exactly MAX_RELAYS entries unchanged and in order', () => {
+    const full = [
+      'wss://one.example',
+      'wss://two.example',
+      'wss://three.example',
+      'wss://four.example',
+      'wss://five.example',
+    ]
+    expect(full).toHaveLength(MAX_RELAYS)
+    expect(normalizeSettings({ trackers: full }, FALLBACK).trackers).toEqual(full)
+  })
+
+  it('caps MAX_RELAYS + 2 entries to the first MAX_RELAYS in order', () => {
+    const seven = [
+      'wss://one.example',
+      'wss://two.example',
+      'wss://three.example',
+      'wss://four.example',
+      'wss://five.example',
+      'wss://six.example',
+      'wss://seven.example',
+    ]
+    expect(normalizeSettings({ trackers: seven }, FALLBACK).trackers).toEqual(
+      seven.slice(0, MAX_RELAYS),
+    )
+  })
+
+  it('runs the cap last so legacy trackers cannot consume a real relay slot', () => {
+    // Five legacy trackers followed by one real relay: the cap is applied
+    // to the survivors, so the real relay comes back — not [].
+    expect(
+      normalizeSettings(
+        { trackers: [...LEGACY_WEBTORRENT_TRACKERS, 'wss://relay.damus.io'] },
+        FALLBACK,
+      ).trackers,
+    ).toEqual(['wss://relay.damus.io'])
+  })
+
+  it('never empties a non-empty list via the cap', () => {
+    // Malformed, legacy and duplicate entries flood the head of the list;
+    // the surviving relays still come back. Only an input with no valid
+    // relay at all normalizes to [] ("back to defaults" — see the issue
+    // #132 suite for the legacy-only case).
+    expect(
+      normalizeSettings(
+        {
+          trackers: [
+            'not a url',
+            'wss://tracker.btorrent.xyz',
+            'wss://a.example/#frag',
+            'wss://user:pass@a.example',
+            'wss://a.example',
+            'WSS://A.example/',
+            'wss://b.example',
+          ],
+        },
+        FALLBACK,
+      ).trackers,
+    ).toEqual(['wss://a.example', 'wss://b.example'])
   })
 })
 
