@@ -83,13 +83,30 @@ export function parseRoomHash(hash: string | null | undefined): ParsedRoomHash |
 }
 
 /**
- * Builds the shareable link of a room: origin + path + `#room=<encoded>`.
+ * Issue #294 (task 6) — the build options: `sealed: true` appends the sealed
+ * MODE MARKER (`&s=1`, the exact pair `parseRoomHash` reads back). The shape
+ * mirrors the join extension (issue #294 task 4: `joinRoom(name, { mode:
+ * 'sealed', ... })`): an options object, so a future flag is an added key and
+ * every existing one-argument call stays source- and byte-compatible. The
+ * object carries the mode ONLY — it has no secret field by construction
+ * (RF-05: the passphrase never travels in a link).
+ */
+export interface RoomLinkOptions {
+  /** True only for a room joined in sealed mode (the store's `Room.sealed`). */
+  sealed?: boolean
+}
+
+/**
+ * Builds the shareable link of a room: origin + path + `#room=<encoded>`,
+ * plus `&s=1` when `options.sealed` is true (issue #294 — the sealed-room
+ * mode marker, not a secret: the passphrase has no parameter to ride in).
  * Only the hash routes the app, so the relative-base build (issue #40)
  * keeps working on any static host. The password is deliberately not part
  * of the signature.
  */
-export function buildRoomLink(roomName: string): string {
-  return `${window.location.origin}${window.location.pathname}#room=${encodeURIComponent(roomName)}`
+export function buildRoomLink(roomName: string, options?: RoomLinkOptions): string {
+  const sealedFlag = options?.sealed === true ? `&${SEALED_FLAG_PARAM}=${SEALED_FLAG_VALUE}` : ''
+  return `${window.location.origin}${window.location.pathname}#room=${encodeURIComponent(roomName)}${sealedFlag}`
 }
 
 /**

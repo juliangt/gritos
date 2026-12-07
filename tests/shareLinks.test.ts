@@ -28,6 +28,12 @@ import {
  * secret), unknown keys are ignored (forward-compatible), and the old
  * whole-remainder degradation is preserved — an old build null-parses a
  * flagged link and routes nothing.
+ *
+ * Issue #294 (task 6) — the builder gains the matching flag
+ * (`buildRoomLink(name, { sealed: true })`): public- and password-room
+ * output stays byte-identical to day one, a sealed link is exactly the
+ * public link plus `&s=1`, and the passphrase has no channel into any
+ * built link (RF-05).
  */
 
 describe('parseRoomHash', () => {
@@ -155,9 +161,81 @@ describe('buildRoomLink', () => {
     expect(buildRoomLink('secret')).not.toContain('password')
   })
 
-  it('stays unflagged (issue #294 task 6 adds the sealed flag, not this builder)', () => {
-    expect(buildRoomLink('cualquiera')).not.toContain('&s=1')
-    expect(buildRoomLink('cualquiera')).not.toContain('s=1')
+  it('stays unflagged by default — public- and password-room output is byte-identical to day one (issue #294)', () => {
+    // Every no-flag spelling (the pre-#294 signature and its explicit
+    // opt-outs) yields the SAME string: the sealed flag is strictly opt-in.
+    for (const name of ['cualquiera', 'my-room', 'a_b-c']) {
+      const dayOne = `${window.location.origin}${window.location.pathname}#room=${name}`
+      expect(buildRoomLink(name)).toBe(dayOne)
+      expect(buildRoomLink(name, {})).toBe(dayOne)
+      expect(buildRoomLink(name, { sealed: false })).toBe(dayOne)
+      expect(buildRoomLink(name, { sealed: undefined })).toBe(dayOne)
+      expect(buildRoomLink(name)).not.toContain('&s=1')
+      expect(buildRoomLink(name)).not.toContain('s=1')
+    }
+  })
+})
+
+describe('buildRoomLink — the sealed flag (issue #294 task 6)', () => {
+  it('appends exactly `&s=1` for a sealed room', () => {
+    expect(buildRoomLink('my-room', { sealed: true })).toBe(
+      `${window.location.origin}${window.location.pathname}#room=my-room&s=1`,
+    )
+    expect(buildRoomLink('lobby', { sealed: true })).toContain('#room=lobby&s=1')
+  })
+
+  it('keeps the flag out of the encoded name: the sealed link is the public link plus the fixed suffix', () => {
+    // The suffix-only delta is the byte-identity guarantee in the other
+    // direction: whatever the name encodes to, the sealed build reuses it
+    // untouched and appends nothing but the flag.
+    for (const name of ['lobby', 'my-room', 'my room', 'My Room', 'a_b-c', 'x'.repeat(32)]) {
+      expect(buildRoomLink(name, { sealed: true })).toBe(`${buildRoomLink(name)}&s=1`)
+    }
+  })
+
+  it('round-trips a sealed link through parseRoomHash for encoding-heavy names', () => {
+    // [raw input, the normalized name it must parse back as] — the encoding
+    // percent-heavy cases ('my%20room' in the link) included.
+    const cases: Array<[string, string]> = [
+      ['lobby', 'lobby'],
+      ['my-room', 'my-room'],
+      ['random_1', 'random_1'],
+      ['my room', 'my-room'],
+      ['My Room', 'my-room'],
+      ['MY-ROOM', 'my-room'],
+      ['a_b-c', 'a_b-c'],
+      ['x'.repeat(32), 'x'.repeat(32)],
+    ]
+    for (const [name, expected] of cases) {
+      const link = buildRoomLink(name, { sealed: true })
+      expect(parseRoomHash(new URL(link).hash)).toEqual({ name: expected, sealed: true })
+    }
+    // The exact encoded shape for a space-bearing name: one `%20` token,
+    // flag after it, nothing else.
+    expect(new URL(buildRoomLink('my room', { sealed: true })).hash).toBe('#room=my%20room&s=1')
+  })
+
+  it('gives the passphrase no channel whatsoever (RF-05)', () => {
+    // The options object carries a boolean MODE — there is no secret field
+    // to fill by construction. The runtime guarantee: the sealed link is
+    // byte-for-byte the public link plus `&s=1`, so even a passphrase EQUAL
+    // to the room name appears exactly where the public link already spells
+    // it (the name slot) and never anywhere else.
+    for (const name of ['lobby', 'secreta', 'x'.repeat(32)]) {
+      const publicLink = buildRoomLink(name)
+      const sealedLink = buildRoomLink(name, { sealed: true })
+      expect(sealedLink).toBe(`${publicLink}&s=1`)
+      expect(sealedLink.split(name).length - 1).toBe(publicLink.split(name).length - 1)
+    }
+    // And a passphrase dressed as link syntax (`x&s=1`) can only travel as
+    // a name — where it is percent-encoded into one inert token that parses
+    // to null, never into a second parameter.
+    const dressed = buildRoomLink('secreta&s=1')
+    expect(dressed).toContain('#room=secreta%26s%3D1')
+    expect(parseRoomHash(new URL(dressed).hash)).toBeNull()
+    // The build contract stays the strict pair the parser reads back.
+    expect(SEALED_FLAG_PARAM).toBe('s')
+    expect(SEALED_FLAG_VALUE).toBe('1')
   })
 })
 

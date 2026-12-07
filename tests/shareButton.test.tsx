@@ -18,7 +18,8 @@ import { installFakeTrystero } from './fakeTrystero'
  * the same App-level `<FeedbackToast />` mount; a denied clipboard —
  * previously swallowed silently — shows the honest warning toast. The
  * produced URL always comes from buildRoomLink (only the room name rides
- * along; the password never does).
+ * along; the password never does). Issue #294 (task 6) — a sealed room's
+ * share adds the `s=1` mode marker to that same URL, never a passphrase.
  */
 
 const COPY_FAILED = 'Copy failed — the browser blocked clipboard access.'
@@ -125,6 +126,39 @@ describe('ChatHeader — Share room (issue #41)', () => {
     await screen.findByText('Link copied')
     const url = writeText.mock.calls[0]?.[0] as string
     expect(url).toContain('#room=secreta')
+    expect(url).not.toContain('password')
+  })
+
+  it('a sealed room shares the FLAGGED link — the s=1 mode marker, never a passphrase (issue #294 task 6)', async () => {
+    const share = vi.fn().mockResolvedValue(undefined)
+    stubNavigatorProperty('share', share)
+    renderHeaderAndToast({ room: room({ name: 'sellada', sealed: true }) })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Share room' }))
+
+    await waitFor(() => {
+      expect(share).toHaveBeenCalledTimes(1)
+    })
+    const expected = buildRoomLink('sellada', { sealed: true })
+    expect(expected).toContain('#room=sellada&s=1')
+    expect(share).toHaveBeenCalledWith({
+      title: 'Room #sellada on gritos',
+      url: expected,
+    })
+  })
+
+  it('the sealed-room clipboard fallback copies the same flagged link (issue #294 task 6)', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubNavigatorProperty('clipboard', { writeText })
+    renderHeaderAndToast({ room: room({ name: 'sellada', sealed: true }) })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Share room' }))
+
+    await screen.findByText('Link copied')
+    // Byte-identical to the QR popover's string: public link plus '&s=1',
+    // and nothing else — the passphrase has no channel (RF-05).
+    const url = writeText.mock.calls[0]?.[0] as string
+    expect(url).toBe(`${buildRoomLink('sellada')}&s=1`)
     expect(url).not.toContain('password')
   })
 
