@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
+import { panicWipe } from '../src/lib/panic'
+import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
 
 describe('settings persistence (spec §8.2)', () => {
   beforeEach(() => {
@@ -230,5 +231,65 @@ describe('settings persistence (spec §8.2)', () => {
     vi.resetModules()
     const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
     expect(freshStore.getState().settings.showSuggestedRooms).toBe(false)
+  })
+
+  it('persists the chosen-room lobby flip across a reload (issue #292)', async () => {
+    // Decision 1b — the enter path's exact write (OnboardingScreen.enter):
+    // choosing a room flips `autoJoinLobby` off ONCE, before any join. No
+    // new field, no new key — the flip rides `gritos:settings`.
+    useSettingsStore.getState().setSettings({ autoJoinLobby: false })
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { autoJoinLobby: boolean })
+        .autoJoinLobby,
+    ).toBe(false)
+
+    // The choice outlives the session: a later visit rehydrates `false`, so
+    // ChatLayout's boot auto-join gate never re-joins #lobby.
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.autoJoinLobby).toBe(false)
+  })
+
+  it('the panic wipe restores the lobby auto-join default (issue #292)', async () => {
+    // The flip is on disk, as the enter path left it.
+    useSettingsStore.getState().setSettings({ autoJoinLobby: false })
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { autoJoinLobby: boolean })
+        .autoJoinLobby,
+    ).toBe(false)
+
+    // RF-08 — the panic restores the in-memory defaults and then removes
+    // the whole `gritos:settings` record. `reload: false` keeps the test in
+    // this document; the IndexedDB clears no-op in plain jsdom (see
+    // tests/panic.test.ts).
+    await panicWipe({ reload: false })
+    expect(localStorage.getItem(SETTINGS_STORAGE_KEY)).toBeNull()
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(
+      DEFAULT_SETTINGS.autoJoinLobby,
+    )
+
+    // The wiped profile boots like a first visit: hydration finds no record
+    // and the documented default (auto-join on) applies again.
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.autoJoinLobby).toBe(true)
+  })
+
+  it('normalizes a record without autoJoinLobby back to the lobby default (issue #292)', async () => {
+    // Forward-compat: a payload lacking the field (an old build's record or
+    // a hand-edited one) falls back to the documented default in
+    // normalizeSettings — an upgrade never lands with the flip already off;
+    // the lobby behavior holds until the user chooses a room (decision 1b).
+    localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ theme: 'dark', rememberRooms: false }),
+    )
+
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.autoJoinLobby).toBe(true)
+    // Only the missing field is filled: the record's real choices survive.
+    expect(freshStore.getState().settings.theme).toBe('dark')
+    expect(freshStore.getState().settings.rememberRooms).toBe(false)
   })
 })
