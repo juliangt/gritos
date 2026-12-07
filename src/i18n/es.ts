@@ -151,6 +151,18 @@ export const es: Translations = {
   'settings.iceError': 'Los servidores ICE deben empezar por stun: o turn:',
   'settings.maxRoomsError': 'El límite de salas activas debe estar entre 1 y 6.',
 
+  // Issue #288 — los nuevos rechazos de alta de relay: una línea honesta por
+  // cada razón de `validateRelayEntry` salvo `malformed` (que conserva el
+  // texto de la regla wss:// de `settings.trackerError`). Se muestran a
+  // través de `relayEntryErrorText` (settings/messages.ts); `{max}` es
+  // MAX_RELAYS (validateSettings) — un parámetro, nunca texto fijo.
+  'settings.relayErrorNotAllowed':
+    'Las URLs de los relays no pueden incluir un #fragmento ni una parte usuario:contraseña.',
+  'settings.relayErrorLegacyTracker':
+    'Esa dirección no es un relay Nostr: pertenece a la red BitTorrent antigua.',
+  'settings.relayErrorDuplicate': 'Ese relay ya está en tu lista.',
+  'settings.relayErrorFull': 'Puedes añadir hasta {max} relays.',
+
   'settings.emptyTrackersHint': 'Lista vacía: se usan los relays Nostr predeterminados de Trystero.',
   'settings.emptyIceHint': 'Lista vacía: se usa la configuración ICE predeterminada de Trystero.',
   'settings.reconnectNote': 'Los cambios de red se aplican cuando las salas se reconectan.',
@@ -1064,6 +1076,36 @@ export const es: Translations = {
   'onboarding.linkedRoomPrefix': 'Te unirás a la sala',
   'onboarding.linkedRoomSuffix': 'del enlace compartido.',
   'onboarding.insecureContextError': 'No se pudo crear la identidad local (contexto no seguro).',
+
+  // Issue #288 — el selector de relays de la pantalla de acceso: el resumen
+  // de elegidos (par de plural …One/…Other junto a la línea de
+  // predeterminados), la leyenda del grupo y las etiquetas de modo, las dos
+  // ayudas honestas, la nota de privacidad y el cuerpo de la lista
+  // personalizada (las dos leyendas, el estado vacío, el formulario de
+  // alta, el control quitar por fila y el aviso de tope). `{count}`,
+  // `{max}` y `{url}` son parámetros ({max} es MAX_RELAYS de
+  // validateSettings) — nunca texto fijo.
+  'onboarding.relaysSummaryDefault': 'Relays: los predeterminados de la app',
+  'onboarding.relaysSummaryOne': 'Relays: {count} elegido',
+  'onboarding.relaysSummaryOther': 'Relays: {count} elegidos',
+  'onboarding.relaysLegend': 'Relays usados para buscar personas',
+  'onboarding.relaysModeDefault': 'Predeterminados',
+  'onboarding.relaysModeCustom': 'Elegir relays',
+  'onboarding.relaysDefaultHint':
+    'La app usa los relays públicos que trae incorporados, así puedes encontrar a cualquiera. Los mensajes nunca pasan por los relays: solo sirven para que los pares se encuentren.',
+  'onboarding.relaysCustomHint':
+    'Solo se contacta con los relays que elijas. Las personas que usen otros relays no te encontrarán aquí, así que queda con ellas en un relay común.',
+  'onboarding.relaysPrivacyNote':
+    'Quien opera un relay ve tu dirección IP y cuándo te conectas, nunca el contenido de tus mensajes.',
+  'onboarding.relaysYoursLegend': 'Tus relays',
+  'onboarding.relaysCatalogLegend': 'Relays públicos incluidos en la app',
+  'onboarding.relaysEmptyHint':
+    'Todavía no has elegido ningún relay: hasta que añadas uno, se usarán los predeterminados de la app.',
+  'onboarding.relaysAddLabel': 'URL del relay',
+  'onboarding.relaysAddPlaceholder': 'wss://relay.example',
+  'onboarding.relaysAddButton': 'Añadir relay',
+  'onboarding.relaysRemoveButton': 'Quitar {url}',
+  'onboarding.relaysCapHint': 'Puedes elegir hasta {max} relays.',
 
   // -------------------------------------------------------------------------
   // notifications — desktop notifications (§10.5/RF-09). The 'gritos — '

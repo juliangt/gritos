@@ -22,6 +22,7 @@
 
 import { t, tPlural, type TranslationKey } from '../../i18n/index'
 import type { FileFailureReason, SendFileRefusal } from '../../lib/p2p/fileTransfer'
+import { MAX_RELAYS, type RelayEntryReason } from '../../lib/validateSettings'
 
 // ---------------------------------------------------------------------------
 // Network tab — validation and hints (RF-07).
@@ -33,6 +34,38 @@ export const TRACKER_ERROR_TEXT = t('settings.trackerError')
 export const ICE_ERROR_TEXT = t('settings.iceError')
 /** Legacy shim (module-load resolution; see the module docblock). */
 export const MAX_ROOMS_ERROR_TEXT = t('settings.maxRoomsError')
+
+// ---------------------------------------------------------------------------
+// Issue #288 — the relay-entry refusals: one honest line per
+// `validateRelayEntry` reason, keyed by the engine's RelayEntryReason (in
+// check order: malformed, not-allowed, legacy-tracker, duplicate, full).
+// `malformed` reuses the RF-07 `settings.trackerError` rule text above (the
+// wss:// requirement is the whole story for an unparseable entry); the
+// other four got their own `settings.relayError*` keys. The `{max}` of the
+// cap line is MAX_RELAYS, single-sourced from validateSettings — the copy
+// never types the number.
+// ---------------------------------------------------------------------------
+
+/**
+ * RelayEntryReason → i18n key. Private: call `relayEntryErrorText`
+ * (locale-live at call time).
+ */
+const RELAY_ENTRY_ERROR_KEYS: Record<RelayEntryReason, TranslationKey> = {
+  malformed: 'settings.trackerError',
+  'not-allowed': 'settings.relayErrorNotAllowed',
+  'legacy-tracker': 'settings.relayErrorLegacyTracker',
+  duplicate: 'settings.relayErrorDuplicate',
+  full: 'settings.relayErrorFull',
+}
+
+/**
+ * Inline error for a refused relay entry, keyed by `validateRelayEntry`'s
+ * reason: every rejection surfaces with its own honest line before anything
+ * is stored. Locale-live: resolves through `t()` on every call.
+ */
+export function relayEntryErrorText(reason: RelayEntryReason): string {
+  return t(RELAY_ENTRY_ERROR_KEYS[reason], { max: MAX_RELAYS })
+}
 
 /**
  * Issue #30 — persistent-storage disclosure shown next to the TURN
