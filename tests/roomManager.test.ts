@@ -903,6 +903,141 @@ describe('direct mode (issue #291, task 1)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Issue #291 task 2 — the parked heuristic branch and the per-room latch
+// ---------------------------------------------------------------------------
+
+describe('direct mode parked branch (issue #291, task 2)', () => {
+  // The parked pool's observable socket state: every relay socket closed
+  // (what `trackersReachable()` reads while the mode is on). The parking
+  // itself stays library behavior (task 1's manual smoke), never faked.
+  const parkedSockets = () => ({ 'wss://tracker.example': { readyState: 3 } })
+
+  it('the parked expiry latches directPeerLost and never writes error', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    manager.setRelaySocketsProvider(parkedSockets)
+    manager.setDirectMode(true)
+    // The toggle-on snapshot skips rooms with peers (R2 — they keep
+    // working); the latch below comes from the leave, not the toggle. (The
+    // earlier peer join left the flag cleared-at-false, the same write the
+    // peerlessHint path makes.)
+    expect(storedRoom(roomId).directPeerLost).toBe(false)
+
+    // The last peer leaves while parked: the latch is immediate — no 15 s
+    // wait — and the room stays honestly `searching` (§10.3), not errored.
+    room.peerLeave('peer-1')
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+
+    // The heuristic's parked expiry re-confirms the same latch instead of
+    // writing 'error' (RoomStatus semantics stay honest: 'error' means
+    // network trouble, and a parked pool is a state the user chose).
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+
+    // Sticky while parked: nothing re-arms (parked sockets never re-open),
+    // so no later timer can flip the latch into an outage either.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+  })
+
+  it('toggle-on snapshot latches an already peerless-searching room immediately', async () => {
+    const { roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(parkedSockets)
+    // Mid-window: the toggle must not wait for the heuristic's expiry.
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(storedRoom(roomId).directPeerLost).toBeUndefined()
+
+    manager.setDirectMode(true)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+
+    // The armed window expires mid-park: no error, the latch holds.
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+  })
+
+  it('the snapshot only latches peerless-searching rooms', async () => {
+    const hunting = await join('lobby')
+    const talking = await join('dev')
+    talking.room.peerJoin('peer-1')
+
+    manager.setDirectMode(true)
+    expect(storedRoom(hunting.roomId).directPeerLost).toBe(true)
+    // The talking room keeps its working state: not latched by the snapshot
+    // (the peer join had cleared the flag, and the toggle leaves it alone).
+    expect(storedRoom(talking.roomId).directPeerLost).toBe(false)
+    expect(storedRoom(talking.roomId).status).toBe('connected')
+  })
+
+  it('a peer join clears the latch', async () => {
+    const { room, roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(parkedSockets)
+    manager.setDirectMode(true)
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+
+    room.peerJoin('peer-1')
+    expect(storedRoom(roomId).status).toBe('connected')
+    expect(storedRoom(roomId).directPeerLost).toBe(false)
+  })
+
+  it('re-enable clears the latches and the fresh arm judges by the normal semantics (unreachable)', async () => {
+    const { roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(parkedSockets)
+    manager.setDirectMode(true)
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+
+    // Direct mode is already OFF when the re-arm pass arms the fresh window,
+    // so an unreachable expiry is honest network trouble again (issue #125).
+    manager.setDirectMode(false)
+    expect(storedRoom(roomId).directPeerLost).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('error')
+    expect(storedRoom(roomId).directPeerLost).toBe(false)
+  })
+
+  it('re-enable over woken (reachable) sockets follows the untouched reachable branch', async () => {
+    const { roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(parkedSockets)
+    manager.setDirectMode(true)
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+
+    // The wake reopened a socket: the fresh arm expires into issue #125's
+    // reachable branch — searching + peerlessHint, never error, no latch.
+    manager.setRelaySocketsProvider(() => ({
+      'wss://tracker.example': { readyState: 1 },
+    }))
+    manager.setDirectMode(false)
+    expect(storedRoom(roomId).directPeerLost).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(storedRoom(roomId).status).toBe('searching')
+    expect(storedRoom(roomId).peerlessHint).toBe(true)
+    expect(storedRoom(roomId).directPeerLost).toBe(false)
+  })
+
+  it('leave drops the latch with the room record and a rejoin starts clean', async () => {
+    const { roomId } = await join('lobby')
+    manager.setRelaySocketsProvider(parkedSockets)
+    manager.setDirectMode(true)
+    expect(storedRoom(roomId).directPeerLost).toBe(true)
+
+    // Leaving while parked is allowed (only joins and reconnectAll refuse,
+    // R4): the record — latch included — dies with the connection.
+    await manager.leaveRoom(roomId)
+    expect(useAppStore.getState().rooms[roomId]).toBeUndefined()
+
+    manager.setDirectMode(false)
+    await expect(manager.joinRoom('lobby')).resolves.toBeDefined()
+    expect(storedRoom(roomId).directPeerLost).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
 // M2 — outgoing chat queue, receipts batching, system lines, recents
 // ---------------------------------------------------------------------------
 

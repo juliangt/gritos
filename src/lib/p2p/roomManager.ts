@@ -660,7 +660,9 @@ export function trackersReachable(): boolean {
  * every flag here: a reload returns to relay mode (R3), and
  * `resetManagerForTests` restores it (R9 — the panic wipe needs no special
  * case). This module stays the single Trystero surface: no component or
- * store imports the library for this.
+ * store imports the library for this — `useAppStore.setDirectMode` is the
+ * UI entry and delegates here, so this seam owns every toggle transition
+ * (the per-room store-record passes below and the re-arm pass).
  */
 let directMode = false
 
@@ -668,12 +670,30 @@ export function setDirectMode(on: boolean): void {
   setRelayConnectivity(on ? 'offline' : 'auto')
   const wasDirect = directMode
   directMode = on
-  if (wasDirect && !on) {
-    // Re-enable hygiene — with the sockets waking asynchronously, every live
-    // `searching` room gets its §10.3 heuristic re-armed so each is
-    // re-checked within one window of the wake (a room whose window was
-    // armed before the park would otherwise expire on stale timing). Status
-    // recovery needs no manual rejoin; nothing else to do here.
+  if (!wasDirect && on) {
+    // Issue #291 — toggle-on snapshot: a room that is already hunting with
+    // zero peers can never find one while parked, so its `directPeerLost`
+    // state is true the moment the mode goes on — no 15 s wait for the
+    // heuristic to re-confirm what the toggle already decided. Rooms with
+    // peers (connected or mid-handshake) keep working (R2) and are not
+    // latched; if their last peer later leaves while parked, the leave path
+    // latches them instead.
+    for (const room of Object.values(useAppStore.getState().rooms)) {
+      if (room.status === 'searching' && room.peers.length === 0) {
+        useAppStore.getState().setRoomDirectPeerLost(room.id, true)
+      }
+    }
+  } else if (wasDirect && !on) {
+    // Re-enable hygiene — the latches die with the parked state (the fresh
+    // arms below must judge the woken world by the normal §10.3 semantics:
+    // direct mode is already off here), and with the sockets waking
+    // asynchronously, every live `searching` room gets its heuristic
+    // re-armed so each is re-checked within one window of the wake (a room
+    // whose window was armed before the park would otherwise expire on
+    // stale timing). Status recovery needs no manual rejoin.
+    for (const roomId of Object.keys(useAppStore.getState().rooms)) {
+      useAppStore.getState().setRoomDirectPeerLost(roomId, false)
+    }
     for (const connection of connections.values()) {
       if (connection.status === 'searching') armErrorHeuristic(connection)
     }
@@ -2912,6 +2932,8 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   setConnectionStatus(connection, 'connected')
   // Issue #125 — peers arrived, so the "may be empty" hint is obsolete.
   useAppStore.getState().setRoomPeerlessHint(connection.roomId, false)
+  // Issue #291 (R5) — a live peer disproves the parked "peer lost" state too.
+  useAppStore.getState().setRoomDirectPeerLost(connection.roomId, false)
   // Issue #102 phase 3 — a history ask tapped while the room was still
   // hunting goes out now that a DataChannel exists (budget already paid at
   // accept time; the payload dies with the connection if no peer ever
@@ -2993,6 +3015,13 @@ function handlePeerLeave(connection: RoomInternals, peerId: string): void {
     // reachable expiry of the freshly armed heuristic.
     setConnectionStatus(connection, 'searching')
     useAppStore.getState().setRoomPeerlessHint(connection.roomId, false)
+    // Issue #291 (R5) — the last peer leaving while parked is the direct-mode
+    // indicator's exact case: latch immediately instead of making the user
+    // wait one window (the armed heuristic below would only re-confirm the
+    // same latch at its parked expiry).
+    if (isDirectMode()) {
+      useAppStore.getState().setRoomDirectPeerLost(connection.roomId, true)
+    }
     armErrorHeuristic(connection)
   }
 }
@@ -3407,12 +3436,27 @@ function setConnectionStatus(connection: RoomInternals, status: RoomStatus): voi
  * the room has zero peers, so the UI can say "the room may be empty" without
  * claiming a network failure; the hint is cleared wherever the state is
  * disproven (peer join, real error, last peer leaving).
+ *
+ * Issue #291 (R5) — parked branch: while direct mode holds the relays
+ * offline, an unreachable window is a state the user chose, not an outage,
+ * so the expiry latches the room's `directPeerLost` flag instead of writing
+ * 'error' (`RoomStatus` semantics stay honest: 'error' means network
+ * trouble). The latch needs no re-arm while parked — parked sockets never
+ * re-open, so nothing can change until the mode is re-enabled, whose pass
+ * (setDirectMode(false)) arms fresh, normal-semantics windows.
  */
 function armErrorHeuristic(connection: RoomInternals): void {
   disarmErrorHeuristic(connection)
   connection.errorTimer = setTimeout(() => {
     connection.errorTimer = null
     if (connection.status === 'searching') {
+      // Issue #291 (R5) — the parked expiry never renders as an outage.
+      // Both conditions are required: a mode transition race with a still
+      // open socket falls through to the untouched reachable branch below.
+      if (isDirectMode() && !trackersReachable()) {
+        useAppStore.getState().setRoomDirectPeerLost(connection.roomId, true)
+        return
+      }
       if (trackersReachable()) {
         // Issue #125 — signaling is up, the room is just peerless: keep
         // hunting instead of firing the error, and re-check after another

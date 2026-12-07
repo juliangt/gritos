@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as manager from '../src/lib/p2p/roomManager'
 import {
   INITIAL_APP_STATE,
   MAX_REACTIONS_PER_EMOJI,
@@ -651,5 +652,107 @@ describe('recovered append + history-ask dismissal (issue #102 phase 3)', () => 
 
   it('builds the recovered separator line (issue #102, exact string)', () => {
     expect(RECOVERED_SEPARATOR_TEXT).toBe('— messages recovered from peers —')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #291 (R3/R5) — session-only direct-mode flag and the per-room
+// `directPeerLost` latch, both driven through the store's `setDirectMode`
+// action (the single UI entry, which delegates to the roomManager seam).
+// Persistence is asserted in localStorageInvariant.test.ts (the app store is
+// memory-only by construction — there is no `gritos:*` write to chase here).
+// ---------------------------------------------------------------------------
+
+describe('direct mode session state (issue #291, task 2)', () => {
+  beforeEach(() => {
+    // The store is module-global; start every test pristine.
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+  })
+
+  afterEach(() => {
+    // The action drives the roomManager seam: restore its module state (and
+    // the relay pool's 'auto' mode) so nothing leaks across tests.
+    manager.resetManagerForTests()
+  })
+
+  it('defaults off and toggles in lockstep with the transport seam (one truth)', () => {
+    expect(useAppStore.getState().directMode).toBe(false)
+    expect(manager.isDirectMode()).toBe(false)
+
+    useAppStore.getState().setDirectMode(true)
+    expect(useAppStore.getState().directMode).toBe(true)
+    expect(manager.isDirectMode()).toBe(true)
+
+    useAppStore.getState().setDirectMode(false)
+    expect(useAppStore.getState().directMode).toBe(false)
+    expect(manager.isDirectMode()).toBe(false)
+  })
+
+  it('the toggle-on snapshot latches exactly the peerless-searching rooms', () => {
+    const store = useAppStore.getState()
+    store.upsertRoom(makeRoom({ id: 'r-empty', name: 'lobby', status: 'searching' }))
+    store.upsertRoom(
+      makeRoom({
+        id: 'r-talking',
+        name: 'dev',
+        peers: [
+          { id: 'peer-1', nickname: 'peer-1', fingerprint: null, latencyMs: null, degraded: false },
+        ],
+      }),
+    )
+    store.upsertRoom(
+      makeRoom({
+        id: 'r-midhandshake',
+        name: 'random',
+        status: 'searching',
+        peers: [
+          { id: 'peer-2', nickname: 'peer-2', fingerprint: null, latencyMs: null, degraded: false },
+        ],
+      }),
+    )
+
+    useAppStore.getState().setDirectMode(true)
+    // Hunting with zero peers: peer-lost the moment the relays park — no
+    // 15 s wait for the heuristic to re-confirm it.
+    expect(useAppStore.getState().rooms['r-empty']?.directPeerLost).toBe(true)
+    // Connected and mid-handshake rooms keep working (R2): not latched.
+    expect(useAppStore.getState().rooms['r-talking']?.directPeerLost).toBeUndefined()
+    expect(useAppStore.getState().rooms['r-midhandshake']?.directPeerLost).toBeUndefined()
+  })
+
+  it('toggling off clears every latch, latched or not', () => {
+    const store = useAppStore.getState()
+    store.upsertRoom(makeRoom({ id: 'r-empty', name: 'lobby', status: 'searching' }))
+    store.upsertRoom(
+      makeRoom({
+        id: 'r-talking',
+        name: 'dev',
+        directPeerLost: true,
+      }),
+    )
+
+    useAppStore.getState().setDirectMode(true)
+    expect(useAppStore.getState().rooms['r-empty']?.directPeerLost).toBe(true)
+
+    useAppStore.getState().setDirectMode(false)
+    expect(useAppStore.getState().rooms['r-empty']?.directPeerLost).toBe(false)
+    expect(useAppStore.getState().rooms['r-talking']?.directPeerLost).toBe(false)
+  })
+
+  it('setRoomDirectPeerLost is guarded per-room Room state, unknown rooms no-op', () => {
+    const store = useAppStore.getState()
+    store.upsertRoom(makeRoom())
+    expect(useAppStore.getState().rooms['room-1']?.directPeerLost).toBeUndefined()
+
+    useAppStore.getState().setRoomDirectPeerLost('room-1', true)
+    expect(useAppStore.getState().rooms['room-1']?.directPeerLost).toBe(true)
+
+    // Same-value writes and unknown rooms leave the state untouched.
+    useAppStore.getState().setRoomDirectPeerLost('room-1', true)
+    expect(() => useAppStore.getState().setRoomDirectPeerLost('nope', true)).not.toThrow()
+    expect(useAppStore.getState().rooms['nope']).toBeUndefined()
+
+    useAppStore.getState().setRoomDirectPeerLost('room-1', false)
+    expect(useAppStore.getState().rooms['room-1']?.directPeerLost).toBe(false)
   })
 })

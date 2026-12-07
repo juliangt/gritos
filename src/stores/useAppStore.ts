@@ -1,5 +1,9 @@
 import { create } from 'zustand'
 import { t, tPlural, type LanguageSetting } from '../i18n/index'
+// Issue #291 — the direct-mode transport seam. The import is circular by
+// design (roomManager wires events INTO this store): both sides only touch
+// each other inside function bodies, never at module-evaluation time.
+import { setDirectMode as setTransportDirectMode } from '../lib/p2p/roomManager'
 import { REACT_EMOJIS, type ReactEmoji } from '../lib/p2p/protocol'
 
 /**
@@ -288,6 +292,21 @@ export interface Room {
    */
   peerlessHint?: boolean
   /**
+   * Issue #291 (R5) — latched fact that this room has no peers while direct
+   * mode holds the relays parked (the last peer left while parked, the §10.3
+   * heuristic expired parked-and-unreachable, or the mode was switched on
+   * over an already peerless-`searching` room). The banner layer (task 4)
+   * renders the calm "peer lost" indicator from this flag and must suppress
+   * the red network-error banner while it is set: `error` keeps meaning
+   * network trouble, and a parked pool is a state the user chose. Same
+   * semantics family as `peerlessHint`: per-feed, latched, memory-only
+   * (never persisted, never notified). Cleared when a peer joins, when
+   * direct mode is re-enabled and on leave (the room record itself dies with
+   * the connection). Optional so Room literals written before the flag
+   * existed stay valid.
+   */
+  directPeerLost?: boolean
+  /**
    * Audit D6 (P2) — how many of this feed's trailing rows were unread the
    * last time this view was OPENED: captured in `setActiveView` the moment
    * BEFORE the badge itself clears (the clearing semantics are untouched —
@@ -392,6 +411,17 @@ export interface AppState {
   manualDms: Record<string, DmChannel>
   /** Room names only, never content. */
   recentRooms: string[]
+  /**
+   * Issue #291 (R3) — session-only direct mode, the UI-facing truth that the
+   * transport is parked (`roomManager.setDirectMode` → the library's
+   * `setRelayConnectivity('offline')`). This store is memory-only by design
+   * and the flag must stay that way: persisting it would silently fork the
+   * swarm on the next reload (spec §8.2 — no `gritos:*` write), so a reload
+   * always returns to relay mode (R9: the panic wipe needs no special case).
+   * The `setDirectMode` action below is the single entry the UI calls; it
+   * delegates to the roomManager seam first so there is one truth.
+   */
+  directMode: boolean
 }
 
 export const INITIAL_APP_STATE: AppState = {
@@ -401,6 +431,7 @@ export const INITIAL_APP_STATE: AppState = {
   dms: {},
   manualDms: {},
   recentRooms: [],
+  directMode: false,
 }
 
 /** RF-03 — memory cap: at most the last 500 messages per room. */
@@ -611,6 +642,14 @@ export function latencyMarkKind(latencyMs: number | null, degraded: boolean): La
  */
 export interface AppActions {
   setIdentity: (identity: Identity) => void
+  /**
+   * Issue #291 (R3) — turns direct mode on/off. The single entry the UI
+   * calls: it drives the roomManager transport seam FIRST (park/wake the
+   * relay pool, run the toggle-on snapshot / re-enable passes there — one
+   * truth, one place) and only then mirrors the choice into the session-only
+   * `directMode` flag. Never persisted (see AppState.directMode).
+   */
+  setDirectMode: (on: boolean) => void
   upsertRoom: (room: Room) => void
   removeRoom: (roomId: string) => void
   setRoomStatus: (roomId: string, status: RoomStatus) => void
@@ -621,6 +660,15 @@ export interface AppActions {
    * Memory-only Room state like the field itself. Unknown roomId no-ops.
    */
   setRoomPeerlessHint: (roomId: string, hint: boolean) => void
+  /**
+   * Issue #291 (R5) — flips the room's latched `directPeerLost` (true: the
+   * room lost peer contact while direct mode keeps the relays parked; false:
+   * a peer joined, the mode was re-enabled, or the room was left). Fed by
+   * the manager's parked heuristic branch, the parked last-peer leave and
+   * the toggle-on snapshot. Memory-only Room state like the field itself.
+   * Unknown roomId no-ops.
+   */
+  setRoomDirectPeerLost: (roomId: string, lost: boolean) => void
   addPeer: (roomId: string, peer: Peer) => void
   updatePeer: (roomId: string, peerId: string, patch: Partial<Peer>) => void
   removePeer: (roomId: string, peerId: string) => void
@@ -786,6 +834,15 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
 
   setIdentity: (identity) => set({ identity }),
 
+  // Issue #291 — one truth: the transport seam runs first (parking the
+  // relays, snapshotting already-peerless rooms on enable, clearing latches
+  // and re-arming heuristics on disable), then the session-only flag
+  // mirrors the choice for the UI. Never persisted (R3).
+  setDirectMode: (on) => {
+    setTransportDirectMode(on)
+    set({ directMode: on })
+  },
+
   upsertRoom: (room) => set((state) => ({ rooms: { ...state.rooms, [room.id]: room } })),
 
   removeRoom: (roomId) =>
@@ -811,6 +868,16 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       if (!room || room.peerlessHint === hint) return state
       return {
         rooms: { ...state.rooms, [roomId]: { ...room, peerlessHint: hint } },
+      }
+    }),
+
+  // Issue #291 (R5) — same guarded-write discipline as the hint above.
+  setRoomDirectPeerLost: (roomId, lost) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room || room.directPeerLost === lost) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, directPeerLost: lost } },
       }
     }),
 

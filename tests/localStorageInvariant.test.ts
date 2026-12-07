@@ -98,6 +98,15 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
     useSettingsStore
       .getState()
       .muteFingerprint('A31F 09BC 77D2 4E5A 51C0 FFEE 1234 5678', 'molesto')
+    // Issue #291 (R3) — direct mode is session-only app-store state: turning
+    // it on (which parks the relays and latches the peerless rooms' live
+    // `directPeerLost` flags) must not create a sixth `gritos:*` key nor
+    // ride inside the settings record. The mode dies with the session by
+    // construction (this store is never persisted).
+    useAppStore.getState().setDirectMode(true)
+    useAppStore
+      .getState()
+      .setRoomDirectPeerLost(Object.keys(useAppStore.getState().rooms)[0], true)
 
     expect(gritosKeys().sort()).toEqual(
       [
@@ -116,6 +125,8 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
     >
     expect(settings.mutedFingerprints).toEqual(['A31F09BC77D24E5A51C0FFEE12345678'])
     expect(settings.shareHistory).toBe(true)
+    // Issue #291 (R3) — the direct-mode choice is never a settings field.
+    expect(settings.directMode).toBeUndefined()
 
     // Key contents stay within the documented shapes — the room password
     // surface is empty for public rooms and no message text is persisted.
