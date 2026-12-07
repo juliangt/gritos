@@ -6,6 +6,7 @@ import { TypingBar } from './TypingBar'
 import { ChatInput } from './ChatInput'
 import { FileTransferCards } from './FileTransferCards'
 import { NetworkErrorBanner } from './NetworkErrorBanner'
+import { DirectModeBanner } from './DirectModeBanner'
 import { JoinRoomPopover } from '../sidebar/JoinRoomPopover'
 import { DmHeader } from '../dm/DmHeader'
 import { ManualDmWizard } from '../dm/ManualDmWizard'
@@ -555,6 +556,15 @@ export function ChatLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <NetworkErrorBanner onOpenManualDm={() => setManualWizardOpen(true)} />
+        {/* Issue #291 (R5) — the direct-mode peer-lost banner shares this
+            slot as the red banner's calm sibling: the same "any room"
+            window over the per-room `directPeerLost` latches, never the red
+            vocabulary (a parked pool is a state the user chose). The fixed
+            render order is the priority rule — error first, direct second —
+            and the two are mutually exclusive per room
+            (NetworkErrorBanner's selector skips latched rooms), so no room
+            can light both. */}
+        <DirectModeBanner />
         {/* Issue #105 — inbound-knock consent cards: a non-blocking strip
             answerable wherever the user is; nothing renders while the
             global-DM opt-in is off (or no knocks are pending). The key

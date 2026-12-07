@@ -6,6 +6,7 @@ import {
   type JoinRoomConfig,
   type MessageAction,
   type Room as TrysteroRoom,
+  setRelayConnectivity,
 } from '@trystero-p2p/nostr'
 import { resolveTrysteroAppId } from './appId'
 import { deriveRoomId } from '../crypto/hashes'
@@ -363,6 +364,22 @@ export class RoomLimitError extends Error {
   }
 }
 
+/**
+ * Issue #291 (R4) — joining (or reconnecting every room) while direct mode
+ * is on rejects with this typed error before any state/presence change: a
+ * parked relay pool can never settle the signaling lease, so the join would
+ * otherwise hang at `searching` until the §10.3 heuristic mis-flags it as an
+ * outage. Same single-sourcing as RoomLimitError: the message is the
+ * `errors.directModeJoinBlocked` template, resolved through `t` at throw
+ * time.
+ */
+export class DirectModeError extends Error {
+  constructor() {
+    super(t('errors.directModeJoinBlocked'))
+    this.name = 'DirectModeError'
+  }
+}
+
 /** RF-02 — invalid room names reject before any network call. */
 export class RoomNameError extends Error {
   constructor(rawName: string) {
@@ -629,6 +646,62 @@ export function setRelaySocketsProvider(provider: RelaySocketsProvider | null): 
 export function trackersReachable(): boolean {
   const sockets = relaySocketsImpl() ?? {}
   return Object.values(sockets).some((socket) => socket.readyState === 1)
+}
+
+/**
+ * Issue #291 (R1) — direct mode: the user's explicit "no relays" state.
+ * `setDirectMode(true)` parks every pooled relay socket through the
+ * library's `setRelayConnectivity('offline')` — the sockets close and never
+ * re-open while parked, so discovery and announcements stop in every room
+ * while the established WebRTC channels keep flowing (relays are signaling
+ * only). `setDirectMode(false)` hands control back to `'auto'`, the
+ * library's browser-driven default; the wake itself (resubscription,
+ * announce replay) is the library's job. Session-only module state like
+ * every flag here: a reload returns to relay mode (R3), and
+ * `resetManagerForTests` restores it (R9 — the panic wipe needs no special
+ * case). This module stays the single Trystero surface: no component or
+ * store imports the library for this — `useAppStore.setDirectMode` is the
+ * UI entry and delegates here, so this seam owns every toggle transition
+ * (the per-room store-record passes below and the re-arm pass).
+ */
+let directMode = false
+
+export function setDirectMode(on: boolean): void {
+  setRelayConnectivity(on ? 'offline' : 'auto')
+  const wasDirect = directMode
+  directMode = on
+  if (!wasDirect && on) {
+    // Issue #291 — toggle-on snapshot: a room that is already hunting with
+    // zero peers can never find one while parked, so its `directPeerLost`
+    // state is true the moment the mode goes on — no 15 s wait for the
+    // heuristic to re-confirm what the toggle already decided. Rooms with
+    // peers (connected or mid-handshake) keep working (R2) and are not
+    // latched; if their last peer later leaves while parked, the leave path
+    // latches them instead.
+    for (const room of Object.values(useAppStore.getState().rooms)) {
+      if (room.status === 'searching' && room.peers.length === 0) {
+        useAppStore.getState().setRoomDirectPeerLost(room.id, true)
+      }
+    }
+  } else if (wasDirect && !on) {
+    // Re-enable hygiene — the latches die with the parked state (the fresh
+    // arms below must judge the woken world by the normal §10.3 semantics:
+    // direct mode is already off here), and with the sockets waking
+    // asynchronously, every live `searching` room gets its heuristic
+    // re-armed so each is re-checked within one window of the wake (a room
+    // whose window was armed before the park would otherwise expire on
+    // stale timing). Status recovery needs no manual rejoin.
+    for (const roomId of Object.keys(useAppStore.getState().rooms)) {
+      useAppStore.getState().setRoomDirectPeerLost(roomId, false)
+    }
+    for (const connection of connections.values()) {
+      if (connection.status === 'searching') armErrorHeuristic(connection)
+    }
+  }
+}
+
+export function isDirectMode(): boolean {
+  return directMode
 }
 
 /**
@@ -1403,8 +1476,17 @@ function forgetRecentRoom(name: string): void {
   removeRecentRoom(name)
 }
 
-/** Errors surfaced as rejection reasons are RoomLimitError / RoomNameError. */
+/**
+ * Errors surfaced as rejection reasons are RoomLimitError / RoomNameError /
+ * DirectModeError.
+ */
 export function joinRoom(name: string, password?: string): Promise<RoomConnection> {
+  // Issue #291 (R4) — fail fast while direct mode is on, at the very entry:
+  // nothing below (dedup bookkeeping, swarm join, store writes) may run for
+  // a join that can never settle its signaling.
+  if (isDirectMode()) {
+    return Promise.reject(new DirectModeError())
+  }
   const normalized = normalizeRoomName(name)
   if (normalized === null) {
     return Promise.reject(new RoomNameError(name))
@@ -1509,6 +1591,13 @@ export async function leaveRoom(roomId: string): Promise<void> {
 
 /** RF-07 — re-joins every active room applying the current network settings. */
 export async function reconnectAll(): Promise<void> {
+  // Issue #291 (R4) — this path LEAVES and re-joins every room; while direct
+  // mode is on that would destroy exactly the established channels the mode
+  // exists to preserve. One up-front check refuses the whole pass: no room
+  // is left behind.
+  if (isDirectMode()) {
+    throw new DirectModeError()
+  }
   const snapshot = [...connections.values()].map((connection) => ({
     roomId: connection.roomId,
     name: connection.name,
@@ -2843,6 +2932,8 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   setConnectionStatus(connection, 'connected')
   // Issue #125 — peers arrived, so the "may be empty" hint is obsolete.
   useAppStore.getState().setRoomPeerlessHint(connection.roomId, false)
+  // Issue #291 (R5) — a live peer disproves the parked "peer lost" state too.
+  useAppStore.getState().setRoomDirectPeerLost(connection.roomId, false)
   // Issue #102 phase 3 — a history ask tapped while the room was still
   // hunting goes out now that a DataChannel exists (budget already paid at
   // accept time; the payload dies with the connection if no peer ever
@@ -2924,6 +3015,13 @@ function handlePeerLeave(connection: RoomInternals, peerId: string): void {
     // reachable expiry of the freshly armed heuristic.
     setConnectionStatus(connection, 'searching')
     useAppStore.getState().setRoomPeerlessHint(connection.roomId, false)
+    // Issue #291 (R5) — the last peer leaving while parked is the direct-mode
+    // indicator's exact case: latch immediately instead of making the user
+    // wait one window (the armed heuristic below would only re-confirm the
+    // same latch at its parked expiry).
+    if (isDirectMode()) {
+      useAppStore.getState().setRoomDirectPeerLost(connection.roomId, true)
+    }
     armErrorHeuristic(connection)
   }
 }
@@ -3338,12 +3436,27 @@ function setConnectionStatus(connection: RoomInternals, status: RoomStatus): voi
  * the room has zero peers, so the UI can say "the room may be empty" without
  * claiming a network failure; the hint is cleared wherever the state is
  * disproven (peer join, real error, last peer leaving).
+ *
+ * Issue #291 (R5) — parked branch: while direct mode holds the relays
+ * offline, an unreachable window is a state the user chose, not an outage,
+ * so the expiry latches the room's `directPeerLost` flag instead of writing
+ * 'error' (`RoomStatus` semantics stay honest: 'error' means network
+ * trouble). The latch needs no re-arm while parked — parked sockets never
+ * re-open, so nothing can change until the mode is re-enabled, whose pass
+ * (setDirectMode(false)) arms fresh, normal-semantics windows.
  */
 function armErrorHeuristic(connection: RoomInternals): void {
   disarmErrorHeuristic(connection)
   connection.errorTimer = setTimeout(() => {
     connection.errorTimer = null
     if (connection.status === 'searching') {
+      // Issue #291 (R5) — the parked expiry never renders as an outage.
+      // Both conditions are required: a mode transition race with a still
+      // open socket falls through to the untouched reachable branch below.
+      if (isDirectMode() && !trackersReachable()) {
+        useAppStore.getState().setRoomDirectPeerLost(connection.roomId, true)
+        return
+      }
       if (trackersReachable()) {
         // Issue #125 — signaling is up, the room is just peerless: keep
         // hunting instead of firing the error, and re-check after another
@@ -3474,6 +3587,9 @@ export function resetManagerForTests(): void {
   // Issue #93 — mirrors resetSessionIdentity: tests start with no
   // session-ephemeral material either.
   setEphemeralSession(null)
+  // Issue #291 — direct mode is session-only module state: tests (like every
+  // reload) start in relay mode, with the relay pool back on 'auto'.
+  setDirectMode(false)
   useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS } })
   useAppStore.setState({ ...INITIAL_APP_STATE })
 }

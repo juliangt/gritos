@@ -312,6 +312,17 @@ export const es: Translations = {
   'settings.removeTrackerRowLabel': 'Quitar el relay {index}',
   'settings.removeTrackerTitle': 'Quitar el relay',
 
+  // Issue #291 (R7) — el interruptor de modo directo de Ajustes → Red,
+  // debajo de la lista de relays (ambos responden a «qué relays estoy
+  // usando»). La ayuda enuncia el coste honesto del modo; la pista de
+  // bloqueo sustituye al editor de la lista y al control de reconexión
+  // mientras el modo está activo (una edición con los relays aparcados no
+  // llegaría a los sockets despertados de las salas ya abiertas).
+  'settings.directModeLabel': 'Modo directo (solo P2P)',
+  'settings.directModeHint':
+    'Desconecta todos los relays. Las conversaciones actuales siguen entre pares; nadie nuevo puede encontrarte hasta que lo apagues.',
+  'settings.directModeLockedHint': 'Apaga el modo directo para editar la lista de relays.',
+
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
   'settings.turnOption': 'TURN',
@@ -411,6 +422,19 @@ export const es: Translations = {
 
   'chat.insecureContextBanner':
     'No se pudo conectar — WebRTC y el cifrado requieren HTTPS o localhost (contexto no seguro). Consulta el README para servir la aplicación por HTTPS.',
+
+  // Issue #291 — los indicadores del modo directo (las tareas 4–5 los
+  // renderizan): el chip de la cabecera mientras el modo aparca los relays
+  // (`directChip` etiqueta visible, `directChipAria` su nombre accesible y
+  // title) y el banner sereno y neutro de «par perdido» que sustituye al
+  // banner rojo de red mientras el modo está activo y la sala activa se
+  // queda sin pares (R5: una desconexión elegida por el usuario nunca es un
+  // error de red), con su acción de reactivación.
+  'chat.directChip': 'Directo',
+  'chat.directChipAria': 'Modo directo: relays desconectados. Solo hablas con tus pares actuales.',
+  'chat.directPeerLostBanner':
+    'Modo directo: los relays están apagados y nadie está conectado. Reactiva los relays para encontrar gente.',
+  'chat.directPeerLostReenable': 'Reactivar relays',
 
   // Phase 3 — the header/composer inline chrome.
 
@@ -1165,4 +1189,12 @@ export const es: Translations = {
   'errors.roomNameInvalid': 'Nombre de sala no válido: "{name}"',
   'errors.invalidNickname': 'Apodo no válido: "{nickname}"',
   'errors.roomNotFound': 'No se encontró la sala #{name} con esa contraseña',
+
+  /**
+   * Issue #291 (R4) — the typed DirectModeError refusal of a join (or a
+   * reconnect of every room) while direct mode keeps the relays parked;
+   * thrown by roomManager before any state change.
+   */
+  'errors.directModeJoinBlocked':
+    'El modo directo está activo: los relays están desconectados. Apágalo en Ajustes → Red para entrar en salas.',
 }
