@@ -124,7 +124,9 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     expect(specRaw).toContain('an icon-only glyph control riding the field row')
     expect(specRaw).toContain('The action row carries only the primary "Enter →" button')
     expect(specRaw).toContain('live `#normalized` preview')
-    expect(specRaw).toContain('rendered only while `autoJoinLobby` is on')
+    expect(specRaw).toContain(
+      'removed the form-level `#lobby` auto-join hint from the onboarding screen',
+    )
     // The R1 boundary, restated: the docs must never claim the picker joins
     // anything — the enter path runs the choice.
     expect(specRaw).toContain('the section renders and validates but never joins')

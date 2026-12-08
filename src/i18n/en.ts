@@ -1787,10 +1787,8 @@ export const en = {
    * (keypair + fingerprint), shown disabled until the chat shell takes
    * over. */
   'onboarding.enteringButton': 'Entering…',
-  /** Join hints: the #lobby auto-join note and the '#room' deep-link note
-   * (prefix/suffix around the mono-styled '#{name}' token). */
-  'onboarding.lobbyHint':
-    'You will join #lobby automatically; from the sidebar you can join other rooms.',
+  /** Deep-link join hint: '#room' note (prefix/suffix around the mono-styled
+   * '#{name}' token). Issue #313, task 12 removed `onboarding.lobbyHint`. */
   'onboarding.linkedRoomPrefix': 'You will join the room',
   'onboarding.linkedRoomSuffix': 'from the shared link.',
   /** Web Crypto unavailable (non-secure context): the honest inline error. */

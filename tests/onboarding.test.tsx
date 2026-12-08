@@ -167,16 +167,14 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     expect(screen.getByRole('main')).toHaveClass('pt-safe-12')
   })
 
-  it('discloses the P2P IP exposure to room peers as an info callout (issue #35, audit G1)', () => {
+  it('omits the P2P IP disclosure callout and the #lobby auto-join hint on onboarding (issue #313, task 12)', () => {
     render(<OnboardingScreen />)
-    // Issue #119 phase 3 — the screen renders the live t() value now; pin
-    // the same string via the dictionary key (the shim was deleted). Audit
-    // G1 — the string stays byte-identical (contract-pinned); only the
-    // presentation changed: the shared info-callout look (FeedbackToast's
-    // info kind — surface + accent left border, muted text-xs message).
-    const callout = screen.getByText(en['settings.p2pDisclosure'])
-    expect(callout).toBeInTheDocument()
-    expect(callout).toHaveClass('border-l-4', 'border-l-accent', 'bg-surface', 'text-xs')
+    // Issue #313, task 12 — both the onboarding P2P IP callout and the
+    // form-level #lobby auto-join hint were removed to keep the first-run
+    // screen minimal (Settings → Privacy still renders the full P2P IP
+    // exposure note `settings.p2pIpExposureNote`).
+    expect(screen.queryByText(en['settings.p2pDisclosure'])).not.toBeInTheDocument()
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
   })
 
   it('preloads a random nickname on mount and keeps the live length counter capped at 24 (issue #313, audit G1)', () => {
@@ -520,7 +518,7 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
 })
 
 describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
-  it('arrives written with the lobby default: the form-level note promises it, only the die redraws (R3), choices stand the promise down', () => {
+  it('arrives written with the lobby default: no #lobby auto-join hint renders, only the die redraws (R3)', () => {
     render(<OnboardingScreen />)
     // Issue #313, task 6 — the collapsed disclosure opens first.
     openRoomConfig()
@@ -531,25 +529,21 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
     // Issue #313, task 5 — the live N/32 counter rides the room field too:
     // the field arrives written with `lobby` (5 raw chars).
     expect(screen.getByText('5/32')).toBeInTheDocument()
-    // The untouched default IS the lobby path, so the lobby promise stands:
-    // the form-level note (the picker's own skip hint is deduped away —
-    // issue #313, task 6 — this note is the ONE #lobby promise).
-    expect(screen.getByText(en['onboarding.lobbyHint'])).toBeInTheDocument()
+    // Issue #313, task 12 — the form-level #lobby auto-join hint is gone.
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
     // R3 — a re-render (the mode flip) must not redraw the default: only
     // the die rotates it.
     fireEvent.click(privateRadio())
     expect(roomInput().value).toBe('lobby')
     fireEvent.click(screen.getByRole('radio', { name: en['onboarding.roomModePublic'] }))
     expect(roomInput().value).toBe('lobby')
-    // A die press replaces the default with a real drawn name — and the
-    // lobby promise stands down (Enter would join THAT room, flipping the
-    // setting; the note must not promise what Enter no longer does).
+    // A die press replaces the default with a real drawn name.
     fireEvent.click(roomSurpriseButton())
     expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/)
     // The counter survives the draw, tracking the drawn length (issue #313,
     // task 5).
     expect(screen.getByText(`${roomInput().value.length}/32`)).toBeInTheDocument()
-    expect(screen.queryByText(en['onboarding.lobbyHint'])).toBeNull()
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
   })
 
   it('Enter on the untouched lobby default keeps today’s behavior: #lobby joins, nothing flipped', async () => {
@@ -769,8 +763,9 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
       screen.queryByRole('button', { name: en['onboarding.roomConfigToggle'] }),
     ).toBeNull()
     expect(screen.getByText('#enlace')).toBeInTheDocument()
-    // Today's layout: the lobby note still stands (R1 runs it untouched).
-    expect(screen.getByText(en['onboarding.lobbyHint'])).toBeInTheDocument()
+    // Issue #313, task 12 — the #lobby auto-join hint is gone on deep-link
+    // screens too; the linked-room hint stands alone.
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
 
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     submitForm()
@@ -799,10 +794,8 @@ describe('OnboardingScreen room section — the sealed segment (issue #294, task
     render(<OnboardingScreen />)
     openRoomConfig()
 
-    // The untouched default still holds: the form-level lobby note promises
-    // the lobby even under Sealed (the default path ignores the mode, R4 —
-    // same as Private), and only the die replaces it.
-    expect(screen.getByText(en['onboarding.lobbyHint'])).toBeInTheDocument()
+    // Issue #313, task 12 — no #lobby auto-join hint renders on onboarding.
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
     fireEvent.click(sealedRadio())
 
     expect(sealedRadio()).toBeChecked()

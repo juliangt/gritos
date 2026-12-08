@@ -49,9 +49,6 @@ const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
  *   its existing write path (`setLanguagePreference` applies the locale
  *   live; the theme write lands in the settings store that `useTheme`
  *   applies live at App level);
- * - the issue #35 P2P disclosure promoted from a muted line to the shared
- *   info-callout look (FeedbackToast's info kind: surface + accent left
- *   border) — the string itself stays byte-identical (contract-pinned);
  * - while the identity generates, Enter flips to a disabled 'Entering…'
  *   label and a ref guard backs the `entering` state so a re-entrant
  *   submit in the same batch cannot double-create the identity.
@@ -59,11 +56,13 @@ const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
  *   the label carries the state, the D17 idiom): the enter sequence spans
  *   keypair generation, the vault write and the auto-join round-trips, so
  *   the wait is user-noticeable.
- * - Issue #288 — the relay picker renders next to the P2P callout below
- *   the enter form, disabled while entering. The enter path itself is
- *   untouched: the lobby/deep-link joins already re-read the stored relay
- *   list at join time (`buildSwarmConfig`), so a choice made in the
- *   picker reaches the first connection with no enter-code change (the
+ * - Issue #288 — the relay picker renders below the enter form, disabled
+ *   while entering (issue #313, task 12 removed the P2P IP callout that
+ *   previously sat above it, along with the form-level `#lobby` auto-join
+ *   hint; Settings → Privacy keeps the full P2P IP exposure note). The enter
+ *   path itself is untouched: the lobby/deep-link joins already re-read the
+ *   stored relay list at join time (`buildSwarmConfig`), so a choice made in
+ *   the picker reaches the first connection with no enter-code change (the
  *   picker only writes settings storage — its R1).
  * - Issue #292 — the room section rides INSIDE the enter form (between
  *   the nickname field and the action row): the RoomPicker's plain fields
@@ -160,7 +159,6 @@ export function OnboardingScreen() {
     // anonymous ephemeral identity must not be generated on mount.
     ensureIdentity: false,
   })
-  const autoJoinLobby = useSettingsStore((state) => state.settings.autoJoinLobby)
   const language = useSettingsStore((state) => state.settings.language)
   const theme = useSettingsStore((state) => state.settings.theme)
   const setSettings = useSettingsStore((state) => state.setSettings)
@@ -496,17 +494,6 @@ export function OnboardingScreen() {
             )}
           </button>
         </div>
-        {/* Issue #292 — the #lobby note keeps its `autoJoinLobby` condition
-            but must never promise the lobby next to a chosen room: with a
-            drawn/typed room name in the field, Enter joins THAT room (and
-            flips the setting), so the note only stands for a deep-link
-            screen (today's layout, R1) or the untouched lobby default.
-            Issue #313, task 6 — with the picker's own skip hint deduped
-            away, this form-level note is the ONE #lobby promise left,
-            serving both screens. */}
-        {autoJoinLobby && (linkedRoom !== null || isDefaultRoomDraft(roomName)) && (
-          <p className="text-center text-xs text-muted">{t('onboarding.lobbyHint')}</p>
-        )}
         {linkedRoom !== null && (
           <>
             <p className="text-center text-xs text-muted">
@@ -566,22 +553,16 @@ export function OnboardingScreen() {
         )}
       </form>
 
-      {/* Audit G1 — the issue #35 disclosure as an info callout (the
-          FeedbackToast info recipe: surface + accent left border, message
-          text stays muted). The string is contract-pinned (security docs,
-          i18n suites) and must stay byte-identical.
-          Issue #288 — the relay picker sits directly below the callout so
-          the two network disclosures read as one block. Both live OUTSIDE
-          the enter form on purpose: the picker embeds its own manual-entry
-          form, and a nested form would bubble the relay submits up to the
-          enter form (adding a relay must never enter a room). R1 holds:
-          `enter` reads nothing from the picker; the lobby/deep-link joins
-          re-read the stored list at join time (`buildSwarmConfig`), so a
-          choice made here reaches the first connection as-is. */}
+      {/* Issue #288 — the relay picker lives OUTSIDE the enter form on
+          purpose: it embeds its own manual-entry form, and a nested form
+          would bubble the relay submits up to the enter form (adding a relay
+          must never enter a room). R1 holds: `enter` reads nothing from the
+          picker; the lobby/deep-link joins re-read the stored list at join
+          time (`buildSwarmConfig`), so a choice made here reaches the first
+          connection as-is. (Issue #313, task 12 removed the issue #35 P2P IP
+          disclosure callout that previously sat above it; Settings → Privacy
+          keeps the full P2P IP exposure note.) */}
       <div className="flex w-full max-w-sm flex-col gap-2">
-        <p className="rounded-lg border border-border border-l-4 border-l-accent bg-surface px-3 py-2 text-xs text-muted">
-          {t('settings.p2pDisclosure')}
-        </p>
         <RelayPicker disabled={entering} />
       </div>
     </main>

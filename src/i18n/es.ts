@@ -1273,8 +1273,6 @@ export const es: Translations = {
   // Auditoría G1 — etiqueta de «ocupado» del envío mientras se genera la
   // identidad, deshabilitado hasta que la interfaz de chat toma el control.
   'onboarding.enteringButton': 'Entrando…',
-  'onboarding.lobbyHint':
-    'Te unirás a #lobby automáticamente; desde la barra lateral puedes unirte a otras salas.',
   'onboarding.linkedRoomPrefix': 'Te unirás a la sala',
   'onboarding.linkedRoomSuffix': 'del enlace compartido.',
   'onboarding.insecureContextError': 'No se pudo crear la identidad local (contexto no seguro).',
