@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { decodeBoardPoint, encodeBoardPoint, type Stroke, type Tool } from '../../lib/p2p/board'
+import {
+  BOARD_PICKER_COLORS,
+  decodeBoardPoint,
+  encodeBoardPoint,
+  fitBoardSize,
+  type Stroke,
+  type Tool,
+} from '../../lib/p2p/board'
 import { useBoard, type BoardConversation } from '../../hooks/useBoard'
 import { BoardTools } from './BoardTools'
 
@@ -13,11 +20,15 @@ import { BoardTools } from './BoardTools'
  * Rendering (R7 — identical geometry everywhere): the canvas maps the fixed
  * logical space 10000 × 7000 onto the element (the `decodeBoardPoint`
  * codec), with a DPR-aware backing store (the `qrCanvas` lessons) and a
- * ResizeObserver-driven repaint. The stroke WIDTH scales with the panel
- * (size × maxSide/1000 — rendering scale is local; the geometry of the
- * stroke centers is what the fixed space pins), floored at 1 px. The eraser
- * is an ordinary order-sensitive stroke composited `destination-out` —
- * replay fidelity holds at any window size.
+ * ResizeObserver-driven repaint. The element itself is ASPECT-CONTAINED to
+ * the fixed 10:7 (issue #318): `fitBoardSize` picks the largest 10:7 sheet
+ * inside the available flex space and `render()` sizes the <canvas> to it
+ * explicitly — the sheet centers in its wrapper and is never stretched to
+ * the wrapper's own aspect. The stroke WIDTH scales with the sheet
+ * (size × width/1000 — height/700 equals it on a 10:7 box; rendering scale
+ * is local; the geometry of the stroke centers is what the fixed space
+ * pins), floored at 1 px. The eraser is an ordinary order-sensitive stroke
+ * composited `destination-out` — replay fidelity holds at any window size.
  *
  * Pointer pipeline (mouse/touch/pen — keyboard drawing is a documented
  * non-goal, like the file cards): pointerdown starts an in-progress stroke,
@@ -74,7 +85,7 @@ export interface BoardPanelProps {
 export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPanelProps) {
   const board = useBoard(conversation, open)
   const [tool, setTool] = useState<Tool>('pen')
-  const [color, setColor] = useState<number>(0)
+  const [color, setColor] = useState<number>(BOARD_PICKER_COLORS[0])
   const [size, setSize] = useState<2 | 4 | 8 | 16>(4)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const inProgress = useRef<InProgressStroke | null>(null)
@@ -87,8 +98,13 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
     const canvas = canvasRef.current
     const parent = canvas?.parentElement
     if (canvas === null || canvas === undefined || parent === null || parent === undefined) return
-    const cssWidth = Math.max(1, Math.floor(parent.clientWidth))
-    const cssHeight = Math.max(1, Math.floor(parent.clientHeight))
+    // The largest 10:7 sheet inside the available flex space (issue #318):
+    // the wrapper may be any aspect — the sheet centers inside it and is
+    // never stretched to the wrapper's own proportions.
+    const { width: cssWidth, height: cssHeight } = fitBoardSize(
+      parent.clientWidth,
+      parent.clientHeight,
+    )
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
     const backingWidth = Math.round(cssWidth * dpr)
     const backingHeight = Math.round(cssHeight * dpr)
@@ -96,11 +112,16 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
       canvas.width = backingWidth
       canvas.height = backingHeight
     }
+    // render() owns the <canvas> box (no h-full/w-full class) — the style
+    // writes are skipped when the fitted size is unchanged.
+    if (canvas.style.width !== `${cssWidth}px`) canvas.style.width = `${cssWidth}px`
+    if (canvas.style.height !== `${cssHeight}px`) canvas.style.height = `${cssHeight}px`
     const ctx = canvas.getContext('2d')
     if (ctx === null) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, cssWidth, cssHeight)
-    const lineWidthScale = Math.max(cssWidth, cssHeight) / 1000
+    // One uniform stroke scale on the 10:7 sheet (width/1000 == height/700).
+    const lineWidthScale = cssWidth / 1000
 
     const paintStroke = (stroke: Stroke): void => {
       const pts = stroke.pts
@@ -295,12 +316,12 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
         onClear={() => board.clearOwn()}
         onClose={onClose}
       />
-      <div className="relative min-h-0 w-full flex-1">
+      <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
         <canvas
           ref={canvasRef}
           role="img"
           aria-label={ariaLabel}
-          className="block h-full w-full touch-none rounded-md border border-border bg-bg"
+          className="block touch-none rounded-md border border-border bg-bg"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={(event) => finishStroke(event, true)}

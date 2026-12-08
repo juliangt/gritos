@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { BoardPanel } from '../src/components/board/BoardCanvas'
 import * as manager from '../src/lib/p2p/roomManager'
@@ -16,8 +16,11 @@ import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
  * pointer pipeline producing real wire upserts through the engine (the
  * panel never touches a transport seam directly — R1), the undo/clear
  * buttons riding the author-scoped seams, and the closed panel mounting
- * nothing. jsdom: a recording canvas context, a stubbed canvas rect and a
- * ResizeObserver no-op.
+ * nothing. Issue #318 (task 2) adds the 10:7 fit regressions: the sheet
+ * `fitBoardSize`d inside wide/tall wrappers (CSS box + DPR backing store +
+ * clearRect) and the fixed-space round trip through the real sheet geometry.
+ * jsdom: a recording canvas context, a stubbed canvas rect and a recording
+ * ResizeObserver.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -32,6 +35,7 @@ afterEach(() => {
   manager.setJoinRoomFactory(null)
   useAppStore.setState({ ...INITIAL_APP_STATE })
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 /** jsdom has neither a canvas implementation nor a layout box. */
@@ -78,6 +82,46 @@ function stubRect(element: Element, width = 800, height = 560): void {
     }),
     configurable: true,
   })
+}
+
+/** jsdom lays out nothing: pin the wrapper's flex-space box (clientWidth/
+ * clientHeight) so the fitBoardSize containment can be asserted (issue #318). */
+function stubClientSize(element: Element, width: number, height: number): void {
+  Object.defineProperty(element, 'clientWidth', { value: width, configurable: true })
+  Object.defineProperty(element, 'clientHeight', { value: height, configurable: true })
+}
+
+/** Overrides `window.devicePixelRatio` for DPR backing-store assertions
+ * (configurable own property; `restoreDevicePixelRatio` drops it again). */
+function stubDevicePixelRatio(value: number): void {
+  Object.defineProperty(window, 'devicePixelRatio', { value, configurable: true })
+}
+
+function restoreDevicePixelRatio(): void {
+  delete (window as { devicePixelRatio?: number }).devicePixelRatio
+}
+
+/** Installs a recording ResizeObserver (jsdom has none — the panel's guard
+ * would skip observing) and returns a helper firing every captured callback,
+ * so a test can drive the resize repaint on demand. */
+function installRecordingResizeObserver(): { fireAll: () => void } {
+  const captured: (() => void)[] = []
+  class RecordingResizeObserver {
+    private readonly callback: ResizeObserverCallback
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback
+      captured.push(() => this.callback([], this as unknown as ResizeObserver))
+    }
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  vi.stubGlobal('ResizeObserver', RecordingResizeObserver)
+  return {
+    fireAll: () => {
+      for (const fire of captured) fire()
+    },
+  }
 }
 
 async function joinRoomWithCanvas(): Promise<{ roomId: string; room: FakeTrysteroRoom }> {
@@ -204,5 +248,82 @@ describe('board canvas UI (issue #300, task 4)', () => {
     expect(getBoardSnapshot(roomId)?.strokes).toHaveLength(0)
     expect(room.action('draw-clear').sends).toHaveLength(1)
     expect(screen.getByRole('status')).toHaveTextContent('0 strokes')
+  })
+})
+
+describe('board canvas 10:7 fit (issue #318, task 2)', () => {
+  it('fits a wide wrapper to the centered 10:7 sheet: CSS box, DPR backing store and clearRect', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    const { fireAll } = installRecordingResizeObserver()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+    const canvas = screen.getByRole('img', { name: 'Shared board' }) as HTMLCanvasElement
+    // A wide desktop wrapper, far from 10:7 (1000 × 280).
+    stubClientSize(canvas.parentElement as HTMLElement, 1000, 280)
+
+    // dpr 1: fitBoardSize(1000, 280) = 400 × 280 — the sheet never fills the
+    // wrapper, and the backing store matches the CSS box 1:1.
+    stubDevicePixelRatio(1)
+    fireAll()
+    expect(canvas.style.width).toBe('400px')
+    expect(canvas.style.height).toBe('280px')
+    expect(canvas.width).toBe(400)
+    expect(canvas.height).toBe(280)
+    const ctx = canvas.__ctx as unknown as { clearRect: Mock }
+    expect(ctx.clearRect).toHaveBeenLastCalledWith(0, 0, 400, 280)
+
+    // dpr 2: the backing store doubles (800 × 560) while the CSS box — and
+    // the clearRect's CSS-space rect — stay 400 × 280.
+    stubDevicePixelRatio(2)
+    fireAll()
+    expect(canvas.width).toBe(800)
+    expect(canvas.height).toBe(560)
+    expect(canvas.style.width).toBe('400px')
+    expect(canvas.style.height).toBe('280px')
+    expect(ctx.clearRect).toHaveBeenLastCalledWith(0, 0, 400, 280)
+    restoreDevicePixelRatio()
+  })
+
+  it('fits a tall portrait wrapper without stretching; the sheet center round-trips at a uniform stroke width', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    const { fireAll } = installRecordingResizeObserver()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+    const canvas = screen.getByRole('img', { name: 'Shared board' }) as HTMLCanvasElement
+    // A tall portrait phone wrapper (350 × 520) — nowhere near 10:7.
+    stubClientSize(canvas.parentElement as HTMLElement, 350, 520)
+    // The rendered sheet IS the pointer rect: 350 × 245, centered.
+    stubRect(canvas, 350, 245)
+    fireAll()
+    // 10:7 containment: 350 × 245, never stretched to the wrapper's 350 × 520.
+    expect(canvas.style.width).toBe('350px')
+    expect(canvas.style.height).toBe('245px')
+
+    // A tap at the sheet's CSS center encodes to the fixed-space center…
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, clientX: 175, clientY: 122.5 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, isPrimary: true, clientX: 175, clientY: 122.5 })
+    await Promise.resolve()
+    const stroke = getBoardSnapshot(roomId)?.strokes[0]
+    expect(stroke?.pts).toEqual([5000, 3500, 5000, 3500])
+
+    // …and renders back at the canvas center, with the stroke WIDTH scaled
+    // uniformly on the 10:7 sheet (4 × 350/1000, floored at 1).
+    fireAll()
+    const ctx = canvas.__ctx as unknown as { moveTo: Mock; lineTo: Mock; lineWidth: number }
+    expect(ctx.moveTo).toHaveBeenCalledWith(175, 122.5)
+    expect(ctx.lineTo).toHaveBeenCalledWith(175, 122.5)
+    expect(ctx.lineWidth).toBe(1.4)
   })
 })
