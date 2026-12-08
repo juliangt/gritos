@@ -269,7 +269,7 @@ export function validateRelayEntry(
  * with no valid entry at all still normalizes to `[]` — the documented
  * default that lets `@trystero-p2p/nostr`'s `defaultRelayUrls` take over.
  */
-function normalizeTrackers(raw: unknown): string[] {
+export function normalizeTrackers(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   const valid = raw
     .filter((entry): entry is string => typeof entry === 'string' && isValidTrackerUrl(entry))
@@ -321,7 +321,13 @@ function normalizeIceServer(raw: unknown, keepCredentials: boolean): RTCIceServe
   return server
 }
 
-function normalizeIceServers(raw: unknown, keepCredentials: boolean): RTCIceServer[] {
+/**
+ * Validates and rebuilds a list of ICE server entries via `normalizeIceServer`.
+ * Passing `keepCredentials = false` guarantees TURN `credential` fields never
+ * survive (used by settings rehydration when `rememberTurnCredentials` is off
+ * and by setup links, which must never carry secrets).
+ */
+export function normalizeIceServers(raw: unknown, keepCredentials: boolean): RTCIceServer[] {
   if (!Array.isArray(raw)) return []
   return raw
     .map((entry) => normalizeIceServer(entry, keepCredentials))
