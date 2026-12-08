@@ -1393,6 +1393,8 @@ export const es: Translations = {
 
   // Issue #300 (§12.7) — la pizarra compartida. Es tuteo; el hint habla de
   // la honestidad de memoria (la pizarra muere con la pestaña).
+  // Issue #318 — las claves *Short son las etiquetas compactas visibles en
+  // móvil; las frases completas quedan en aria-label/title.
   'board.toolLabel': 'Herramienta de dibujo',
   'board.tool.pen': 'Lápiz',
   'board.tool.eraser': 'Goma de borrar',
@@ -1401,6 +1403,8 @@ export const es: Translations = {
   'board.sizeLabel': 'Tamaño del trazo',
   'board.undo': 'Deshacer mi último trazo',
   'board.clear': 'Borrar mis trazos',
+  'board.undoShort': 'Deshacer',
+  'board.clearShort': 'Borrar',
   'board.close': 'Cerrar la pizarra',
   'board.hint': '{n} trazos · solo en memoria — se pierde al cerrar la pestaña',
   'board.open': 'Pizarra de dibujo',

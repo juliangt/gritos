@@ -491,6 +491,16 @@ describe('shared drawing board copy (issue #300)', () => {
     expect(en['board.tool.eraser']).toBe('Eraser')
     expect(es['board.tool.eraser']).toBe('Goma de borrar')
   })
+
+  it('pins the compact undo/clear visible labels (issue #318, task 4)', () => {
+    // The phone-sized toolbar renders these on the buttons; the full
+    // descriptive sentences (board.undo / board.clear) stay as the
+    // accessible names.
+    expect(en['board.undoShort']).toBe('Undo')
+    expect(es['board.undoShort']).toBe('Deshacer')
+    expect(en['board.clearShort']).toBe('Clear')
+    expect(es['board.clearShort']).toBe('Borrar')
+  })
 })
 
 describe('glossary invariants (es.ts header, enforced)', () => {

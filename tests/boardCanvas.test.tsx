@@ -2,10 +2,11 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { BoardPanel } from '../src/components/board/BoardCanvas'
 import * as manager from '../src/lib/p2p/roomManager'
 import { getBoardSnapshot } from '../src/lib/p2p/roomManager'
+import { BOARD_PICKER_COLORS } from '../src/lib/p2p/board'
 import { installFakeTrystero, type FakeTrysteroRoom } from './fakeTrystero'
 import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
 
@@ -19,6 +20,10 @@ import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
  * nothing. Issue #318 (task 2) adds the 10:7 fit regressions: the sheet
  * `fitBoardSize`d inside wide/tall wrappers (CSS box + DPR backing store +
  * clearRect) and the fixed-space round trip through the real sheet geometry.
+ * Issue #318 (task 4) pins the compact picker: the 6-color subset labeled by
+ * picker position (clicks emit the underlying palette index), 40×40 px
+ * swatches in an overflow-safe radiogroup, and the compact undo/clear
+ * visible labels behind their full accessible names.
  * jsdom: a recording canvas context, a stubbed canvas rect and a recording
  * ResizeObserver.
  */
@@ -424,5 +429,90 @@ describe('board canvas responsive layout and Escape handling (issue #318, task 3
     )
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('board tools compact picker and labels (issue #318, task 4)', () => {
+  it('renders exactly the 6-color picker subset with 40×40 swatches inside an overflow-safe radiogroup', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+
+    const colorGroup = screen.getByRole('radiogroup', { name: 'Stroke color' })
+    // Exactly six swatches, named by picker position 1..6 — never the
+    // underlying 12-entry palette (BOARD_PICKER_COLORS is the UI subset).
+    expect(within(colorGroup).getAllByRole('radio')).toHaveLength(6)
+    const swatches = ['Color 1', 'Color 2', 'Color 3', 'Color 4', 'Color 5', 'Color 6'].map(
+      (name) => within(colorGroup).getByRole('radio', { name }),
+    )
+    expect(swatches).toHaveLength(6)
+    // The default color is the subset's first entry (palette index 0).
+    expect(swatches[0]).toBeChecked()
+    expect(swatches[5]).not.toBeChecked()
+    // Every swatch meets the 40×40 px hit-area floor…
+    for (const swatch of swatches) {
+      expect(swatch.className).toContain('min-h-10')
+      expect(swatch.className).toContain('min-w-10')
+    }
+    // …and the radiogroup degrades to horizontal scrolling inside its
+    // min-w-0 wrapper instead of clipping a 320–430 px shell.
+    expect(colorGroup.className).toContain('overflow-x-auto')
+    expect(colorGroup.parentElement).toHaveClass('min-w-0', 'max-w-full')
+  })
+
+  it('maps picker position to the underlying palette index: Color 4 paints strokes with color 7', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+    const canvas = screen.getByRole('img', { name: 'Shared board' })
+    stubRect(canvas)
+
+    // BOARD_PICKER_COLORS[3] === 7: the 4th swatch emits the wire palette
+    // index, not its picker position.
+    expect(BOARD_PICKER_COLORS[3]).toBe(7)
+    fireEvent.click(screen.getByRole('radio', { name: 'Color 4' }))
+    expect(screen.getByRole('radio', { name: 'Color 4' })).toBeChecked()
+
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, clientX: 100, clientY: 80 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, isPrimary: true, clientX: 160, clientY: 120 })
+    await Promise.resolve()
+
+    expect(getBoardSnapshot(roomId)?.strokes[0]?.color).toBe(7)
+  })
+
+  it('renders compact undo/clear visible labels while keeping the full accessible names', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+
+    // The phone-sized toolbar shows the short copy; the full descriptive
+    // sentences stay on aria-label (which also wins the accessible name).
+    const undo = screen.getByRole('button', { name: 'Undo my last stroke' })
+    expect(undo).toHaveAttribute('aria-label', 'Undo my last stroke')
+    expect(undo).toHaveTextContent('Undo')
+    expect(undo.textContent).not.toContain('my last stroke')
+
+    const clear = screen.getByRole('button', { name: 'Clear my strokes' })
+    expect(clear).toHaveAttribute('aria-label', 'Clear my strokes')
+    expect(clear).toHaveTextContent('Clear')
+    expect(clear.textContent).not.toContain('my strokes')
   })
 })
