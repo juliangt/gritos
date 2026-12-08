@@ -799,6 +799,8 @@ Registration: the five are registered together in `createConnection`'s action bl
 
 **`hash` is integrity, NOT authentication (issue #299).** A lying sender can lie about its hash: nothing on this wire authenticates the content. The digest detects corruption and enables the out-of-band comparison ("is the file I got the one you sent?"), it does not prove who produced the file — the signed-meta hardening stays future work (12.1's line).
 
+**UI disclosure (issue #299).** The hash rides the consent flow's every surface: the sender's pre-send dialog shows it beside the preview, and the consent card renders it (truncated `a1b2c3d4…fedcba98`, monospace, with a labeled copy affordance that puts the FULL 64 hex chars on the clipboard) BEFORE Accept — the digest is part of what the acceptance discloses. On completion the receiver re-hashes the assembled plaintext: a match adds the "Hash verified" cue to the done card; a mismatch fails the transfer as `checksum-mismatch` — parts released, NO object URL minted, no file ever offered for download — and a legacy sender that omits `hash` completes unverified, exactly as before.
+
 Offer cap: `FILE_OFFER_RATE_CAP = 5` `file-meta` per peer per minute; the excess is silently discarded (the same mitigation class as the reactions in 9.5: the card costs attention, not memory).
 
 **Binary framing of `file-chunk`.** The exact frame: `[8 B fileId ‖ uint32 BE seq ‖ payload ≤ 16 384 B]` — total ≤ 16 KiB + 12 header bytes (16 396 B), comfortably under `MAX_PAYLOAD_BYTES`'s 64 KB cap (7.3) even after Trystero's transport framing (the action name padded to 32 B plus per-chunk headers of ~16 KiB chunks: ~48 B more per chunk, 12.3).

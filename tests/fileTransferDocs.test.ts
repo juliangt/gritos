@@ -20,6 +20,7 @@ import {
   FILE_HASH_LABEL,
   FILE_HASH_VERIFIED_ARIA,
   FILE_HASH_VERIFIED_TEXT,
+  fileFailureText,
   fileRefusalText,
 } from '../src/components/settings/messages'
 import { es } from '../src/i18n/es'
@@ -52,7 +53,7 @@ import { es } from '../src/i18n/es'
  *     RAM limitation,
  * 10. the §12 roadmap item 1 marked implemented,
  * 11. the features-reference bullet plus its limitations entry, and
- * 12. the manual QA matrix in `docs/qa-checklist.md` (QA-103-1..10).
+ * 12. the manual QA matrix in `docs/qa-checklist.md` (QA-103-1..15).
  *
  * Since issue #299 (content hash in `file-meta`) it also pins:
  *
@@ -68,7 +69,12 @@ import { es } from '../src/i18n/es'
  *     consent-card/pre-send line's label and copy affordance and the
  *     done-card verified cue — frozen verbatim in BOTH dictionaries, with
  *     the R4 honesty guard (integrity/comparison, never safety or
- *     authenticity).
+ *     authenticity), and
+ * 17. the task-4 docs sweep: the §12.4 UI-disclosure note (the hash on the
+ *     consent card before acceptance, the done-card verified cue, the
+ *     checksum-mismatch refusal with no download, the unverified legacy
+ *     completion), the features-reference clause with its R4 honesty line
+ *     and the five QA rows QA-103-11..15 quoting the frozen strings.
  *
  * The markdown is read through vite's `?raw` transform (no `node:fs` — the
  * project deliberately ships no Node types), so the assertions run against
@@ -227,8 +233,8 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
 
   it('ships the manual file-transfer matrix in docs/qa-checklist.md', () => {
     expect(qaChecklist).toContain('## Issue #103 — file transfer')
-    expect(qaChecklist.match(/QA-103-\d+/g) ?? []).toHaveLength(10)
-    for (let n = 1; n <= 10; n += 1) {
+    expect(qaChecklist.match(/QA-103-\d+/g) ?? []).toHaveLength(15)
+    for (let n = 1; n <= 15; n += 1) {
       expect(qaChecklist).toContain(`QA-103-${n}`)
     }
     // The consent card and dialog encryption states are pinned to the exact UI strings.
@@ -313,5 +319,33 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
         /safe|authentic|guarantee|seguro|aut[ée]ntic|garantiz/,
       )
     }
+  })
+
+  it('pins the issue #299 task-4 docs sweep: §12.4 UI disclosure, features clause, QA rows', () => {
+    // §12.4's design note names the three UI surfaces the hash rides (the
+    // consent card BEFORE Accept, the done cue, the mismatch refusal with no
+    // download) and the unverified legacy completion.
+    expect(spec).toContain('**UI disclosure (issue #299).**')
+    expect(spec).toContain('a labeled copy affordance that puts the FULL 64 hex chars on the clipboard')
+    expect(spec).toContain('a match adds the "Hash verified" cue to the done card')
+    expect(spec).toContain('fails the transfer as `checksum-mismatch`')
+    expect(spec).toContain('no file ever offered for download')
+    expect(spec).toContain('a legacy sender that omits `hash` completes unverified')
+    // The features reference carries the flow plus the R4 honesty line
+    // (integrity and comparison, never a producer proof).
+    expect(features).toContain('Since issue #299 the offer carries the SHA-256 content hash')
+    expect(features).toContain('the consent card shows it before Accept with a copy affordance')
+    expect(features).toContain('a match adds a "Hash verified" cue to the done card')
+    expect(features).toContain('no file is ever offered for download')
+    expect(features).toContain('a legacy sender without a hash completes unverified')
+    expect(features).toContain('The hash is integrity, not authentication')
+    // The five QA rows quote the frozen strings verbatim.
+    expect(qaChecklist).toContain(FILE_HASH_LABEL)
+    expect(qaChecklist).toContain(FILE_COPY_HASH)
+    expect(qaChecklist).toContain(FILE_HASH_VERIFIED_TEXT)
+    expect(qaChecklist).toContain(FILE_HASH_VERIFIED_ARIA)
+    expect(qaChecklist).toContain(fileFailureText('checksum-mismatch'))
+    // The R4 caveat travels with the flow: the honesty line is part of the
+    // pinned clause set above ("The hash is integrity, not authentication").
   })
 })
