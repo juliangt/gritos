@@ -34,6 +34,15 @@
    * 1.20:1 against surface — quiet, but the chip edge is perceivable.
    * Pinned by tests/color.test.ts. */
   --gritos-fill-subtle: #eceae8;
+  /* Message bubble surfaces and outlines (issue #311): incoming (other) bubbles
+   * sit on crisp white over the warm stone feed; own bubbles carry a soft warm
+   * tint so sent vs received messages read apart at a glance while preserving
+   * WCAG AA text, muted, accent, and author-palette contrast. Pinned by
+   * tests/color.test.ts. */
+  --gritos-bubble-other: #ffffff;
+  --gritos-bubble-other-border: #e7e5e4;
+  --gritos-bubble-own: #fff3e8;
+  --gritos-bubble-own-border: #f2d8c2;
   --gritos-text: #1c1917;
   /* #6f6a65 ≥ 5.1:1 on bg and surface — AA with headroom (RNF-05 audit). */
   --gritos-text-muted: #6f6a65;
@@ -110,6 +119,11 @@
   /* ≈ 10 % white over #0c0a09: 1.25:1 against bg, 1.11:1 against surface
    * (see the light-theme note above). Pinned by tests/color.test.ts. */
   --gritos-fill-subtle: #262220;
+  /* Dark shades of the message bubble tokens (see :root; issue #311). */
+  --gritos-bubble-other: #181513;
+  --gritos-bubble-other-border: #292524;
+  --gritos-bubble-own: #241913;
+  --gritos-bubble-own-border: #3a271d;
   --gritos-text: #fafaf9;
   --gritos-text-muted: #a8a29e;
   --gritos-accent: #fb923c;
@@ -251,6 +265,10 @@ html[data-textsize='l'] {
   --color-border: var(--gritos-border);
   --color-border-strong: var(--gritos-border-strong);
   --color-fill-subtle: var(--gritos-fill-subtle);
+  --color-bubble-other: var(--gritos-bubble-other);
+  --color-bubble-other-border: var(--gritos-bubble-other-border);
+  --color-bubble-own: var(--gritos-bubble-own);
+  --color-bubble-own-border: var(--gritos-bubble-own-border);
   --color-text: var(--gritos-text);
   --color-muted: var(--gritos-text-muted);
   --color-accent: var(--gritos-accent);
@@ -429,8 +447,12 @@ body {
     .bg-bg,
     .bg-surface,
     .bg-fill-subtle,
+    .bg-bubble-other,
+    .bg-bubble-own,
     .border-border,
     .border-border-strong,
+    .border-bubble-other-border,
+    .border-bubble-own-border,
     .text-text,
     .text-muted,
     .text-accent,
