@@ -82,11 +82,8 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'gritos' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Surprise me' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enter →' })).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        'No server, no accounts: your messages travel directly between browsers and disappear on reload.',
-      ),
-    ).toBeInTheDocument()
+    // Issue #313 — the tagline under the logo is gone.
+    expect(screen.queryByText(/No server, no accounts/)).not.toBeInTheDocument()
   })
 
   it('shows the app mark: the favicon artwork inlined at 48px, decorative (audit G1)', () => {

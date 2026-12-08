@@ -1763,15 +1763,12 @@ export const en = {
     'This action is definitive: every connection will be closed and the app will reload to start from scratch.',
 
   // -------------------------------------------------------------------------
-  // onboarding — first-visit onboarding (RF-01, spec §10.2): the tagline, the
-  // nickname form and its hints. Phase 3 namespace. The placeholder's
+  // onboarding — first-visit onboarding (RF-01, spec §10.2): the nickname
+  // form and its hints. Phase 3 namespace. The placeholder's
   // 'zorro-bravo' example is DATA (an English-wordlist pair, like anything
   // `generateNickname` may produce) — only the surrounding label translates.
   // -------------------------------------------------------------------------
 
-  /** The pitch under the typographic logo. */
-  'onboarding.tagline':
-    'No server, no accounts: your messages travel directly between browsers and disappear on reload.',
   /** The form's accessible name. Audit I2 — a real label, not the old
    * lowercase 'enter' (docs/copy-style.md rules 1–2). */
   'onboarding.formAria': 'Enter the room',

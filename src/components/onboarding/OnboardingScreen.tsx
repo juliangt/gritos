@@ -378,7 +378,6 @@ export function OnboardingScreen() {
       <div className="flex flex-col items-center gap-3">
         <BrandMark />
         <h1 className="text-5xl font-bold tracking-tight">gritos</h1>
-        <p className="max-w-md text-center text-sm text-muted">{t('onboarding.tagline')}</p>
       </div>
 
       {/* Issue #279 (task 3) — confirm-to-apply disclosure for `#setup=` deep

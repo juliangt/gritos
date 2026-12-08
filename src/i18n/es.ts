@@ -1261,8 +1261,6 @@ export const es: Translations = {
   // translates.
   // -------------------------------------------------------------------------
 
-  'onboarding.tagline':
-    'Sin servidores ni cuentas: tus mensajes viajan directamente entre navegadores y desaparecen al recargar.',
   // Auditoría I2 — nombre accesible real, no el antiguo «entrar» en
   // minúsculas (docs/copy-style.md, reglas 1–2).
   'onboarding.formAria': 'Entrar en la sala',
