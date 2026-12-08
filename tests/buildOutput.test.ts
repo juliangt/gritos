@@ -218,6 +218,29 @@ function cspPolicy(html: string): string {
   return meta?.match(/content="([^"]+)"/)?.[1] ?? ''
 }
 
+/** Brace nesting depth at `index` in a comment-free CSS string (0 = unlayered top level). */
+function cssBraceDepthAt(css: string, index: number): number {
+  let depth = 0
+  for (let i = 0; i < index; i += 1) {
+    if (css[i] === '{') depth += 1
+    else if (css[i] === '}') depth -= 1
+  }
+  return depth
+}
+
+/** Extracts the body inside the balanced `{ ... }` pair starting at `openIndex`. */
+function cssBalancedBlock(css: string, openIndex: number): string {
+  let depth = 0
+  for (let i = openIndex; i < css.length; i += 1) {
+    if (css[i] === '{') depth += 1
+    else if (css[i] === '}') {
+      depth -= 1
+      if (depth === 0) return css.slice(openIndex + 1, i)
+    }
+  }
+  throw new Error('unterminated CSS block')
+}
+
 /**
  * Vitest workers run this file under Node, but the app tsconfig ships no
  * Node types (`types: []`), so the one field needed below is declared here
@@ -560,6 +583,84 @@ describe('production build output (issues #37, #40, #27, #49, #26, #32)', () => 
     // B5 max() floor) — max() would let a tall notch swallow the 96 px
     // offset and slide the toast back over the header controls.
     expect(css).toContain('calc(env(safe-area-inset-top)')
+  })
+
+  it('enforces a >= 16px editable-control floor on coarse pointers (issue #310)', async () => {
+    // Strip whitespace so assertions survive CSS minification formatting.
+    const compactCss = inMemoryCss.replace(/\s+/g, '')
+    // Built CSS may also contain Tailwind's layered `pointer-coarse:*` block
+    // inside `@layer utilities`; locate the unlayered editable-control floor.
+    const coarseBlocks = [...compactCss.matchAll(/@media\(pointer:coarse\)\{/g)].map((match) => ({
+      index: match.index ?? -1,
+      body: cssBalancedBlock(compactCss, (match.index ?? 0) + match[0].length - 1),
+    }))
+    const floorBlock = coarseBlocks.find((block) => block.body.includes('font-size:max(1rem,16px)'))
+    expect(
+      floorBlock,
+      'the built CSS must emit a @media (pointer: coarse) block with the 16px floor',
+    ).toBeDefined()
+    expect(
+      cssBraceDepthAt(compactCss, floorBlock!.index),
+      'the emitted @media (pointer: coarse) floor must stay unlayered so it beats @layer utilities',
+    ).toBe(0)
+
+    // Normalize optional attribute quotes (the CSS bundler strips `'...'`).
+    const normalizedBody = floorBlock!.body.replace(/['"]/g, '')
+    const baseMatch = normalizedBody.match(
+      /(input(?::not\(\[type=[a-z]+\]\))+),textarea,select\{font-size:max\(1rem,16px\)/,
+    )
+    expect(
+      baseMatch,
+      'editable input, textarea and select must enforce font-size: max(1rem, 16px)',
+    ).not.toBeNull()
+    const inputSelector = baseMatch![1]
+    for (const excluded of [
+      'checkbox',
+      'radio',
+      'file',
+      'range',
+      'hidden',
+      'button',
+      'submit',
+      'reset',
+    ]) {
+      expect(
+        inputSelector,
+        `non-editable input[type=${excluded}] must be excluded from the touch floor`,
+      ).toContain(`:not([type=${excluded}])`)
+    }
+    expect(
+      normalizedBody,
+      '.text-base editable controls and StyledSelect (.text-base > select) must preserve Large scaling via var(--text-base)',
+    ).toMatch(
+      /input(?::not\(\[type=[a-z]+\]\))+\.text-base,textarea\.text-base,select\.text-base,\.text-base>select\{font-size:max\(1rem,16px,var\(--text-base\)\)/,
+    )
+
+    // Source-level cascade check: `@media (pointer: coarse)` in
+    // src/styles/index.css must live outside `@layer base` / `@layer utilities`
+    // (brace depth 0) so Tailwind v4 keeps it unlayered and able to outrank
+    // `.text-sm` / `.text-xs` and `html[data-textsize='s']`.
+    const stylesCss = new TextDecoder().decode(
+      await readFile(new URL('../src/styles/index.css', import.meta.url)),
+    )
+    const commentFreeSource = stylesCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const sourceMatch = commentFreeSource.match(/@media\s*\(\s*pointer\s*:\s*coarse\s*\)/)
+    expect(sourceMatch, 'src/styles/index.css must declare @media (pointer: coarse)').not.toBeNull()
+    expect(
+      cssBraceDepthAt(commentFreeSource, sourceMatch!.index ?? -1),
+      '@media (pointer: coarse) in src/styles/index.css must be unlayered (not inside @layer base or @layer utilities)',
+    ).toBe(0)
+  })
+
+  it('keeps the built viewport meta zoom-friendly without blocking pinch-zoom (issue #310)', () => {
+    // WCAG 1.4.4: iOS focus auto-zoom is prevented via the >= 16px CSS floor
+    // above, never by locking the viewport with maximum-scale or user-scalable=no.
+    const viewport = metaByName(inMemoryHtml, 'viewport')
+    expect(viewport, 'the built index.html must keep the viewport meta').toBeDefined()
+    expect(viewport, 'viewport meta must not set maximum-scale').not.toMatch(/maximum-scale/i)
+    expect(viewport, 'viewport meta must not disable user scaling').not.toMatch(
+      /user-scalable\s*=\s*no/i,
+    )
   })
 
   it('declares a theme-color for each color scheme (issue #49)', () => {
