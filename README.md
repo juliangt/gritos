@@ -45,6 +45,7 @@ A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling 
 - **QR invites** — scan-to-join links that encode exactly the share link and never the password.
 - **Markdown & mentions** — a safe subset (bold, italic, code, http/https links); raw HTML is escaped. Mentions can raise desktop notifications.
 - **Presence** — live peer list with 🟢/🟡/🔴/⚪ latency dots, typing indicators, join/leave lines, ✓/✓✓ receipts.
+- **Micro-outage resilience** — a Wi-Fi ↔ 4G switch while the tab stays open recovers silently ("Reconnecting…", no modal), with bounded resend of unconfirmed messages and DMs that queue until the peer is back; direct mode and manual-invite DMs stay manual by design.
 
 **Direct messages**
 

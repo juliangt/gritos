@@ -11,7 +11,7 @@ import {
   setRelayConnectivity,
 } from '@trystero-p2p/nostr'
 import { resolveTrysteroAppId } from './appId'
-import { deriveRoomId, deriveSealedRoomId } from '../crypto/hashes'
+import { deriveRoomId, deriveSealedRoomId, newMessageId } from '../crypto/hashes'
 import type { DmTransport } from './dmTransport'
 import { deriveDmSessionKey } from './dmTransport'
 import {
@@ -27,6 +27,7 @@ import { createEnvelope, buildPresenceCaps, PROTOCOL_VERSION } from './protocol'
 import {
   BoundedSeenIds,
   DM_PROTOCOL_VERSION,
+  MAX_ENVELOPE_AGE_MS,
   MAX_HISTORY_REQUEST,
   MAX_PLAINTEXT_LENGTH,
   MAX_REACT_BATCH,
@@ -79,6 +80,7 @@ import {
   clearDmKeyCache,
   decryptDm,
   dmHeaderAad,
+  encryptDm,
   getCachedDmKeyV3,
   sealDmEnvelope,
 } from '../crypto/dm'
@@ -95,6 +97,16 @@ import {
   type StatsLike,
   type StatsReportLike,
 } from './transportStats'
+import {
+  onOffline,
+  onOnline,
+  onVisibilityVisible,
+  recoveryExclusionsHold,
+  type NetWatchDecision,
+  type NetWatchFacts,
+  type NetWatchRoomFacts,
+  type NetWatchTransition,
+} from './netWatch'
 import { t } from '../../i18n/index'
 import { dropRecentRoom, pushRecentRoom, removeRecentRoom, saveRecentRooms } from '../recentRooms'
 import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
@@ -388,6 +400,34 @@ export const MAX_RECOVERED_PER_JOIN = MAX_HISTORY_REQUEST
  */
 export const PENDING_CHATS_CAP = 100
 
+/**
+ * Issue #301 (task 3, R3) — the bounded resend engine's per-message cap: at
+ * most this many WIRE attempts per envelope (the initial send included).
+ * Beyond it the entry drops from `unacked` silently — the row keeps its
+ * honest ✓ ('sent'); nothing renders exhaustion (no new UI states).
+ */
+export const MAX_RESEND_ATTEMPTS = 3
+
+/**
+ * Issue #301 (task 3, R3) — the author-side safety margin shaved off the
+ * freshness wall: an envelope is only worth resending while a receiver
+ * would still accept it (`isWithinFreshnessWindow` drops arrivals older
+ * than MAX_ENVELOPE_AGE_MS, issue #19), so every resend must land at least
+ * this long BEFORE that wall — a shot fired inside the margin provably
+ * arrives dead. TTL'd envelopes apply the same margin to their own shorter
+ * life; queued (never-sent) DMs apply it to the wait itself.
+ */
+export const RESEND_FRESHNESS_MARGIN_MS = 15_000
+
+/**
+ * Issue #301 (task 3, R3) — the per-trigger burst cap, mirroring the #102
+ * `hist` batch scale (≈ 20 envelopes / 48 KiB): ONE trigger event sends at
+ * most this many envelopes, so a rejoin stampede (or an `online` recovery)
+ * cannot flood the mesh with every unacked message at once. Envelopes beyond
+ * the cap stay unacked for the next trigger.
+ */
+export const MAX_RESEND_BURST = 20
+
 /** Uncompressed ECDH P-256 public key: 0x04 ‖ X ‖ Y = 65 bytes (§9.1). */
 export const RAW_PUBLIC_KEY_LENGTH = 65
 
@@ -667,6 +707,17 @@ interface RoomInternals extends RoomConnection {
    * teardownConnection clears the whole map.
    */
   readonly pendingReceipts: Map<string, string[]>
+  /**
+   * Issue #301 (task 3, R7) — THIS room's own broadcast chat envelopes still
+   * awaiting a receipt (the DataChannel ACK), keyed by envelope id. The
+   * bounded resend engine re-broadcasts them VERBATIM on the triggers (R3:
+   * peer join, the netRecovering latch clearing); a receipt covering the id
+   * removes the entry (the same receive path that flips ✓✓). Memory-only:
+   * teardown, the panic pass and identity regeneration clear it in the same
+   * sweeps that kill every other engine map, and the freshness window
+   * (issue #19) bounds each entry's life author-side.
+   */
+  readonly unackedChats: Map<string, UnackedEntry>
   receiptTimer: ReturnType<typeof setTimeout> | null
   errorTimer: ReturnType<typeof setTimeout> | null
   typingTimer: ReturnType<typeof setInterval> | null
@@ -713,6 +764,17 @@ const seenDmIds = new BoundedSeenIds()
  * expired messages never resurrect. Memory-only, like every queue here.
  */
 const expiredMessageIds = new BoundedSeenIds()
+
+/**
+ * Issue #301 (task 3) — ids of envelopes the bounded resend engine must
+ * NEVER re-broadcast: the /me `isAction` convention (issue #99) is a LOCAL
+ * rendering marker — a resent envelope would arrive as plain text, so the
+ * second copy renders WRONG (the documented no-protocol-change asymmetry).
+ * The id lands here at sendChat time and every tracking entry point
+ * (immediate dispatch and pendingChats flush alike) checks it. Bounded with
+ * the same FIFO-eviction cap as the dedup windows; memory-only.
+ */
+const noResendEnvelopeIds = new BoundedSeenIds()
 
 let joinRoomImpl: TrysteroJoinRoom = trysteroJoinRoom
 
@@ -843,6 +905,243 @@ export function setDirectMode(on: boolean): void {
 export function isDirectMode(): boolean {
   return directMode
 }
+
+// ---------------------------------------------------------------------------
+// Net watcher (issue #301, task 2) — the session-wide recovery engine (R1)
+// ---------------------------------------------------------------------------
+
+/**
+ * The navigator seam of the micro-outage watchdog (issue #301, R1): the ONE
+ * place in the app that listens to the browser's network transitions. The
+ * pure policy (netWatch.ts) decides; this engine wires `online` / `offline`
+ * / `visibilitychange` listeners, gathers the per-room/per-swarm facts at
+ * each transition, executes the decisions against the store and the
+ * connection internals, and owns the heuristic interplay (disarm while
+ * latched, re-arm fresh on `online`) and the `error` → `searching`
+ * re-judgment. No component ever touches `navigator` for this (R1), and no
+ * new timer exists anywhere in the recovery (R3): the existing 15 s §10.3
+ * heuristic is reused, disarmed and re-armed — never duplicated.
+ *
+ * The seam is injectable exactly like the joinRoom factory and the relay-
+ * sockets provider above: tests install a fake navigator that records the
+ * handlers and fires the transitions; `null` restores the real browser
+ * surface (`window` for `online`/`offline`, `document` for
+ * `visibilitychange`). In non-browser environments (the node test runner)
+ * the real seam attaches nothing and reports the document visible — the
+ * transitions then only arrive through the injected seam.
+ */
+export interface NetWatchNavigator {
+  addListener(type: 'online' | 'offline' | 'visibilitychange', handler: () => void): void
+  removeListener(type: 'online' | 'offline' | 'visibilitychange', handler: () => void): void
+  /** The document's visibility at fact-gathering time (R9). */
+  isDocumentVisible(): boolean
+}
+
+let netWatchNavigatorImpl: NetWatchNavigator | null = null
+
+/** The attached handlers of the CURRENT seam — redetached on a seam swap. */
+const netWatchHandlers: Partial<Record<'online' | 'offline' | 'visibilitychange', () => void>> = {}
+
+function realNetWatchNavigator(): NetWatchNavigator {
+  return {
+    addListener(type, handler) {
+      if (type === 'visibilitychange') {
+        if (typeof document !== 'undefined') document.addEventListener(type, handler)
+        return
+      }
+      if (typeof window !== 'undefined') window.addEventListener(type, handler)
+    },
+    removeListener(type, handler) {
+      if (type === 'visibilitychange') {
+        if (typeof document !== 'undefined') document.removeEventListener(type, handler)
+        return
+      }
+      if (typeof window !== 'undefined') window.removeEventListener(type, handler)
+    },
+    // No document (node tests) → the honest reading of a session that can
+    // never fire `visibilitychange` itself: visible (the transition can only
+    // arrive injected).
+    isDocumentVisible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
+  }
+}
+
+function resolveNetWatchNavigator(): NetWatchNavigator {
+  return netWatchNavigatorImpl ?? realNetWatchNavigator()
+}
+
+/**
+ * Dependency-injection seam: swaps the navigator the watcher listens to so
+ * tests (and only tests) drive the transitions with a fake. `null` restores
+ * the real browser surface; either way the three listeners are re-attached
+ * to the resolved seam (a swap never leaves a handler on the old one).
+ */
+export function setNetWatchNavigator(navigator: NetWatchNavigator | null): void {
+  const previous = resolveNetWatchNavigator()
+  for (const type of ['online', 'offline', 'visibilitychange'] as const) {
+    const handler = netWatchHandlers[type]
+    if (handler !== undefined) previous.removeListener(type, handler)
+  }
+  netWatchNavigatorImpl = navigator
+  const next = resolveNetWatchNavigator()
+  for (const type of ['online', 'offline', 'visibilitychange'] as const) {
+    const handler = (): void => {
+      if (type === 'visibilitychange') {
+        // A hidden→hidden or visible→hidden flip is not a recovery moment:
+        // only the VISIBLE transition feeds the policy (R9; the policy
+        // refuses hidden-document facts as contradictory input anyway).
+        if (!next.isDocumentVisible()) return
+        handleNetWatchTransition('visibility-visible')
+        return
+      }
+      handleNetWatchTransition(type)
+    }
+    netWatchHandlers[type] = handler
+    next.addListener(type, handler)
+  }
+}
+
+/**
+ * The signal swarm's (issue #105) side of the watcher, registered by the
+ * signalChannel manager at module load — the same direction every other
+ * roomManager seam flows (signalChannel imports roomManager, never the
+ * reverse, plan §3). R1 keeps the swarm latch in the swarm's own engine:
+ * the swarm has NO §10.3 status and NO heuristic (verified in task 1), so
+ * its only recoverable state is the latch — engine state, never a store/UI
+ * surface. `null` unregisters (tests restore the pristine engine).
+ */
+export interface SwarmNetWatchSurface {
+  /** The swarm is joined (the session's signal swarm is live). */
+  readonly isActive: () => boolean
+  /** The swarm's latch, as its engine holds it right now. */
+  readonly readNetRecovering: () => boolean
+  /** Executes the swarm decision's latch post-state (guarded inside). */
+  readonly writeNetRecovering: (recovering: boolean) => void
+  /**
+   * Issue #301 (task 3) — trigger (b)'s swarm half: the latch just cleared,
+   * so the swarm's unacked DMs get ONE more directed shot, bounded by the
+   * swarm scope's own burst cap (MAX_RESEND_BURST). Optional so task 2's
+   * test doubles (which predate the resend engine) stay valid.
+   */
+  readonly resendOnRecovery?: () => void
+}
+
+let swarmNetWatchSurface: SwarmNetWatchSurface | null = null
+
+export function registerSwarmNetWatchSurface(surface: SwarmNetWatchSurface | null): void {
+  swarmNetWatchSurface = surface
+}
+
+/**
+ * Gathers the transition facts from the connection internals, the store and
+ * the registered swarm surface — plain data only (the policy sees no
+ * `Room` object, no connection, no socket). Every entry of the connections
+ * map is a live connection, so each gathered room is `active`; rooms the
+ * store no longer holds are skipped (their latch died with the record).
+ */
+function gatherNetWatchFacts(documentVisible: boolean): NetWatchFacts {
+  const store = useAppStore.getState()
+  const rooms: Record<string, NetWatchRoomFacts> = {}
+  for (const [roomId, connection] of connections) {
+    const room = store.rooms[roomId]
+    if (room === undefined) continue
+    rooms[roomId] = {
+      status: connection.status,
+      active: true,
+      netRecovering: room.netRecovering === true,
+      iceBlocked: room.iceBlocked === true,
+      peerlessHint: room.peerlessHint === true,
+    }
+  }
+  const swarm = swarmNetWatchSurface
+  return {
+    directModeParked: directMode,
+    // The guarded-seam predicate: a provider throw degrades to UNHEALTHY
+    // inside the policy (never an error surface) — trackersReachable is the
+    // same read the §10.3 heuristic itself uses.
+    areRelaysHealthy: trackersReachable,
+    documentVisible,
+    rooms,
+    swarm: {
+      active: swarm !== null && swarm.isActive(),
+      netRecovering: swarm !== null ? swarm.readNetRecovering() : false,
+    },
+  }
+}
+
+/**
+ * Executes one transition's decision (the engine half of the watchdog): the
+ * latch post-states are written through the store's guarded actions, the
+ * heuristic is disarmed/re-armed through the EXISTING timer (R3 — no new
+ * timers), and `rejudgeTo` flips a stale `error` back to the existing
+ * `searching` row (the frozen union is never extended — R2). A decision
+ * that violated the banner exclusions is refused whole (fail closed): the
+ * policy guarantees it never happens, so a violation means a caller bug —
+ * nothing may steer state off it.
+ */
+function applyNetWatchDecision(facts: NetWatchFacts, decision: NetWatchDecision): void {
+  if (!recoveryExclusionsHold(facts, decision)) return
+  const state = useAppStore.getState()
+  let latchCleared = false
+  for (const [roomId, roomDecision] of Object.entries(decision.rooms)) {
+    // A room torn down (or left) while the decision was being formed has no
+    // connection and no store record left: nothing to execute — the record
+    // death already took the latch with it.
+    const connection = connections.get(roomId)
+    if (connection === undefined) continue
+    const room = state.rooms[roomId]
+    if (room === undefined) continue
+    if ((room.netRecovering === true) !== roomDecision.netRecovering) {
+      state.setRoomNetRecovering(roomId, roomDecision.netRecovering)
+    }
+    if ((room.peerlessHint === true) !== roomDecision.peerlessHint) {
+      state.setRoomPeerlessHint(roomId, roomDecision.peerlessHint)
+    }
+    if (roomDecision.disarmHeuristic) disarmErrorHeuristic(connection)
+    if (roomDecision.rearmHeuristic) armErrorHeuristic(connection)
+    if (roomDecision.rejudgeTo !== null) setConnectionStatus(connection, roomDecision.rejudgeTo)
+    // Issue #301 (task 3) — trigger (b)'s room evidence: a LATCHED room
+    // whose decision clears the latch (the `online` re-judge, or a
+    // visibility re-judge riding over a survived switch) is the one-shot
+    // resend moment for everything unacked (fired once below, after the
+    // whole decision executed).
+    if (facts.rooms[roomId]?.netRecovering === true && roomDecision.netRecovering === false) {
+      latchCleared = true
+    }
+  }
+  // The swarm decision: its engine owns the write (the registered surface's
+  // guarded latch setter); no surface registered → nothing to keep honest.
+  const swarm = swarmNetWatchSurface
+  if (swarm !== null) swarm.writeNetRecovering(decision.swarm.netRecovering)
+  // Issue #301 (task 3) — trigger (b)'s swarm evidence, same rule as the
+  // rooms': the latch was held and this decision released it.
+  if (facts.swarm.netRecovering === true && decision.swarm.netRecovering === false) {
+    latchCleared = true
+  }
+  // Trigger (b) fires ONCE per transition, after the decision executed: one
+  // more directed/broadcast shot for everything unacked (R3), burst-capped.
+  if (latchCleared) resendAllUnacked()
+}
+
+/**
+ * The transition entry point — the watcher's listeners all funnel here.
+ * Gathers the facts once, asks the pure policy for the one decision, and
+ * executes it. One decision per transition, event-driven only (R3).
+ */
+function handleNetWatchTransition(transition: NetWatchTransition): void {
+  const documentVisible = resolveNetWatchNavigator().isDocumentVisible()
+  const facts = gatherNetWatchFacts(documentVisible)
+  const decision =
+    transition === 'offline' ? onOffline(facts) : transition === 'online' ? onOnline(facts) : onVisibilityVisible(facts)
+  applyNetWatchDecision(facts, decision)
+}
+
+/**
+ * Module-load wiring (the onReact/onRecovered precedent — subscriptions are
+ * wiring, never disposable state): the session-wide listeners attach once
+ * through the resolved seam. `setNetWatchNavigator` re-attaches them when a
+ * test swaps the seam; `resetManagerForTests` restores the real one.
+ */
+setNetWatchNavigator(null)
 
 /**
  * Trystero room handle of an auxiliary swarm — re-exported so the signal
@@ -1143,6 +1442,27 @@ export async function regenerateSessionIdentity(): Promise<SessionIdentity | nul
   // FINAL material to their own peers through this seam.
   for (const listener of identityRebroadcastListeners) {
     listener(session, ephemeral)
+  }
+  // Issue #301 (R7) — the recovering latches die with the regeneration
+  // sweep like every memory-only latch: per room, and the swarm's own
+  // engine clears its latch in the rebroadcast pass above. A latched outage
+  // had disarmed the room's heuristic, so every live `searching` room gets
+  // a fresh normal-semantics window (the setDirectMode(false) pass's exact
+  // re-arm discipline) — the post-regeneration world is re-judged within
+  // one window.
+  for (const roomId of Object.keys(useAppStore.getState().rooms)) {
+    useAppStore.getState().setRoomNetRecovering(roomId, false)
+  }
+  for (const connection of connections.values()) {
+    if (connection.status === 'searching') armErrorHeuristic(connection)
+  }
+  // Issue #301 (task 3, R7) — the unacked maps die with the regeneration
+  // sweep like every memory-only engine map: the old identity's envelopes
+  // are meaningless under the new keys, and a room chat re-broadcast under
+  // a regenerated identity would only re-anchor stale rows.
+  unackedDms.clear()
+  for (const connection of connections.values()) {
+    connection.unackedChats.clear()
   }
   return session
 }
@@ -1985,6 +2305,387 @@ function safeSend<T>(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Bounded resend engine (issue #301, task 3 — R3/R4/R5/R7)
+// ---------------------------------------------------------------------------
+
+/**
+ * One own envelope awaiting its receipt ACK. `attempts` counts WIRE sends
+ * (the initial one included — the initial dispatch goes through
+ * `sendTracked`, which bumps it); `firstSentAt` orders the sweeps oldest
+ * first and bounds a QUEUED DM's wait (it has no envelope ts yet). A queued
+ * DM (the resolved decision (a)) parks its plaintext plus the pre-generated
+ * id of the echo row — the envelope is sealed at flush time (the peer's key
+ * material only exists once it is reachable) over THAT id, so the queued
+ * row's receipt still matches the wire envelope.
+ */
+export interface UnackedEntry {
+  /** The wire envelope; null while the entry is still a queued DM. */
+  envelope: Envelope | null
+  /** Queued-DM plaintext (decision (a)); null once the envelope exists. */
+  readonly pending: { readonly text: string; readonly id: string; readonly ttl?: number; readonly nick: string } | null
+  firstSentAt: number
+  attempts: number
+  /**
+   * While a queued entry's out-of-band seal+send is in flight (trigger (c)
+   * fires the flush from more than one recompute tail) — a second flush of
+   * the SAME entry is refused so one queued DM produces exactly one wire
+   * envelope. Cleared on every completion path (success or re-guard), so a
+   * failed attempt (peer flapped away mid-crypto) retries on the next hook.
+   */
+  flushing?: boolean
+}
+
+/**
+ * Issue #301 (task 3, R7) — the ROOM-SWARM DM conversations' unacked
+ * envelopes, keyed by envelope id under the addressed transport peerId (the
+ * store's `dms` key). Module-level because a DM conversation survives
+ * shared-room churn (it rides whichever room holds the peer, through
+ * `findSharedConnection`); every entry lives at most one freshness window
+ * (checked lazily at every sweep) and at most MAX_RESEND_ATTEMPTS wire
+ * tries. Cleared by the panic pass, identity regeneration, per-peer when no
+ * shared connection remains (room teardown), and resetManagerForTests.
+ */
+const unackedDms = new Map<string, Map<string, UnackedEntry>>()
+
+/**
+ * Issue #301 (task 3) — the resend-aware wrapper NEXT TO safeSend: bumps the
+ * entry's attempt counter, then dispatches through the swallowing safeSend
+ * UNCHANGED. The wrapper's one decision is what a transport failure means:
+ * nothing. safeSend keeps swallowing (a closed channel is invisible), the
+ * attempt is already recorded, and the envelope simply STAYS unacked — the
+ * receipt is the only ACK (R5) and the triggers (R3) give it its next shot.
+ * No failure ever surfaces to the UI (no new UI states).
+ */
+function sendTracked<T>(
+  action: { send: (data: T, options?: { target: string }) => Promise<void> },
+  data: T,
+  options: { target: string } | undefined,
+  entry: UnackedEntry,
+): void {
+  entry.attempts += 1
+  safeSend(action, data, options)
+}
+
+/**
+ * The author-side resend deadline of one entry (R3): the freshness wall of
+ * issue #19 measured on the ENVELOPE's own ts (a receiver drops older
+ * arrivals), minus the safety margin; a TTL'd envelope never outlives its
+ * own shorter life either. A queued DM (no envelope yet) is bounded by its
+ * wait: past the freshness window from the queue instant, the peer never
+ * came back in time — the entry drops and the row keeps its honest queued
+ * marker (the pendingChats cap-drop precedent). Shared with the signal
+ * swarm's engine (parity by construction).
+ */
+export function resendDeadlineTs(entry: UnackedEntry): number {
+  const ts = entry.envelope !== null ? entry.envelope.ts : entry.firstSentAt
+  let deadline = ts + MAX_ENVELOPE_AGE_MS - RESEND_FRESHNESS_MARGIN_MS
+  const ttl = entry.envelope?.ttl
+  if (ttl !== undefined) deadline = Math.min(deadline, ts + ttl * 1000 - RESEND_FRESHNESS_MARGIN_MS)
+  return deadline
+}
+
+/**
+ * Drops exhausted and freshness-expired entries silently (R3/R7). Shared
+ * with the signal swarm's engine (parity by construction).
+ */
+export function sweepDeadUnacked(map: Map<string, UnackedEntry>, now: number): void {
+  for (const [id, entry] of map) {
+    if (entry.attempts >= MAX_RESEND_ATTEMPTS || now >= resendDeadlineTs(entry)) map.delete(id)
+  }
+}
+
+/** Oldest-first sweep order — resends replay the conversation's history. */
+export function byFirstSentAt(a: UnackedEntry, b: UnackedEntry): number {
+  return a.firstSentAt - b.firstSentAt
+}
+
+/**
+ * Tracks an own broadcast chat envelope right after its first wire send.
+ * Returns null (and tracks nothing) for a no-resend id — the /me isAction
+ * convention never resends (the issue's bounds): its wire form is plain
+ * text, so a replay would render the prose twice, second copy unstyled.
+ */
+function trackUnackedChat(connection: RoomInternals, envelope: Envelope): UnackedEntry | null {
+  if (noResendEnvelopeIds.has(envelope.id)) return null
+  const entry: UnackedEntry = {
+    envelope,
+    pending: null,
+    firstSentAt: Date.now(),
+    attempts: 0, // sendTracked bumps to 1 on the initial dispatch
+  }
+  connection.unackedChats.set(envelope.id, entry)
+  return entry
+}
+
+/**
+ * Parks a queued DM (the resolved decision (a)): the echo row exists (the
+ * caller appended it with the `queued` marker under `pending.id`), the
+ * plaintext waits for the peer's availability (trigger (c)).
+ */
+function trackQueuedDm(peerId: string, pending: NonNullable<UnackedEntry['pending']>): UnackedEntry {
+  let entries = unackedDms.get(peerId)
+  if (entries === undefined) {
+    entries = new Map()
+    unackedDms.set(peerId, entries)
+  }
+  const entry: UnackedEntry = {
+    envelope: null,
+    pending,
+    firstSentAt: Date.now(),
+    attempts: 0,
+  }
+  entries.set(pending.id, entry)
+  return entry
+}
+
+/**
+ * Tracks an own directed DM envelope right after its first wire send (the
+ * transport's safeSend swallowed the dispatch — the entry records the
+ * attempt, exactly the sendTracked policy at the DmTransport boundary).
+ */
+function trackSentDm(peerId: string, envelope: Envelope): UnackedEntry {
+  let entries = unackedDms.get(peerId)
+  if (entries === undefined) {
+    entries = new Map()
+    unackedDms.set(peerId, entries)
+  }
+  const entry: UnackedEntry = {
+    envelope,
+    pending: null,
+    firstSentAt: Date.now(),
+    attempts: 1,
+  }
+  entries.set(envelope.id, entry)
+  return entry
+}
+
+/**
+ * Receipt-driven removal (R5): the same receive pass that flips ✓✓ drops
+ * the covered ids from the engine's maps. One peer's receipt covers the
+ * room chats it received (any peer's ACK suffices for a broadcast) and the
+ * DMs ADDRESSED to it. Unknown ids are ignored; exhausted/expired entries
+ * are not resurrected.
+ */
+function removeUnackedOnReceipt(
+  chats: Map<string, UnackedEntry>,
+  dmsPeerId: string,
+  ids: readonly string[],
+): void {
+  for (const id of ids) chats.delete(id)
+  const entries = unackedDms.get(dmsPeerId)
+  if (entries !== undefined) {
+    for (const id of ids) entries.delete(id)
+  }
+}
+
+/**
+ * Trigger (a)'s room half (R3/R4): a peer joined THIS room — the joiner
+ * never saw what went out before it joined. The unacked chats re-broadcast
+ * VERBATIM (same id and wire form — the receivers' dedup makes a duplicate
+ * row impossible, R4), oldest first, within the burst budget. Only a
+ * connected room burns attempts: into a channel-less room a send dies in
+ * safeSend and would waste an attempt on nothing (the peer-join trigger
+ * fires again the moment a DataChannel actually exists).
+ */
+function resendUnackedChats(connection: RoomInternals, budget: { left: number }): void {
+  if (budget.left <= 0 || connection.status !== 'connected') return
+  const now = Date.now()
+  sweepDeadUnacked(connection.unackedChats, now)
+  const entries = [...connection.unackedChats.values()]
+    .filter((entry) => entry.envelope !== null)
+    .sort(byFirstSentAt)
+  for (const entry of entries) {
+    if (budget.left <= 0) return
+    sendTracked(connection.actions.chat, entry.envelope as Envelope, undefined, entry)
+    budget.left -= 1
+  }
+}
+
+/**
+ * Trigger (c)'s sent-envelope half + the DM slice of trigger (a): the
+ * unacked DMs ADDRESSED to `peerId` go out again as DIRECTED sends (same
+ * id — R4), never re-broadcast to a room (R3). The peer's channel must be
+ * available (an unavailable peer would burn attempts into dead channels —
+ * its flip is what fires this); queued entries wait for their flush below.
+ */
+function resendUnackedDms(peerId: string, budget: { left: number }): void {
+  const entries = unackedDms.get(peerId)
+  if (budget.left <= 0 || entries === undefined || entries.size === 0) return
+  const channel = useAppStore.getState().dms[peerId]
+  if (channel === undefined || channel.global === true || channel.available !== true) return
+  const transport = roomDmTransport(peerId)
+  if (transport === null) return
+  const now = Date.now()
+  sweepDeadUnacked(entries, now)
+  const sent = [...entries.values()].filter((entry) => entry.envelope !== null).sort(byFirstSentAt)
+  for (const entry of sent) {
+    if (budget.left <= 0) return
+    entry.attempts += 1 // the transport's safeSend keeps swallowing — record here
+    transport.sendDmEnvelope(entry.envelope as Envelope)
+    budget.left -= 1
+  }
+}
+
+/**
+ * Trigger (c)'s queued half (the resolved decision (a)): the peer became
+ * available — seal each queued DM over its pre-generated echo id and send
+ * it DIRECTED. The seal needs the peer's announced key material (it only
+ * exists while the peer is reachable), so the guards re-run here; a peer
+ * that flapped away mid-crypto leaves the entry queued for the next flip.
+ * On success the row's queued marker clears to the ordinary 'sent' ✓ (the
+ * markQueuedSent discipline, DM slice) and the envelope joins `unacked`
+ * with its first attempt recorded.
+ */
+function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternals): void {
+  const pending = entry.pending
+  const identity = sessionIdentity
+  const transport = roomDmTransport(peerId)
+  if (pending === null || identity === null || transport === null) return
+  if (entry.flushing === true) return // a seal+send is already in flight
+  entry.flushing = true
+  void (async () => {
+    try {
+      const key = await deriveDmSessionKey(
+        identity.identity.fingerprint,
+        identity.keypair.privateKey,
+        transport,
+      )
+      // The entry may have been receipted, exhausted or swept while the key
+      // derived — and the peer may have gone unavailable again (the envelope
+      // would die in safeSend): re-check everything before sealing.
+      const channel = useAppStore.getState().dms[peerId]
+      if (key === null || channel === undefined || channel.available !== true) return
+      if (entry.pending !== pending || entry.envelope !== null) return
+      // The envelope is built HERE (not by sealDmEnvelope) because the echo
+      // row's id was pre-generated at queue time and the header rides the
+      // GCM additional data (issue #152): the id must be fixed BEFORE
+      // sealing so the receipt maps back onto the queued row. createEnvelope
+      // stamps ts at build time — the flush instant, the envelope's wire
+      // birth (fresh for the receiver's freshness gate, issue #19) — and the
+      // seal below covers it: NOTHING may mutate the header afterwards.
+      const envelope = createEnvelope({
+        from: shared.selfPeerId,
+        nick: pending.nick,
+        kind: 'dm',
+        to: transport.peerId,
+        enc: true,
+        iv: '',
+        body: '',
+        v: DM_PROTOCOL_VERSION,
+        ...(pending.ttl !== undefined ? { ttl: pending.ttl } : {}),
+      })
+      envelope.id = pending.id
+      try {
+        const sealed = await encryptDm(key, pending.text, dmHeaderAad(envelope))
+        envelope.iv = sealed.iv
+        envelope.body = sealed.payload
+      } catch {
+        return // sealing failure (§7.3 silence): stays queued for the next flip
+      }
+      if (entry.pending !== pending || entry.envelope !== null) return
+      entry.envelope = envelope
+      entry.attempts = 1
+      transport.sendDmEnvelope(envelope)
+      useAppStore.getState().markDmQueuedSent(peerId, [envelope.id])
+    } finally {
+      entry.flushing = false
+    }
+  })()
+}
+
+/**
+ * Trigger (c), whole (R3): the DM channel became REACHABLE — either its
+ * availability flipped true or its compat transitioned into `compatible`
+ * while available (the two room-swarm hooks in refreshDmAvailability). The
+ * addressed peer's queued DMs seal and go out first (the user's typing
+ * order), then the sent-but-unacked ones get their directed shot. Every
+ * guard re-runs here; a peer still missing material just no-ops and waits
+ * for the next hook.
+ */
+function resendDmsOnAvailability(peerId: string): void {
+  const entries = unackedDms.get(peerId)
+  if (entries === undefined || entries.size === 0) return
+  const channel = useAppStore.getState().dms[peerId]
+  if (channel === undefined || channel.global === true) return
+  const transport = roomDmTransport(peerId)
+  const shared = findSharedConnection(peerId)
+  if (transport === null || shared === null) return
+  const now = Date.now()
+  sweepDeadUnacked(entries, now)
+  const budget = { left: MAX_RESEND_BURST }
+  const queued = [...entries.values()].filter((entry) => entry.pending !== null).sort(byFirstSentAt)
+  for (const entry of queued) {
+    if (budget.left <= 0) return
+    flushQueuedDm(peerId, entry, shared)
+    budget.left -= 1
+  }
+  resendUnackedDms(peerId, budget)
+}
+
+/**
+ * Trigger (b), whole (R3): the netRecovering latch just cleared — one more
+ * shot for EVERYTHING unacked, bounded by ONE burst budget (the switch
+ * survived peers: connected rooms re-broadcast their chats; available DM
+ * peers get their directed shots; the signal swarm takes its own capped
+ * shot through the registered surface). A room mid-re-hunt (searching) is
+ * deliberately skipped: its DataChannels do not exist yet, and its peer
+ * joins will fire trigger (a) with real channels.
+ */
+function resendAllUnacked(): void {
+  const budget = { left: MAX_RESEND_BURST }
+  for (const connection of connections.values()) {
+    resendUnackedChats(connection, budget)
+  }
+  for (const peerId of unackedDms.keys()) {
+    if (budget.left <= 0) break
+    resendUnackedDms(peerId, budget)
+  }
+  swarmNetWatchSurface?.resendOnRecovery?.()
+}
+
+/**
+ * Trigger (a), whole: a peer joined `connection`'s room. The room chats
+ * re-broadcast within the join's burst budget; the joiner's DMs are
+ * DIRECTED at it — but only when this join does NOT flip its channel's
+ * availability: an absent→present flip is trigger (c)'s exact moment
+ * (fired through refreshDmAvailability right after), and one join gives
+ * one resend, never two.
+ */
+function resendOnPeerJoin(connection: RoomInternals, peerId: string): void {
+  const budget = { left: MAX_RESEND_BURST }
+  resendUnackedChats(connection, budget)
+  if (useAppStore.getState().dms[peerId]?.available === true) {
+    resendUnackedDms(peerId, budget)
+  }
+}
+
+/**
+ * Room-teardown pruning (R7): DM entries whose peer shares no active
+ * connection anymore can never fire their triggers (the availability flip
+ * needs a room, and the pendingChats-on-teardown precedent discards parked
+ * messages whose transport died) — they drop with the connection. Entries
+ * of peers still reachable through another room keep waiting, freshness-
+ * bounded as always. Called from teardownConnection, which leaveRoom runs
+ * AFTER the connections-map removal (the shared-connection scan already
+ * sees the post-leave world).
+ */
+function pruneUnreachableDmEntries(): void {
+  for (const peerId of [...unackedDms.keys()]) {
+    if (findSharedConnection(peerId) === null) unackedDms.delete(peerId)
+  }
+}
+
+/** R7 observability seam (the isSignalSwarmNetRecovering discipline): the
+ * live unacked counts per scope — a read, never a write path. */
+export function unackedCountsForTests(): { chats: number; dms: number } {
+  let chats = 0
+  for (const connection of connections.values()) chats += connection.unackedChats.size
+  let dms = 0
+  for (const entries of unackedDms.values()) dms += entries.size
+  return { chats, dms }
+}
+
 /**
  * RF-03 — builds a chat Envelope, broadcasts it and echoes it into the
  * store as an own 'sent' message. While the room is not connected
@@ -2029,6 +2730,11 @@ export function sendChat(
     ...(ttl !== undefined ? { ttl } : {}),
   })
 
+  // Issue #301 (task 3) — isAction envelopes never resend (the issue's
+  // bounds): the id lands in the no-resend window so neither the immediate
+  // dispatch nor a later pendingChats flush ever tracks them.
+  if (opts?.isAction === true) noResendEnvelopeIds.add(envelope.id)
+
   const deliver = (wire: Envelope): void => {
     if (connection.status !== 'connected') {
       queuePendingChat(connection, wire)
@@ -2041,7 +2747,13 @@ export function sendChat(
       // there (the echo then stamps the same connected status). The flush
       // path clears the flag for queue-dispatched envelopes.
       useAppStore.getState().markQueuedSent(roomId, [wire.id])
-      safeSend(connection.actions.chat, wire)
+      // Issue #301 (task 3) — the first wire send IS attempt 1: the entry
+      // joins `unackedChats` and a covering receipt removes it (R5); the
+      // triggers give it its bounded extra shots (R3). safeSend's swallowing
+      // policy is unchanged — sendTracked only records the attempt.
+      const entry = trackUnackedChat(connection, wire)
+      if (entry !== null) sendTracked(connection.actions.chat, wire, undefined, entry)
+      else safeSend(connection.actions.chat, wire)
     }
   }
 
@@ -2158,7 +2870,6 @@ function refreshDmAvailability(): void {
     // never touch them.
     if (channel.global === true) continue
     const available = connected.has(peerId)
-    if (available !== channel.available) state.setDmAvailable(peerId, available)
     const compat = available
       ? derivePeerCompat(
           peerCapsOf(peerId),
@@ -2166,7 +2877,25 @@ function refreshDmAvailability(): void {
           DM_PROTOCOL_VERSION,
         )
       : 'compatible'
+    // Guarded writes, as before: only real transitions touch the store.
+    const flipped = available !== channel.available
+    if (flipped) state.setDmAvailable(peerId, available)
+    const compatEntered = compat === 'compatible' && channel.compat !== 'compatible'
     if (compat !== channel.compat) state.setDmCompat(peerId, compat)
+    // Issue #301 (task 3) — trigger (c), ONE pass per re-reachability: the
+    // false→true availability flip (a peer came back) or the compat
+    // transition INTO `compatible` (a rejoining peer's announce material —
+    // presence caps + `ephkeys` — just landed; the flip fires at join time,
+    // before any announce, so the SENDABLE moment is this one). Gated on
+    // full DM sendability so a not-yet-announcing joiner burns no attempts:
+    // the ephkeys tail recomputes availability and fires the pass at the
+    // moment the key derivation can actually succeed. The pass re-checks
+    // every guard; the addressed peer's queued DMs seal and go out (the
+    // resolved decision (a)), its sent-but-unacked DMs get their directed
+    // shot — one burst-capped pass per event.
+    if (available && compat === 'compatible' && (flipped || compatEntered)) {
+      resendDmsOnAvailability(peerId)
+    }
   }
 }
 
@@ -2323,6 +3052,20 @@ export function roomDmTransport(peerId: string): DmTransport | null {
  * build: DM unavailable — the channel's `compat` state makes this visible
  * instead of losing messages silently), or the text exceeds the
  * 4000-char protocol limit (§7.3).
+ *
+ * Issue #301 (task 3, the resolved open decision (a)) — a DM to an
+ * UNAVAILABLE peer is no longer lost: the local echo is appended
+ * immediately carrying the existing `queued` marker (parity with rooms'
+ * parked chats), and the plaintext waits in the bounded resend engine's
+ * `unacked` for the peer's availability flip (trigger (c)), freshness-
+ * bounded. The envelope only exists once the peer is reachable (the seal
+ * needs its announced key material), so the echo row's id is pre-generated
+ * and the eventual wire envelope is sealed over THAT id — the receipt still
+ * maps onto the queued row. Returns null in the queued case too (no wire
+ * envelope exists yet); the row itself is the honest surface. Legacy/
+ * format-incompatible peers keep the plain refusal: their channel is
+ * blocked by build, not by reachability, and no flip will ever carry the
+ * message.
  */
 export async function sendDm(peerId: string, text: string, ttl?: number): Promise<Envelope | null> {
   const identity = sessionIdentity
@@ -2337,7 +3080,27 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
   // identity is one per page load and every swarm shares it).
   const shared = findSharedConnection(peerId)
   const transport = roomDmTransport(peerId)
-  if (shared === null || transport === null || !transport.available()) return null
+  if (shared === null || transport === null || !transport.available()) {
+    // Issue #301 (task 3, decision (a)) — queue it: echo now (queued
+    // marker), wire send on the availability flip.
+    if (channel.compat !== 'compatible') return null
+    const id = newMessageId()
+    useAppStore.getState().appendDmMessage(peerId, {
+      id,
+      roomId: `dm:${peerId}`,
+      authorId: 'self',
+      authorNick: identity.identity.nickname,
+      text,
+      ts: Date.now(),
+      encrypted: false,
+      status: 'sent',
+      queued: true,
+      kind: 'user',
+      ...(ttl !== undefined ? { expiresAt: expiresAtFor(ttl, Date.now()) } : {}),
+    })
+    trackQueuedDm(peerId, { text, id, nick: identity.identity.nickname, ...(ttl !== undefined ? { ttl } : {}) })
+    return null
+  }
 
   try {
     const key = await deriveDmSessionKey(
@@ -2360,7 +3123,11 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
       text,
     )
     // Directed send (issue #18): only the recipient gets the ciphertext.
+    // Issue #301 (task 3) — the dispatch is the envelope's first wire
+    // attempt: the engine tracks it (attempt 1) and the peer's covering
+    // receipt removes it (R5). The transport's safeSend keeps swallowing.
     transport.sendDmEnvelope(envelope)
+    trackSentDm(peerId, envelope)
     const nick = channel.peerNick !== '' ? channel.peerNick : peerId
     syncDmTofuState(peerId, nick, transport.peerIdentityFingerprint())
     // Own echo expires on the receiver clock too (issue #96).
@@ -2490,12 +3257,19 @@ function queuePendingChat(connection: RoomInternals, envelope: Envelope): void {
  * takes over until the receipt lands). Only what the flush actually
  * dispatches flips — the cap-dropped oldest (issue #20) stay honestly
  * queued, since no peer ever received them.
+ *
+ * Issue #301 (task 3) — the flush dispatch is each envelope's FIRST wire
+ * send, so it is where the resend engine starts tracking them (attempt 1
+ * via sendTracked); a parked envelope was never on the wire before the
+ * flush, so it was never unacked.
  */
 function flushPendingChats(connection: RoomInternals): void {
   const pending = connection.pendingChats
   connection.pendingChats = []
   for (const envelope of pending) {
-    safeSend(connection.actions.chat, envelope)
+    const entry = trackUnackedChat(connection, envelope)
+    if (entry !== null) sendTracked(connection.actions.chat, envelope, undefined, entry)
+    else safeSend(connection.actions.chat, envelope)
   }
   if (pending.length > 0) {
     useAppStore
@@ -3046,6 +3820,7 @@ function createConnection(init: {
     recoveredChain: Promise.resolve(),
     pendingChats: [],
     pendingReceipts: new Map<string, string[]>(),
+    unackedChats: new Map<string, UnackedEntry>(),
     receiptTimer: null,
     errorTimer: null,
     typingTimer: null,
@@ -3244,6 +4019,10 @@ function createConnection(init: {
     useAppStore.getState().markMessagesDelivered(connection.roomId, payload.ids)
     // M3 — DM messages of the same author flip to ✓✓ too (RF-04).
     useAppStore.getState().markDmMessagesDelivered(peerId, payload.ids)
+    // Issue #301 (task 3, R5) — the receipt IS the ACK: the same pass drops
+    // the covered ids from the engine's maps (this room's broadcast chats,
+    // and the DMs ADDRESSED to the receipting peer). No new wire action.
+    removeUnackedOnReceipt(connection.unackedChats, peerId, payload.ids)
   })
   // Issue #98 — reactions never touch the store in phase 1: the validated
   // payload goes through the onReact seam only (phase 2 subscribes to it).
@@ -3363,6 +4142,12 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   // attempt re-judges (R9), and a later failing attempt re-latches through
   // the onError subscription above.
   useAppStore.getState().setRoomIceBlocked(connection.roomId, false)
+  // Issue #301 — a live peer disproves the recovering latch too (the #295
+  // both-directions discipline: every latch a live peer makes obsolete is
+  // cleared here). The heuristic stays disarmed until the next transition
+  // re-arms it — a peer joined over a dead relay pool is direct evidence
+  // the network came back, so no error window is owed.
+  useAppStore.getState().setRoomNetRecovering(connection.roomId, false)
   // Issue #102 phase 3 — a history ask tapped while the room was still
   // hunting goes out now that a DataChannel exists (budget already paid at
   // accept time; the payload dies with the connection if no peer ever
@@ -3372,6 +4157,15 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
     connection.pendingHistReq = null
     safeSend(connection.actions['hist-req'], parkedAsk)
   }
+  // Issue #301 (task 3) — trigger (a): the joiner never saw what went out
+  // before it joined. The room's unacked chats re-broadcast VERBATIM (same
+  // id — R4 dedup makes a duplicate row impossible); the joiner's DMs ride
+  // the same budget as DIRECTED sends, and only when this join does not
+  // flip the channel's availability — an absent→present flip fires trigger
+  // (c) through refreshDmAvailability just below, one join, one resend.
+  // Runs BEFORE the pendingChats flush so the just-flushed envelopes are
+  // not immediately re-sent as "unacked" (their attempt 1 IS the flush).
+  resendOnPeerJoin(connection, peerId)
   // §10.3 — messages typed while searching go out now that a DataChannel
   // exists.
   flushPendingChats(connection)
@@ -3916,12 +4710,26 @@ function setConnectionStatus(connection: RoomInternals, status: RoomStatus): voi
  * trouble). The latch needs no re-arm while parked — parked sockets never
  * re-open, so nothing can change until the mode is re-enabled, whose pass
  * (setDirectMode(false)) arms fresh, normal-semantics windows.
+ *
+ * Issue #301 — recovering branch (checked first): while the room latches
+ * `netRecovering` (a local outage the browser announced with `offline`),
+ * the expiry writes NOTHING — the watcher disarmed the window when it
+ * latched and re-arms fresh on `online`; any window armed in between (peer
+ * churn mid-outage) expires silently here.
  */
 function armErrorHeuristic(connection: RoomInternals): void {
   disarmErrorHeuristic(connection)
   connection.errorTimer = setTimeout(() => {
     connection.errorTimer = null
     if (connection.status === 'searching') {
+      // Issue #301 — the recovering latch outranks every diagnosis branch:
+      // while the room rides out a latched outage, "relays unreachable" is
+      // the wrong diagnosis (the library is in its own reconnect backoff),
+      // so the expiry stays silent — no 'error', no re-arm (the `online`
+      // transition re-arms fresh). This in-heuristic guard is what keeps a
+      // MID-OUTAGE peer churn (a last-peer leave re-arms here) from writing
+      // the stale error the watcher just disarmed the window for.
+      if (useAppStore.getState().rooms[connection.roomId]?.netRecovering === true) return
       // Issue #291 (R5) — the parked expiry never renders as an outage.
       // Both conditions are required: a mode transition race with a still
       // open socket falls through to the untouched reachable branch below.
@@ -4015,6 +4823,13 @@ function teardownConnection(connection: RoomInternals): void {
     connection.receiptTimer = null
   }
   connection.pendingReceipts.clear()
+  // Issue #301 (task 3, R7) — the room's unacked chats die with the
+  // connection, and DM entries whose peer shares no other active room drop
+  // with it (the pendingChats-on-teardown precedent; leaveRoom already
+  // removed the connection from the map, so the reachability scan below
+  // sees the post-leave world).
+  connection.unackedChats.clear()
+  pruneUnreachableDmEntries()
   connection.pendingChats = []
   // Issue #102 phase 3 — an unflushed history ask dies with the connection
   // (a leave before any peer joined simply loses the ask; the next join may
@@ -4052,6 +4867,11 @@ export function resetManagerForTests(): void {
   // Issue #96 — the expired-id guard dies with the session like every dedup
   // window; tests must start pristine.
   expiredMessageIds.clear()
+  // Issue #301 (task 3) — the resend engine's maps start pristine too (the
+  // teardown loop above cleared the per-room chats and pruned the DM map;
+  // the explicit clear guarantees it regardless of reachability).
+  noResendEnvelopeIds.clear()
+  unackedDms.clear()
   pongListeners.clear()
   reactListeners.clear()
   // Issue #98 phase 2 — re-install the module-load seam→store wiring the
@@ -4078,6 +4898,10 @@ export function resetManagerForTests(): void {
   // Issue #291 — direct mode is session-only module state: tests (like every
   // reload) start in relay mode, with the relay pool back on 'auto'.
   setDirectMode(false)
+  // Issue #301 — the watcher's listeners return to the real navigator seam
+  // (a test-installed fake is detached; the registration is a test concern,
+  // like the joinRoom factory above).
+  setNetWatchNavigator(null)
   useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS } })
   useAppStore.setState({ ...INITIAL_APP_STATE })
 }
@@ -4103,6 +4927,9 @@ export function abortAllRooms(): void {
   }
   connections.clear()
   pendingJoins.clear()
+  // Issue #301 (task 3, R7) — the panic wipe takes the DM unacked map with
+  // it (every room chat map died with its teardownConnection above).
+  unackedDms.clear()
 }
 
 /**

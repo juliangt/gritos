@@ -651,6 +651,20 @@ export const en = {
   'chat.iceBlockedAddTurn': 'Add a TURN server',
 
   /**
+   * Issue #301 — the silent-recovery fragment (Tasks 2 render these): while
+   * a `searching` room latches the network-recovery flag (`netRecovering`,
+   * the browser fired `offline`), the dot keeps its spinner — it IS still
+   * trying — and swaps its accessible name for `statusNetRecovering` with
+   * the honest tooltip sentence (`netRecoveringTooltip`). The banner slot
+   * renders nothing NEW for a recovering room (the red banner keeps meaning
+   * "relays unreachable"); the slot priority reads
+   * error > iceBlocked > netRecovering > peerless.
+   */
+  'chat.statusNetRecovering': 'Reconnecting…',
+  'chat.netRecoveringTooltip':
+    'Your connection just dropped or switched — gritos re-checks this room automatically once it is back.',
+
+  /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +
    * DmHeader twin), share affordance (issue #41), room-status dot a11y
    * labels (§10.1), the composer (RF-03), the password-recovery offer

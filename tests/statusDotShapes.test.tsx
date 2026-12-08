@@ -146,6 +146,74 @@ describe('StatusDot — the blocked verdict and the transport detail (issue #295
   })
 })
 
+describe('StatusDot — the recovering fragment (issue #301)', () => {
+  const RECOVERING_NAME = 'Reconnecting…'
+  const RECOVERING_TOOLTIP =
+    'Your connection just dropped or switched — gritos re-checks this room automatically once it is back.'
+
+  it('the recovering latch swaps the searching dot name/tooltip, spinner kept', () => {
+    render(<StatusDot status="searching" netRecovering />)
+    const dot = screen.getByRole('img', { name: RECOVERING_NAME })
+    // The pinned sentence rides the tooltip (the #295 latch fragments'
+    // exact pattern: name states the composed state, tooltip the sentence).
+    expect(dot).toHaveAttribute('title', RECOVERING_TOOLTIP)
+    // The spinner shape is KEPT: it IS still trying; the text layers carry
+    // the recovery, no new dot shape.
+    expect(dot.firstElementChild).toHaveClass(
+      'rounded-full',
+      'border-[1.5px]',
+      'border-warning',
+      'border-t-transparent',
+      'motion-safe:animate-spin',
+    )
+    expect(dot.firstElementChild).not.toHaveClass('bg-success')
+  })
+
+  it('recovering outranks peerless (the store latches them apart; defensive)', () => {
+    render(<StatusDot status="searching" netRecovering peerless />)
+    const dot = screen.getByRole('img', { name: RECOVERING_NAME })
+    expect(dot).toHaveAttribute('title', RECOVERING_TOOLTIP)
+    expect(screen.queryByRole('img', { name: 'looking for people — the room may be empty' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'looking for people' })).not.toBeInTheDocument()
+  })
+
+  it('iceBlocked outranks recovering — the banner slot priority on the dot', () => {
+    render(<StatusDot status="searching" iceBlocked netRecovering />)
+    const dot = screen.getByRole('img', { name: 'connection attempts failing' })
+    expect(dot).toHaveAttribute(
+      'title',
+      'People are found but the connections keep failing — your network may block direct P2P (CGNAT or firewall).',
+    )
+    expect(screen.queryByRole('img', { name: RECOVERING_NAME })).not.toBeInTheDocument()
+  })
+
+  it('an error room keeps the error dot even while latched (error outranks)', () => {
+    render(<StatusDot status="error" netRecovering />)
+    expect(screen.getByRole('img', { name: 'connection problem' })).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: RECOVERING_NAME })).not.toBeInTheDocument()
+  })
+
+  it('without the flag every dot stays byte-identical to the pre-#301 rendering', () => {
+    render(<StatusDot status="searching" />)
+    expect(screen.getByRole('img', { name: 'looking for people' })).toHaveAttribute(
+      'title',
+      'Looking for people on the Nostr relays…',
+    )
+    render(<StatusDot status="connected" />)
+    expect(screen.getByRole('img', { name: 'connected' })).toBeInTheDocument()
+  })
+
+  it('the es fragment is the tuteo "Reconectando…" (§10.10 parity at render time)', () => {
+    setLocale('es')
+    render(<StatusDot status="searching" netRecovering />)
+    const dot = screen.getByRole('img', { name: 'Reconectando…' })
+    expect(dot).toHaveAttribute(
+      'title',
+      'Tu conexión se cortó o cambió — gritos vuelve a comprobar esta sala automáticamente en cuanto regrese.',
+    )
+  })
+})
+
 describe('LatencyMark — per-peer latency marks (audit A8, RF-06)', () => {
   it.each([
     [100, false, 'good latency · 100 ms', '100 ms', ['bg-success']],

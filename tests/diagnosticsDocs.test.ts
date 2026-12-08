@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import featuresRaw from '../docs/features.md?raw'
 import limitationsRaw from '../docs/limitations.md?raw'
 import qaChecklistRaw from '../docs/qa-checklist.md?raw'
+import readmeRaw from '../README.md?raw'
 import runbookRaw from '../docs/runbook-trackers.md?raw'
 import specRaw from '../docs/spec.md?raw'
 import iceBlockedBannerRaw from '../src/components/chat/IceBlockedBanner.tsx?raw'
@@ -10,6 +12,7 @@ import chatHeaderRaw from '../src/components/chat/ChatHeader.tsx?raw'
 import chatLayoutRaw from '../src/components/chat/ChatLayout.tsx?raw'
 import networkTabRaw from '../src/components/settings/NetworkTab.tsx?raw'
 import roomManagerRaw from '../src/lib/p2p/roomManager.ts?raw'
+import signalChannelRaw from '../src/lib/p2p/signalChannel.ts?raw'
 import transportStatsRaw from '../src/lib/p2p/transportStats.ts?raw'
 import roomsRaw from '../src/lib/rooms.ts?raw'
 import appStoreRaw from '../src/stores/useAppStore.ts?raw'
@@ -413,5 +416,184 @@ describe('network diagnostics docs and drift guards (issue #295, task 6)', () =>
       expect(en[key as keyof typeof en]).toBeTruthy()
       expect(es[key as keyof typeof es]).toBeTruthy()
     }
+  })
+})
+
+/**
+ * Issue #301 (task 2) — the silent-recovery amendment's pins, in the
+ * established recipe: docs/spec.md §10.3 gains the recovering fragment (the
+ * #295 latch pattern's extension) and the banner-slot ordering sentence,
+ * quoting the en dictionary values verbatim with the key named right after
+ * each quote; the sources are pinned to render through the keys and to keep
+ * the slot's priority order. R2: the latch never joins the RoomStatus union,
+ * so the frozen-text pins of the table itself (tests/chatState.test.ts's
+ * `connection status texts (spec §10.3 exact)` describe) are untouched and
+ * still hold.
+ */
+describe('net-recovery §10.3 pins and drift guards (issue #301, task 2)', () => {
+  const RECOVERY_KEYS = ['chat.statusNetRecovering', 'chat.netRecoveringTooltip'] as const
+
+  it('quotes only verbatim en dictionary strings in the §10.3 pins', () => {
+    expect(specRaw).toContain(`"${en['chat.statusNetRecovering']}"`)
+    expect(specRaw).toContain(`"${en['chat.netRecoveringTooltip']}"`)
+    expect(specRaw).toContain('"Reconnecting…" (`chat.statusNetRecovering`)')
+    expect(specRaw).toContain('(`chat.netRecoveringTooltip`)')
+  })
+
+  it('pins the latch-vs-status contract and the heuristic interplay (R2/R3)', () => {
+    expect(specRaw).toContain('a latch, NEVER a new row of this table')
+    expect(specRaw).toContain("the union stays `'searching' | 'connected' | 'error'`")
+    expect(specRaw).toContain('DISARMS the 15 s heuristic')
+    expect(specRaw).toContain('no expiry may write `error` while the latch stands')
+    expect(specRaw).toContain('the latch clears, the heuristic re-arms FRESH')
+    expect(specRaw).toContain('the ONLY status write the recovery makes')
+    expect(specRaw).toContain('No retry loop is added anywhere: one decision per transition, no new timers (R3)')
+  })
+
+  it('pins the banner-slot ordering and the peerless suppression', () => {
+    expect(specRaw).toContain('the slot\'s priority reads `error` > iceBlocked > netRecovering > peerless')
+    expect(specRaw).toContain('renders nothing NEW in the banner slot')
+    expect(specRaw).toContain('a recovering room suppresses the peerless hint')
+    expect(specRaw).toContain('the red banner keeps meaning "relays unreachable"')
+  })
+
+  it('pins the exclusions and the sweep passes (R6/R7/R9)', () => {
+    expect(specRaw).toContain('while the relays are parked every transition refuses')
+    expect(specRaw).toContain('manual DMs are untouched')
+    expect(specRaw).toContain('the panic wipe (RF-08) and in the identity-regeneration sweep (RF-07)')
+    expect(specRaw).toContain('a backgrounded recovery lands on focus')
+  })
+
+  it('the dot renders the recovering fragments through the keys, spinner kept, priority extended', () => {
+    expect(statusDotRaw).toContain("t('chat.statusNetRecovering')")
+    expect(statusDotRaw).toContain("t('chat.netRecoveringTooltip')")
+    // The slot priority IN SOURCE: error(detail) > blocked > recovering >
+    // peerless — the composition order is load-bearing.
+    expect(statusDotRaw).toMatch(/blockedSearching[\s\S]*recoveringSearching[\s\S]*peerlessSearching/)
+    // The spinner shape is the pre-#295 one (no new dot shape).
+    expect(statusDotRaw).toContain('motion-safe:animate-spin')
+    // The header plumbs the latch through the store record.
+    expect(chatHeaderRaw).toContain('netRecovering={props.room.netRecovering === true}')
+  })
+
+  it('the engine keeps the seams injectable and the latch sweeps in the passes', () => {
+    // R1 — the one navigator seam and the swarm surface registration.
+    expect(roomManagerRaw).toContain('export function setNetWatchNavigator')
+    expect(roomManagerRaw).toContain('export function registerSwarmNetWatchSurface')
+    // The in-heuristic guard: a window armed mid-outage expires silently.
+    expect(roomManagerRaw).toContain('?.netRecovering === true) return')
+    // R7 — the RF-07 sweep clears the latch and re-arms.
+    expect(roomManagerRaw).toContain('setRoomNetRecovering(roomId, false)')
+    // The swarm side is the signal channel's own state, registered at load.
+    expect(signalChannelRaw).toContain('registerSwarmNetWatchSurface({')
+    expect(signalChannelRaw).toContain('export function isSignalSwarmNetRecovering')
+  })
+
+  it('every pinned key exists in BOTH dictionaries (§10.10 parity)', () => {
+    for (const key of RECOVERY_KEYS) {
+      expect(en[key as keyof typeof en]).toBeTruthy()
+      expect(es[key as keyof typeof es]).toBeTruthy()
+    }
+    // The es fragment is the tuteo imperative-progress copy with the `…`.
+    expect(es['chat.statusNetRecovering']).toBe('Reconectando…')
+  })
+})
+
+/**
+ * Issue #301 (task 4) — the docs + QA half of the bounded-recovery feature,
+ * in the same recipe: the wording THIS task writes is pinned verbatim (any
+ * drift breaks loudly), and the #295 R11 sentences this issue deliberately
+ * scopes are pinned WITH their new scoping attached — the old unscoped
+ * absoluteness ("nothing retries, anywhere, ever") stays dead in every file
+ * it used to live in: spec §10.3, limitations items 2/3/7, runbook lines
+ * 29/61, the feature reference, the QA matrix and the README clause.
+ */
+describe('net-resilience docs pins and drift guards (issue #301, task 4)', () => {
+  it('§7.3 states the bounded-resend rules with the exact constants and triggers', () => {
+    expect(specRaw).toContain('**Bounded resend of unacknowledged messages (issue #301)**')
+    expect(specRaw).toContain('memory-only `unacked` map')
+    expect(specRaw).toContain('the ACK is §9.5\'s `receipt` (R5: no new wire action')
+    // The three triggers, named; never a timer.
+    expect(specRaw).toContain('never a timer loop — the survivors re-broadcast VERBATIM')
+    expect(specRaw).toContain('(a) a peer join in that room')
+    expect(specRaw).toContain('(b) the §10.3 `netRecovering` latch clearing on `online`')
+    expect(specRaw).toContain("(c) for DMs, the addressed peer's availability flipping true")
+    // The bounds, with the constants verbatim.
+    expect(specRaw).toContain('`MAX_RESEND_ATTEMPTS` = 3 wire sends per message')
+    expect(specRaw).toContain('`RESEND_FRESHNESS_MARGIN_MS`')
+    expect(specRaw).toContain('`MAX_RESEND_BURST` = 20 envelopes per trigger')
+    // The DM queued echo (the resolved decision (a)) and the honest wait.
+    expect(specRaw).toContain('the existing muted "Queued" marker')
+    expect(specRaw).toContain('sealed over the echo\'s pre-generated id')
+    expect(specRaw).toContain('leaves the row honestly queued — never silently sent')
+    // What never resends.
+    expect(specRaw).toContain('What NEVER resends')
+    expect(specRaw).toContain('manual messages never queue, never retry')
+    // The swarm parity.
+    expect(specRaw).toContain('run the same engine, bounds and queued marker')
+  })
+
+  it('the §10.3 R11 sentence is scoped, not contradicted, by the bounded reality', () => {
+    expect(specRaw).toContain(
+      "No auto-retry exists anywhere in the feature (R11) — the scoping is #295's own, deliberately amended by issue #301",
+    )
+    expect(specRaw).toContain('it never builds a watchdog (no timer loops anywhere')
+    expect(specRaw).toContain('the blocked verdict specifically never retries into the wall')
+    expect(specRaw).toContain('while a locally dropped or switched network re-judges through the latch below')
+  })
+
+  it('limitations items 2, 3 and 7 carry the bounded-recovery reality', () => {
+    expect(limitationsRaw).toContain('Since issue #301 the outage itself is no longer a silent wait outside of direct mode')
+    expect(limitationsRaw).toContain('re-judges every room once')
+    expect(limitationsRaw).toContain('Recovery rides transitions, never timer loops')
+    expect(limitationsRaw).toContain('while parked, every transition still refuses')
+    // Item 3: the #295 sentence stays, now scoped.
+    expect(limitationsRaw).toContain('Nothing retries automatically in that diagnosis — the sentence is #295\'s R11, scoped to it')
+    expect(limitationsRaw).toContain('a blocked verdict never retries into the wall')
+    // Item 7: the queued DM and the manual terminality.
+    expect(limitationsRaw).toContain('parks under the muted "Queued" marker')
+    expect(limitationsRaw).toContain('still demands a fresh human blob exchange')
+    expect(limitationsRaw).toContain('never queue and never retry')
+  })
+
+  it('the runbook names the automatic re-judgment and keeps Reconnect all manual', () => {
+    expect(runbookRaw).toContain('Nothing retries on its own in that diagnosis — the sentence is #295\'s R11, scoped to it')
+    expect(runbookRaw).toContain('a genuinely dropped or switched network — does re-judge by itself, bounded')
+    expect(runbookRaw).toContain('one re-judgment per transition, never a timer loop')
+    expect(runbookRaw).toContain('a relay-list edit is a settings change')
+    expect(runbookRaw).toContain('stays the manual deep recovery')
+    // The pre-#301 gap phrasing stays dead.
+    expect(runbookRaw).not.toContain('network changes are not applied until the active rooms reconnect')
+  })
+
+  it('the feature reference carries the micro-outage resilience section', () => {
+    expect(featuresRaw).toContain('## Micro-outage resilience (issue #301)')
+    expect(featuresRaw).toContain('**Silent reconnect on network switches**')
+    expect(featuresRaw).toContain('**Bounded resend of unconfirmed messages**')
+    expect(featuresRaw).toContain('**DMs queue while the peer is away**')
+    expect(featuresRaw).toContain('**The exclusions stay deliberate**')
+    expect(featuresRaw).toContain('"Reconnecting…"')
+    expect(featuresRaw).toContain('at most 3 wire attempts')
+    expect(featuresRaw).toContain('a duplicate row impossible')
+  })
+
+  it('ships the manual QA matrix (QA-NR-1..7) in docs/qa-checklist.md', () => {
+    expect(qaChecklistRaw).toContain('## Network resilience (issue #301)')
+    expect(qaChecklistRaw.match(/QA-NR-\d+/g) ?? []).toHaveLength(7)
+    for (let n = 1; n <= 7; n += 1) {
+      expect(qaChecklistRaw).toContain(`QA-NR-${n}`)
+    }
+    // The facts the matrix exists to prove, in words.
+    expect(qaChecklistRaw).toContain('never flips to the red `error` mid-outage')
+    expect(qaChecklistRaw).toContain('"Reconnecting…"')
+    expect(qaChecklistRaw).toContain('exactly one copy')
+    expect(qaChecklistRaw).toContain('the muted "Queued" marker')
+    expect(qaChecklistRaw).toContain('fresh copy/paste blob exchange')
+    expect(qaChecklistRaw).toContain('never queue')
+  })
+
+  it('the README names the resilience clause', () => {
+    expect(readmeRaw).toContain('**Micro-outage resilience**')
+    expect(readmeRaw).toContain('recovers silently ("Reconnecting…", no modal)')
   })
 })

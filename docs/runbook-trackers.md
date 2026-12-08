@@ -26,7 +26,7 @@ Each expiry of a searching room consults the live relay sockets and concludes ex
 3. **Sockets healthy, no failure evidence:** an empty room — signaling, not breakage. The room keeps hunting and the dot carries the "No one here yet — the room may be empty" hint (unchanged). This verdict and the blocked one above are mutually exclusive: a room is never diagnosed as both blocked and empty, because their causes differ.
 4. **No socket open:** a genuinely dead relay pool — the error notice this runbook is about (unchanged).
 
-The blocked verdict is a latch, not an error state: it clears when a peer actually joins, when the room is left or reconnected ("Reconnect all"), and the moment the ICE server rows change in Settings — so adding a working TURN server re-judges on the very next attempt. Nothing retries on its own; the app diagnoses, you act.
+The blocked verdict is a latch, not an error state: it clears when a peer actually joins, when the room is left or reconnected ("Reconnect all"), and the moment the ICE server rows change in Settings — so adding a working TURN server re-judges on the very next attempt. Nothing retries on its own in that diagnosis — the sentence is #295's R11, scoped to it: the app diagnoses, you act, and a blocked verdict never retries into the wall. Since issue #301 the opposite diagnosis — a genuinely dropped or switched network — does re-judge by itself, bounded: the drop latches a "Reconnecting…" state (the heuristic stays silent for the outage's duration), and on `online` every room re-judges once (a stale error flips back to searching; unconfirmed messages get at most 3 resend attempts, inside the freshness window, a 20-envelope burst per trigger) — one re-judgment per transition, never a timer loop.
 
 ## First checks
 
@@ -58,7 +58,7 @@ Since issue #288 this choice no longer waits for an error: the **home screen** (
 
 1. Open **Settings → Network** (or press "Open settings" on the banner itself).
 2. Under "Add relay", add one or more working `wss://` relay URLs (your own if you have them; only URLs starting with `wss://` are accepted).
-3. Press **Reconnect all**: network changes are not applied until the active rooms reconnect.
+3. Press **Reconnect all**: a relay-list edit is a settings change, and settings changes are not applied until the active rooms reconnect. (A network *switch* itself no longer waits for this — issue #301: the moment the connection returns, every room re-judges once and the library re-announces on its own. "Reconnect all" stays the manual deep recovery, and the only path while direct mode parks the relays.)
 4. If you leave the list **empty**, Trystero's default relays are used again (the ones embedded in each release; they are listed in docs/security.md, section "Public relay notice").
 
 ## What you cannot fix yourself

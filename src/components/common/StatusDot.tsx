@@ -64,6 +64,20 @@ import { WarningIcon } from './icons'
  *    `errorDetail` does for errors, so the per-peer detail survives on
  *    demand next to the summary fact in the status line. Without it every
  *    dot stays byte-identical to the pre-#295 rendering.
+ *
+ * Issue #301 (task 2, R2/R8) — the recovering fragment: while a `searching`
+ * room latches the network-recovery flag (`netRecovering`: the browser
+ * fired `offline` and the room rides out the outage with its heuristic
+ * disarmed), the dot KEEPS its spinner (it IS still trying — no new dot
+ * shape) and its accessible name becomes "Reconnecting…"
+ * (`chat.statusNetRecovering`) with the pinned tooltip sentence
+ * (`chat.netRecoveringTooltip`). Slot priority in this component mirrors
+ * the banner slot's: error > iceBlocked > netRecovering > peerless — a
+ * recovering room suppresses the peerless hint exactly as the watcher's
+ * exclusion pass repairs it at the store level. Like the other latches the
+ * fragment composes ONLY on the `searching` state: a connected room's
+ * honest dot stays (the outage flips it to `searching` when the peers drop,
+ * where the fragment then speaks), and an `error` outranks the latch.
  */
 const STATUS_LABEL_KEYS: Record<RoomStatus, TranslationKey> = {
   searching: 'chat.statusSearching',
@@ -88,6 +102,7 @@ export function StatusDot({
   peerless = false,
   errorDetail,
   iceBlocked = false,
+  netRecovering = false,
   linkDetail,
 }: {
   status: RoomStatus
@@ -96,14 +111,20 @@ export function StatusDot({
   errorDetail?: string
   /** Issue #295 (R3) — the room's latched blocked verdict (see above). */
   iceBlocked?: boolean
+  /** Issue #301 (R2) — the room's latched recovering flag (see above). */
+  netRecovering?: boolean
   /** Issue #295 (R6) — composed per-peer transport detail (see above). */
   linkDetail?: string
 }) {
   const t = useT()
   // Issue #295 — the blocked verdict outranks the peerless hint (mutually
   // exclusive latches at the store level; the component stays defensive).
+  // Issue #301 — the slot priority extends: iceBlocked > netRecovering >
+  // peerless, the banner slot's exact order minus the fragments that never
+  // speak here (the recovering room renders nothing NEW in the banner slot).
   const blockedSearching = iceBlocked && status === 'searching'
-  const peerlessSearching = peerless && status === 'searching' && !blockedSearching
+  const recoveringSearching = netRecovering && status === 'searching' && !blockedSearching
+  const peerlessSearching = peerless && status === 'searching' && !blockedSearching && !recoveringSearching
   // Audit E1 — the detail overrides only in the `error` state (the only one
   // ChatHeader passes it for); every other dot resolves the label keys.
   const detail = status === 'error' && errorDetail !== undefined ? errorDetail : null
@@ -114,17 +135,21 @@ export function StatusDot({
     link ??
     (blockedSearching
       ? t('chat.statusIceBlocked')
-      : peerlessSearching
-        ? t('chat.statusSearchingPeerless')
-        : t(STATUS_LABEL_KEYS[status]))
+      : recoveringSearching
+        ? t('chat.statusNetRecovering')
+        : peerlessSearching
+          ? t('chat.statusSearchingPeerless')
+          : t(STATUS_LABEL_KEYS[status]))
   const title =
     detail ??
     link ??
     (blockedSearching
       ? t('chat.iceBlockedTooltip')
-      : peerlessSearching
-        ? t('chat.peerlessHint')
-        : t(STATUS_TITLE_KEYS[status] ?? STATUS_LABEL_KEYS[status]))
+      : recoveringSearching
+        ? t('chat.netRecoveringTooltip')
+        : peerlessSearching
+          ? t('chat.peerlessHint')
+          : t(STATUS_TITLE_KEYS[status] ?? STATUS_LABEL_KEYS[status]))
   return (
     <span
       role="img"

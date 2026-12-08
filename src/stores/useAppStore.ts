@@ -231,10 +231,11 @@ export interface Message {
    * appended (§10.3), so no peer holds it yet and the row must not render
    * the ✓ receipt as if it had been sent. The manager flips it false when
    * the first peer join flushes the queue (the marker then renders as the
-   * ordinary pending ✓). ROOM-ONLY by construction: the DM paths append
-   * their local echo only AFTER a successful directed send and a refused
-   * DM never appends at all (no §10.3 queue to hide behind), so a DM row is
-   * never queued. Memory-only presentation flag like every feed field; a
+   * ordinary pending ✓). Issue #301 (task 3, decision (a)) — DM rows carry
+   * it too: a directed DM to an unavailable peer appends its echo NOW with
+   * the marker (parity with rooms' parked chats) and the manager clears it
+   * (markDmQueuedSent) when the peer's availability flip finally sends the
+   * parked envelope. Memory-only presentation flag like every feed field; a
    * delivered receipt always wins over a stale flag (a peer can only
    * receipt a message it actually received).
    */
@@ -360,6 +361,27 @@ export interface Room {
    * written before the flag existed stay valid.
    */
   iceBlocked?: boolean
+  /**
+   * Issue #301 — latched fact that this room is riding out a local network
+   * outage (the browser fired `offline` while the session was live): the
+   * watcher engine latches it per active room, the room's §10.3 heuristic is
+   * DISARMED while it stands ("relays unreachable" is the wrong diagnosis
+   * when this device's own network is down), and the status dot renders the
+   * recovering fragment (spinner kept — it IS still trying). A latch, NOT a
+   * `RoomStatus`: `error` keeps meaning "relays unreachable", and the
+   * recovering room keeps its honest §10.3 status. Mutually exclusive with
+   * `peerlessHint` (a recovering room is not an empty one) and with the
+   * `iceBlocked` verdict (blocked needs healthy relays, recovering means they
+   * were down) — the store refuses the pairs in both directions, mirroring
+   * the #295 discipline. Memory-only, like every Room field (never
+   * persisted, never notified). Cleared when the browser fires `online` (the
+   * engine then re-judges once), when a peer joins, when direct mode is on
+   * (the parked refusal latches nothing), on leave (the record dies with the
+   * connection) and by the panic (RF-08) and identity-regeneration (RF-07)
+   * sweeps. Optional so Room literals written before the flag existed stay
+   * valid.
+   */
+  netRecovering?: boolean
   /**
    * Issue #295 (R8) — the `turnConfigured` flag the LIBRARY computed on the
    * `peer-connect-failed` error that latched `iceBlocked` (true iff any
@@ -632,7 +654,10 @@ export function partitionExpired(
  * `receiptUnconfirmed` flag. Everything else — peers' rows, delivered rows,
  * already-surfaced rows — passes through untouched, and the SAME array
  * reference returns when nothing became eligible (the guarded store write
- * needs that to stay a no-op).
+ * needs that to stay a no-op). Issue #301 — a `queued` row is never
+ * promoted: it has NOT been sent yet (the parked echo of decision (a)),
+ * so "sent but unconfirmed" would be a false claim about it; the queued
+ * marker owns the receipt slot until the engine dispatches the message.
  */
 export function promoteUnconfirmedReceipts(
   messages: readonly Message[],
@@ -643,6 +668,7 @@ export function promoteUnconfirmedReceipts(
     if (
       message.authorId === 'self' &&
       message.status === 'sent' &&
+      message.queued !== true &&
       message.receiptUnconfirmed !== true &&
       now - message.ts >= DM_RECEIPT_WINDOW_MS
     ) {
@@ -865,6 +891,17 @@ export interface AppActions {
    */
   setRoomIceBlocked: (roomId: string, blocked: boolean, turnConfigured?: boolean) => void
   /**
+   * Issue #301 — flips the room's latched `netRecovering` flag (true: the
+   * browser fired `offline` over the live session and the room rides out the
+   * outage with its heuristic disarmed; false: `online` fired, a peer joined,
+   * or a sweep cleared it). Latching (true) also clears the room's
+   * `peerlessHint`: the recovering latch and the empty-room hint are mutually
+   * exclusive per room (a recovering room is not an empty one — the watcher
+   * policy holds the same exclusion in every decision it emits). Memory-only
+   * Room state like the field itself. Unknown roomId no-ops.
+   */
+  setRoomNetRecovering: (roomId: string, recovering: boolean) => void
+  /**
    * Issue #295 — records one `handshake-failed` occurrence for the room
    * (increments the memory-only `handshakeFailures` counter; deliberately
    * does NOT latch the blocked verdict — an identity-handshake failure is a
@@ -920,10 +957,21 @@ export interface AppActions {
    * the manager's pendingChats flush dispatched them to a peer (§10.3), so
    * the rows render the ordinary pending ✓ again. Only own messages whose
    * flag is still set flip; unknown ids, other authors' rows and already
-   * cleared flags no-op (state-untouched when nothing changed). Rooms only:
-   * DM feeds never carry the flag (see Message.queued).
+   * cleared flags no-op (state-untouched when nothing changed). Issue #301:
+   * DM feeds carry the flag too now (decision (a)) — their mirror-image
+   * action is markDmQueuedSent below.
    */
   markQueuedSent: (roomId: string, ids: string[]) => void
+  /**
+   * Issue #301 (task 3, decision (a)) — the DM slice of the markQueuedSent
+   * discipline: the resend engine just dispatched a DM that had been parked
+   * on an unavailable peer (its queued echo row), so the row stops
+   * rendering the queued marker and the ordinary pending ✓ takes over
+   * until the receipt lands. Guarded like every action: unknown channels
+   * and non-queued rows pass through untouched (state-untouched when
+   * nothing changed).
+   */
+  markDmQueuedSent: (peerId: string, ids: string[]) => void
   /**
    * Issue #96 — removes every message whose `expiresAt` is due at `now` from
    * ALL room and DM feeds in one pass, accumulating each feed's
@@ -1124,7 +1172,9 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
 
   // Issue #295 (R3/R4) — same guarded-write discipline; latching the blocked
   // verdict carries the library's turnConfigured flag (R8) and clears the
-  // mutually exclusive peerless hint.
+  // mutually exclusive peerless hint. Issue #301 — it clears the recovering
+  // latch too: the verdict and the recovering latch never coexist (blocked
+  // needs healthy relays; recovering means they were down).
   setRoomIceBlocked: (roomId, blocked, turnConfigured = false) =>
     set((state) => {
       const room = state.rooms[roomId]
@@ -1133,7 +1183,8 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
         if (
           room.iceBlocked === true &&
           room.iceTurnConfigured === turnConfigured &&
-          room.peerlessHint !== true
+          room.peerlessHint !== true &&
+          room.netRecovering !== true
         ) {
           return state
         }
@@ -1145,6 +1196,7 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
               iceBlocked: true,
               iceTurnConfigured: turnConfigured,
               peerlessHint: false,
+              netRecovering: false,
             },
           },
         }
@@ -1155,6 +1207,28 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
           ...state.rooms,
           [roomId]: { ...room, iceBlocked: false, iceTurnConfigured: false },
         },
+      }
+    }),
+
+  // Issue #301 — same guarded-write discipline as the latches above;
+  // latching the recovering flag clears the mutually exclusive peerless
+  // hint (a recovering room is not an empty one).
+  setRoomNetRecovering: (roomId, recovering) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      if (recovering) {
+        if (room.netRecovering === true && room.peerlessHint !== true) return state
+        return {
+          rooms: {
+            ...state.rooms,
+            [roomId]: { ...room, netRecovering: true, peerlessHint: false },
+          },
+        }
+      }
+      if (room.netRecovering === false) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, netRecovering: false } },
       }
     }),
 
@@ -1569,6 +1643,25 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
         if (message.status === 'delivered') return message
         changed = true
         return { ...message, status: 'delivered' as const }
+      })
+      return changed ? { dms: { ...state.dms, [peerId]: { ...channel, messages } } } : state
+    }),
+
+  // Issue #301 (task 3, decision (a)) — the DM mirror of markQueuedSent:
+  // the resend engine dispatched the parked DM on the peer's availability
+  // flip; the row stops rendering the queued marker (the ordinary pending ✓
+  // returns until the receipt lands).
+  markDmQueuedSent: (peerId, ids) =>
+    set((state) => {
+      const channel = state.dms[peerId]
+      if (channel === undefined) return state
+      const idSet = new Set(ids)
+      let changed = false
+      const messages = channel.messages.map((message) => {
+        if (message.authorId !== 'self' || !idSet.has(message.id)) return message
+        if (message.queued !== true) return message
+        changed = true
+        return { ...message, queued: false }
       })
       return changed ? { dms: { ...state.dms, [peerId]: { ...channel, messages } } } : state
     }),
