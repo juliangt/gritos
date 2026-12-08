@@ -167,6 +167,15 @@ export function qrContactPngFilename(): string {
   return 'gritos-contact.png'
 }
 
+/**
+ * Issue #279 — download filename for a setup QR PNG: `gritos-setup-<room>.png`
+ * when a non-empty RF-02-normalized room name is bundled, or
+ * `gritos-setup.png` for a config-only link.
+ */
+export function qrSetupPngFilename(roomName: string | null): string {
+  return roomName !== null && roomName !== '' ? `gritos-setup-${roomName}.png` : 'gritos-setup.png'
+}
+
 /** Shared exporter: paints `link` offscreen and fires an `<a download>`. */
 function exportQrPng(link: string, filename: string): void {
   const matrix = buildQrMatrix(link)
@@ -204,4 +213,13 @@ export function downloadQrPng(link: string, roomName: string): void {
  */
 export function downloadContactQrPng(link: string): void {
   exportQrPng(link, qrContactPngFilename())
+}
+
+/**
+ * Issue #279 — exports a setup QR (`#setup=…` or `#room=…&setup=…` link) as a
+ * PNG download (`gritos-setup-<room>.png` or `gritos-setup.png`). Same
+ * painting and degrade-quietly contract as the room and contact exports above.
+ */
+export function downloadSetupQrPng(link: string, roomName: string | null): void {
+  exportQrPng(link, qrSetupPngFilename(roomName))
 }

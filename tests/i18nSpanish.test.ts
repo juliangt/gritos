@@ -189,6 +189,21 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     expect(es['sidebar.showPasswordAria']).toBe('Mostrar contraseña')
     expect(es['sidebar.hidePasswordAria']).toBe('Ocultar contraseña')
   })
+
+  it('pins the setup-QR privacy and scope disclosures (#279)', () => {
+    // Load-bearing disclosures for the setup-QR generator: TURN credentials
+    // and room passwords never travel in setup links/QRs, and the code only
+    // works within this same deployment/app.
+    expect(es['setupQr.credentialsExcludedNote']).toBe(
+      'Las credenciales TURN nunca se incluyen en enlaces ni códigos QR de configuración.',
+    )
+    expect(es['setupQr.noPasswordNote']).toBe(
+      'Las contraseñas nunca se incluyen en enlaces ni códigos QR.',
+    )
+    expect(es['setupQr.sameInstallNote']).toBe(
+      'Apunta la cámara de otro dispositivo a este código para abrir este enlace de configuración. Solo funciona en esta misma aplicación.',
+    )
+  })
 })
 
 describe('relay picker copy (issue #288)', () => {
