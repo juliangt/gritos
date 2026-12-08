@@ -2,10 +2,12 @@ import {
   canonicalFingerprint,
   decryptDm,
   dmHeaderAad,
+  encryptDm,
   getCachedDmKeyV3,
   sealDmEnvelope,
 } from '../crypto/dm'
 import { computeFingerprint } from '../crypto/identity'
+import { newMessageId } from '../crypto/hashes'
 import { ensureEphemeralSession } from '../crypto/sessionEphemeral'
 import type { DmTransport } from './dmTransport'
 import { deriveDmSessionKey } from './dmTransport'
@@ -15,6 +17,7 @@ import {
   BoundedSeenIds,
   DM_PROTOCOL_VERSION,
   buildPresenceCaps,
+  createEnvelope,
   derivePeerCompat,
   filterDmForSelf,
   isOversized,
@@ -28,16 +31,20 @@ import {
   type TypingPayload,
 } from './protocol'
 import {
+  MAX_RESEND_BURST,
   RAW_PUBLIC_KEY_LENGTH,
   RECEIPT_DEBOUNCE_MS,
   TYPING_TTL_MS,
+  byFirstSentAt,
   consumeRollingBudget,
   ensureSessionIdentity,
   getSessionIdentity,
   joinAuxiliarySwarm,
   onIdentityMaterialRebroadcast,
   registerSwarmNetWatchSurface,
+  sweepDeadUnacked,
   type AuxiliarySwarmRoom,
+  type UnackedEntry,
 } from './roomManager'
 import {
   KNOCK_RATE_CAP,
@@ -289,6 +296,16 @@ interface SignalSwarm {
   readonly pendingKnocks: Map<string, string>
   /** Receipt ids per author transport peerId, flushed debounced (§7.1). */
   readonly pendingReceipts: Map<string, string[]>
+  /**
+   * Issue #301 (task 3, R7) — the swarm's own unacked DM envelopes (the
+   * bounded resend engine's signal-swarm scope), keyed by envelope id under
+   * the addressed channel key (the peer's KEYS-DERIVED fp, the store's
+   * `dms` key). Same entry shape, bounds and removal rules as the room
+   * engine's maps (the shared helpers) — the swarm parity is by
+   * construction. Cleared by leaveSignalSwarm (the toggle-off AND panic
+   * passes) and the identity-regeneration rebroadcast pass.
+   */
+  readonly unackedDms: Map<string, Map<string, UnackedEntry>>
   receiptTimer: ReturnType<typeof setTimeout> | null
   typingTimer: ReturnType<typeof setInterval> | null
   /**
@@ -516,20 +533,20 @@ function reconcileExistingSignalChannel(channelKey: string, liveFp: string): voi
  * `refreshDmAvailability` computes, over this swarm's maps. No-op while the
  * peer's keys-derived fp has not landed (issue #150: no channel can exist
  * for it) — every caller is an async tail that may run after a leave.
+ * Returns the verdict it wrote (or found).
  */
-function refreshSignalDmCompat(swarm: SignalSwarm, peerId: string): void {
+function refreshSignalDmCompat(swarm: SignalSwarm, peerId: string): 'compatible' | 'legacy' | 'formatIncompatible' | null {
   const channelKey = channelKeyOf(swarm, peerId)
-  if (channelKey === null) return
-  useAppStore
-    .getState()
-    .setDmCompat(
-      channelKey,
-      derivePeerCompat(
-        swarm.peerCaps.get(peerId),
-        swarm.peerEphKeys.has(peerId),
-        DM_PROTOCOL_VERSION,
-      ),
-    )
+  if (channelKey === null) return null
+  const compat = derivePeerCompat(
+    swarm.peerCaps.get(peerId),
+    swarm.peerEphKeys.has(peerId),
+    DM_PROTOCOL_VERSION,
+  )
+  const channel = useAppStore.getState().dms[channelKey]
+  if (channel === undefined) return null
+  if (compat !== channel.compat) useAppStore.getState().setDmCompat(channelKey, compat)
+  return compat
 }
 
 function handleWhoami(swarm: SignalSwarm, data: unknown, peerId: string): void {
@@ -628,12 +645,25 @@ function handleKeys(swarm: SignalSwarm, data: unknown, peerId: string): void {
     // for it is (back) reachable — the join-burst reachability of
     // `handleSignalPeerJoin`, evaluated at the moment the fp that keys the
     // channel is actually known (issue #150: before that, nothing routes).
+    const channelBefore = useAppStore.getState().dms[canonicalFp]
     useAppStore.getState().setDmAvailable(canonicalFp, true)
     // Issue #298 — the channel just became addressable: recompute its compat
     // state from the signals landed so far (the `ephkeys` announce may still
     // be milliseconds away, and a peer that never sends one stays `legacy`,
     // exactly the room swarm's join-time evaluation).
-    refreshSignalDmCompat(swarm, peerId)
+    const compat = refreshSignalDmCompat(swarm, peerId)
+    // Issue #301 (task 3) — trigger (c), ONE pass per re-reachability,
+    // gated on full DM sendability: the availability flip may land here
+    // while the `ephkeys` announce is still milliseconds away (compat
+    // `legacy` — the pass would burn attempts on an undeliverable shot), so
+    // the pass fires only when the verdict says the seal can derive. When
+    // the announce lands later, the `handleEphKeys` tail recomputes the
+    // verdict and the transition into `compatible` fires the pass there.
+    const flipped = channelBefore !== undefined && channelBefore.available !== true
+    const compatEntered = compat === 'compatible' && channelBefore?.compat !== 'compatible'
+    if ((flipped || compatEntered) && compat === 'compatible') {
+      resendSignalDmsOnAvailabilityFlip(swarm, canonicalFp)
+    }
   })
 }
 
@@ -655,7 +685,27 @@ function handleEphKeys(swarm: SignalSwarm, data: unknown, peerId: string): void 
     // leaves `legacy`, exactly in the room path's async-tail style). The
     // channel key is the keys-derived fp (issue #150) — null until the
     // identity `keys` landed, in which case there is no channel to touch.
-    refreshSignalDmCompat(swarm, peerId)
+    const channelKeyBefore = channelKeyOf(swarm, peerId)
+    const channelBefore =
+      channelKeyBefore !== null ? useAppStore.getState().dms[channelKeyBefore] : undefined
+    const compat = refreshSignalDmCompat(swarm, peerId)
+    // Issue #301 (task 3) — trigger (c)'s sendable moment: the ephemeral
+    // announce just landed (the raw key AND now its fingerprint), so a
+    // queued DM's seal can finally derive its key and the material gate of
+    // the pass is satisfied. Fires on every ephkeys landing over an
+    // available, compatible channel — the rejoin announce is the
+    // re-reachability event itself — and the pass's own guards make a
+    // redundant call a cheap no-op.
+    const channelKey = channelKeyOf(swarm, peerId)
+    const channel = channelKey !== null ? useAppStore.getState().dms[channelKey] : undefined
+    if (
+      compat === 'compatible' &&
+      channel !== undefined &&
+      channel.available === true &&
+      channelBefore !== undefined
+    ) {
+      resendSignalDmsOnAvailabilityFlip(swarm, channelKey as string)
+    }
   })
 }
 
@@ -760,6 +810,9 @@ function handleSignalReceipt(swarm: SignalSwarm, payload: ReceiptPayload, peerId
   const channelKey = channelKeyOf(swarm, peerId)
   if (channelKey === null) return
   useAppStore.getState().markDmMessagesDelivered(channelKey, payload.ids)
+  // Issue #301 (task 3, R5) — the receipt IS the ACK: the same pass drops
+  // the covered ids from the swarm's unacked map. No new wire action.
+  removeUnackedSignalDmsOnReceipt(swarm, channelKey, payload.ids)
 }
 
 /**
@@ -949,9 +1002,18 @@ function handleSignalPeerJoin(swarm: SignalSwarm, peerId: string): void {
   // the issue #150 keying this only fires when its derived fp is already
   // known (a fresh joiner resolves nothing here); the common re-reachability
   // moment is the `handleKeys` tail below, once the fp that keys the channel
-  // has landed.
+  // has landed. Issue #301 (task 3) — a false→true availability flip here is
+  // trigger (c), gated on full DM sendability like the keys tail (one pass
+  // per re-reachability; a not-yet-sendable peer burns nothing).
   const channelKey = channelKeyOf(swarm, peerId)
-  if (channelKey !== null) useAppStore.getState().setDmAvailable(channelKey, true)
+  if (channelKey !== null) {
+    const channel = useAppStore.getState().dms[channelKey]
+    const flipped = channel !== undefined && channel.available !== true
+    useAppStore.getState().setDmAvailable(channelKey, true)
+    if (flipped && channel !== undefined && channel.compat === 'compatible') {
+      resendSignalDmsOnAvailabilityFlip(swarm, channelKey)
+    }
+  }
 }
 
 function handleSignalPeerLeave(swarm: SignalSwarm, peerId: string): void {
@@ -1041,6 +1103,7 @@ async function joinSignalSwarm(): Promise<void> {
       inboundKnocks: new Map(),
       pendingKnocks: new Map(),
       pendingReceipts: new Map(),
+      unackedDms: new Map<string, Map<string, UnackedEntry>>(),
       receiptTimer: null,
       typingTimer: null,
       unsubscribePeerJoin,
@@ -1091,9 +1154,11 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
   }
   // Issue #301 (R7) — the recovering latch dies with the swarm teardown:
   // the toggle-off pass and the panic wipe (abortSignalChannel) both come
-  // through here.
+  // through here. Issue #301 (task 3) — the unacked map dies in the same
+  // pass (memory-only; no envelope outlives its swarm).
   swarmNetRecovering = false
   swarm.pendingReceipts.clear()
+  swarm.unackedDms.clear()
   if (markDisconnected) {
     const state = useAppStore.getState()
     for (const [key, channel] of Object.entries(state.dms)) {
@@ -1158,7 +1223,11 @@ onIdentityMaterialRebroadcast((session, ephemeral) => {
   // Issue #301 (R7) — the regeneration sweep clears the swarm's recovering
   // latch in the same pass (roomManager clears the per-room ones in its own
   // half of the sweep): memory-only latch state never outlives an RF-07.
+  // Issue #301 (task 3) — the unacked map dies in the same sweep (the old
+  // identity's envelopes are meaningless under the new keys; the room
+  // engine clears its own maps in its half of the pass).
   swarmNetRecovering = false
+  swarm.unackedDms.clear()
 })
 
 // ---------------------------------------------------------------------------
@@ -1182,6 +1251,10 @@ registerSwarmNetWatchSurface({
   writeNetRecovering: (recovering) => {
     swarmNetRecovering = recovering
   },
+  // Issue #301 (task 3) — trigger (b)'s swarm half: the latch just cleared,
+  // so the swarm's unacked DMs take their one more directed shot (the
+  // swarm scope's own burst cap).
+  resendOnRecovery: resendAllSignalDms,
 })
 
 // ---------------------------------------------------------------------------
@@ -1365,22 +1438,242 @@ export function signalDmTransport(fp: string): DmTransport | null {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Bounded resend engine — the signal-swarm scope (issue #301, task 3)
+// ---------------------------------------------------------------------------
+
+/** The swarm scope's unacked bucket of one channel key, created on demand. */
+function signalUnackedBucket(swarm: SignalSwarm, channelKey: string): Map<string, UnackedEntry> {
+  let entries = swarm.unackedDms.get(channelKey)
+  if (entries === undefined) {
+    entries = new Map()
+    swarm.unackedDms.set(channelKey, entries)
+  }
+  return entries
+}
+
+/** Tracks an own directed DM right after its first wire send (attempt 1 —
+ * the transport's safeSend keeps swallowing; the record is the wrapper's
+ * whole job at this boundary, the room engine's sendTracked policy). */
+function trackSentSignalDm(swarm: SignalSwarm, channelKey: string, envelope: Envelope): void {
+  signalUnackedBucket(swarm, channelKey).set(envelope.id, {
+    envelope,
+    pending: null,
+    firstSentAt: Date.now(),
+    attempts: 1,
+  })
+}
+
+/** Parks a queued DM (decision (a)): the echo row exists under `pending.id`;
+ * the plaintext waits for the peer's availability flip (trigger (c)). */
+function trackQueuedSignalDm(
+  swarm: SignalSwarm,
+  channelKey: string,
+  pending: NonNullable<UnackedEntry['pending']>,
+): void {
+  signalUnackedBucket(swarm, channelKey).set(pending.id, {
+    envelope: null,
+    pending,
+    firstSentAt: Date.now(),
+    attempts: 0,
+  })
+}
+
+/** Receipt-driven removal (R5): the swarm's receipt pass drops the covered
+ * ids of the channel it receipted. Shared bounds helpers keep the parity
+ * with the room engine exact. */
+function removeUnackedSignalDmsOnReceipt(
+  swarm: SignalSwarm,
+  channelKey: string,
+  ids: readonly string[],
+): void {
+  const entries = swarm.unackedDms.get(channelKey)
+  if (entries === undefined) return
+  for (const id of ids) entries.delete(id)
+}
+
+/**
+ * Trigger (c)'s queued half for the signal swarm: the channel just became
+ * available — seal each queued DM over its pre-generated echo id and send
+ * it DIRECTED. The seal re-runs the guards (the peer may have flapped away
+ * mid-crypto); success clears the row's queued marker (markDmQueuedSent)
+ * and joins the entry as sent-unacked with its first attempt recorded.
+ */
+function flushQueuedSignalDm(swarm: SignalSwarm, channelKey: string, entry: UnackedEntry): void {
+  const pending = entry.pending
+  const identity = getSessionIdentity()
+  const transport = signalDmTransport(channelKey)
+  if (pending === null || identity === null || transport === null) return
+  if (entry.flushing === true) return // a seal+send is already in flight
+  entry.flushing = true
+  void (async () => {
+    try {
+      const key = await deriveDmSessionKey(
+        identity.identity.fingerprint,
+        identity.keypair.privateKey,
+        transport,
+      )
+      const channel = useAppStore.getState().dms[channelKey]
+      if (key === null || channel === undefined || channel.available !== true) return
+      if (entry.pending !== pending || entry.envelope !== null) return
+      // Built here (not by sealDmEnvelope) because the echo row's id was
+      // pre-generated at queue time and the header rides the GCM additional
+      // data (issue #152): the id is fixed BEFORE sealing. createEnvelope
+      // stamps ts at this build instant — the envelope's wire birth, fresh
+      // for the receiver's freshness gate (issue #19); nothing mutates the
+      // header after the seal.
+      const envelope = createEnvelope({
+        // Issue #142 — the sender identity is the signal swarm's local
+        // peerId: the page-load-wide endpoint identity every swarm shares.
+        from: swarm.selfPeerId,
+        nick: pending.nick,
+        kind: 'dm',
+        to: transport.peerId,
+        enc: true,
+        iv: '',
+        body: '',
+        v: DM_PROTOCOL_VERSION,
+        ...(pending.ttl !== undefined ? { ttl: pending.ttl } : {}),
+      })
+      envelope.id = pending.id
+      try {
+        const sealed = await encryptDm(key, pending.text, dmHeaderAad(envelope))
+        envelope.iv = sealed.iv
+        envelope.body = sealed.payload
+      } catch {
+        return // sealing failure (§7.3 silence): stays queued for the next flip
+      }
+      if (entry.pending !== pending || entry.envelope !== null) return
+      entry.envelope = envelope
+      entry.attempts = 1
+      transport.sendDmEnvelope(envelope)
+      useAppStore.getState().markDmQueuedSent(channelKey, [envelope.id])
+    } finally {
+      entry.flushing = false
+    }
+  })()
+}
+
+/**
+ * Trigger (c), signal-swarm scope (R3): the fp-keyed channel became
+ * reachable AND derivable — the queued DMs seal and go out first (typing
+ * order), then the sent-but-unacked ones get their directed shot (same id,
+ * R4), one burst budget for the whole flip. Self-gating: a peer whose
+ * announce material has not fully landed (identity key + fingerprint, or
+ * the ephemeral pair) would fail the seal's key derivation, so the pass
+ * refuses to burn attempts on an undeliverable shot and waits for the
+ * `handleEphKeys` tail, which fires it again at the true sendable moment.
+ */
+function resendSignalDmsOnAvailabilityFlip(swarm: SignalSwarm, channelKey: string): void {
+  const entries = swarm.unackedDms.get(channelKey)
+  if (entries === undefined || entries.size === 0) return
+  const channel = useAppStore.getState().dms[channelKey]
+  if (channel === undefined || channel.available !== true || channel.compat !== 'compatible') {
+    return
+  }
+  const transport = signalDmTransport(channelKey)
+  if (transport === null) return
+  if (transport.peerIdentityKey() === null || transport.peerEphemeralKey() === null) return
+  const now = Date.now()
+  sweepDeadUnacked(entries, now)
+  const budget = { left: MAX_RESEND_BURST }
+  const queued = [...entries.values()].filter((entry) => entry.pending !== null).sort(byFirstSentAt)
+  for (const entry of queued) {
+    if (budget.left <= 0) return
+    flushQueuedSignalDm(swarm, channelKey, entry)
+    budget.left -= 1
+  }
+  const sent = [...entries.values()].filter((entry) => entry.envelope !== null).sort(byFirstSentAt)
+  for (const entry of sent) {
+    if (budget.left <= 0) return
+    entry.attempts += 1 // the transport's safeSend keeps swallowing — record here
+    transport.sendDmEnvelope(entry.envelope as Envelope)
+    budget.left -= 1
+  }
+}
+
+/**
+ * Trigger (b)'s swarm half, registered through the net-watch surface: the
+ * swarm's netRecovering latch just cleared — one more directed shot for
+ * EVERY channel's unacked DMs, bounded by the swarm scope's burst cap.
+ */
+function resendAllSignalDms(): void {
+  const swarm = swarmRef
+  if (swarm === null) return
+  const budget = { left: MAX_RESEND_BURST }
+  for (const channelKey of swarm.unackedDms.keys()) {
+    if (budget.left <= 0) return
+    const channel = useAppStore.getState().dms[channelKey]
+    if (channel === undefined || channel.available !== true) continue
+    const transport = signalDmTransport(channelKey)
+    if (transport === null) continue
+    const entries = swarm.unackedDms.get(channelKey)
+    if (entries === undefined) continue
+    sweepDeadUnacked(entries, Date.now())
+    const sent = [...entries.values()]
+      .filter((entry) => entry.envelope !== null && entry.pending === null)
+      .sort(byFirstSentAt)
+    for (const entry of sent) {
+      if (budget.left <= 0) return
+      entry.attempts += 1
+      transport.sendDmEnvelope(entry.envelope as Envelope)
+      budget.left -= 1
+    }
+  }
+}
+
 /**
  * Sends a dm over the signal-backed channel (the room sendDm mirror through
  * the shared DmTransport key resolution): seals with the cached v3 key,
  * delivers directed, echoes into `dms[channelKey]`. Returns false — nothing
- * sent, nothing echoed — when the swarm is off, the channel is unknown or
- * unavailable, the text exceeds the protocol cap, or the key cannot be
- * derived (a peer whose announces have not landed). Never throws.
+ * SENT — when the swarm is off, the channel is unknown, the text exceeds
+ * the protocol cap, or the key cannot be derived (a peer whose announces
+ * have not landed). Never throws.
+ *
+ * Issue #301 (task 3, decision (a)) — a DM to a KNOWN but UNAVAILABLE
+ * channel is no longer lost: the echo appends immediately with the existing
+ * `queued` marker (parity with rooms' parked chats) and the plaintext waits
+ * for the peer's availability flip (trigger (c)), freshness-bounded, in the
+ * swarm's unacked map. The envelope only exists once the peer is reachable
+ * (the seal needs its announced material), so the echo row's id is
+ * pre-generated and the eventual wire envelope is sealed over THAT id.
  */
 export async function sendSignalDm(fp: string, text: string, ttl?: number): Promise<boolean> {
   const identity = getSessionIdentity()
   const swarm = swarmRef
-  const transport = swarm === null ? null : signalDmTransport(fp)
-  if (identity === null || swarm === null || transport === null || !transport.available()) {
+  if (identity === null || swarm === null) return false
+  if (text.length > MAX_PLAINTEXT_LENGTH) return false
+  const channelKey = canonicalFingerprint(fp)
+  const transport = signalDmTransport(fp)
+  if (transport === null || !transport.available()) {
+    // Issue #301 (task 3, decision (a)) — queue it: echo now (queued
+    // marker), wire send on the availability flip. An unknown channel has
+    // no feed to echo into (plain refusal); an incompatible peer's channel
+    // is blocked by build, not reachability — no flip will ever carry it.
+    const channel = useAppStore.getState().dms[channelKey]
+    if (channel === undefined || channel.compat !== 'compatible') return false
+    const id = newMessageId()
+    useAppStore.getState().appendDmMessage(channelKey, {
+      id,
+      roomId: `dm:${channelKey}`,
+      authorId: 'self',
+      authorNick: identity.identity.nickname,
+      text,
+      ts: Date.now(),
+      encrypted: false,
+      status: 'sent',
+      queued: true,
+      kind: 'user',
+      ...(ttl !== undefined ? { expiresAt: Date.now() + ttl * 1000 } : {}),
+    })
+    trackQueuedSignalDm(swarm, channelKey, {
+      text,
+      id,
+      nick: identity.identity.nickname,
+      ...(ttl !== undefined ? { ttl } : {}),
+    })
     return false
   }
-  if (text.length > MAX_PLAINTEXT_LENGTH) return false
   const key = await deriveDmSessionKey(
     identity.identity.fingerprint,
     identity.keypair.privateKey,
@@ -1402,8 +1695,10 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
     },
     text,
   )
+  // Issue #301 (task 3) — the dispatch is the envelope's first wire
+  // attempt: tracked (attempt 1), removed by the covering receipt (R5).
   transport.sendDmEnvelope(envelope)
-  const channelKey = transport.channelKey
+  trackSentSignalDm(swarm, channelKey, envelope)
   const liveFp = transport.peerIdentityFingerprint()
   if (liveFp !== null) reconcileExistingSignalChannel(channelKey, liveFp)
   const expiresAt = ttl === undefined ? undefined : Date.now() + ttl * 1000

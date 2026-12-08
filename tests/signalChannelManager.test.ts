@@ -41,7 +41,7 @@ import {
   exportRawPublicKey,
   generateSessionKeypair,
 } from '../src/lib/crypto/identity'
-import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
+import { INITIAL_APP_STATE, useAppStore, type DmChannel } from '../src/stores/useAppStore'
 import {
   DEFAULT_SETTINGS,
   SETTINGS_STORAGE_KEY,
@@ -57,6 +57,7 @@ import {
   makeFakeRemotePeer,
   type FakeRemotePeer,
   type FakeTrysteroRoom,
+  type SendRecord,
 } from './fakeTrystero'
 import { panicWipe } from '../src/lib/panic'
 
@@ -1527,4 +1528,166 @@ describe('swarm net-recovery latch (issue #301, task 2)', () => {
     expect(isSignalSwarmNetRecovering()).toBe(false)
     manager.setDirectMode(false)
   })
+})
+
+// ---------------------------------------------------------------------------
+// Bounded resend engine — the signal-swarm scope (issue #301, task 3): the
+// room DM matrix's swarm parity. Unacked tracking on the directed send,
+// receipt-driven removal (R5), the availability-flip trigger (c) with the
+// queued echo of the resolved decision (a), the latch-clear trigger (b)
+// through the registered swarm surface, and the teardown clear (R7). The
+// room-chat matrix (bounds, burst cap, freshness margin) lives in
+// tests/resend.test.ts — the engines share the same pure helpers.
+// ---------------------------------------------------------------------------
+
+describe('bounded resend engine (issue #301, task 3 — signal swarm)', () => {
+  /** Open channel + sendable peer: enable → introduce B → knock-accept. */
+  async function connectResendPair(): Promise<{ room: FakeTrysteroRoom; peer: FakeRemotePeer }> {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    knockPeer(peer.fingerprint)
+    room.receive('knock-ack', { accept: true, fp: ownFingerprint() }, peer.id)
+    await flushCrypto()
+    return { room, peer }
+  }
+
+  function channelOf(peer: FakeRemotePeer): DmChannel {
+    const channel = useAppStore.getState().dms[canon(peer.fingerprint)]
+    if (channel === undefined) throw new Error('signal channel not in store')
+    return channel
+  }
+
+  function dmSends(room: FakeTrysteroRoom): SendRecord[] {
+    return room.action('dm').sends
+  }
+
+  /** A leave+announce-rejoin of B: the micro-outage shape the flip trigger
+   * (c) serves (leave drops the key maps; the announces land them again). */
+  async function flip(room: FakeTrysteroRoom, peer: FakeRemotePeer): Promise<void> {
+    room.peerLeave(peer.id)
+    await flushCrypto()
+    await signalPeerJoins(room, peer)
+    await flushCrypto()
+  }
+
+  it('a sent signal DM is tracked; the covering receipt removes it; a flip resends nothing', async () => {
+    const { room, peer } = await connectResendPair()
+
+    expect(await sendSignalDm(peer.fingerprint, 'señal enviada')).toBe(true)
+    expect(dmSends(room)).toHaveLength(1)
+
+    room.receive('receipt', { ids: [(dmSends(room)[0]?.data as Envelope).id] }, peer.id)
+    expect(channelOf(peer).messages[0]?.status).toBe('delivered')
+
+    await flip(room, peer)
+    expect(dmSends(room)).toHaveLength(1) // receipted: nothing to resend
+  })
+
+  it('a queued signal DM (unavailable peer) echoes queued, goes out directed on the flip, marker clears, receipt ✓✓ (decision a)', async () => {
+    const { room, peer } = await connectResendPair()
+
+    // The first DM goes out and is receipted (so the flip later carries
+    // ONLY the queued one).
+    expect(await sendSignalDm(peer.fingerprint, 'primero')).toBe(true)
+    const firstId = (dmSends(room)[0]?.data as Envelope).id
+    room.receive('receipt', { ids: [firstId] }, peer.id)
+
+    // B leaves: the channel goes unavailable and the send is QUEUED — the
+    // echo appends NOW with the existing queued marker, no wire send.
+    room.peerLeave(peer.id)
+    await flushCrypto()
+    expect(channelOf(peer).available).toBe(false)
+    expect(await sendSignalDm(peer.fingerprint, 'cuando vuelvas')).toBe(false)
+    const messages = channelOf(peer).messages
+    const queuedRow = messages[messages.length - 1]
+    expect(queuedRow).toMatchObject({
+      authorId: 'self',
+      text: 'cuando vuelvas',
+      status: 'sent',
+      queued: true,
+    })
+    expect(dmSends(room)).toHaveLength(1)
+
+    // B comes back: the availability flip seals and sends the queued DM —
+    // DIRECTED, over the PRE-GENERATED echo id.
+    await signalPeerJoins(room, peer)
+    await until(() => dmSends(room).length === 2, 'queued dm never flushed')
+    const sent = dmSends(room)[1]
+    expect(sent?.options).toEqual({ target: peer.id })
+    expect((sent?.data as Envelope).id).toBe(queuedRow?.id)
+
+    // The queued marker cleared to the ordinary 'sent' ✓ on dispatch…
+    const sentRow = channelOf(peer).messages.find((m) => m.id === queuedRow?.id)
+    expect(sentRow).toMatchObject({ queued: false, status: 'sent' })
+    // …and the peer's receipt flips it to ✓✓.
+    room.receive('receipt', { ids: [queuedRow?.id] }, peer.id)
+    expect(channelOf(peer).messages.find((m) => m.id === queuedRow?.id)?.status).toBe('delivered')
+  }, 15_000)
+
+  it('a sent-but-unacked signal DM is resent on the flip — verbatim, ≤ 3 attempts, then silent', async () => {
+    const { room, peer } = await connectResendPair()
+
+    const envelope = (dmSends(room)[0]?.data ?? null) as Envelope | null
+    expect(await sendSignalDm(peer.fingerprint, 'importante')).toBe(true)
+    const sent = (dmSends(room)[dmSends(room).length - 1]?.data ?? null) as Envelope | null
+    expect(sent).not.toBeNull()
+    expect(envelope).toBeNull() // the connect flow itself sends no dm
+
+    await flip(room, peer)
+    expect(dmSends(room)).toHaveLength(2)
+    // Same envelope OBJECT (same id — R4), still DIRECTED at the peer.
+    expect(dmSends(room)[1]?.data).toBe(sent)
+    expect(dmSends(room)[1]?.options).toEqual({ target: peer.id })
+
+    await flip(room, peer)
+    expect(dmSends(room)).toHaveLength(3) // attempt 3
+
+    await flip(room, peer)
+    await flip(room, peer)
+    expect(dmSends(room)).toHaveLength(3) // exhausted: no further resends
+    expect(channelOf(peer).messages.find((m) => m.id === sent?.id)?.status).toBe('sent')
+  }, 20_000)
+
+  it('the swarm latch clearing on online resends the unacked once per clear (trigger b, the surface)', async () => {
+    manager.setRelaySocketsProvider(() => ({ 'wss://tracker.example': { readyState: 1 } }))
+    const { room, peer } = await connectResendPair()
+    const nav = installNetWatchNav()
+
+    expect(await sendSignalDm(peer.fingerprint, 'hola')).toBe(true)
+    expect(dmSends(room)).toHaveLength(1)
+
+    nav.fire('offline')
+    expect(isSignalSwarmNetRecovering()).toBe(true)
+    nav.fire('online') // latch cleared: the swarm's one more directed shot
+    expect(isSignalSwarmNetRecovering()).toBe(false)
+    expect(dmSends(room)).toHaveLength(2)
+    expect(dmSends(room)[1]?.data).toBe(dmSends(room)[0]?.data)
+
+    nav.fire('online') // no latch to clear: no second shot
+    expect(dmSends(room)).toHaveLength(2)
+
+    nav.fire('offline')
+    nav.fire('online') // attempt 3
+    expect(dmSends(room)).toHaveLength(3)
+    nav.fire('offline')
+    nav.fire('online') // exhausted
+    expect(dmSends(room)).toHaveLength(3)
+  }, 15_000)
+
+  it('the swarm teardown clears the unacked map (nothing resends after a re-enable)', async () => {
+    const { room, peer } = await connectResendPair()
+    expect(await sendSignalDm(peer.fingerprint, 'antes del apagado')).toBe(true)
+    expect(dmSends(room)).toHaveLength(1)
+
+    setGlobalDmEnabled(false)
+    await until(() => !isSignalChannelJoined(), 'swarm never left')
+
+    setGlobalDmEnabled(true)
+    const freshRoom = await enableSwarm()
+    await signalPeerJoins(freshRoom, peer)
+    await flushCrypto()
+    expect(channelOf(peer).available).toBe(true)
+    expect(dmSends(freshRoom)).toHaveLength(0) // the map died with the swarm
+  }, 15_000)
 })

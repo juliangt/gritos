@@ -231,10 +231,11 @@ export interface Message {
    * appended (§10.3), so no peer holds it yet and the row must not render
    * the ✓ receipt as if it had been sent. The manager flips it false when
    * the first peer join flushes the queue (the marker then renders as the
-   * ordinary pending ✓). ROOM-ONLY by construction: the DM paths append
-   * their local echo only AFTER a successful directed send and a refused
-   * DM never appends at all (no §10.3 queue to hide behind), so a DM row is
-   * never queued. Memory-only presentation flag like every feed field; a
+   * ordinary pending ✓). Issue #301 (task 3, decision (a)) — DM rows carry
+   * it too: a directed DM to an unavailable peer appends its echo NOW with
+   * the marker (parity with rooms' parked chats) and the manager clears it
+   * (markDmQueuedSent) when the peer's availability flip finally sends the
+   * parked envelope. Memory-only presentation flag like every feed field; a
    * delivered receipt always wins over a stale flag (a peer can only
    * receipt a message it actually received).
    */
@@ -653,7 +654,10 @@ export function partitionExpired(
  * `receiptUnconfirmed` flag. Everything else — peers' rows, delivered rows,
  * already-surfaced rows — passes through untouched, and the SAME array
  * reference returns when nothing became eligible (the guarded store write
- * needs that to stay a no-op).
+ * needs that to stay a no-op). Issue #301 — a `queued` row is never
+ * promoted: it has NOT been sent yet (the parked echo of decision (a)),
+ * so "sent but unconfirmed" would be a false claim about it; the queued
+ * marker owns the receipt slot until the engine dispatches the message.
  */
 export function promoteUnconfirmedReceipts(
   messages: readonly Message[],
@@ -664,6 +668,7 @@ export function promoteUnconfirmedReceipts(
     if (
       message.authorId === 'self' &&
       message.status === 'sent' &&
+      message.queued !== true &&
       message.receiptUnconfirmed !== true &&
       now - message.ts >= DM_RECEIPT_WINDOW_MS
     ) {
@@ -952,10 +957,21 @@ export interface AppActions {
    * the manager's pendingChats flush dispatched them to a peer (§10.3), so
    * the rows render the ordinary pending ✓ again. Only own messages whose
    * flag is still set flip; unknown ids, other authors' rows and already
-   * cleared flags no-op (state-untouched when nothing changed). Rooms only:
-   * DM feeds never carry the flag (see Message.queued).
+   * cleared flags no-op (state-untouched when nothing changed). Issue #301:
+   * DM feeds carry the flag too now (decision (a)) — their mirror-image
+   * action is markDmQueuedSent below.
    */
   markQueuedSent: (roomId: string, ids: string[]) => void
+  /**
+   * Issue #301 (task 3, decision (a)) — the DM slice of the markQueuedSent
+   * discipline: the resend engine just dispatched a DM that had been parked
+   * on an unavailable peer (its queued echo row), so the row stops
+   * rendering the queued marker and the ordinary pending ✓ takes over
+   * until the receipt lands. Guarded like every action: unknown channels
+   * and non-queued rows pass through untouched (state-untouched when
+   * nothing changed).
+   */
+  markDmQueuedSent: (peerId: string, ids: string[]) => void
   /**
    * Issue #96 — removes every message whose `expiresAt` is due at `now` from
    * ALL room and DM feeds in one pass, accumulating each feed's
@@ -1627,6 +1643,25 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
         if (message.status === 'delivered') return message
         changed = true
         return { ...message, status: 'delivered' as const }
+      })
+      return changed ? { dms: { ...state.dms, [peerId]: { ...channel, messages } } } : state
+    }),
+
+  // Issue #301 (task 3, decision (a)) — the DM mirror of markQueuedSent:
+  // the resend engine dispatched the parked DM on the peer's availability
+  // flip; the row stops rendering the queued marker (the ordinary pending ✓
+  // returns until the receipt lands).
+  markDmQueuedSent: (peerId, ids) =>
+    set((state) => {
+      const channel = state.dms[peerId]
+      if (channel === undefined) return state
+      const idSet = new Set(ids)
+      let changed = false
+      const messages = channel.messages.map((message) => {
+        if (message.authorId !== 'self' || !idSet.has(message.id)) return message
+        if (message.queued !== true) return message
+        changed = true
+        return { ...message, queued: false }
       })
       return changed ? { dms: { ...state.dms, [peerId]: { ...channel, messages } } } : state
     }),

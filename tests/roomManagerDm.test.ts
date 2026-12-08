@@ -25,6 +25,7 @@ import {
   makeFakeRemotePeer,
   type FakeRemotePeer,
   type FakeTrysteroRoom,
+  type SendRecord,
 } from './fakeTrystero'
 
 /**
@@ -1042,5 +1043,146 @@ describe('DM freshness and replay (issue #19)', () => {
     await flushMicrotasks()
 
     expect(dmChannel(A.id).messages).toHaveLength(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #301 (task 3) — the bounded resend engine, ROOM-DM scope: unacked
+// tracking on the directed send, receipt-driven removal (R5), the
+// availability-flip trigger (c) (queued and sent halves — the resolved open
+// decision (a)), and the teardown pruning of unreachable peers (R7). The
+// room-chat matrix, the freshness/burst bounds and the watcher triggers
+// live in tests/resend.test.ts and netRecovery.test.ts; the signal-swarm
+// parity in signalChannelManager.test.ts.
+// ---------------------------------------------------------------------------
+
+describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
+  /** A leave+announce-rejoin of A: the micro-outage shape the flip trigger
+   * (c) serves (the library surfaces a switch as leave+join). */
+  async function flipA(room: FakeTrysteroRoom): Promise<void> {
+    room.peerLeave(A.id)
+    await flushMicrotasks()
+    await fakePeerJoins(room, A)
+    await flushMicrotasks()
+  }
+
+  function dmSends(room: FakeTrysteroRoom): SendRecord[] {
+    return room.action('dm').sends
+  }
+
+  it('a sent DM is tracked unacked; the covering receipt removes it and no flip resends it', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    const envelope = await manager.sendDm(A.id, 'acuse')
+    expect(envelope).not.toBeNull()
+    expect(dmSends(room)).toHaveLength(1)
+    expect(manager.unackedCountsForTests().dms).toBe(1)
+
+    room.receive('receipt', { ids: [envelope?.id] }, A.id)
+    expect(manager.unackedCountsForTests().dms).toBe(0)
+    expect(dmChannel(A.id).messages[0]?.status).toBe('delivered')
+
+    await flipA(room)
+    expect(dmSends(room)).toHaveLength(1) // receipted: nothing to resend
+  })
+
+  it('a queued DM (unavailable peer) echoes with the queued marker, goes out directed on the flip, marker clears, receipt flips ✓✓ (decision a)', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    // The first DM goes out and is receipted (so the flip later carries
+    // ONLY the queued one).
+    const first = await manager.sendDm(A.id, 'primero')
+    expect(first).not.toBeNull()
+    room.receive('receipt', { ids: [first?.id] }, A.id)
+
+    // A leaves: the channel goes unavailable and the send is QUEUED — the
+    // echo appends NOW with the existing queued marker (parity with rooms'
+    // parked chats), no wire send happens.
+    room.peerLeave(A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).available).toBe(false)
+    expect(await manager.sendDm(A.id, 'cuando vuelvas')).toBeNull()
+    const messages = dmChannel(A.id).messages
+    const queuedRow = messages[messages.length - 1]
+    expect(queuedRow).toMatchObject({
+      authorId: 'self',
+      text: 'cuando vuelvas',
+      status: 'sent',
+      queued: true,
+    })
+    expect(manager.unackedCountsForTests().dms).toBe(1)
+    expect(dmSends(room)).toHaveLength(1)
+
+    // A comes back: the availability flip seals and sends the queued DM —
+    // DIRECTED, over the PRE-GENERATED echo id (the receipt maps onto the
+    // queued row).
+    await fakePeerJoins(room, A)
+    await flushMicrotasks()
+    expect(dmSends(room)).toHaveLength(2)
+    const sent = dmSends(room)[1]
+    expect(sent?.options).toEqual({ target: A.id })
+    expect((sent?.data as Envelope).id).toBe(queuedRow?.id)
+
+    // The queued marker cleared to the ordinary 'sent' ✓ on dispatch…
+    const sentRow = dmChannel(A.id).messages.find((m) => m.id === queuedRow?.id)
+    expect(sentRow).toMatchObject({ queued: false, status: 'sent' })
+    // …and the peer's receipt flips it to ✓✓ (and empties unacked).
+    room.receive('receipt', { ids: [queuedRow?.id] }, A.id)
+    expect(dmChannel(A.id).messages.find((m) => m.id === queuedRow?.id)?.status).toBe('delivered')
+    expect(manager.unackedCountsForTests().dms).toBe(0)
+  })
+
+  it('a sent-but-unacked DM is resent DIRECTED on the availability flip — verbatim, ≤ 3 attempts, then silent', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    const envelope = await manager.sendDm(A.id, 'importante')
+    expect(dmSends(room)).toHaveLength(1)
+
+    await flipA(room)
+    expect(dmSends(room)).toHaveLength(2)
+    // Same envelope OBJECT (same id — R4), still DIRECTED at the peer,
+    // never re-broadcast to the room.
+    expect(dmSends(room)[1]?.data).toBe(envelope)
+    expect(dmSends(room)[1]?.options).toEqual({ target: A.id })
+
+    await flipA(room)
+    expect(dmSends(room)).toHaveLength(3) // attempt 3
+
+    await flipA(room)
+    await flipA(room)
+    expect(dmSends(room)).toHaveLength(3) // exhausted: no further resends
+    expect(manager.unackedCountsForTests().dms).toBe(0)
+    expect(dmChannel(A.id).messages[0]?.status).toBe('sent') // the honest ✓
+  })
+
+  it('teardown prunes DM entries of peers left unreachable; a peer in another room keeps them', async () => {
+    await manager.ensureSessionIdentity()
+    const first = await manager.joinRoom('uno')
+    const room1 = fake.rooms[fake.rooms.length - 1]
+    const second = await manager.joinRoom('dos')
+    const room2 = fake.rooms[fake.rooms.length - 1]
+    await fakePeerJoins(room1, A)
+    await fakePeerJoins(room1, C)
+    await fakePeerJoins(room2, C)
+    await flushMicrotasks()
+    manager.openDmChannel(A.id)
+    manager.openDmChannel(C.id)
+    await manager.sendDm(A.id, 'para A')
+    await manager.sendDm(C.id, 'para C')
+    expect(manager.unackedCountsForTests().dms).toBe(2)
+
+    // Leaving A's only room prunes A's entries; C still shares 'dos'.
+    await manager.leaveRoom(first.roomId)
+    await flushMicrotasks()
+    expect(manager.unackedCountsForTests().dms).toBe(1)
+
+    await manager.leaveRoom(second.roomId)
+    expect(manager.unackedCountsForTests().dms).toBe(0)
   })
 })
