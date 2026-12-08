@@ -36,6 +36,7 @@ import {
   getSessionIdentity,
   joinAuxiliarySwarm,
   onIdentityMaterialRebroadcast,
+  registerSwarmNetWatchSurface,
   type AuxiliarySwarmRoom,
 } from './roomManager'
 import {
@@ -337,6 +338,29 @@ let swarmRef: SignalSwarm | null = null
 
 /** Serializes concurrent enable flaps so joins never double-join. */
 let joining = false
+
+/**
+ * Issue #301 — the swarm's `netRecovering` latch: the ONE recoverable state
+ * the signal swarm has (it has no §10.3 status of its own and no 15 s
+ * heuristic — those are per-room), latched by the session-wide net watcher
+ * in roomManager when the browser fires `offline` and cleared on `online`,
+ * exactly like every active room's latch. The swarm's relays park and
+ * re-announce with the rooms', so the latch keeps the swarm's surfaces
+ * honest during an outage too. Engine state (R1/R7): it lives in THIS
+ * module's memory, drives no UI, is guarded here (a refused transition
+ * never moves it), dies with the swarm teardown (`leaveSignalSwarm` — the
+ * toggle-off AND panic passes) and is cleared by the identity-regeneration
+ * rebroadcast pass (RF-07).
+ */
+let swarmNetRecovering = false
+
+/**
+ * Test/observability seam: the swarm's issue-#301 recovering latch (the
+ * `isSignalChannelJoined` discipline — a read, never a write path).
+ */
+export function isSignalSwarmNetRecovering(): boolean {
+  return swarmNetRecovering
+}
 
 /**
  * Sends an action payload, swallowing rejections from channels that closed
@@ -1065,6 +1089,10 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
     clearInterval(swarm.typingTimer)
     swarm.typingTimer = null
   }
+  // Issue #301 (R7) — the recovering latch dies with the swarm teardown:
+  // the toggle-off pass and the panic wipe (abortSignalChannel) both come
+  // through here.
+  swarmNetRecovering = false
   swarm.pendingReceipts.clear()
   if (markDisconnected) {
     const state = useAppStore.getState()
@@ -1127,6 +1155,33 @@ onIdentityMaterialRebroadcast((session, ephemeral) => {
     safeSend(swarm.actions.keys, session.rawPublicKey, { target: peerId })
     safeSend(swarm.actions.ephkeys, ephemeral.rawPublicKey, { target: peerId })
   }
+  // Issue #301 (R7) — the regeneration sweep clears the swarm's recovering
+  // latch in the same pass (roomManager clears the per-room ones in its own
+  // half of the sweep): memory-only latch state never outlives an RF-07.
+  swarmNetRecovering = false
+})
+
+// ---------------------------------------------------------------------------
+// Net watcher registration (issue #301, R1) — module-load wiring
+// ---------------------------------------------------------------------------
+
+/**
+ * Registers this engine as the swarm side of the session-wide net watcher:
+ * the watcher (in roomManager, the ONE navigator listener) reads the
+ * swarm's joined/latch facts here at every transition and writes the
+ * decision's latch post-state back through the guarded setter below — the
+ * same direction every other seam flows (this module imports roomManager,
+ * never the reverse, plan §3). The registration is wiring, never disposable
+ * state; the LATCH VALUE is state (reset by leaveSignalSwarm and the
+ * regeneration pass above, and by resetSignalChannelForTests through the
+ * teardown).
+ */
+registerSwarmNetWatchSurface({
+  isActive: () => swarmRef !== null,
+  readNetRecovering: () => swarmNetRecovering,
+  writeNetRecovering: (recovering) => {
+    swarmNetRecovering = recovering
+  },
 })
 
 // ---------------------------------------------------------------------------

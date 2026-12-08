@@ -152,12 +152,15 @@ export function ChatHeader(props: {
               tooltip/accessible name gains the per-peer detail
               (roomLinkDetail); the blocked latch (R3) swaps the dot's
               name/tooltip for the blocked fragments while the spinner
-              shape stays. */}
+              shape stays, and the recovering latch (issue #301) swaps them
+              for the "Reconnecting…" fragments the same way — the banner
+              slot's priority order, one dot. */}
           <div className="order-last flex min-w-0 basis-full items-center gap-2 max-sm:flex-wrap sm:order-none sm:basis-auto">
             <StatusDot
               status={props.room.status}
               peerless={props.room.peerlessHint === true}
               iceBlocked={props.room.iceBlocked === true}
+              netRecovering={props.room.netRecovering === true}
               linkDetail={roomLinkDetail(props.room) ?? undefined}
               errorDetail={
                 props.room.status === 'error' && !props.room.hasPassword

@@ -8,6 +8,7 @@ import {
   getPendingKnocks,
   getSignalPresence,
   isSignalChannelJoined,
+  isSignalSwarmNetRecovering,
   knockPeer,
   onKnock,
   rejectKnock,
@@ -1440,5 +1441,90 @@ describe('Settings.globalDm integration (spec §8.2/§12.5)', () => {
     expect(useAppStore.getState().dms).toEqual({})
     expect(Object.keys(localStorage).filter((key) => key.startsWith('gritos:'))).toEqual([])
     expect(reload).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Swarm net-recovery latch (issue #301, task 2)
+// ---------------------------------------------------------------------------
+
+/**
+ * Minimal navigator double wired through the roomManager seam (issue #301):
+ * the watcher's session-wide listeners re-attach to this seam, and `fire`
+ * drives the transitions the browser would (R1's injectable seam).
+ */
+function installNetWatchNav(): { fire(type: 'online' | 'offline' | 'visibilitychange'): void } {
+  const listeners = new Map<string, Set<() => void>>()
+  manager.setNetWatchNavigator({
+    addListener: (type, handler) => {
+      const set = listeners.get(type) ?? new Set<() => void>()
+      set.add(handler)
+      listeners.set(type, set)
+    },
+    removeListener: (type, handler) => {
+      listeners.get(type)?.delete(handler)
+    },
+    isDocumentVisible: () => true,
+  })
+  return {
+    fire: (type) => {
+      for (const handler of [...(listeners.get(type) ?? [])]) handler()
+    },
+  }
+}
+
+describe('swarm net-recovery latch (issue #301, task 2)', () => {
+  it('offline latches the joined swarm; online clears it', async () => {
+    await enableSwarm()
+    const nav = installNetWatchNav()
+    expect(isSignalSwarmNetRecovering()).toBe(false)
+
+    nav.fire('offline')
+    expect(isSignalSwarmNetRecovering()).toBe(true)
+    nav.fire('online')
+    expect(isSignalSwarmNetRecovering()).toBe(false)
+  })
+
+  it('the toggle-off teardown clears the latch (the leaveSignalSwarm pass)', async () => {
+    await enableSwarm()
+    const nav = installNetWatchNav()
+    nav.fire('offline')
+    expect(isSignalSwarmNetRecovering()).toBe(true)
+
+    setGlobalDmEnabled(false)
+    await until(() => !isSignalChannelJoined(), 'swarm never left')
+    expect(isSignalSwarmNetRecovering()).toBe(false)
+  })
+
+  it('the identity-regeneration sweep clears the latch (RF-07, the rebroadcast pass)', async () => {
+    await enableSwarm()
+    const nav = installNetWatchNav()
+    nav.fire('offline')
+    expect(isSignalSwarmNetRecovering()).toBe(true)
+
+    await manager.regenerateSessionIdentity()
+    expect(isSignalSwarmNetRecovering()).toBe(false)
+  })
+
+  it('the panic wipe clears the latch (RF-08, abortSignalChannel)', async () => {
+    await enableSwarm()
+    const nav = installNetWatchNav()
+    nav.fire('offline')
+    expect(isSignalSwarmNetRecovering()).toBe(true)
+
+    panicWipe({ reload: false })
+    expect(isSignalSwarmNetRecovering()).toBe(false)
+  })
+
+  it('direct mode parked refuses the transitions (R6 — nothing latches)', async () => {
+    await enableSwarm()
+    const nav = installNetWatchNav()
+    manager.setDirectMode(true)
+
+    nav.fire('offline')
+    expect(isSignalSwarmNetRecovering()).toBe(false)
+    nav.fire('online')
+    expect(isSignalSwarmNetRecovering()).toBe(false)
+    manager.setDirectMode(false)
   })
 })

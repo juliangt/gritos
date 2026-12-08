@@ -474,6 +474,19 @@ export const es: Translations = {
     'Se encuentra gente, pero las conexiones siguen fallando — revisa las URLs y credenciales de tu servidor TURN en Ajustes → Red.',
   'chat.iceBlockedAddTurn': 'Añadir un servidor TURN',
 
+  // Issue #301 — el fragmento de reconexión silenciosa (la tarea 2 lo
+  // renderiza): mientras una sala `searching` mantiene la bandera de
+  // recuperación de red (`netRecovering`, el navegador disparó `offline`),
+  // el punto conserva su spinner — sigue intentándolo — y cambia su nombre
+  // accesible por `statusNetRecovering` con la frase honesta del tooltip
+  // (`netRecoveringTooltip`). El slot de banners no renderiza nada NUEVO
+  // para una sala recuperándose (el banner rojo sigue significando «relays
+  // inalcanzables»); la prioridad del slot es
+  // error > iceBlocked > netRecovering > peerless.
+  'chat.statusNetRecovering': 'Reconectando…',
+  'chat.netRecoveringTooltip':
+    'Tu conexión se cortó o cambió — gritos vuelve a comprobar esta sala automáticamente en cuanto regrese.',
+
   // Phase 3 — the header/composer inline chrome.
 
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',

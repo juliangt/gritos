@@ -361,6 +361,27 @@ export interface Room {
    */
   iceBlocked?: boolean
   /**
+   * Issue #301 — latched fact that this room is riding out a local network
+   * outage (the browser fired `offline` while the session was live): the
+   * watcher engine latches it per active room, the room's §10.3 heuristic is
+   * DISARMED while it stands ("relays unreachable" is the wrong diagnosis
+   * when this device's own network is down), and the status dot renders the
+   * recovering fragment (spinner kept — it IS still trying). A latch, NOT a
+   * `RoomStatus`: `error` keeps meaning "relays unreachable", and the
+   * recovering room keeps its honest §10.3 status. Mutually exclusive with
+   * `peerlessHint` (a recovering room is not an empty one) and with the
+   * `iceBlocked` verdict (blocked needs healthy relays, recovering means they
+   * were down) — the store refuses the pairs in both directions, mirroring
+   * the #295 discipline. Memory-only, like every Room field (never
+   * persisted, never notified). Cleared when the browser fires `online` (the
+   * engine then re-judges once), when a peer joins, when direct mode is on
+   * (the parked refusal latches nothing), on leave (the record dies with the
+   * connection) and by the panic (RF-08) and identity-regeneration (RF-07)
+   * sweeps. Optional so Room literals written before the flag existed stay
+   * valid.
+   */
+  netRecovering?: boolean
+  /**
    * Issue #295 (R8) — the `turnConfigured` flag the LIBRARY computed on the
    * `peer-connect-failed` error that latched `iceBlocked` (true iff any
    * turn:/turns: URL sits among the room's turnConfig/rtcConfig.iceServers).
@@ -865,6 +886,17 @@ export interface AppActions {
    */
   setRoomIceBlocked: (roomId: string, blocked: boolean, turnConfigured?: boolean) => void
   /**
+   * Issue #301 — flips the room's latched `netRecovering` flag (true: the
+   * browser fired `offline` over the live session and the room rides out the
+   * outage with its heuristic disarmed; false: `online` fired, a peer joined,
+   * or a sweep cleared it). Latching (true) also clears the room's
+   * `peerlessHint`: the recovering latch and the empty-room hint are mutually
+   * exclusive per room (a recovering room is not an empty one — the watcher
+   * policy holds the same exclusion in every decision it emits). Memory-only
+   * Room state like the field itself. Unknown roomId no-ops.
+   */
+  setRoomNetRecovering: (roomId: string, recovering: boolean) => void
+  /**
    * Issue #295 — records one `handshake-failed` occurrence for the room
    * (increments the memory-only `handshakeFailures` counter; deliberately
    * does NOT latch the blocked verdict — an identity-handshake failure is a
@@ -1124,7 +1156,9 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
 
   // Issue #295 (R3/R4) — same guarded-write discipline; latching the blocked
   // verdict carries the library's turnConfigured flag (R8) and clears the
-  // mutually exclusive peerless hint.
+  // mutually exclusive peerless hint. Issue #301 — it clears the recovering
+  // latch too: the verdict and the recovering latch never coexist (blocked
+  // needs healthy relays; recovering means they were down).
   setRoomIceBlocked: (roomId, blocked, turnConfigured = false) =>
     set((state) => {
       const room = state.rooms[roomId]
@@ -1133,7 +1167,8 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
         if (
           room.iceBlocked === true &&
           room.iceTurnConfigured === turnConfigured &&
-          room.peerlessHint !== true
+          room.peerlessHint !== true &&
+          room.netRecovering !== true
         ) {
           return state
         }
@@ -1145,6 +1180,7 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
               iceBlocked: true,
               iceTurnConfigured: turnConfigured,
               peerlessHint: false,
+              netRecovering: false,
             },
           },
         }
@@ -1155,6 +1191,28 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
           ...state.rooms,
           [roomId]: { ...room, iceBlocked: false, iceTurnConfigured: false },
         },
+      }
+    }),
+
+  // Issue #301 — same guarded-write discipline as the latches above;
+  // latching the recovering flag clears the mutually exclusive peerless
+  // hint (a recovering room is not an empty one).
+  setRoomNetRecovering: (roomId, recovering) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      if (recovering) {
+        if (room.netRecovering === true && room.peerlessHint !== true) return state
+        return {
+          rooms: {
+            ...state.rooms,
+            [roomId]: { ...room, netRecovering: true, peerlessHint: false },
+          },
+        }
+      }
+      if (room.netRecovering === false) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, netRecovering: false } },
       }
     }),
 

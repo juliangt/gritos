@@ -95,6 +95,16 @@ async function seedActiveSession(): Promise<void> {
   await manager.joinRoom('lobby')
   await manager.joinRoom('dev')
   fake.rooms[0]?.peerJoin('peer-1')
+  // Issue #301 — an outage latched at wipe time: the browser fired `offline`
+  // over the live session and every active room rides it out with the
+  // `netRecovering` latch set (its heuristic disarmed). The wipe must leave
+  // no recovering latch behind — asserted via `rooms: {}` after panicWipe.
+  for (const roomId of Object.keys(useAppStore.getState().rooms)) {
+    useAppStore.getState().setRoomNetRecovering(roomId, true)
+  }
+  for (const room of Object.values(useAppStore.getState().rooms)) {
+    expect(room.netRecovering).toBe(true)
+  }
   // Issue #22 — a fingerprint pinned in a previous encounter (TOFU).
   pinTofuFingerprint('peer-1', 'A31F 09BC 77D2 4E5A')
   // Issue #298 — a DM channel holding an own row already surfaced as

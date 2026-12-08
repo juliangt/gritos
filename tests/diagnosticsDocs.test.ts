@@ -10,6 +10,7 @@ import chatHeaderRaw from '../src/components/chat/ChatHeader.tsx?raw'
 import chatLayoutRaw from '../src/components/chat/ChatLayout.tsx?raw'
 import networkTabRaw from '../src/components/settings/NetworkTab.tsx?raw'
 import roomManagerRaw from '../src/lib/p2p/roomManager.ts?raw'
+import signalChannelRaw from '../src/lib/p2p/signalChannel.ts?raw'
 import transportStatsRaw from '../src/lib/p2p/transportStats.ts?raw'
 import roomsRaw from '../src/lib/rooms.ts?raw'
 import appStoreRaw from '../src/stores/useAppStore.ts?raw'
@@ -413,5 +414,85 @@ describe('network diagnostics docs and drift guards (issue #295, task 6)', () =>
       expect(en[key as keyof typeof en]).toBeTruthy()
       expect(es[key as keyof typeof es]).toBeTruthy()
     }
+  })
+})
+
+/**
+ * Issue #301 (task 2) — the silent-recovery amendment's pins, in the
+ * established recipe: docs/spec.md §10.3 gains the recovering fragment (the
+ * #295 latch pattern's extension) and the banner-slot ordering sentence,
+ * quoting the en dictionary values verbatim with the key named right after
+ * each quote; the sources are pinned to render through the keys and to keep
+ * the slot's priority order. R2: the latch never joins the RoomStatus union,
+ * so the frozen-text pins of the table itself (tests/chatState.test.ts's
+ * `connection status texts (spec §10.3 exact)` describe) are untouched and
+ * still hold.
+ */
+describe('net-recovery §10.3 pins and drift guards (issue #301, task 2)', () => {
+  const RECOVERY_KEYS = ['chat.statusNetRecovering', 'chat.netRecoveringTooltip'] as const
+
+  it('quotes only verbatim en dictionary strings in the §10.3 pins', () => {
+    expect(specRaw).toContain(`"${en['chat.statusNetRecovering']}"`)
+    expect(specRaw).toContain(`"${en['chat.netRecoveringTooltip']}"`)
+    expect(specRaw).toContain('"Reconnecting…" (`chat.statusNetRecovering`)')
+    expect(specRaw).toContain('(`chat.netRecoveringTooltip`)')
+  })
+
+  it('pins the latch-vs-status contract and the heuristic interplay (R2/R3)', () => {
+    expect(specRaw).toContain('a latch, NEVER a new row of this table')
+    expect(specRaw).toContain("the union stays `'searching' | 'connected' | 'error'`")
+    expect(specRaw).toContain('DISARMS the 15 s heuristic')
+    expect(specRaw).toContain('no expiry may write `error` while the latch stands')
+    expect(specRaw).toContain('the latch clears, the heuristic re-arms FRESH')
+    expect(specRaw).toContain('the ONLY status write the recovery makes')
+    expect(specRaw).toContain('No retry loop is added anywhere: one decision per transition, no new timers (R3)')
+  })
+
+  it('pins the banner-slot ordering and the peerless suppression', () => {
+    expect(specRaw).toContain('the slot\'s priority reads `error` > iceBlocked > netRecovering > peerless')
+    expect(specRaw).toContain('renders nothing NEW in the banner slot')
+    expect(specRaw).toContain('a recovering room suppresses the peerless hint')
+    expect(specRaw).toContain('the red banner keeps meaning "relays unreachable"')
+  })
+
+  it('pins the exclusions and the sweep passes (R6/R7/R9)', () => {
+    expect(specRaw).toContain('while the relays are parked every transition refuses')
+    expect(specRaw).toContain('manual DMs are untouched')
+    expect(specRaw).toContain('the panic wipe (RF-08) and in the identity-regeneration sweep (RF-07)')
+    expect(specRaw).toContain('a backgrounded recovery lands on focus')
+  })
+
+  it('the dot renders the recovering fragments through the keys, spinner kept, priority extended', () => {
+    expect(statusDotRaw).toContain("t('chat.statusNetRecovering')")
+    expect(statusDotRaw).toContain("t('chat.netRecoveringTooltip')")
+    // The slot priority IN SOURCE: error(detail) > blocked > recovering >
+    // peerless — the composition order is load-bearing.
+    expect(statusDotRaw).toMatch(/blockedSearching[\s\S]*recoveringSearching[\s\S]*peerlessSearching/)
+    // The spinner shape is the pre-#295 one (no new dot shape).
+    expect(statusDotRaw).toContain('motion-safe:animate-spin')
+    // The header plumbs the latch through the store record.
+    expect(chatHeaderRaw).toContain('netRecovering={props.room.netRecovering === true}')
+  })
+
+  it('the engine keeps the seams injectable and the latch sweeps in the passes', () => {
+    // R1 — the one navigator seam and the swarm surface registration.
+    expect(roomManagerRaw).toContain('export function setNetWatchNavigator')
+    expect(roomManagerRaw).toContain('export function registerSwarmNetWatchSurface')
+    // The in-heuristic guard: a window armed mid-outage expires silently.
+    expect(roomManagerRaw).toContain('?.netRecovering === true) return')
+    // R7 — the RF-07 sweep clears the latch and re-arms.
+    expect(roomManagerRaw).toContain('setRoomNetRecovering(roomId, false)')
+    // The swarm side is the signal channel's own state, registered at load.
+    expect(signalChannelRaw).toContain('registerSwarmNetWatchSurface({')
+    expect(signalChannelRaw).toContain('export function isSignalSwarmNetRecovering')
+  })
+
+  it('every pinned key exists in BOTH dictionaries (§10.10 parity)', () => {
+    for (const key of RECOVERY_KEYS) {
+      expect(en[key as keyof typeof en]).toBeTruthy()
+      expect(es[key as keyof typeof es]).toBeTruthy()
+    }
+    // The es fragment is the tuteo imperative-progress copy with the `…`.
+    expect(es['chat.statusNetRecovering']).toBe('Reconectando…')
   })
 })

@@ -95,6 +95,16 @@ import {
   type StatsLike,
   type StatsReportLike,
 } from './transportStats'
+import {
+  onOffline,
+  onOnline,
+  onVisibilityVisible,
+  recoveryExclusionsHold,
+  type NetWatchDecision,
+  type NetWatchFacts,
+  type NetWatchRoomFacts,
+  type NetWatchTransition,
+} from './netWatch'
 import { t } from '../../i18n/index'
 import { dropRecentRoom, pushRecentRoom, removeRecentRoom, saveRecentRooms } from '../recentRooms'
 import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
@@ -844,6 +854,219 @@ export function isDirectMode(): boolean {
   return directMode
 }
 
+// ---------------------------------------------------------------------------
+// Net watcher (issue #301, task 2) — the session-wide recovery engine (R1)
+// ---------------------------------------------------------------------------
+
+/**
+ * The navigator seam of the micro-outage watchdog (issue #301, R1): the ONE
+ * place in the app that listens to the browser's network transitions. The
+ * pure policy (netWatch.ts) decides; this engine wires `online` / `offline`
+ * / `visibilitychange` listeners, gathers the per-room/per-swarm facts at
+ * each transition, executes the decisions against the store and the
+ * connection internals, and owns the heuristic interplay (disarm while
+ * latched, re-arm fresh on `online`) and the `error` → `searching`
+ * re-judgment. No component ever touches `navigator` for this (R1), and no
+ * new timer exists anywhere in the recovery (R3): the existing 15 s §10.3
+ * heuristic is reused, disarmed and re-armed — never duplicated.
+ *
+ * The seam is injectable exactly like the joinRoom factory and the relay-
+ * sockets provider above: tests install a fake navigator that records the
+ * handlers and fires the transitions; `null` restores the real browser
+ * surface (`window` for `online`/`offline`, `document` for
+ * `visibilitychange`). In non-browser environments (the node test runner)
+ * the real seam attaches nothing and reports the document visible — the
+ * transitions then only arrive through the injected seam.
+ */
+export interface NetWatchNavigator {
+  addListener(type: 'online' | 'offline' | 'visibilitychange', handler: () => void): void
+  removeListener(type: 'online' | 'offline' | 'visibilitychange', handler: () => void): void
+  /** The document's visibility at fact-gathering time (R9). */
+  isDocumentVisible(): boolean
+}
+
+let netWatchNavigatorImpl: NetWatchNavigator | null = null
+
+/** The attached handlers of the CURRENT seam — redetached on a seam swap. */
+const netWatchHandlers: Partial<Record<'online' | 'offline' | 'visibilitychange', () => void>> = {}
+
+function realNetWatchNavigator(): NetWatchNavigator {
+  return {
+    addListener(type, handler) {
+      if (type === 'visibilitychange') {
+        if (typeof document !== 'undefined') document.addEventListener(type, handler)
+        return
+      }
+      if (typeof window !== 'undefined') window.addEventListener(type, handler)
+    },
+    removeListener(type, handler) {
+      if (type === 'visibilitychange') {
+        if (typeof document !== 'undefined') document.removeEventListener(type, handler)
+        return
+      }
+      if (typeof window !== 'undefined') window.removeEventListener(type, handler)
+    },
+    // No document (node tests) → the honest reading of a session that can
+    // never fire `visibilitychange` itself: visible (the transition can only
+    // arrive injected).
+    isDocumentVisible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
+  }
+}
+
+function resolveNetWatchNavigator(): NetWatchNavigator {
+  return netWatchNavigatorImpl ?? realNetWatchNavigator()
+}
+
+/**
+ * Dependency-injection seam: swaps the navigator the watcher listens to so
+ * tests (and only tests) drive the transitions with a fake. `null` restores
+ * the real browser surface; either way the three listeners are re-attached
+ * to the resolved seam (a swap never leaves a handler on the old one).
+ */
+export function setNetWatchNavigator(navigator: NetWatchNavigator | null): void {
+  const previous = resolveNetWatchNavigator()
+  for (const type of ['online', 'offline', 'visibilitychange'] as const) {
+    const handler = netWatchHandlers[type]
+    if (handler !== undefined) previous.removeListener(type, handler)
+  }
+  netWatchNavigatorImpl = navigator
+  const next = resolveNetWatchNavigator()
+  for (const type of ['online', 'offline', 'visibilitychange'] as const) {
+    const handler = (): void => {
+      if (type === 'visibilitychange') {
+        // A hidden→hidden or visible→hidden flip is not a recovery moment:
+        // only the VISIBLE transition feeds the policy (R9; the policy
+        // refuses hidden-document facts as contradictory input anyway).
+        if (!next.isDocumentVisible()) return
+        handleNetWatchTransition('visibility-visible')
+        return
+      }
+      handleNetWatchTransition(type)
+    }
+    netWatchHandlers[type] = handler
+    next.addListener(type, handler)
+  }
+}
+
+/**
+ * The signal swarm's (issue #105) side of the watcher, registered by the
+ * signalChannel manager at module load — the same direction every other
+ * roomManager seam flows (signalChannel imports roomManager, never the
+ * reverse, plan §3). R1 keeps the swarm latch in the swarm's own engine:
+ * the swarm has NO §10.3 status and NO heuristic (verified in task 1), so
+ * its only recoverable state is the latch — engine state, never a store/UI
+ * surface. `null` unregisters (tests restore the pristine engine).
+ */
+export interface SwarmNetWatchSurface {
+  /** The swarm is joined (the session's signal swarm is live). */
+  readonly isActive: () => boolean
+  /** The swarm's latch, as its engine holds it right now. */
+  readonly readNetRecovering: () => boolean
+  /** Executes the swarm decision's latch post-state (guarded inside). */
+  readonly writeNetRecovering: (recovering: boolean) => void
+}
+
+let swarmNetWatchSurface: SwarmNetWatchSurface | null = null
+
+export function registerSwarmNetWatchSurface(surface: SwarmNetWatchSurface | null): void {
+  swarmNetWatchSurface = surface
+}
+
+/**
+ * Gathers the transition facts from the connection internals, the store and
+ * the registered swarm surface — plain data only (the policy sees no
+ * `Room` object, no connection, no socket). Every entry of the connections
+ * map is a live connection, so each gathered room is `active`; rooms the
+ * store no longer holds are skipped (their latch died with the record).
+ */
+function gatherNetWatchFacts(documentVisible: boolean): NetWatchFacts {
+  const store = useAppStore.getState()
+  const rooms: Record<string, NetWatchRoomFacts> = {}
+  for (const [roomId, connection] of connections) {
+    const room = store.rooms[roomId]
+    if (room === undefined) continue
+    rooms[roomId] = {
+      status: connection.status,
+      active: true,
+      netRecovering: room.netRecovering === true,
+      iceBlocked: room.iceBlocked === true,
+      peerlessHint: room.peerlessHint === true,
+    }
+  }
+  const swarm = swarmNetWatchSurface
+  return {
+    directModeParked: directMode,
+    // The guarded-seam predicate: a provider throw degrades to UNHEALTHY
+    // inside the policy (never an error surface) — trackersReachable is the
+    // same read the §10.3 heuristic itself uses.
+    areRelaysHealthy: trackersReachable,
+    documentVisible,
+    rooms,
+    swarm: {
+      active: swarm !== null && swarm.isActive(),
+      netRecovering: swarm !== null ? swarm.readNetRecovering() : false,
+    },
+  }
+}
+
+/**
+ * Executes one transition's decision (the engine half of the watchdog): the
+ * latch post-states are written through the store's guarded actions, the
+ * heuristic is disarmed/re-armed through the EXISTING timer (R3 — no new
+ * timers), and `rejudgeTo` flips a stale `error` back to the existing
+ * `searching` row (the frozen union is never extended — R2). A decision
+ * that violated the banner exclusions is refused whole (fail closed): the
+ * policy guarantees it never happens, so a violation means a caller bug —
+ * nothing may steer state off it.
+ */
+function applyNetWatchDecision(facts: NetWatchFacts, decision: NetWatchDecision): void {
+  if (!recoveryExclusionsHold(facts, decision)) return
+  const state = useAppStore.getState()
+  for (const [roomId, roomDecision] of Object.entries(decision.rooms)) {
+    // A room torn down (or left) while the decision was being formed has no
+    // connection and no store record left: nothing to execute — the record
+    // death already took the latch with it.
+    const connection = connections.get(roomId)
+    if (connection === undefined) continue
+    const room = state.rooms[roomId]
+    if (room === undefined) continue
+    if ((room.netRecovering === true) !== roomDecision.netRecovering) {
+      state.setRoomNetRecovering(roomId, roomDecision.netRecovering)
+    }
+    if ((room.peerlessHint === true) !== roomDecision.peerlessHint) {
+      state.setRoomPeerlessHint(roomId, roomDecision.peerlessHint)
+    }
+    if (roomDecision.disarmHeuristic) disarmErrorHeuristic(connection)
+    if (roomDecision.rearmHeuristic) armErrorHeuristic(connection)
+    if (roomDecision.rejudgeTo !== null) setConnectionStatus(connection, roomDecision.rejudgeTo)
+  }
+  // The swarm decision: its engine owns the write (the registered surface's
+  // guarded latch setter); no surface registered → nothing to keep honest.
+  const swarm = swarmNetWatchSurface
+  if (swarm !== null) swarm.writeNetRecovering(decision.swarm.netRecovering)
+}
+
+/**
+ * The transition entry point — the watcher's listeners all funnel here.
+ * Gathers the facts once, asks the pure policy for the one decision, and
+ * executes it. One decision per transition, event-driven only (R3).
+ */
+function handleNetWatchTransition(transition: NetWatchTransition): void {
+  const documentVisible = resolveNetWatchNavigator().isDocumentVisible()
+  const facts = gatherNetWatchFacts(documentVisible)
+  const decision =
+    transition === 'offline' ? onOffline(facts) : transition === 'online' ? onOnline(facts) : onVisibilityVisible(facts)
+  applyNetWatchDecision(facts, decision)
+}
+
+/**
+ * Module-load wiring (the onReact/onRecovered precedent — subscriptions are
+ * wiring, never disposable state): the session-wide listeners attach once
+ * through the resolved seam. `setNetWatchNavigator` re-attaches them when a
+ * test swaps the seam; `resetManagerForTests` restores the real one.
+ */
+setNetWatchNavigator(null)
+
 /**
  * Trystero room handle of an auxiliary swarm — re-exported so the signal
  * manager (issue #105) never imports trystero itself (plan §3: this module
@@ -1143,6 +1366,19 @@ export async function regenerateSessionIdentity(): Promise<SessionIdentity | nul
   // FINAL material to their own peers through this seam.
   for (const listener of identityRebroadcastListeners) {
     listener(session, ephemeral)
+  }
+  // Issue #301 (R7) — the recovering latches die with the regeneration
+  // sweep like every memory-only latch: per room, and the swarm's own
+  // engine clears its latch in the rebroadcast pass above. A latched outage
+  // had disarmed the room's heuristic, so every live `searching` room gets
+  // a fresh normal-semantics window (the setDirectMode(false) pass's exact
+  // re-arm discipline) — the post-regeneration world is re-judged within
+  // one window.
+  for (const roomId of Object.keys(useAppStore.getState().rooms)) {
+    useAppStore.getState().setRoomNetRecovering(roomId, false)
+  }
+  for (const connection of connections.values()) {
+    if (connection.status === 'searching') armErrorHeuristic(connection)
   }
   return session
 }
@@ -3363,6 +3599,12 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   // attempt re-judges (R9), and a later failing attempt re-latches through
   // the onError subscription above.
   useAppStore.getState().setRoomIceBlocked(connection.roomId, false)
+  // Issue #301 — a live peer disproves the recovering latch too (the #295
+  // both-directions discipline: every latch a live peer makes obsolete is
+  // cleared here). The heuristic stays disarmed until the next transition
+  // re-arms it — a peer joined over a dead relay pool is direct evidence
+  // the network came back, so no error window is owed.
+  useAppStore.getState().setRoomNetRecovering(connection.roomId, false)
   // Issue #102 phase 3 — a history ask tapped while the room was still
   // hunting goes out now that a DataChannel exists (budget already paid at
   // accept time; the payload dies with the connection if no peer ever
@@ -3916,12 +4158,26 @@ function setConnectionStatus(connection: RoomInternals, status: RoomStatus): voi
  * trouble). The latch needs no re-arm while parked — parked sockets never
  * re-open, so nothing can change until the mode is re-enabled, whose pass
  * (setDirectMode(false)) arms fresh, normal-semantics windows.
+ *
+ * Issue #301 — recovering branch (checked first): while the room latches
+ * `netRecovering` (a local outage the browser announced with `offline`),
+ * the expiry writes NOTHING — the watcher disarmed the window when it
+ * latched and re-arms fresh on `online`; any window armed in between (peer
+ * churn mid-outage) expires silently here.
  */
 function armErrorHeuristic(connection: RoomInternals): void {
   disarmErrorHeuristic(connection)
   connection.errorTimer = setTimeout(() => {
     connection.errorTimer = null
     if (connection.status === 'searching') {
+      // Issue #301 — the recovering latch outranks every diagnosis branch:
+      // while the room rides out a latched outage, "relays unreachable" is
+      // the wrong diagnosis (the library is in its own reconnect backoff),
+      // so the expiry stays silent — no 'error', no re-arm (the `online`
+      // transition re-arms fresh). This in-heuristic guard is what keeps a
+      // MID-OUTAGE peer churn (a last-peer leave re-arms here) from writing
+      // the stale error the watcher just disarmed the window for.
+      if (useAppStore.getState().rooms[connection.roomId]?.netRecovering === true) return
       // Issue #291 (R5) — the parked expiry never renders as an outage.
       // Both conditions are required: a mode transition race with a still
       // open socket falls through to the untouched reachable branch below.
@@ -4078,6 +4334,10 @@ export function resetManagerForTests(): void {
   // Issue #291 — direct mode is session-only module state: tests (like every
   // reload) start in relay mode, with the relay pool back on 'auto'.
   setDirectMode(false)
+  // Issue #301 — the watcher's listeners return to the real navigator seam
+  // (a test-installed fake is detached; the registration is a test concern,
+  // like the joinRoom factory above).
+  setNetWatchNavigator(null)
   useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS } })
   useAppStore.setState({ ...INITIAL_APP_STATE })
 }
