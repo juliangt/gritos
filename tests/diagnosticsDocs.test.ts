@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import featuresRaw from '../docs/features.md?raw'
 import limitationsRaw from '../docs/limitations.md?raw'
 import qaChecklistRaw from '../docs/qa-checklist.md?raw'
+import readmeRaw from '../README.md?raw'
 import runbookRaw from '../docs/runbook-trackers.md?raw'
 import specRaw from '../docs/spec.md?raw'
 import iceBlockedBannerRaw from '../src/components/chat/IceBlockedBanner.tsx?raw'
@@ -494,5 +496,104 @@ describe('net-recovery §10.3 pins and drift guards (issue #301, task 2)', () =>
     }
     // The es fragment is the tuteo imperative-progress copy with the `…`.
     expect(es['chat.statusNetRecovering']).toBe('Reconectando…')
+  })
+})
+
+/**
+ * Issue #301 (task 4) — the docs + QA half of the bounded-recovery feature,
+ * in the same recipe: the wording THIS task writes is pinned verbatim (any
+ * drift breaks loudly), and the #295 R11 sentences this issue deliberately
+ * scopes are pinned WITH their new scoping attached — the old unscoped
+ * absoluteness ("nothing retries, anywhere, ever") stays dead in every file
+ * it used to live in: spec §10.3, limitations items 2/3/7, runbook lines
+ * 29/61, the feature reference, the QA matrix and the README clause.
+ */
+describe('net-resilience docs pins and drift guards (issue #301, task 4)', () => {
+  it('§7.3 states the bounded-resend rules with the exact constants and triggers', () => {
+    expect(specRaw).toContain('**Bounded resend of unacknowledged messages (issue #301)**')
+    expect(specRaw).toContain('memory-only `unacked` map')
+    expect(specRaw).toContain('the ACK is §9.5\'s `receipt` (R5: no new wire action')
+    // The three triggers, named; never a timer.
+    expect(specRaw).toContain('never a timer loop — the survivors re-broadcast VERBATIM')
+    expect(specRaw).toContain('(a) a peer join in that room')
+    expect(specRaw).toContain('(b) the §10.3 `netRecovering` latch clearing on `online`')
+    expect(specRaw).toContain("(c) for DMs, the addressed peer's availability flipping true")
+    // The bounds, with the constants verbatim.
+    expect(specRaw).toContain('`MAX_RESEND_ATTEMPTS` = 3 wire sends per message')
+    expect(specRaw).toContain('`RESEND_FRESHNESS_MARGIN_MS`')
+    expect(specRaw).toContain('`MAX_RESEND_BURST` = 20 envelopes per trigger')
+    // The DM queued echo (the resolved decision (a)) and the honest wait.
+    expect(specRaw).toContain('the existing muted "Queued" marker')
+    expect(specRaw).toContain('sealed over the echo\'s pre-generated id')
+    expect(specRaw).toContain('leaves the row honestly queued — never silently sent')
+    // What never resends.
+    expect(specRaw).toContain('What NEVER resends')
+    expect(specRaw).toContain('manual messages never queue, never retry')
+    // The swarm parity.
+    expect(specRaw).toContain('run the same engine, bounds and queued marker')
+  })
+
+  it('the §10.3 R11 sentence is scoped, not contradicted, by the bounded reality', () => {
+    expect(specRaw).toContain(
+      "No auto-retry exists anywhere in the feature (R11) — the scoping is #295's own, deliberately amended by issue #301",
+    )
+    expect(specRaw).toContain('it never builds a watchdog (no timer loops anywhere')
+    expect(specRaw).toContain('the blocked verdict specifically never retries into the wall')
+    expect(specRaw).toContain('while a locally dropped or switched network re-judges through the latch below')
+  })
+
+  it('limitations items 2, 3 and 7 carry the bounded-recovery reality', () => {
+    expect(limitationsRaw).toContain('Since issue #301 the outage itself is no longer a silent wait outside of direct mode')
+    expect(limitationsRaw).toContain('re-judges every room once')
+    expect(limitationsRaw).toContain('Recovery rides transitions, never timer loops')
+    expect(limitationsRaw).toContain('while parked, every transition still refuses')
+    // Item 3: the #295 sentence stays, now scoped.
+    expect(limitationsRaw).toContain('Nothing retries automatically in that diagnosis — the sentence is #295\'s R11, scoped to it')
+    expect(limitationsRaw).toContain('a blocked verdict never retries into the wall')
+    // Item 7: the queued DM and the manual terminality.
+    expect(limitationsRaw).toContain('parks under the muted "Queued" marker')
+    expect(limitationsRaw).toContain('still demands a fresh human blob exchange')
+    expect(limitationsRaw).toContain('never queue and never retry')
+  })
+
+  it('the runbook names the automatic re-judgment and keeps Reconnect all manual', () => {
+    expect(runbookRaw).toContain('Nothing retries on its own in that diagnosis — the sentence is #295\'s R11, scoped to it')
+    expect(runbookRaw).toContain('a genuinely dropped or switched network — does re-judge by itself, bounded')
+    expect(runbookRaw).toContain('one re-judgment per transition, never a timer loop')
+    expect(runbookRaw).toContain('a relay-list edit is a settings change')
+    expect(runbookRaw).toContain('stays the manual deep recovery')
+    // The pre-#301 gap phrasing stays dead.
+    expect(runbookRaw).not.toContain('network changes are not applied until the active rooms reconnect')
+  })
+
+  it('the feature reference carries the micro-outage resilience section', () => {
+    expect(featuresRaw).toContain('## Micro-outage resilience (issue #301)')
+    expect(featuresRaw).toContain('**Silent reconnect on network switches**')
+    expect(featuresRaw).toContain('**Bounded resend of unconfirmed messages**')
+    expect(featuresRaw).toContain('**DMs queue while the peer is away**')
+    expect(featuresRaw).toContain('**The exclusions stay deliberate**')
+    expect(featuresRaw).toContain('"Reconnecting…"')
+    expect(featuresRaw).toContain('at most 3 wire attempts')
+    expect(featuresRaw).toContain('a duplicate row impossible')
+  })
+
+  it('ships the manual QA matrix (QA-NR-1..7) in docs/qa-checklist.md', () => {
+    expect(qaChecklistRaw).toContain('## Network resilience (issue #301)')
+    expect(qaChecklistRaw.match(/QA-NR-\d+/g) ?? []).toHaveLength(7)
+    for (let n = 1; n <= 7; n += 1) {
+      expect(qaChecklistRaw).toContain(`QA-NR-${n}`)
+    }
+    // The facts the matrix exists to prove, in words.
+    expect(qaChecklistRaw).toContain('never flips to the red `error` mid-outage')
+    expect(qaChecklistRaw).toContain('"Reconnecting…"')
+    expect(qaChecklistRaw).toContain('exactly one copy')
+    expect(qaChecklistRaw).toContain('the muted "Queued" marker')
+    expect(qaChecklistRaw).toContain('fresh copy/paste blob exchange')
+    expect(qaChecklistRaw).toContain('never queue')
+  })
+
+  it('the README names the resilience clause', () => {
+    expect(readmeRaw).toContain('**Micro-outage resilience**')
+    expect(readmeRaw).toContain('recovers silently ("Reconnecting…", no modal)')
   })
 })
