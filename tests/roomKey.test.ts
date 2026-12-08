@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   PBKDF2_ITERATIONS,
   ROOM_IV_BYTES,
@@ -321,3 +321,93 @@ describe('deriveSealedRoomKey (issue #294)', () => {
     await expect(decryptRoomMessage(sealedKey, sealedByPassword)).rejects.toThrowError()
   })
 })
+
+describe('Chromium/Blink WebCrypto AeadParams parity (issue #303)', () => {
+  function assertBlinkAeadParams(algorithm: unknown): void {
+    if (typeof algorithm === 'object' && algorithm !== null && 'additionalData' in algorithm) {
+      const ad = (algorithm as { additionalData?: unknown }).additionalData
+      if (!(ad instanceof ArrayBuffer || ArrayBuffer.isView(ad))) {
+        throw new TypeError('AeadParams: additionalData: Not a BufferSource')
+      }
+    }
+  }
+
+  function spyStrictBlinkSubtle() {
+    const encryptAlgorithms: unknown[] = []
+    const decryptAlgorithms: unknown[] = []
+    const origEncrypt = crypto.subtle.encrypt.bind(crypto.subtle)
+    const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle)
+
+    vi.spyOn(crypto.subtle, 'encrypt').mockImplementation(((
+      algorithm: AlgorithmIdentifier | RsaOaepParams | AesCtrParams | AesCbcParams | AesGcmParams,
+      key: CryptoKey,
+      data: BufferSource,
+    ) => {
+      encryptAlgorithms.push(algorithm)
+      assertBlinkAeadParams(algorithm)
+      return origEncrypt(algorithm, key, data)
+    }) as typeof crypto.subtle.encrypt)
+
+    vi.spyOn(crypto.subtle, 'decrypt').mockImplementation(((
+      algorithm: AlgorithmIdentifier | RsaOaepParams | AesCtrParams | AesCbcParams | AesGcmParams,
+      key: CryptoKey,
+      data: BufferSource,
+    ) => {
+      decryptAlgorithms.push(algorithm)
+      assertBlinkAeadParams(algorithm)
+      return origDecrypt(algorithm, key, data)
+    }) as typeof crypto.subtle.decrypt)
+
+    return { encryptAlgorithms, decryptAlgorithms }
+  }
+
+  it('omits additionalData on headerless room encrypt/decrypt (password and sealed rooms)', async () => {
+    const [passwordKey, sealedKey] = await Promise.all([
+      deriveRoomKey('pw-303', 'room-303'),
+      deriveSealedRoomKey('seal-303', 'room-303'),
+    ])
+
+    const { encryptAlgorithms, decryptAlgorithms } = spyStrictBlinkSubtle()
+    try {
+      const sealedPassword = await encryptRoomMessage(passwordKey, 'hello password room')
+      await expect(decryptRoomMessage(passwordKey, sealedPassword)).resolves.toBe(
+        'hello password room',
+      )
+
+      const sealedRoom = await encryptRoomMessage(sealedKey, 'hello sealed room')
+      await expect(decryptRoomMessage(sealedKey, sealedRoom)).resolves.toBe('hello sealed room')
+
+      expect(encryptAlgorithms).toHaveLength(2)
+      expect(decryptAlgorithms).toHaveLength(2)
+      for (const params of [...encryptAlgorithms, ...decryptAlgorithms]) {
+        expect(typeof params).toBe('object')
+        expect(params).not.toBeNull()
+        expect('additionalData' in (params as object)).toBe(false)
+      }
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('passes additionalData as a valid BufferSource when encryptDm/decryptDm receive a header', async () => {
+    const key = await deriveRoomKey('dm-303', 'room-303')
+    const header = new TextEncoder().encode('["v1","id","from","dm"]')
+
+    const { encryptAlgorithms, decryptAlgorithms } = spyStrictBlinkSubtle()
+    try {
+      const sealed = await encryptDm(key, 'authenticated dm', header)
+      await expect(decryptDm(key, sealed, header)).resolves.toBe('authenticated dm')
+
+      expect(encryptAlgorithms).toHaveLength(1)
+      expect(decryptAlgorithms).toHaveLength(1)
+      for (const params of [...encryptAlgorithms, ...decryptAlgorithms]) {
+        expect('additionalData' in (params as object)).toBe(true)
+        const ad = (params as { additionalData?: unknown }).additionalData
+        expect(ad instanceof ArrayBuffer || ArrayBuffer.isView(ad)).toBe(true)
+      }
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+})
+

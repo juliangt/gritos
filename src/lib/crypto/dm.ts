@@ -523,12 +523,17 @@ export async function encryptDm(
     throw new RangeError(`The message exceeds the limit of ${MAX_PLAINTEXT_LENGTH} characters`)
   }
   const iv = crypto.getRandomValues(new Uint8Array(DM_IV_BYTES))
+  // Issue #303: Omit `additionalData` when `header` is undefined rather than
+  // setting `additionalData: undefined`. Chromium/Blink WebCrypto rejects an
+  // own `additionalData: undefined` property with
+  // `TypeError: AeadParams: additionalData: Not a BufferSource`, whereas
+  // Node.js WebCrypto accepts it.
+  const algorithm: AesGcmParams =
+    header !== undefined
+      ? { name: 'AES-GCM', iv, additionalData: header as BufferSource }
+      : { name: 'AES-GCM', iv }
   const ciphertext = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv, additionalData: header as BufferSource | undefined },
-      key,
-      textEncoder.encode(plaintext),
-    ),
+    await crypto.subtle.encrypt(algorithm, key, textEncoder.encode(plaintext)),
   )
   const combined = new Uint8Array(DM_IV_BYTES + ciphertext.length)
   combined.set(iv)
@@ -558,8 +563,14 @@ export async function decryptDm(
   }
   const iv = combined.slice(0, DM_IV_BYTES)
   const ciphertext = combined.slice(DM_IV_BYTES)
+  // Issue #303: Same Chromium/Blink WebCrypto constraint as `encryptDm` —
+  // omit `additionalData` when `header` is undefined.
+  const algorithm: AesGcmParams =
+    header !== undefined
+      ? { name: 'AES-GCM', iv, additionalData: header as BufferSource }
+      : { name: 'AES-GCM', iv }
   const plaintext = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv, additionalData: header as BufferSource | undefined },
+    algorithm,
     key,
     ciphertext as BufferSource,
   )
