@@ -1265,9 +1265,6 @@ export const es: Translations = {
   // minúsculas (docs/copy-style.md, reglas 1–2).
   'onboarding.formAria': 'Entrar en la sala',
   'onboarding.nicknamePlaceholder': 'p. ej. zorro-bravo',
-  // Auditoría G1 — la ayuda bajo el campo: un envío vacío genera un apodo
-  // aleatorio (aceptación RF-01).
-  'onboarding.randomNicknameHint': 'Déjalo vacío para un apodo aleatorio',
   // Auditoría G1 — el generador se lee como frase («Sorpréndeme»).
   'onboarding.surpriseButton': 'Sorpréndeme',
   'onboarding.enterButton': 'Entrar →',

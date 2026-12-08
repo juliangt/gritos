@@ -1775,9 +1775,6 @@ export const en = {
   /** The nickname field: label (shared `common.yourNickname` for the visible
    * label) and the example placeholder. */
   'onboarding.nicknamePlaceholder': 'e.g. zorro-bravo',
-  /** Audit G1 — the helper under the field: an empty submit generates a
-   * random nickname (RF-01 acceptance), so the field may stay empty. */
-  'onboarding.randomNicknameHint': 'Leave empty for a random nickname',
   /** The two actions: the random generator and the submit. Audit G1 — the
    * generator label reads as a sentence ("Surprise me"), no longer all
    * lowercase. */

@@ -172,24 +172,46 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     expect(callout).toHaveClass('border-l-4', 'border-l-accent', 'bg-surface', 'text-xs')
   })
 
-  it('shows the random-nickname helper and a live length counter capped at 24 (audit G1)', () => {
+  it('preloads a random nickname on mount and keeps the live length counter capped at 24 (issue #313, audit G1)', () => {
     render(<OnboardingScreen />)
-    expect(screen.getByText(en['onboarding.randomNicknameHint'])).toBeInTheDocument()
+    // Issue #313 — the field arrives written with a drawn wordlist pair
+    // (one draw per mount); the 'leave empty' hint is gone with it.
+    const initial = input().value
+    expect(initial).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
+    expect(screen.getByText(`${initial.length}/24`)).toBeInTheDocument()
+    // The preloaded draw is state, not a per-render redraw: a re-render
+    // (the corner theme flip) must not replace it with a fresh draw.
+    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), {
+      target: { value: 'dark' },
+    })
+    expect(input().value).toBe(initial)
     // The RF-01 limit enforced by the browser itself (was MAX+16 = 40).
     expect(input()).toHaveAttribute('maxlength', '24')
-    expect(screen.getByText('0/24')).toBeInTheDocument()
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     expect(screen.getByText('11/24')).toBeInTheDocument()
     fireEvent.change(input(), { target: { value: '' } })
     expect(screen.getByText('0/24')).toBeInTheDocument()
   })
 
-  it('Surprise me fills a valid generated nickname', () => {
+  it('Surprise me redraws over the preloaded nickname: the new value is valid and different (issue #313)', () => {
     render(<OnboardingScreen />)
-    expect(input().value).toBe('')
+    const preloaded = input().value
     fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }))
-    // The field must hold a generator-valid nickname (sustantivo-adjetivo).
+    // The field must hold a generator-valid nickname (sustantivo-adjetivo)
+    // and a FRESH draw, not the mount-time one (the generator never repeats
+    // its immediately previous draw, so the difference is deterministic).
     expect(input().value).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
+    expect(input().value).not.toBe(preloaded)
+  })
+
+  it('Surprise me keeps yielding distinct valid nicknames across repeated clicks (issue #313)', () => {
+    render(<OnboardingScreen />)
+    fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }))
+    const first = input().value
+    expect(first).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
+    fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }))
+    expect(input().value).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
+    expect(input().value).not.toBe(first)
   })
 
   it('shows a disabled "Entering…" submit with the shared spinner while the identity generates, refusing double-submits (audits G1 + H5)', async () => {
@@ -249,6 +271,9 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
 
   it('empty field + Entrar generates a random valid nickname and enters', async () => {
     render(<OnboardingScreen />)
+    // Issue #313 — the field arrives preloaded; emptying it first keeps
+    // this the RF-01 fallback test (the parent's enter-time generate).
+    fireEvent.change(input(), { target: { value: '' } })
     submitForm()
 
     await waitFor(() => {

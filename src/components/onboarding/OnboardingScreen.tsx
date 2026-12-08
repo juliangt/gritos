@@ -117,7 +117,11 @@ const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
  */
 export function OnboardingScreen() {
   const t = useT()
-  const [value, setValue] = useState('')
+  // Issue #313 — the field arrives preloaded with a drawn nickname (the lazy
+  // initializer: exactly one draw per mount, never re-run by re-renders), so
+  // the 'leave empty for a random nickname' hint is gone. The RF-01 fallback
+  // stays in `enter`: an emptied field still generates at submit time.
+  const [value, setValue] = useState(() => generateNickname())
   const [error, setError] = useState<string | null>(null)
   const [entering, setEntering] = useState(false)
   // Audit G1 — synchronous twin of `entering`: state updates only flush at
