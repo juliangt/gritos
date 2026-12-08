@@ -11,11 +11,24 @@ import { useBoard, type BoardConversation } from '../../hooks/useBoard'
 import { BoardTools } from './BoardTools'
 
 /**
- * Issue #300 (task 4) — the shared drawing board surface (the strip panel
- * of open decision (1a): between the feed and the composer, ~40 dvh, the
- * feed stays visible above). Composition: `BoardPanel` mounts the tools row
- * (BoardTools) over the canvas, both reading the SAME `useBoard` seam —
- * the components never touch a transport seam directly (R1).
+ * Issue #300 (task 4) — the shared drawing board surface. Composition:
+ * `BoardPanel` mounts the tools row (BoardTools) over the canvas, both reading
+ * the SAME `useBoard` seam — the components never touch a transport seam
+ * directly (R1).
+ *
+ * Responsive layout (issue #318, task 3): on desktop (outside `compact-shell`)
+ * the panel sits as a `shrink-0` inline strip between the feed and the composer
+ * with a clamped height (`h-[45dvh] min-h-[340px] max-h-[540px]`) so the flex
+ * column cannot collapse it while the feed stays visible above. Under
+ * `compact-shell` (`<=960 px` wide or `<=500 px` tall — portrait phones,
+ * landscape phones, and narrow tablets) it expands into a full-viewport overlay
+ * (`fixed inset-0 z-30`, strictly below `Modal` at `z-40` and toasts at `z-50`)
+ * with safe-area padding and `overscroll-none`, while `MessageFeed` stays
+ * mounted underneath so chat scroll position is preserved on close. Pressing
+ * `Escape` closes the open board, except when a modal dialog
+ * (`[role="dialog"][aria-modal="true"]`) is open above it or when the event
+ * originates from an editable field outside the panel (e.g. `ChatInput` on
+ * desktop).
  *
  * Rendering (R7 — identical geometry everywhere): the canvas maps the fixed
  * logical space 10000 × 7000 onto the element (the `decodeBoardPoint`
@@ -87,11 +100,39 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
   const [tool, setTool] = useState<Tool>('pen')
   const [color, setColor] = useState<number>(BOARD_PICKER_COLORS[0])
   const [size, setSize] = useState<2 | 4 | 8 | 16>(4)
+  const sectionRef = useRef<HTMLElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const inProgress = useRef<InProgressStroke | null>(null)
   const lastUpsert = useRef(0)
   const seqRef = useRef(0)
   const rafRef = useRef<number | null>(null)
+  const onCloseRef = useRef(onClose)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
+  // Issue #318 (task 3) — Escape closes the open board, yielding to any modal
+  // dialog layered above it and to editable fields outside the panel (e.g.
+  // ChatInput or its autocomplete popup on desktop).
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') &&
+        !sectionRef.current?.contains(target)
+      ) {
+        return
+      }
+      onCloseRef.current()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open])
 
   /** Full repaint of the committed board + the in-progress stroke. */
   const render = useCallback((): void => {
@@ -296,38 +337,40 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
 
   return (
     <section
-      className="flex flex-col gap-2 rounded-lg border border-border-strong bg-surface p-3"
+      ref={sectionRef}
+      className="flex h-[45dvh] max-h-[540px] min-h-[340px] shrink-0 flex-col rounded-lg border border-border-strong bg-surface p-3 compact-shell:fixed compact-shell:inset-0 compact-shell:z-30 compact-shell:h-dvh compact-shell:max-h-none compact-shell:min-h-0 compact-shell:w-full compact-shell:overscroll-none compact-shell:rounded-none compact-shell:border-0 compact-shell:p-0 compact-shell:pt-safe-2 compact-shell:pr-safe compact-shell:pb-safe-2 compact-shell:pl-safe"
       aria-label={ariaLabel}
-      style={{ height: '40dvh' }}
     >
-      <BoardTools
-        tool={tool}
-        onToolChange={setTool}
-        color={color}
-        onColorChange={setColor}
-        size={size}
-        onSizeChange={setSize}
-        strokeCount={board.snapshot?.strokes.length ?? 0}
-        canUndo={ownStrokeIds().length > 0}
-        onUndo={() => {
-          const ids = ownStrokeIds().slice(0, 1)
-          if (ids.length > 0) board.undoStrokes(ids)
-        }}
-        onClear={() => board.clearOwn()}
-        onClose={onClose}
-      />
-      <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
-        <canvas
-          ref={canvasRef}
-          role="img"
-          aria-label={ariaLabel}
-          className="block touch-none rounded-md border border-border bg-bg"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={(event) => finishStroke(event, true)}
-          onPointerCancel={() => finishStroke()}
-          onPointerLeave={(event) => finishStroke(event, true)}
+      <div className="flex min-h-0 flex-1 flex-col gap-2 compact-shell:px-2">
+        <BoardTools
+          tool={tool}
+          onToolChange={setTool}
+          color={color}
+          onColorChange={setColor}
+          size={size}
+          onSizeChange={setSize}
+          strokeCount={board.snapshot?.strokes.length ?? 0}
+          canUndo={ownStrokeIds().length > 0}
+          onUndo={() => {
+            const ids = ownStrokeIds().slice(0, 1)
+            if (ids.length > 0) board.undoStrokes(ids)
+          }}
+          onClear={() => board.clearOwn()}
+          onClose={onClose}
         />
+        <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
+          <canvas
+            ref={canvasRef}
+            role="img"
+            aria-label={ariaLabel}
+            className="block touch-none rounded-md border border-border bg-bg"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={(event) => finishStroke(event, true)}
+            onPointerCancel={() => finishStroke()}
+            onPointerLeave={(event) => finishStroke(event, true)}
+          />
+        </div>
       </div>
     </section>
   )

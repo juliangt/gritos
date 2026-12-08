@@ -327,3 +327,102 @@ describe('board canvas 10:7 fit (issue #318, task 2)', () => {
     expect(ctx.lineWidth).toBe(1.4)
   })
 })
+
+describe('board canvas responsive layout and Escape handling (issue #318, task 3)', () => {
+  it('uses clamped desktop strip classes with no inline height and full-viewport compact-shell overlay classes', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+
+    const panel = screen.getByRole('region', { name: 'Shared board' })
+    expect(panel.tagName).toBe('SECTION')
+    expect(panel.style.height).toBe('')
+    expect(panel.getAttribute('style')).toBeNull()
+
+    // Clamped desktop strip between MessageFeed and ChatInput.
+    expect(panel).toHaveClass('shrink-0', 'h-[45dvh]', 'min-h-[340px]', 'max-h-[540px]')
+
+    // Full-viewport overlay under compact-shell with safe-area insets.
+    expect(panel).toHaveClass(
+      'compact-shell:fixed',
+      'compact-shell:inset-0',
+      'compact-shell:z-30',
+      'compact-shell:h-dvh',
+      'compact-shell:min-h-0',
+      'compact-shell:max-h-none',
+      'compact-shell:w-full',
+      'compact-shell:rounded-none',
+      'compact-shell:border-0',
+      'compact-shell:overscroll-none',
+      'compact-shell:p-0',
+      'compact-shell:pt-safe-2',
+      'compact-shell:pb-safe-2',
+      'compact-shell:pl-safe',
+      'compact-shell:pr-safe',
+    )
+
+    // Inner wrapper provides compact-shell horizontal breathing room inside safe-area insets.
+    expect(panel.firstElementChild).toHaveClass('compact-shell:px-2')
+
+    const canvas = screen.getByRole('img', { name: 'Shared board' })
+    expect(canvas).toHaveClass('touch-none')
+  })
+
+  it('closes on Escape when open, unless a modal dialog is open or Escape comes from an outside editable field', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    const onClose = vi.fn()
+    const { rerender } = render(
+      <div>
+        <textarea aria-label="Outside composer" />
+        <BoardPanel
+          conversation={{ kind: 'room', id: roomId }}
+          ariaLabel="Shared board"
+          open={true}
+          onClose={onClose}
+        />
+      </div>,
+    )
+
+    // Pressing Escape inside an editable field outside the panel does not close the board.
+    const textarea = screen.getByLabelText('Outside composer')
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Pressing Escape while a modal dialog is mounted above the board does not close the board.
+    rerender(
+      <div>
+        <textarea aria-label="Outside composer" />
+        <div role="dialog" aria-modal="true" aria-label="Settings" />
+        <BoardPanel
+          conversation={{ kind: 'room', id: roomId }}
+          ariaLabel="Shared board"
+          open={true}
+          onClose={onClose}
+        />
+      </div>,
+    )
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Once no modal is mounted and focus is not in an outside field, Escape closes the board.
+    rerender(
+      <div>
+        <textarea aria-label="Outside composer" />
+        <BoardPanel
+          conversation={{ kind: 'room', id: roomId }}
+          ariaLabel="Shared board"
+          open={true}
+          onClose={onClose}
+        />
+      </div>,
+    )
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
