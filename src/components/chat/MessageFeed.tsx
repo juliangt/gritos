@@ -179,7 +179,7 @@ export function MessageFeed(props: {
         role="log"
         aria-live="polite"
         aria-label={props.ariaLabel}
-        className="flex h-full flex-col gap-1.5 overflow-y-auto px-4 py-3"
+        className="flex h-full flex-col gap-1.5 overflow-x-hidden overflow-y-auto px-4 py-3"
       >
         {props.fifoTrimmed && (
           <p className="my-1 text-center text-xs text-muted">{t('feed.fifoSeparator')}</p>

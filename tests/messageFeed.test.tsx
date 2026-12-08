@@ -1852,4 +1852,10 @@ describe('MessageItem soft bubbles & grouped corner rhythm (issue #311)', () => 
     )
     expect(screen.getByText('recovered')).toHaveClass('border-bubble-own-border')
   })
+
+  it('prevents horizontal scrollbars on the feed scroller from beside-bubble hit-area overhang', () => {
+    render(<MessageFeed {...feedProps()} messages={[row()]} />)
+    const log = screen.getByRole('log')
+    expect(log).toHaveClass('overflow-x-hidden', 'overflow-y-auto')
+  })
 })
