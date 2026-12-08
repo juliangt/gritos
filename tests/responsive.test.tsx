@@ -178,4 +178,21 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
       'pr-safe',
     )
   })
+
+  it('keeps the mobile composer Send anchored on row 1 and caps textarea growth at 96px (issue #310)', async () => {
+    await renderMobileApp()
+
+    const form = screen.getByRole('form', { name: 'Message' })
+    expect(form).toHaveClass('grid', 'grid-cols-[minmax(0,1fr)_auto]')
+
+    const textarea = screen.getByLabelText('Write a message') as HTMLTextAreaElement
+    const sendButton = screen.getByRole('button', { name: 'Send' })
+
+    expect(textarea).toHaveClass('row-start-1', 'col-start-1', 'compact-shell:max-h-24')
+    expect(sendButton).toHaveClass('row-start-1', 'col-start-2', 'min-h-10', 'inline-flex', 'items-center')
+
+    Object.defineProperty(textarea, 'scrollHeight', { value: 220, configurable: true })
+    fireEvent.change(textarea, { target: { value: 'one\ntwo\nthree\nfour\nfive' } })
+    expect(textarea.style.height).toBe('96px')
+  })
 })

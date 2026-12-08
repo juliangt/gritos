@@ -40,6 +40,12 @@ import {
 /** Visible textarea height: about 6 text lines (RF-03). */
 const MAX_TEXTAREA_HEIGHT_PX = 144
 
+/** Tighter mobile/short-viewport cap (~3–4 lines at 16 px) so feed and Send stay visible above the virtual keyboard. */
+const COMPACT_TEXTAREA_HEIGHT_PX = 96
+
+/** JS twin of Tailwind's `compact-shell` variant (src/styles/index.css) and ChatLayout's MOBILE_QUERY. */
+const COMPACT_TEXTAREA_QUERY = '(max-width: 960px), (max-height: 500px)'
+
 /**
  * Audit D14 — the JS twin of the composer hint span's `hidden sm:inline`
  * (Tailwind's 640 px `sm` edge, the B-batch responsive vocabulary). The
@@ -244,6 +250,8 @@ export function ChatInput(props: {
   // being the content actually rendered, not merely on the viewport.
   const markdownHintVisible = useMediaQuery(MARKDOWN_HINT_QUERY)
   const markdownHintShown = markdownHintVisible && composerEnter === 'send'
+  const compactTextarea = useMediaQuery(COMPACT_TEXTAREA_QUERY)
+  const maxTextareaHeightPx = compactTextarea ? COMPACT_TEXTAREA_HEIGHT_PX : MAX_TEXTAREA_HEIGHT_PX
   const [value, setValue] = useState('')
   // Issue #96 — the TTL pick is component state on purpose: it persists
   // across consecutive sends (one decision covers a burst of expiring
@@ -369,8 +377,17 @@ export function ChatInput(props: {
     const element = textareaRef.current
     if (element === null) return
     element.style.height = 'auto'
-    element.style.height = `${Math.min(element.scrollHeight, MAX_TEXTAREA_HEIGHT_PX)}px`
-  }, [])
+    element.style.height = `${Math.min(element.scrollHeight, maxTextareaHeightPx)}px`
+  }, [maxTextareaHeightPx])
+
+  // Issue #310 — re-clamp an active multi-line draft immediately when the
+  // viewport crosses the compact-shell boundary (e.g. device rotation),
+  // without writing an inline height on an empty mount.
+  useEffect(() => {
+    if (textareaRef.current !== null && textareaRef.current.value !== '') {
+      resizeTextarea()
+    }
+  }, [resizeTextarea])
 
   // Issue #99 — apply the caret promised by a popup pick ('/nick ' → end)
   // right after React commits the new value; then clear the promise. The
@@ -576,11 +593,15 @@ export function ChatInput(props: {
           indicator floats over content in standalone mode (viewport-
           fit=cover, index.html): the old `py-2` splits so the bottom keeps
           its 0.5rem floor but grows to the inset (`pb-safe-*`, index.css; 0
-          elsewhere, so browser/desktop layouts are unchanged). */}
+          elsewhere, so browser/desktop layouts are unchanged).
+          Issue #310 — 2-column CSS Grid keeps the single Send button anchored
+          beside the textarea on row 1 on narrow phones (`max-sm`) while
+          secondary tools wrap independently on row 2, and restores Send to
+          the right end of row 2 on `sm:` without changing DOM / Tab order. */}
       <form
         aria-label={t('chat.composerLabel')}
         onSubmit={handleSubmit}
-        className="relative flex flex-col gap-1 border-t border-border bg-surface px-3 pt-2 pb-safe-2"
+        className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 border-t border-border bg-surface px-3 pt-2 pb-safe-2 sm:gap-x-3 sm:gap-y-1"
       >
         {slashOpen && (
           <ul
@@ -780,7 +801,7 @@ export function ChatInput(props: {
               setHint(null)
             }
           }}
-          className="min-h-10 max-h-36 w-full resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50"
+          className="col-start-1 col-end-2 row-start-1 min-h-10 max-h-36 compact-shell:max-h-24 w-full min-w-0 resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50 sm:col-end-3"
         />
         {/* Audit A5 — every control in this bar carries a ≥40 px hit area
             (`min-h-10` / ACTION_AREA, hitArea.ts): the audit measured the
@@ -795,7 +816,7 @@ export function ChatInput(props: {
             squeezed into a ~140 px column between Attach and Send, clipping
             the TTL select down to its bare chevron. At ≥640 px the bar is
             the untouched single row. */}
-        <div className="flex items-center gap-3 text-xs text-muted max-sm:flex-wrap">
+        <div className="col-start-1 col-end-3 row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted max-sm:flex-wrap sm:col-end-2 sm:gap-3">
           {/* Audit D15 — the helper line swaps its copy with the Enter-mode
               pick: 'send' keeps the Markdown tips; 'newline' names the send
               paths (Ctrl/Cmd+Enter, and the always-visible Send button)
@@ -819,7 +840,7 @@ export function ChatInput(props: {
             value={ttlDraft}
             disabled={blocked}
             onChange={(event) => setTtlDraft(event.target.value)}
-            className="text-xs"
+            className="max-w-full text-xs"
           >
             <option value="">{t('common.noExpiryLabel')}</option>
             {TTL_CHOICES.map((seconds) => (
@@ -838,7 +859,7 @@ export function ChatInput(props: {
                default. Layout stays on the bar's single row: the chip is
                `min-h-10` — the same floor the select already sets — and
                flex keeps everything on one line (items-center). */
-            <span className="inline-flex min-h-10 items-center gap-0.5 rounded-full border border-accent py-0.5 pl-2.5 pr-1 text-xs text-accent">
+            <span className="inline-flex min-h-10 max-w-full items-center gap-0.5 rounded-full border border-accent py-0.5 pl-2.5 pr-1 text-xs text-accent">
               <span>{t('common.ttlChipLabel', { choice: ttlChoiceLabel(Number(ttlDraft)) })}</span>
               <button
                 type="button"
@@ -948,7 +969,7 @@ export function ChatInput(props: {
             statuses above stay on the accent and the room queue note (H1)
             on the muted neutral. */}
           {hint !== null && (
-            <span className="text-danger" role="status">
+            <span className="text-danger max-sm:order-last max-sm:basis-full" role="status">
               {hint}
             </span>
           )}
@@ -960,17 +981,25 @@ export function ChatInput(props: {
               {value.length}/{MAX_PLAINTEXT_LENGTH}
             </span>
           )}
-          {/* Audit C4 — the Send primary from the shared variant: gains the
-              press (`active:opacity-80`) state, and the disabled step joins
-              the single 50 % opacity the rest of the app uses. */}
-          <button
-            type="submit"
-            disabled={!canSend}
-            className={buttonStyle('primary', 'ml-auto px-3 py-1.5') + ` ${ACTION_AREA}`}
-          >
-            {t('common.send')}
-          </button>
         </div>
+        {/* Audit C4 — the Send primary from the shared variant: gains the
+            press (`active:opacity-80`) state, and the disabled step joins
+            the single 50 % opacity the rest of the app uses.
+            Issue #310 — direct grid child of `<form>` (DOM order stays
+            textarea → toolbar → Send for desktop Tab flow) with explicit
+            `text-xs` so desktop typography stays byte-identical. */}
+        <button
+          type="submit"
+          disabled={!canSend}
+          className={
+            buttonStyle(
+              'primary',
+              'col-start-2 col-end-3 row-start-1 shrink-0 self-end px-3 py-1.5 text-xs sm:row-start-2 sm:self-center',
+            ) + ` ${ACTION_AREA}`
+          }
+        >
+          {t('common.send')}
+        </button>
       </form>
       {fileDialog}
     </>
