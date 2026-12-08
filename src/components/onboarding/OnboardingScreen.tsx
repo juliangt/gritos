@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { NicknameInput } from './NicknameInput'
 import { RoomPicker, type RoomMode } from './RoomPicker'
 import { RelayPicker } from './RelayPicker'
+import { OnboardingSummary } from './OnboardingSummary'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { SetupLinkDisclosure } from '../common/SetupLinkDisclosure'
@@ -421,177 +422,190 @@ export function OnboardingScreen() {
         </p>
       )}
 
-      {/* Issue #313, task 13 — single column wrapper so RoomPicker (inside the
-          enter form) and RelayPicker (outside it, keeping its own manual-entry
-          form unnested) sit directly one under the other, with the primary
-          "Enter →" submit button at the very bottom associated with the enter
-          form via HTML5 `form={ENTER_FORM_ID}`. */}
-      <div className="flex w-full max-w-sm flex-col gap-2">
-        <form
-          id={ENTER_FORM_ID}
-          aria-label={t('onboarding.formAria')}
-          onSubmit={(event) => void enter(event)}
-          className="flex flex-col gap-4"
-        >
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            {t('common.yourNickname')}
-            <NicknameInput
-              value={value}
-              onValueChange={(next) => {
-                setValue(next)
-                setError(null)
-              }}
-              error={error}
-              disabled={entering}
-              onSurprise={surprise}
-            />
-          </label>
-
-          {/* Issue #292 — the room section, INSIDE the enter form directly below
-              the nickname field (stacked above RelayPicker, which stays outside
-              the form): plain fields only, so the nested-form hazard that keeps
-              RelayPicker outside does not apply. R1 — with a deep link the
-              section does not render at all: the linked-room hint below stands
-              alone and `enter` ignores the choice. Every draft handler also
-              clears the enter-time room error (editing the field retires a stale
-              refusal, the nickname input's own contract); the same refusal
-              doubles as the picker's `hasError` (issue #313, task 6) — it forces
-              the collapsed disclosure open until a draft edit clears it. */}
-          {linkedRoom === null && (
-            <RoomPicker
-              name={roomName}
-              onNameChange={(next) => {
-                setRoomName(next)
-                setRoomError(null)
-              }}
-              mode={roomMode}
-              onModeChange={(mode) => {
-                setRoomMode(mode)
-                setRoomError(null)
-              }}
-              password={roomPassword}
-              onPasswordChange={(next) => {
-                setRoomPassword(next)
-                setRoomError(null)
-              }}
-              surprise={surpriseRoom}
-              hasError={roomError !== null}
-              disabled={entering}
-            />
-          )}
-
-          {/* The enter-time refusal (invalid name / empty Private password /
-              issue #294: empty sealed deep-link passphrase) — the parent's OWN
-              alert line, distinct from the picker's per-keystroke invalid-name
-              feedback. Rendered on deep-link screens too: a flagged link's
-              empty-passphrase refusal must be visible there. */}
-          {roomError !== null && (
-            <p role="alert" className="text-xs text-danger">
-              {roomError}
-            </p>
-          )}
-
-          {linkedRoom !== null && (
-            <>
-              <p className="text-center text-xs text-muted">
-                {t('onboarding.linkedRoomPrefix')}{' '}
-                <span className="font-mono text-text">#{linkedRoom.name}</span>{' '}
-                {t('onboarding.linkedRoomSuffix')}
-              </p>
-              {/* Issue #294 — the sealed deep-link prompt (the enter-form
-                  shape of SealedJoinPrompt): the BEFORE-join passphrase
-                  collection. The reused password row (the popover's G8 recipe:
-                  sidebar.roomPassword* keys, the show/hide eye with accessible
-                  names stating the ACTION, the A5 40 px floor) under the
-                  Task-3 prompt line; plain fields only — no nested form inside
-                  the enter form (the RoomPicker discipline). Typing clears a
-                  stale refusal like every other draft here. */}
-              {linkedRoom.sealed && (
-                <>
-                  <p className="text-center text-xs text-muted">
-                    {t('chat.sealedDeepLinkPrompt')}
-                  </p>
-                  <div className="flex min-h-10 items-center gap-1">
-                    <input
-                      aria-label={t('sidebar.roomPasswordAria')}
-                      type={showLinkedPassphrase ? 'text' : 'password'}
-                      placeholder={t('sidebar.roomPasswordPlaceholder')}
-                      spellCheck={false}
-                      value={linkedPassphrase}
-                      onChange={(event) => {
-                        setLinkedPassphrase(event.target.value)
-                        setRoomError(null)
-                      }}
-                      className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowLinkedPassphrase((shown) => !shown)}
-                      aria-label={
-                        showLinkedPassphrase
-                          ? t('sidebar.hidePasswordAria')
-                          : t('sidebar.showPasswordAria')
-                      }
-                      title={
-                        showLinkedPassphrase
-                          ? t('sidebar.hidePasswordAria')
-                          : t('sidebar.showPasswordAria')
-                      }
-                      className={
-                        buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`
-                      }
-                    >
-                      {showLinkedPassphrase ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
-                    </button>
-                  </div>
-                </>
-              )}
-            </>
-          )}
-        </form>
-
-        {/* Issue #288 — the relay picker lives OUTSIDE the enter form on
-            purpose: it embeds its own manual-entry form, and a nested form
-            would bubble the relay submits up to the enter form (adding a relay
-            must never enter a room). Issue #313, task 13 keeps it directly
-            below `<form>` so "Room configuration" and "Relay configuration"
-            stack one under the other, while the HTML5 `form={ENTER_FORM_ID}`
-            attribute places "Enter →" below both. R1 holds: `enter` reads
-            nothing from the picker; the lobby/deep-link joins re-read the
-            stored list at join time (`buildSwarmConfig`), so a choice made
-            here reaches the first connection as-is. (Issue #313, task 12
-            removed the issue #35 P2P IP disclosure callout that previously sat
-            above it; Settings → Privacy keeps the full P2P IP exposure
-            note.) */}
-        <RelayPicker disabled={entering} />
-
-        {/* Issue #292 review — both generator controls live inline inside
-            their own fields (NicknameInput's and RoomPicker's refresh icons),
-            so this row carries only the primary action. Issue #313, task 13 —
-            placed at the very bottom of the column below RelayPicker and
-            associated with `<form id={ENTER_FORM_ID}>` via the HTML5 `form`
-            attribute so RelayPicker stays free of nested-form hazards while
-            the primary submit stays last. Audit A5 — the ACTION_AREA floor
-            stays on it. */}
-        <div className="mt-2 flex items-center gap-2">
-          <button
-            type="submit"
-            form={ENTER_FORM_ID}
-            disabled={entering}
-            className={buttonStyle('primary', 'ml-auto px-4 py-2 text-sm') + ` ${ACTION_AREA}`}
+      {/* Issue #313, task 14 — responsive two-column container: on desktop
+          (`md:`) the minimalist live configuration summary rides beside the
+          form column; on narrow mobile viewports it stacks cleanly below with
+          zero horizontal overflow. */}
+      <div className="flex w-full max-w-2xl flex-col items-center gap-6 md:flex-row md:items-start md:justify-center md:gap-8">
+        {/* Issue #313, task 13 — single column wrapper so RoomPicker (inside the
+            enter form) and RelayPicker (outside it, keeping its own manual-entry
+            form unnested) sit directly one under the other, with the primary
+            "Enter →" submit button at the very bottom associated with the enter
+            form via HTML5 `form={ENTER_FORM_ID}`. */}
+        <div className="flex w-full max-w-sm flex-col gap-2">
+          <form
+            id={ENTER_FORM_ID}
+            aria-label={t('onboarding.formAria')}
+            onSubmit={(event) => void enter(event)}
+            className="flex flex-col gap-4"
           >
-            {entering ? (
-              // Audit H5 — the D17 busy idiom: shared Spinner (aria-hidden)
-              // + the state label on top of the disabled dim.
-              <span className="flex items-center gap-1.5">
-                <Spinner className="h-3 w-3 shrink-0 border-current" />
-                {t('onboarding.enteringButton')}
-              </span>
-            ) : (
-              t('onboarding.enterButton')
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              {t('common.yourNickname')}
+              <NicknameInput
+                value={value}
+                onValueChange={(next) => {
+                  setValue(next)
+                  setError(null)
+                }}
+                error={error}
+                disabled={entering}
+                onSurprise={surprise}
+              />
+            </label>
+
+            {/* Issue #292 — the room section, INSIDE the enter form directly below
+                the nickname field (stacked above RelayPicker, which stays outside
+                the form): plain fields only, so the nested-form hazard that keeps
+                RelayPicker outside does not apply. R1 — with a deep link the
+                section does not render at all: the linked-room hint below stands
+                alone and `enter` ignores the choice. Every draft handler also
+                clears the enter-time room error (editing the field retires a stale
+                refusal, the nickname input's own contract); the same refusal
+                doubles as the picker's `hasError` (issue #313, task 6) — it forces
+                the collapsed disclosure open until a draft edit clears it. */}
+            {linkedRoom === null && (
+              <RoomPicker
+                name={roomName}
+                onNameChange={(next) => {
+                  setRoomName(next)
+                  setRoomError(null)
+                }}
+                mode={roomMode}
+                onModeChange={(mode) => {
+                  setRoomMode(mode)
+                  setRoomError(null)
+                }}
+                password={roomPassword}
+                onPasswordChange={(next) => {
+                  setRoomPassword(next)
+                  setRoomError(null)
+                }}
+                surprise={surpriseRoom}
+                hasError={roomError !== null}
+                disabled={entering}
+              />
             )}
-          </button>
+
+            {/* The enter-time refusal (invalid name / empty Private password /
+                issue #294: empty sealed deep-link passphrase) — the parent's OWN
+                alert line, distinct from the picker's per-keystroke invalid-name
+                feedback. Rendered on deep-link screens too: a flagged link's
+                empty-passphrase refusal must be visible there. */}
+            {roomError !== null && (
+              <p role="alert" className="text-xs text-danger">
+                {roomError}
+              </p>
+            )}
+
+            {linkedRoom !== null && (
+              <>
+                <p className="text-center text-xs text-muted">
+                  {t('onboarding.linkedRoomPrefix')}{' '}
+                  <span className="font-mono text-text">#{linkedRoom.name}</span>{' '}
+                  {t('onboarding.linkedRoomSuffix')}
+                </p>
+                {/* Issue #294 — the sealed deep-link prompt (the enter-form
+                    shape of SealedJoinPrompt): the BEFORE-join passphrase
+                    collection. The reused password row (the popover's G8 recipe:
+                    sidebar.roomPassword* keys, the show/hide eye with accessible
+                    names stating the ACTION, the A5 40 px floor) under the
+                    Task-3 prompt line; plain fields only — no nested form inside
+                    the enter form (the RoomPicker discipline). Typing clears a
+                    stale refusal like every other draft here. */}
+                {linkedRoom.sealed && (
+                  <>
+                    <p className="text-center text-xs text-muted">
+                      {t('chat.sealedDeepLinkPrompt')}
+                    </p>
+                    <div className="flex min-h-10 items-center gap-1">
+                      <input
+                        aria-label={t('sidebar.roomPasswordAria')}
+                        type={showLinkedPassphrase ? 'text' : 'password'}
+                        placeholder={t('sidebar.roomPasswordPlaceholder')}
+                        spellCheck={false}
+                        value={linkedPassphrase}
+                        onChange={(event) => {
+                          setLinkedPassphrase(event.target.value)
+                          setRoomError(null)
+                        }}
+                        className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowLinkedPassphrase((shown) => !shown)}
+                        aria-label={
+                          showLinkedPassphrase
+                            ? t('sidebar.hidePasswordAria')
+                            : t('sidebar.showPasswordAria')
+                        }
+                        title={
+                          showLinkedPassphrase
+                            ? t('sidebar.hidePasswordAria')
+                            : t('sidebar.showPasswordAria')
+                        }
+                        className={
+                          buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`
+                        }
+                      >
+                        {showLinkedPassphrase ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </form>
+
+          {/* Issue #288 — the relay picker lives OUTSIDE the enter form on
+              purpose: it embeds its own manual-entry form, and a nested form
+              would bubble the relay submits up to the enter form (adding a relay
+              must never enter a room). Issue #313, task 13 keeps it directly
+              below `<form>` so "Room configuration" and "Relay configuration"
+              stack one under the other, while the HTML5 `form={ENTER_FORM_ID}`
+              attribute places "Enter →" below both. R1 holds: `enter` reads
+              nothing from the picker; the lobby/deep-link joins re-read the
+              stored list at join time (`buildSwarmConfig`), so a choice made
+              here reaches the first connection as-is. (Issue #313, task 12
+              removed the issue #35 P2P IP disclosure callout that previously sat
+              above it; Settings → Privacy keeps the full P2P IP exposure
+              note.) */}
+          <RelayPicker disabled={entering} />
+
+          {/* Issue #292 review — both generator controls live inline inside
+              their own fields (NicknameInput's and RoomPicker's refresh icons),
+              so this row carries only the primary action. Issue #313, task 13 —
+              placed at the very bottom of the column below RelayPicker and
+              associated with `<form id={ENTER_FORM_ID}>` via the HTML5 `form`
+              attribute so RelayPicker stays free of nested-form hazards while
+              the primary submit stays last. Audit A5 — the ACTION_AREA floor
+              stays on it. */}
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="submit"
+              form={ENTER_FORM_ID}
+              disabled={entering}
+              className={buttonStyle('primary', 'ml-auto px-4 py-2 text-sm') + ` ${ACTION_AREA}`}
+            >
+              {entering ? (
+                // Audit H5 — the D17 busy idiom: shared Spinner (aria-hidden)
+                // + the state label on top of the disabled dim.
+                <span className="flex items-center gap-1.5">
+                  <Spinner className="h-3 w-3 shrink-0 border-current" />
+                  {t('onboarding.enteringButton')}
+                </span>
+              ) : (
+                t('onboarding.enterButton')
+              )}
+            </button>
+          </div>
         </div>
+
+        <OnboardingSummary
+          nickname={value}
+          roomName={roomName}
+          roomMode={roomMode}
+          linkedRoom={linkedRoom}
+        />
       </div>
     </main>
   )

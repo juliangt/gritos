@@ -1879,6 +1879,24 @@ export const en = {
   'onboarding.relaysRemoveButton': 'Remove {url}',
   'onboarding.relaysCapHint': 'You can choose up to {max} relays.',
 
+  /**
+   * Issue #313, task 14 — minimalist live configuration summary panel
+   * (`OnboardingSummary`) positioned beside the onboarding form on desktop
+   * (stacked below on narrow mobile viewports). Shows the active nickname,
+   * room, mode, relays and (when configured) custom ICE servers — never
+   * passwords or passphrases (R8).
+   */
+  'onboarding.summaryHeading': 'Summary',
+  'onboarding.summaryNickname': 'Nickname',
+  'onboarding.summaryRoom': 'Room',
+  'onboarding.summaryMode': 'Mode',
+  'onboarding.summaryRelays': 'Relays',
+  'onboarding.summaryIce': 'ICE',
+  'onboarding.summaryRandom': 'Random',
+  'onboarding.summaryNone': 'None',
+  'onboarding.summaryCustomCountOne': '{count} custom',
+  'onboarding.summaryCustomCountOther': '{count} custom',
+
   // -------------------------------------------------------------------------
   // notifications — desktop notifications (spec §10.5/RF-09): the exact
   // §10.5 title/body formats. Only two triggers exist: a room mention and an

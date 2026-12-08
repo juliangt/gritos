@@ -2,9 +2,10 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { OnboardingScreen } from '../src/components/onboarding/OnboardingScreen'
 import { en } from '../src/i18n/en'
+import { es } from '../src/i18n/es'
 import { getLocale, setLocale } from '../src/i18n/index'
 import {
   DEFAULT_RELAY_URLS,
@@ -525,7 +526,8 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
     // The review's default: the field arrives written with the shared
     // lobby itself — today's destination, visible from the first paint.
     expect(roomInput().value).toBe('lobby')
-    expect(screen.getByText('#lobby')).toBeInTheDocument()
+    const roomBody = document.getElementById('onboarding-room-body') as HTMLElement
+    expect(within(roomBody).getByText('#lobby')).toBeInTheDocument()
     // Issue #313, task 5 — the live N/32 counter rides the room field too:
     // the field arrives written with `lobby` (5 raw chars).
     expect(screen.getByText('5/32')).toBeInTheDocument()
@@ -762,7 +764,8 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
     expect(
       screen.queryByRole('button', { name: en['onboarding.roomConfigToggle'] }),
     ).toBeNull()
-    expect(screen.getByText('#enlace')).toBeInTheDocument()
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(within(enterForm).getByText('#enlace')).toBeInTheDocument()
     // Issue #313, task 12 — the #lobby auto-join hint is gone on deep-link
     // screens too; the linked-room hint stands alone.
     expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
@@ -915,7 +918,8 @@ describe('OnboardingScreen room section — the sealed segment (issue #294, task
     expect(
       screen.queryByRole('button', { name: en['onboarding.roomConfigToggle'] }),
     ).toBeNull()
-    expect(screen.getByText('#enlace')).toBeInTheDocument()
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(within(enterForm).getByText('#enlace')).toBeInTheDocument()
     expect(screen.getByText(en['chat.sealedDeepLinkPrompt'])).toBeInTheDocument()
 
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
@@ -960,19 +964,23 @@ describe('OnboardingScreen room section — the collapsed disclosure (issue #313
     // type="button": the section rides inside the enter form, and the
     // toggle must never submit it.
     expect(toggle).toHaveAttribute('type', 'button')
-    // Nothing of the body leaks while collapsed.
+    // Nothing of the body leaks while collapsed (scoped to the enter form,
+    // since the side OnboardingSummary always previews the active room).
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(document.getElementById('onboarding-room-body')).toBeNull()
     expect(screen.queryByLabelText(en['onboarding.roomNameAria'])).toBeNull()
     expect(screen.queryByText('5/32')).toBeNull()
-    expect(screen.queryByText('#lobby')).toBeNull()
+    expect(within(enterForm).queryByText('#lobby')).toBeNull()
   })
 
   it('expanding reveals the prefilled lobby draft: the #lobby preview and the live 5/32 counter', () => {
     render(<OnboardingScreen />)
     openRoomConfig()
 
+    const roomBody = document.getElementById('onboarding-room-body') as HTMLElement
     expect(screen.getByLabelText(en['onboarding.roomNameAria'])).toHaveValue('lobby')
-    expect(screen.getByText('#lobby')).toBeInTheDocument()
-    expect(screen.getByText('5/32')).toBeInTheDocument()
+    expect(within(roomBody).getByText('#lobby')).toBeInTheDocument()
+    expect(within(roomBody).getByText('5/32')).toBeInTheDocument()
   })
 
   it('a refused enter re-opens the collapsed disclosure: the empty-password alert AND the password row are visible', () => {
@@ -1113,5 +1121,169 @@ describe('OnboardingScreen column order and form-associated Enter button (issue 
     expect(localStorage.getItem(IDENTITY_STORAGE_KEY)).toBeNull()
     expect(fake.joinRoomFn).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: en['onboarding.enterButton'] })).toBeEnabled()
+  })
+})
+
+describe('OnboardingScreen configuration summary (issue #313, task 14)', () => {
+  const summaryAside = (heading: string = en['onboarding.summaryHeading']) =>
+    screen.getByRole('complementary', { name: heading })
+
+  it('renders <aside aria-label="Summary"> with initial preloaded nickname, #lobby, Public, and Default relays', () => {
+    render(<OnboardingScreen />)
+    const initialNick = input().value
+    const aside = summaryAside()
+    const summary = within(aside)
+
+    expect(summary.getByRole('heading', { level: 2, name: en['onboarding.summaryHeading'] })).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.summaryNickname'])).toBeInTheDocument()
+    expect(summary.getByText(initialNick)).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.summaryRoom'])).toBeInTheDocument()
+    expect(summary.getByText('#lobby')).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.summaryMode'])).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.roomModePublic'])).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.summaryRelays'])).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.relaysModeDefault'])).toBeInTheDocument()
+    expect(summary.queryByText(en['onboarding.summaryIce'])).not.toBeInTheDocument()
+    expect(summary.queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it('clearing nickname shows Random in the summary and typing updates it normalized', () => {
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    fireEvent.change(input(), { target: { value: '' } })
+    expect(summary.getByText(en['onboarding.summaryRandom'])).toBeInTheDocument()
+
+    fireEvent.change(input(), { target: { value: '   ' } })
+    expect(summary.getByText(en['onboarding.summaryRandom'])).toBeInTheDocument()
+
+    fireEvent.change(input(), { target: { value: '  zorro   bravo ' } })
+    expect(summary.getByText('zorro bravo')).toBeInTheDocument()
+    expect(summary.queryByText(en['onboarding.summaryRandom'])).not.toBeInTheDocument()
+  })
+
+  it('updates Room and Mode live for Private/Sealed rooms and never renders passwords or passphrases (R8)', () => {
+    render(<OnboardingScreen />)
+    const aside = summaryAside()
+    const summary = within(aside)
+
+    openRoomConfig()
+    // Untouched lobby default always takes the default #lobby path, so Mode
+    // stays Public until the room name leaves the lobby default.
+    fireEvent.click(privateRadio())
+    expect(summary.getByText('#lobby')).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.roomModePublic'])).toBeInTheDocument()
+
+    // Editing room name + Private updates Room (normalized) and Mode live.
+    fireEvent.change(roomInput(), { target: { value: ' My Secret Room ' } })
+    fireEvent.change(roomPasswordInput(), { target: { value: 'super-secret-pass' } })
+    expect(summary.getByText('#my-secret-room')).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.roomModePrivate'])).toBeInTheDocument()
+    expect(aside.textContent).not.toContain('super-secret-pass')
+
+    // Switching to Sealed updates Mode live and never leaks the passphrase.
+    fireEvent.click(sealedRadio())
+    fireEvent.change(roomPasswordInput(), { target: { value: 'sealed-passphrase-99' } })
+    expect(summary.getByText('#my-secret-room')).toBeInTheDocument()
+    expect(summary.getByText(en['sidebar.sealedRoomLabel'])).toBeInTheDocument()
+    expect(aside.textContent).not.toContain('sealed-passphrase-99')
+  })
+
+  it('renders an em dash (—) in the summary when the room name draft is invalid', () => {
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    openRoomConfig()
+    fireEvent.change(roomInput(), { target: { value: 'no!!!' } })
+    expect(summary.getByText('—')).toBeInTheDocument()
+  })
+
+  it('with autoJoinLobby off and the default room draft, shows None for Room and omits Mode', () => {
+    useSettingsStore.getState().setSettings({ autoJoinLobby: false })
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    expect(summary.getByText(en['onboarding.summaryNone'])).toBeInTheDocument()
+    expect(summary.queryByText('#lobby')).not.toBeInTheDocument()
+    expect(summary.queryByText(en['onboarding.summaryMode'])).not.toBeInTheDocument()
+  })
+
+  it('updates Relays live as custom relays are added and restores Default when switching back', () => {
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    openPicker()
+    fireEvent.click(customRadio())
+
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://relay-one.example' } })
+    fireEvent.click(relayAddButton())
+    expect(summary.getByText('1 custom')).toBeInTheDocument()
+    expect(summary.getByText('relay-one.example')).toBeInTheDocument()
+
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://relay-two.example:8443/nostr' } })
+    fireEvent.click(relayAddButton())
+    expect(summary.getByText('2 custom')).toBeInTheDocument()
+    expect(summary.getByText('relay-one.example')).toBeInTheDocument()
+    expect(summary.getByText('relay-two.example:8443')).toBeInTheDocument()
+
+    // Returning to Default clears the custom list and restores "Default".
+    fireEvent.click(screen.getByRole('radio', { name: en['onboarding.relaysModeDefault'] }))
+    expect(summary.getByText(en['onboarding.relaysModeDefault'])).toBeInTheDocument()
+    expect(summary.queryByText('relay-one.example')).not.toBeInTheDocument()
+    expect(summary.queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it('reflects #room=enlace (Public) and #room=enlace&s=1 (Sealed) deep links', () => {
+    window.history.pushState({}, '', '/#room=enlace')
+    const { unmount } = render(<OnboardingScreen />)
+    const publicSummary = within(summaryAside())
+    expect(publicSummary.getByText('#enlace')).toBeInTheDocument()
+    expect(publicSummary.getByText(en['onboarding.roomModePublic'])).toBeInTheDocument()
+    unmount()
+
+    window.history.pushState({}, '', '/#room=enlace&s=1')
+    render(<OnboardingScreen />)
+    const sealedSummary = within(summaryAside())
+    expect(sealedSummary.getByText('#enlace')).toBeInTheDocument()
+    expect(sealedSummary.getByText(en['sidebar.sealedRoomLabel'])).toBeInTheDocument()
+  })
+
+  it('surfaces the ICE row when custom iceServers are configured in settings', () => {
+    useSettingsStore.getState().setSettings({
+      iceServers: [{ urls: 'stun:stun.custom.example:3478' }],
+    })
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    expect(summary.getByText(en['onboarding.summaryIce'])).toBeInTheDocument()
+    expect(summary.getByText('1 custom')).toBeInTheDocument()
+  })
+
+  it('translates the summary heading, labels, and values live when switching locale to es', () => {
+    useSettingsStore.getState().setSettings({
+      trackers: ['wss://relay-one.example', 'wss://relay-two.example'],
+      iceServers: [{ urls: 'stun:stun.custom.example:3478' }],
+    })
+    render(<OnboardingScreen />)
+    fireEvent.change(input(), { target: { value: '' } })
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Language' }), {
+      target: { value: 'es' },
+    })
+
+    const summary = within(summaryAside(es['onboarding.summaryHeading']))
+    expect(
+      summary.getByRole('heading', { level: 2, name: es['onboarding.summaryHeading'] }),
+    ).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryNickname'])).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryRandom'])).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryRoom'])).toBeInTheDocument()
+    expect(summary.getByText('#lobby')).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryMode'])).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.roomModePublic'])).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryRelays'])).toBeInTheDocument()
+    expect(summary.getByText('2 personalizados')).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryIce'])).toBeInTheDocument()
+    expect(summary.getByText('1 personalizado')).toBeInTheDocument()
   })
 })

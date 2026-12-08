@@ -1336,6 +1336,21 @@ export const es: Translations = {
   'onboarding.relaysRemoveButton': 'Quitar {url}',
   'onboarding.relaysCapHint': 'Puedes elegir hasta {max} relays.',
 
+  // Issue #313, task 14 — minimalist live configuration summary panel
+  // (`OnboardingSummary`) positioned beside the onboarding form on desktop
+  // (stacked below on narrow mobile viewports). Glossary: room → sala,
+  // relay → relay(s), nickname → apodo, ICE stays all-caps.
+  'onboarding.summaryHeading': 'Resumen',
+  'onboarding.summaryNickname': 'Apodo',
+  'onboarding.summaryRoom': 'Sala',
+  'onboarding.summaryMode': 'Modo',
+  'onboarding.summaryRelays': 'Relays',
+  'onboarding.summaryIce': 'ICE',
+  'onboarding.summaryRandom': 'Aleatorio',
+  'onboarding.summaryNone': 'Ninguna',
+  'onboarding.summaryCustomCountOne': '{count} personalizado',
+  'onboarding.summaryCustomCountOther': '{count} personalizados',
+
   // -------------------------------------------------------------------------
   // notifications — desktop notifications (§10.5/RF-09). The 'gritos — '
   // title prefix stays literal in both locales (the app name is the brand).

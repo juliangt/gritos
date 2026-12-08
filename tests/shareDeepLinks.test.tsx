@@ -124,8 +124,9 @@ describe('deep links — onboarding carry-through', () => {
     render(<App />)
 
     // The onboarding screen announces the linked room.
-    expect(screen.getByText('#pueblo-libre')).toBeInTheDocument()
-    expect(screen.getByText(/from the shared link\./)).toBeInTheDocument()
+    const enterForm = screen.getByRole('form', { name: 'Enter the room' })
+    expect(within(enterForm).getByText('#pueblo-libre')).toBeInTheDocument()
+    expect(within(enterForm).getByText(/from the shared link\./)).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Your nickname'), {
       target: { value: 'zorro-bravo' },
@@ -301,8 +302,9 @@ describe('deep links — sealed rooms (issue #294)', () => {
 
     // The linked-room hint and the sealed prompt render; the #292 room
     // section still does not (R1: the deep link wins, now sealed-aware).
-    expect(screen.getByText('#pueblo')).toBeInTheDocument()
-    expect(screen.getByText(t('chat.sealedDeepLinkPrompt'))).toBeInTheDocument()
+    const enterForm = screen.getByRole('form', { name: 'Enter the room' })
+    expect(within(enterForm).getByText('#pueblo')).toBeInTheDocument()
+    expect(within(enterForm).getByText(t('chat.sealedDeepLinkPrompt'))).toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: 'Public' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('Room password')).toBeInTheDocument()
 
@@ -338,7 +340,8 @@ describe('deep links — sealed rooms (issue #294)', () => {
     window.history.pushState({}, '', '/#room=duo')
     render(<App />)
 
-    expect(screen.getByText('#duo')).toBeInTheDocument()
+    const enterForm = screen.getByRole('form', { name: 'Enter the room' })
+    expect(within(enterForm).getByText('#duo')).toBeInTheDocument()
     expect(screen.queryByText(t('chat.sealedDeepLinkPrompt'))).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Room password')).not.toBeInTheDocument()
 

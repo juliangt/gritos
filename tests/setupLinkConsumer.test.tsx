@@ -143,7 +143,8 @@ describe('OnboardingScreen setup-link consumer (fresh visitor)', () => {
     expect(within(region).queryByText(/must-strip/)).not.toBeInTheDocument()
 
     // Companion room hint is visible too.
-    expect(screen.getByText('#community')).toBeInTheDocument()
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(within(enterForm).getByText('#community')).toBeInTheDocument()
 
     // Zero silent writes before clicking Apply.
     expect(useSettingsStore.getState().settings).toEqual(DEFAULT_SETTINGS)
@@ -182,7 +183,8 @@ describe('OnboardingScreen setup-link consumer (fresh visitor)', () => {
     expect(persistedRaw).not.toContain('must-strip')
 
     // Companion room survives hash clearing and Enter joins it over the new config.
-    expect(screen.getByText('#community')).toBeInTheDocument()
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(within(enterForm).getByText('#community')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Your nickname'), {
       target: { value: 'zorro-bravo' },
     })
@@ -299,8 +301,9 @@ describe('OnboardingScreen setup-link consumer (fresh visitor)', () => {
     render(<App />)
 
     expect(screen.getByRole('region', { name: en['setupQr.disclosureTitle'] })).toBeInTheDocument()
-    expect(screen.getByText('#vault')).toBeInTheDocument()
-    expect(screen.getByText(t('chat.sealedDeepLinkPrompt'))).toBeInTheDocument()
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(within(enterForm).getByText('#vault')).toBeInTheDocument()
+    expect(within(enterForm).getByText(t('chat.sealedDeepLinkPrompt'))).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: en['setupQr.applyButton'] }))
     expect(window.location.hash).toBe('')
@@ -331,7 +334,8 @@ describe('OnboardingScreen setup-link consumer (fresh visitor)', () => {
     expect(
       screen.queryByRole('region', { name: en['setupQr.disclosureTitle'] }),
     ).not.toBeInTheDocument()
-    expect(screen.getByText('#community')).toBeInTheDocument()
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(within(enterForm).getByText('#community')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Your nickname'), {
       target: { value: 'zorro-bravo' },

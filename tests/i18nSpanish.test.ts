@@ -287,6 +287,31 @@ describe('onboarding room section copy (issue #292)', () => {
   })
 })
 
+describe('onboarding configuration summary copy (issue #313, task 14)', () => {
+  it('pins the ten summary keys verbatim in both dictionaries', () => {
+    expect(en['onboarding.summaryHeading']).toBe('Summary')
+    expect(es['onboarding.summaryHeading']).toBe('Resumen')
+    expect(en['onboarding.summaryNickname']).toBe('Nickname')
+    expect(es['onboarding.summaryNickname']).toBe('Apodo')
+    expect(en['onboarding.summaryRoom']).toBe('Room')
+    expect(es['onboarding.summaryRoom']).toBe('Sala')
+    expect(en['onboarding.summaryMode']).toBe('Mode')
+    expect(es['onboarding.summaryMode']).toBe('Modo')
+    expect(en['onboarding.summaryRelays']).toBe('Relays')
+    expect(es['onboarding.summaryRelays']).toBe('Relays')
+    expect(en['onboarding.summaryIce']).toBe('ICE')
+    expect(es['onboarding.summaryIce']).toBe('ICE')
+    expect(en['onboarding.summaryRandom']).toBe('Random')
+    expect(es['onboarding.summaryRandom']).toBe('Aleatorio')
+    expect(en['onboarding.summaryNone']).toBe('None')
+    expect(es['onboarding.summaryNone']).toBe('Ninguna')
+    expect(en['onboarding.summaryCustomCountOne']).toBe('{count} custom')
+    expect(es['onboarding.summaryCustomCountOne']).toBe('{count} personalizado')
+    expect(en['onboarding.summaryCustomCountOther']).toBe('{count} custom')
+    expect(es['onboarding.summaryCustomCountOther']).toBe('{count} personalizados')
+  })
+})
+
 describe('direct-mode copy (issue #291)', () => {
   it('pins the seven direct-mode keys verbatim in both dictionaries', () => {
     // The Settings → Network switch (under the relay list), its honest hint
