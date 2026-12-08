@@ -1957,6 +1957,29 @@ function buildRecoveredRow(
 }
 
 /**
+ * Issue #303 — distinguishes expected decrypt rejections (wrong key or
+ * tampered ciphertext → `OperationError`, malformed payload length/IV →
+ * `RangeError`, malformed base64 → `InvalidCharacterError`) from unexpected
+ * platform or WebCrypto bugs (e.g. `TypeError`, `NotSupportedError`,
+ * `InvalidAccessError`). Expected failures already surface via the encrypted
+ * placeholder (and sealed-room wrong-passphrase hint) without spamming
+ * `console.error` on hostile input; unexpected failures must surface so bugs
+ * cannot hide silently.
+ */
+function isExpectedDecryptFailure(error: unknown): boolean {
+  if (error instanceof RangeError) return true
+  if (typeof error === 'object' && error !== null && 'name' in error) {
+    const name = (error as { name: unknown }).name
+    return (
+      name === 'OperationError' ||
+      name === 'InvalidCharacterError' ||
+      name === 'RangeError'
+    )
+  }
+  return false
+}
+
+/**
  * Issue #102 phase 3 — the append-time policy for one recovered batch, run
  * INSIDE the connection's recoveredChain (strict batch order even when
  * password-room decryptions settle out of order). Per envelope, in wire
@@ -1998,17 +2021,31 @@ async function acceptRecoveredEnvelopes(
     if (envelope.enc) {
       const roomKey = connection.roomKey
       if (roomKey === null) continue // keyless room: undecryptable (§7.3)
+      let key: CryptoKey | null = null
       try {
-        const key = await roomKey
-        const text = await decryptRoomMessage(key, {
-          iv: envelope.iv ?? '',
-          payload: envelope.body,
-        })
+        key = await roomKey
+      } catch (error) {
+        console.error('[gritos] recovered history decrypt failed: room key unavailable:', error)
+      }
+      let text: string | null = null
+      if (key !== null) {
+        try {
+          text = await decryptRoomMessage(key, {
+            iv: envelope.iv ?? '',
+            payload: envelope.body,
+          })
+        } catch (error) {
+          if (!isExpectedDecryptFailure(error)) {
+            console.error('[gritos] unexpected recovered history decrypt failure:', error)
+          }
+        }
+      }
+      if (text !== null) {
         // Issue #21 parity — the seal may open into an over-limit plaintext
         // only by tampering: discard like the live path.
         if (text.length > MAX_PLAINTEXT_LENGTH) continue
         appendRecoveredRow(connection, envelope, text, false, expiresAt)
-      } catch {
+      } else {
         appendRecoveredRow(connection, envelope, t('feed.encryptedPlaceholder'), true, expiresAt)
       }
     } else {
@@ -2047,8 +2084,10 @@ function appendRecoveredToStore(roomId: string, envelopes: Envelope[]): void {
   if (connection === undefined) return
   connection.recoveredChain = connection.recoveredChain
     .then(() => acceptRecoveredEnvelopes(connection, envelopes))
-    .catch(() => {
-      // A failed decrypt tail must never reject the chain (§7.3 silence).
+    .catch((error: unknown) => {
+      // Issue #303 — surface unexpected chain failures while keeping the
+      // chain resolved so subsequent recovered batches can still run.
+      console.error('[gritos] recovered history chain failed:', error)
     })
 }
 
@@ -2235,10 +2274,11 @@ async function doJoinRoom(
       : password !== undefined
         ? deriveRoomKey(password, normalized)
         : null
-  // Consumers surface derivation failures locally; keep the promise from
-  // surfacing as an unhandled rejection before the first send/receive.
-  roomKey?.catch(() => {
-    /* handled at each use site */
+  // Issue #303 — surface key derivation failures immediately (never silently)
+  // while keeping the rejected promise from triggering an unhandled rejection
+  // before the first send/receive consumes it. Never log secrets or room names.
+  roomKey?.catch((error: unknown) => {
+    console.error('[gritos] room key derivation failed:', error)
   })
   const connection = createConnection({
     roomId,
@@ -2919,9 +2959,11 @@ export function sendChat(
         const sealed = await encryptRoomMessage(key, envelope.body)
         deliver({ ...envelope, enc: true, iv: sealed.iv, body: sealed.payload })
       })
-      .catch(() => {
-        // Sealing failure (not expected for string passwords): the message
-        // is not delivered but stays in the local feed (§7.3 silence).
+      .catch((error: unknown) => {
+        // Issue #303 — surface derivation or sealing failures instead of
+        // dropping the message silently; the chain still resolves so later
+        // sends are not poisoned. Never log secrets, room names, or plaintext.
+        console.error('[gritos] keyed chat seal failed; message not sent:', error)
       })
   }
 
@@ -3574,8 +3616,11 @@ export async function sendHistory(roomId: string, envelopes: Envelope[]): Promis
         const sealed = await encryptRoomMessage(key, envelope.body)
         wireForms.push({ ...envelope, enc: true, iv: sealed.iv, body: sealed.payload })
       }
-    } catch {
-      return 0 // sealing failure (not expected for string passwords): §7.3 silence
+    } catch (error) {
+      // Issue #303 — surface derivation or re-seal failures instead of
+      // dropping the history share silently. Never log secrets or plaintext.
+      console.error('[gritos] keyed history re-seal failed:', error)
+      return 0
     }
   }
 
@@ -4564,9 +4609,23 @@ async function decryptChatEnvelope(
   senderId: string,
   roomKey: Promise<CryptoKey>,
 ): Promise<void> {
+  let key: CryptoKey | null = null
   try {
-    const key = await roomKey
-    const text = await decryptRoomMessage(key, { iv: envelope.iv ?? '', payload: envelope.body })
+    key = await roomKey
+  } catch (error) {
+    console.error('[gritos] keyed chat decrypt failed: room key unavailable:', error)
+  }
+  let text: string | null = null
+  if (key !== null) {
+    try {
+      text = await decryptRoomMessage(key, { iv: envelope.iv ?? '', payload: envelope.body })
+    } catch (error) {
+      if (!isExpectedDecryptFailure(error)) {
+        console.error('[gritos] unexpected keyed chat decrypt failure:', error)
+      }
+    }
+  }
+  if (text !== null) {
     // Issue #21 — the ciphertext cap still admits ~12 KB of ciphertext, and
     // the send-side 4000-char cap only binds honest clients: a key-holding
     // peer can seal an over-limit plaintext that opens validly. It is
@@ -4575,13 +4634,11 @@ async function decryptChatEnvelope(
     if (text.length <= MAX_PLAINTEXT_LENGTH) {
       appendRoomChat(connection, envelope, senderId, text, false)
     }
-  } catch {
+  } else if (consumePlaceholderBudget(connection, senderId)) {
     // Issue #294 — the placeholder append consumes one slot of the sender's
     // rolling budget; over-budget failures drop the row but keep the receipt
     // (transport honesty). Honest single-message failures never hit the cap.
-    if (consumePlaceholderBudget(connection, senderId)) {
-      appendRoomChat(connection, envelope, senderId, t('feed.encryptedPlaceholder'), true)
-    }
+    appendRoomChat(connection, envelope, senderId, t('feed.encryptedPlaceholder'), true)
   }
   queueReceipt(connection, senderId, envelope.id)
 }
