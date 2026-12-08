@@ -953,6 +953,20 @@ export const es: Translations = {
   'files.offerText': '{peerNick} quiere enviarte un archivo:',
   'files.offerPending': 'Oferta enviada: esperando a que el par la acepte.',
 
+  // Issue #299 (task 3) — la línea del hash del contenido: etiqueta de la
+  // tarjeta de consentimiento y del diálogo previo al envío (el valor se
+  // muestra truncado, `a1b2c3d4…fedcba98`, en monoespaciada junto a un
+  // botón Copiar cuyo portapapeles y tooltip llevan los 64 caracteres
+  // completos) y el aviso de verificación de la tarjeta completada (forma
+  // ✓ + texto, con la línea accesible que dice exactamente qué coincidió).
+  // Honestidad R4: el hash prueba integridad y permite comparar fuera de
+  // banda; nunca afirma seguridad ni autenticidad.
+  'files.hashLabel': 'Hash del contenido (SHA-256)',
+  'files.copyHash': 'Copiar el hash',
+  'files.hashVerified': 'Hash verificado',
+  'files.hashVerifiedAria':
+    'Hash verificado: el contenido recibido coincide con el hash anunciado en la oferta.',
+
   'files.progressSending': 'Enviando…',
   'files.progressReceiving': 'Recibiendo…',
   'files.progressLabel': 'Progreso de la transferencia',

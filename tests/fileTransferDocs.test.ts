@@ -14,10 +14,15 @@ import {
   MAX_TRANSFERS_PER_PEER,
 } from '../src/lib/p2p/fileTransfer'
 import {
+  FILE_COPY_HASH,
   FILE_ENC_STATE_CLEAR,
   FILE_ENC_WARNING_PUBLIC,
+  FILE_HASH_LABEL,
+  FILE_HASH_VERIFIED_ARIA,
+  FILE_HASH_VERIFIED_TEXT,
   fileRefusalText,
 } from '../src/components/settings/messages'
+import { es } from '../src/i18n/es'
 
 /**
  * Release guard for issue #103 (P2P file and image transfer over data
@@ -58,7 +63,12 @@ import {
  * 14. the R4 caveat (integrity, NOT authentication — signed meta stays
  *     future work), and
  * 15. the pinned Option A sender memory shape (one bounded read + digest at
- *     offer time, chunks sliced FROM the buffer; the 20 MB cap bounds it).
+ *     offer time, chunks sliced FROM the buffer; the 20 MB cap bounds it),
+ * 16. the task-3 UI copy that renders the hash (issue #299, R7/R10): the
+ *     consent-card/pre-send line's label and copy affordance and the
+ *     done-card verified cue — frozen verbatim in BOTH dictionaries, with
+ *     the R4 honesty guard (integrity/comparison, never safety or
+ *     authenticity).
  *
  * The markdown is read through vite's `?raw` transform (no `node:fs` — the
  * project deliberately ships no Node types), so the assertions run against
@@ -266,5 +276,42 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
     expect(spec).toContain('slices every chunk FROM that buffer')
     // The hash joins the clear-metadata exposure class of §12.4's crypto note.
     expect(spec).toContain('since issue #299, the content `hash`)')
+  })
+
+  it('pins the issue #299 task-3 UI copy: hash line, copy affordance, verified cue', () => {
+    // The consent-disclosure line (label + copy affordance) and the done
+    // cue, frozen verbatim in BOTH dictionaries — the hash is part of what
+    // the consent discloses, so its copy is frozen like the other files.*
+    // honesty lines (R7/R10: strings and pins land in the same commits).
+    expect(FILE_HASH_LABEL).toBe('Content hash (SHA-256)')
+    expect(es['files.hashLabel']).toBe('Hash del contenido (SHA-256)')
+    expect(FILE_COPY_HASH).toBe('Copy hash')
+    expect(es['files.copyHash']).toBe('Copiar el hash')
+    expect(FILE_HASH_VERIFIED_TEXT).toBe('Hash verified')
+    expect(es['files.hashVerified']).toBe('Hash verificado')
+    expect(FILE_HASH_VERIFIED_ARIA).toBe(
+      'Hash verified: the received content matches the hash announced in the offer.',
+    )
+    expect(es['files.hashVerifiedAria']).toBe(
+      'Hash verificado: el contenido recibido coincide con el hash anunciado en la oferta.',
+    )
+    // R4 honesty guard: the copy states what the hash DOES (integrity,
+    // out-of-band comparison — "verified" names the comparison that ran)
+    // and never claims safety, authenticity or any guarantee — in either
+    // language.
+    for (const wording of [
+      FILE_HASH_LABEL,
+      FILE_COPY_HASH,
+      FILE_HASH_VERIFIED_TEXT,
+      FILE_HASH_VERIFIED_ARIA,
+      es['files.hashLabel'],
+      es['files.copyHash'],
+      es['files.hashVerified'],
+      es['files.hashVerifiedAria'],
+    ]) {
+      expect(wording.toLowerCase()).not.toMatch(
+        /safe|authentic|guarantee|seguro|aut[ée]ntic|garantiz/,
+      )
+    }
   })
 })

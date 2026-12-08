@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useT } from '../../i18n/index'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
-import { CloseIcon } from '../common/icons'
+import { CheckIcon, CloseIcon } from '../common/icons'
+import { showToast } from '../common/toastStore'
 import { Modal } from '../common/Modal'
 import {
   FILE_ENLARGE_IMAGE,
@@ -69,6 +70,62 @@ function MetaLine({ record }: { record: FileTransferRecord }) {
   )
 }
 
+/**
+ * Issue #299 (task 3) — the card form of the 64-char content hash: first 8
+ * + `…` + last 8 (`a1b2c3d4…fedcba98`, copy-style rule 6's ellipsis). The
+ * truncated form is what renders on the card; the FULL 64 chars ride the
+ * `title` tooltip of the `code` element and the copy button, so the value
+ * a user compares out of band is always one tap away. Module-private: the
+ * only cross-file surface is the `FileHashLine` component below.
+ */
+function shortFileHash(hash: string): string {
+  return `${hash.slice(0, 8)}…${hash.slice(-8)}`
+}
+
+/**
+ * Issue #299 (task 3) — the hash line of the §12.4 consent disclosure,
+ * shared by the receiver's offer card (rendered BEFORE the Accept button:
+ * the hash is part of what the consent discloses) and the sender's pre-send
+ * preview. Label + truncated monospace value + a labeled Copy button that
+ * puts the FULL 64 chars on the clipboard — the copy feedback rides the
+ * shared H2 toast (the MessageItem/PeerList/PrivacyTab pattern: success
+ * «Copied», honest warning on a denied clipboard), and the button keeps the
+ * A5 ≥40 px hit-area floor. Absent hash (a legacy sender) → no line at all:
+ * the callers gate on `meta.hash`, no placeholder is invented. R4 honesty:
+ * the hash proves INTEGRITY and enables out-of-band comparison — no
+ * "safe"/"authentic" claims anywhere in its copy.
+ */
+export function FileHashLine({ hash }: { hash: string }) {
+  const t = useT()
+  const copyHash = () => {
+    void navigator.clipboard
+      ?.writeText(hash)
+      .then(() => {
+        showToast({ kind: 'success', message: t('common.copied') })
+      })
+      .catch(() => {
+        showToast({ kind: 'warning', message: t('common.copyFailed') })
+      })
+  }
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+      <span className="shrink-0">{t('files.hashLabel')}</span>
+      <code title={hash} className="min-w-0 font-mono break-all">
+        {shortFileHash(hash)}
+      </code>
+      <button
+        type="button"
+        aria-label={t('files.copyHash')}
+        title={t('files.copyHash')}
+        onClick={copyHash}
+        className={buttonStyle('secondary', 'shrink-0 px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
+      >
+        {t('common.copy')}
+      </button>
+    </div>
+  )
+}
+
 function DismissButton({ onDismiss }: { onDismiss: () => void }) {
   const t = useT()
   return (
@@ -112,6 +169,12 @@ function FileTransferCard(props: {
       {state === 'offer' && incoming && (
         <div className="mt-2 flex flex-col gap-2">
           <p className="text-sm">{fileOfferText(nick ?? record.peerId)}</p>
+          {/* Issue #299 (task 3) — the content hash joins the consent
+              disclosure: truncated + copyable BEFORE the Accept button, so
+              the receiver can verify or compare out of band while deciding.
+              A legacy sender (no hash) gets NO row — the disclosure stays
+              honest about what the offer carries. */}
+          {meta.hash !== undefined && <FileHashLine hash={meta.hash} />}
           <div className="flex gap-2">
             <button
               type="button"
@@ -192,6 +255,23 @@ function FileTransferCard(props: {
       {state === 'done' && (
         <>
           <p className="mt-1 text-xs text-muted">{t('files.done')}</p>
+          {/* Issue #299 (task 3) — the receiver's verified cue, only when the
+              engine actually verified (receiver + announced hash + match;
+              senders and legacy completions stay cue-less). Shape (✓) + text
+              — never color alone — with the accessible line saying exactly
+              what matched: the received content vs. the announced hash. The
+              copy states integrity, not safety or authenticity (R4). */}
+          {record.hashVerified && (
+            <span
+              role="img"
+              aria-label={t('files.hashVerifiedAria')}
+              title={t('files.hashVerifiedAria')}
+              className="mt-0.5 inline-flex items-center gap-1 text-xs text-accent"
+            >
+              <CheckIcon size={12} />
+              <span>{t('files.hashVerified')}</span>
+            </span>
+          )}
           {/* Images (mime image/*, within the engine's 20 MB cap by
               construction) render inline from the revocable blob URL with
               the sanitized name as alt; everything else gets a download

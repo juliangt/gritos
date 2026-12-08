@@ -1,19 +1,22 @@
 // @vitest-environment jsdom
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ChatLayout } from '../src/components/chat/ChatLayout'
+import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import * as manager from '../src/lib/p2p/roomManager'
 import * as files from '../src/lib/p2p/fileTransfer'
 import type { FileMeta } from '../src/lib/p2p/fileTransfer'
+import { sha256Hex } from '../src/lib/crypto/hashes'
 import { INITIAL_APP_STATE, useAppStore, type Identity } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import {
   FILE_ACCEPT_BUTTON,
   FILE_ATTACH_LABEL,
   FILE_CANCEL_BUTTON,
+  FILE_COPY_HASH,
   FILE_DECLINE_BUTTON,
   FILE_DIALOG_LABEL,
   FILE_DISMISS_BUTTON,
@@ -23,6 +26,9 @@ import {
   FILE_ENC_NOTICE_ROOM,
   FILE_ENC_WARNING_PUBLIC,
   FILE_ENLARGE_IMAGE,
+  FILE_HASH_LABEL,
+  FILE_HASH_VERIFIED_ARIA,
+  FILE_HASH_VERIFIED_TEXT,
   FILE_NO_PEERS_TEXT,
   FILE_OFFER_PENDING_TEXT,
   FILE_PICK_LABEL,
@@ -61,6 +67,14 @@ import {
  * progressbar's aria values), a done image enlarges into the base-Modal
  * titled viewer, and an offer landing in a NON-active conversation raises
  * that conversation's unread badge (cleared on open by setActiveView).
+ *
+ * Issue #299 (task 3) — the content hash joins every disclosure surface:
+ * the consent card shows the truncated hash + full-copy affordance BEFORE
+ * Accept (a legacy offer without a hash shows neither), a verified
+ * completion gains the ✓ cue (a legacy completion stays cue-less), a
+ * checksum-mismatch failure renders the honest failed card with NO download
+ * affordance and no minted URL, and the sender's pre-send preview carries
+ * the same hash line before anything is sent.
  */
 
 const NICK = 'zorro-bravo'
@@ -226,6 +240,22 @@ async function chooseFile(file: File): Promise<void> {
   await act(async () => {
     fireEvent.change(input, { target: { files: [file] } })
   })
+}
+
+/**
+ * Issue #299 (task 3) — clipboard stub for the hash copy affordances (the
+ * messageReactionsUi pattern): `writeText` is a vi.fn the assertions read.
+ */
+function stubClipboard(writeText: ReturnType<typeof vi.fn>): void {
+  Object.defineProperty(window.navigator, 'clipboard', {
+    value: { writeText },
+    configurable: true,
+  })
+}
+
+/** The card form of the 64-char hash: first 8 + `…` + last 8. */
+function shortHash(hash: string): string {
+  return `${hash.slice(0, 8)}…${hash.slice(-8)}`
 }
 
 // ---------------------------------------------------------------------------
@@ -527,6 +557,187 @@ describe('receiver consent flow (real engine, issue #103 phase 4)', () => {
     const cancelled = cardOf('grande.bin')
     expect(within(cancelled).getByText('Cancelled')).toBeInTheDocument()
     expect(within(cancelled).queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Content hash on the cards (issue #299, task 3) — the consent disclosure
+// (truncated hash + full-copy BEFORE Accept), the done-card verified cue,
+// the mismatch failed card and the sender's pre-send hash line. The hash is
+// part of what the consent discloses, so every surface renders it without
+// interaction; a legacy sender (no hash) gets none of it.
+// ---------------------------------------------------------------------------
+
+describe('content hash on the cards (issue #299, task 3)', () => {
+  it('offer card shows the truncated hash BEFORE Accept; Copy carries the full 64 chars', async () => {
+    const { room } = await joinRoomWithA(PUBLIC_ROOM)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    // The FeedbackToast renders app-level; mounted here so the copy
+    // feedback assertion can ride the shared toast (the D13 precedent).
+    render(
+      <>
+        <ChatLayout />
+        <FeedbackToast />
+      </>,
+    )
+
+    const bytes = patternBytes(500)
+    const hash = await sha256Hex(bytes)
+    offerFromA(room, { name: 'captura.png', mime: 'image/png', size: bytes.length, hash })
+
+    // The consent card, before any consent action: truncated monospace form
+    // visible, the full 64 chars only in the tooltip/clipboard — never as
+    // card text.
+    const card = cardOf('captura.png')
+    expect(within(card).getByText(shortHash(hash))).toBeInTheDocument()
+    expect(within(card).queryByText(hash)).not.toBeInTheDocument()
+
+    // The labeled copy affordance puts the FULL hash on the clipboard and
+    // confirms on the shared toast.
+    const copy = within(card).getByRole('button', { name: FILE_COPY_HASH })
+    expect(copy).toHaveAttribute('title', FILE_COPY_HASH)
+    fireEvent.click(copy)
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith(hash)
+    expect(await screen.findByText('Copied')).toBeInTheDocument()
+
+    // Copying is a local affordance: still not one byte on the wire.
+    expect(acksOf(room)).toHaveLength(0)
+    expect(room.action('file-chunk').sends).toHaveLength(0)
+  })
+
+  it('a legacy offer (no hash) renders no hash row and no copy button', async () => {
+    const { room } = await joinRoomWithA(PUBLIC_ROOM)
+    render(<ChatLayout />)
+
+    offerFromA(room, { name: 'viejo.bin', mime: '', size: 10 })
+
+    const card = cardOf('viejo.bin')
+    expect(within(card).getByText(fileOfferText(NICK))).toBeInTheDocument()
+    expect(within(card).queryByText(FILE_HASH_LABEL)).not.toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: FILE_COPY_HASH })).not.toBeInTheDocument()
+  })
+
+  it('a verified completion shows the ✓ cue with its honest accessible line', async () => {
+    const { room } = await joinRoomWithA(PUBLIC_ROOM)
+    render(<ChatLayout />)
+
+    const bytes = patternBytes(700)
+    const meta = offerFromA(room, {
+      name: 'fiable.txt',
+      mime: 'text/plain',
+      size: bytes.length,
+      hash: await sha256Hex(bytes),
+    })
+    const card = cardOf('fiable.txt')
+    fireEvent.click(within(card).getByRole('button', { name: FILE_ACCEPT_BUTTON }))
+    await waitFor(() => expect(acksOf(room)).toHaveLength(1))
+    const fileId = await fileIdOf(meta.id)
+    act(() => {
+      room.receive('file-chunk', makeFrame(fileId, 1, bytes), A.id)
+    })
+    const doneCard = await waitFor(() => {
+      const el = cardOf('fiable.txt')
+      expect(within(el).getByText(FILE_DONE_TEXT)).toBeInTheDocument()
+      return el
+    })
+
+    // Shape (✓ icon) + text, with the accessible line naming exactly what
+    // matched — the received content vs. the announced hash. The role="img"
+    // mark carries the aria-label + title; the visible short text rides
+    // inside it (the DmHeader G2 verified-mark pattern).
+    const cue = within(doneCard).getByRole('img', { name: FILE_HASH_VERIFIED_ARIA })
+    expect(cue).toHaveAttribute('title', FILE_HASH_VERIFIED_ARIA)
+    expect(within(cue).getByText(FILE_HASH_VERIFIED_TEXT)).toBeInTheDocument()
+    // The verified transfer keeps its normal download affordance.
+    expect(within(doneCard).getByRole('link', { name: FILE_DOWNLOAD_BUTTON })).toHaveAttribute(
+      'download',
+      'fiable.txt',
+    )
+  })
+
+  it('a legacy completion (no announced hash) shows no verified cue', async () => {
+    const { room } = await joinRoomWithA(PUBLIC_ROOM)
+    render(<ChatLayout />)
+
+    const bytes = patternBytes(500)
+    const meta = offerFromA(room, { name: 'antiguo.txt', mime: 'text/plain', size: bytes.length })
+    const card = cardOf('antiguo.txt')
+    fireEvent.click(within(card).getByRole('button', { name: FILE_ACCEPT_BUTTON }))
+    await waitFor(() => expect(acksOf(room)).toHaveLength(1))
+    const fileId = await fileIdOf(meta.id)
+    act(() => {
+      room.receive('file-chunk', makeFrame(fileId, 1, bytes), A.id)
+    })
+    await waitFor(() =>
+      expect(within(cardOf('antiguo.txt')).getByText(FILE_DONE_TEXT)).toBeInTheDocument(),
+    )
+
+    // Exactly as before #299: done card, no cue, no hash copy.
+    const doneCard = cardOf('antiguo.txt')
+    expect(within(doneCard).queryByText(FILE_HASH_VERIFIED_TEXT)).not.toBeInTheDocument()
+    expect(
+      within(doneCard).queryByRole('img', { name: FILE_HASH_VERIFIED_ARIA }),
+    ).not.toBeInTheDocument()
+    expect(within(doneCard).queryByRole('button', { name: FILE_COPY_HASH })).not.toBeInTheDocument()
+  })
+
+  it('a checksum mismatch renders the honest failed card with NO download affordance', async () => {
+    const { room } = await joinRoomWithA(PUBLIC_ROOM)
+    render(<ChatLayout />)
+
+    const bytes = patternBytes(500)
+    const meta = offerFromA(room, {
+      name: 'roto.bin',
+      mime: 'application/octet-stream',
+      size: bytes.length,
+      hash: 'a'.repeat(64), // valid shape, wrong content — the engine must refuse
+    })
+    const card = cardOf('roto.bin')
+    fireEvent.click(within(card).getByRole('button', { name: FILE_ACCEPT_BUTTON }))
+    await waitFor(() => expect(acksOf(room)).toHaveLength(1))
+    const fileId = await fileIdOf(meta.id)
+    act(() => {
+      room.receive('file-chunk', makeFrame(fileId, 1, bytes), A.id)
+    })
+    const failedCard = await waitFor(() => {
+      const el = cardOf('roto.bin')
+      within(el).getByText(fileFailureText('checksum-mismatch'))
+      return el
+    })
+
+    // The mismatched content is never surfaced as a file: no link, no
+    // download wording, no minted URL, no blob alive (task-2 invariants,
+    // asserted at the card level).
+    expect(within(failedCard).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(failedCard).queryByText(FILE_DOWNLOAD_BUTTON)).not.toBeInTheDocument()
+    expect(files.getFileTransferRecord(`${A.id}:${meta.id}`)?.url).toBeNull()
+    expect(blobRegistry.size).toBe(0)
+  })
+
+  it('the pre-send preview shows the hash line with a copy button before sending', async () => {
+    const { room } = await joinRoomWithA(PUBLIC_ROOM)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubClipboard(writeText)
+    render(<ChatLayout />)
+    fireEvent.click(screen.getByRole('button', { name: FILE_ATTACH_LABEL }))
+
+    const bytes = patternBytes(700)
+    const hash = await sha256Hex(bytes)
+    await chooseFile(new File([bytes], 'foto.png', { type: 'image/png' }))
+    await flushCrypto()
+
+    // Same truncated + full-copy disclosure as the receiver's card, shown
+    // after size/mime BEFORE the send is confirmed.
+    expect(screen.getByText(FILE_HASH_LABEL)).toBeInTheDocument()
+    expect(screen.getByText(shortHash(hash))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: FILE_COPY_HASH }))
+    expect(writeText).toHaveBeenCalledWith(hash)
+
+    // Still pre-consent: the dialog is open and nothing hit the wire.
+    expect(screen.getByRole('dialog', { name: FILE_DIALOG_LABEL })).toBeInTheDocument()
+    expect(room.action('file-meta').sends).toHaveLength(0)
   })
 })
 

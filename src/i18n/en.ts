@@ -1353,6 +1353,21 @@ export const en = {
   /** Sender-side pending offer line (waiting for the peer's consent). */
   'files.offerPending': 'Offer sent: waiting for the peer to accept it.',
 
+  /**
+   * Issue #299 (task 3) — the content-hash disclosure: the row label of the
+   * receiver's consent card and the sender's pre-send preview (the value
+   * renders truncated, `a1b2c3d4…fedcba98`, in monospace beside a Copy
+   * button whose clipboard and tooltip carry the FULL 64 chars), and the
+   * done card's verified cue — shape (✓) + text, its accessible line naming
+   * exactly what matched. R4 honesty: the hash proves integrity and enables
+   * out-of-band comparison; it never claims safety or authenticity.
+   */
+  'files.hashLabel': 'Content hash (SHA-256)',
+  'files.copyHash': 'Copy hash',
+  'files.hashVerified': 'Hash verified',
+  'files.hashVerifiedAria':
+    'Hash verified: the received content matches the hash announced in the offer.',
+
   /** In-flight lines, per direction; progress bar accessible name. */
   'files.progressSending': 'Sending…',
   'files.progressReceiving': 'Receiving…',
