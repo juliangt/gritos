@@ -1457,6 +1457,77 @@ export const en = {
   'qr.scanNote': 'Point another phone\'s camera at this code to open the room. It only works within this same app.',
 
   // -------------------------------------------------------------------------
+  // setupQr — Settings → Network setup-link & QR generator (issue #279).
+  // Static link/QR that preloads relays, ICE URLs (never TURN credentials),
+  // auto-join preference and an optional room name (never a password — RF-05).
+  // -------------------------------------------------------------------------
+
+  'setupQr.heading': 'Setup QR',
+  'setupQr.description':
+    'Generate a static link or QR code to preload these settings on another device. Settings are only applied after confirmation.',
+  'setupQr.includeRelays': 'Include current relays ({count})',
+  'setupQr.noCustomRelaysHint':
+    'Using the app’s default relays — add custom relays above to include them.',
+  'setupQr.includeIce': 'Include ICE servers ({count})',
+  'setupQr.noIceHint': 'No ICE servers configured above.',
+  /**
+   * Load-bearing privacy disclosure (issue #279): TURN credentials never enter
+   * setup links or QR codes (stripped on both builder and parser paths).
+   * Pinned verbatim in tests/i18nSpanish.test.ts.
+   */
+  'setupQr.credentialsExcludedNote':
+    'TURN credentials are never included in setup links or QR codes.',
+  'setupQr.includeAutoJoin': 'Include auto-join #lobby ({state})',
+  'setupQr.stateOn': 'on',
+  'setupQr.stateOff': 'off',
+  'setupQr.roomLabel': 'Optional room name',
+  'setupQr.roomPlaceholder': 'e.g. lobby',
+  'setupQr.roomPreview': 'Will open #{name}',
+  /**
+   * Load-bearing privacy disclosure (RF-05, issue #279): room passwords have
+   * no parameter by construction and never travel in links or QR codes.
+   * Pinned verbatim in tests/i18nSpanish.test.ts.
+   */
+  'setupQr.noPasswordNote': 'Passwords are never included in links or QR codes.',
+  'setupQr.emptyHint':
+    'Select at least one setting or enter a room name to generate a setup QR.',
+  'setupQr.canvasAria': 'Setup QR code',
+  'setupQr.sizeInfo': '{chars} characters · QR version {version}',
+  'setupQr.denseWarning':
+    'This code is getting dense and may be harder to scan from a printout — consider including fewer servers.',
+  'setupQr.tooLargeError':
+    'This configuration is too large for a setup link (max {max} encoded characters). Uncheck some servers to fit.',
+  /**
+   * Load-bearing scope disclosure (adapted from qr.scanNote): a setup QR only
+   * works within this same deployment/app. Pinned verbatim in
+   * tests/i18nSpanish.test.ts.
+   */
+  'setupQr.sameInstallNote':
+    'Point another device’s camera at this code to open this setup link. It only works within this same app.',
+  'setupQr.downloadButton': 'Download PNG',
+  'setupQr.shareButton': 'Share link',
+  'setupQr.shareTitle': 'gritos — setup link',
+  'setupQr.copied': 'Link copied',
+  'setupQr.copyFailed': 'Could not copy link',
+  /**
+   * Load-bearing consumer disclosures (issue #279, task 3): setup links NEVER
+   * apply silently; the disclosure names every included setting upfront and
+   * states wholesale replacement before the user confirms. Pinned verbatim in
+   * tests/i18nSpanish.test.ts.
+   */
+  'setupQr.disclosureTitle': 'Apply configuration from this link?',
+  'setupQr.disclosureHint':
+    'Review what this link wants to configure. Nothing changes unless you confirm.',
+  'setupQr.disclosureRelaysOne': '{count} relay (replaces your current list)',
+  'setupQr.disclosureRelaysOther': '{count} relays (replaces your current list)',
+  'setupQr.disclosureIceOne': '{count} ICE server (replaces your current list)',
+  'setupQr.disclosureIceOther': '{count} ICE servers (replaces your current list)',
+  'setupQr.disclosureAutoJoin': 'Auto-join #lobby: {state}',
+  'setupQr.applyButton': 'Apply',
+  'setupQr.dismissButton': 'Not now',
+  'setupQr.appliedNotice': 'Configuration applied.',
+
+  // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, spec §12.2):
   // sidebar entry points and the two-role invite/answer exchange. (The
   // DmList marker lived here as the spec-frozen '(no room)' literal until

@@ -1033,6 +1033,63 @@ export const es: Translations = {
   'qr.scanNote': 'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona dentro de esta misma app.',
 
   // -------------------------------------------------------------------------
+  // setupQr — Settings → Network setup-link & QR generator (issue #279).
+  // Tuteo throughout; relay stays the loanword; room is always «sala».
+  // -------------------------------------------------------------------------
+
+  'setupQr.heading': 'QR de configuración',
+  'setupQr.description':
+    'Genera un enlace o código QR estático para precargar estos ajustes en otro dispositivo. Los ajustes solo se aplican tras confirmarlos.',
+  'setupQr.includeRelays': 'Incluir los relays actuales ({count})',
+  'setupQr.noCustomRelaysHint':
+    'Se usan los relays predeterminados de la app — añade relays personalizados arriba para incluirlos.',
+  'setupQr.includeIce': 'Incluir servidores ICE ({count})',
+  'setupQr.noIceHint': 'No hay servidores ICE configurados arriba.',
+  // Load-bearing privacy disclosure (issue #279) — pinned verbatim in
+  // tests/i18nSpanish.test.ts.
+  'setupQr.credentialsExcludedNote':
+    'Las credenciales TURN nunca se incluyen en enlaces ni códigos QR de configuración.',
+  'setupQr.includeAutoJoin': 'Incluir unirse automáticamente a #lobby ({state})',
+  'setupQr.stateOn': 'activado',
+  'setupQr.stateOff': 'desactivado',
+  'setupQr.roomLabel': 'Nombre de sala opcional',
+  'setupQr.roomPlaceholder': 'p. ej. lobby',
+  'setupQr.roomPreview': 'Abrirá #{name}',
+  // Load-bearing privacy disclosure (RF-05, issue #279) — pinned verbatim in
+  // tests/i18nSpanish.test.ts.
+  'setupQr.noPasswordNote': 'Las contraseñas nunca se incluyen en enlaces ni códigos QR.',
+  'setupQr.emptyHint':
+    'Selecciona al menos un ajuste o escribe un nombre de sala para generar un QR de configuración.',
+  'setupQr.canvasAria': 'Código QR de configuración',
+  'setupQr.sizeInfo': '{chars} caracteres · versión QR {version}',
+  'setupQr.denseWarning':
+    'Este código se está volviendo denso y puede costar más escanearlo impreso — prueba a incluir menos servidores.',
+  'setupQr.tooLargeError':
+    'Esta configuración es demasiado grande para un enlace de configuración (máximo {max} caracteres codificados). Desmarca algunos servidores para que quepa.',
+  // Load-bearing scope disclosure (issue #279) — pinned verbatim in
+  // tests/i18nSpanish.test.ts.
+  'setupQr.sameInstallNote':
+    'Apunta la cámara de otro dispositivo a este código para abrir este enlace de configuración. Solo funciona en esta misma aplicación.',
+  'setupQr.downloadButton': 'Descargar PNG',
+  'setupQr.shareButton': 'Compartir enlace',
+  'setupQr.shareTitle': 'gritos — enlace de configuración',
+  'setupQr.copied': 'Enlace copiado',
+  'setupQr.copyFailed': 'No se pudo copiar el enlace',
+  // Load-bearing consumer disclosures (issue #279, task 3) — pinned verbatim
+  // in tests/i18nSpanish.test.ts.
+  'setupQr.disclosureTitle': '¿Aplicar la configuración de este enlace?',
+  'setupQr.disclosureHint':
+    'Revisa qué quiere configurar este enlace. Nada cambia si no lo confirmas.',
+  'setupQr.disclosureRelaysOne': '{count} relay (reemplaza tu lista actual)',
+  'setupQr.disclosureRelaysOther': '{count} relays (reemplaza tu lista actual)',
+  'setupQr.disclosureIceOne': '{count} servidor ICE (reemplaza tu lista actual)',
+  'setupQr.disclosureIceOther': '{count} servidores ICE (reemplaza tu lista actual)',
+  'setupQr.disclosureAutoJoin': 'Unirse automáticamente a #lobby: {state}',
+  'setupQr.applyButton': 'Aplicar',
+  'setupQr.dismissButton': 'Ahora no',
+  'setupQr.appliedNotice': 'Configuración aplicada.',
+
+  // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, §12.2). (The
   // DmList marker lived here as the spec-frozen '(no room)' literal until
   // audit I3 moved it to the translated `dm.*Mark*` keys — §10.10.)

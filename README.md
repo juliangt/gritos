@@ -65,6 +65,7 @@ A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling 
 - **Slash commands** — `/nick` `/room` `/dm` `/me` `/rooms` `/clear` `/leave` `/help`, with inline autocomplete; unknown verbs are never sent.
 - **Emoji reactions** — seven whitelisted reactions aggregated under the bubble; cosmetic, never persisted.
 - **Relay picker at first run** — a collapsed "Relays" disclosure on the home screen: keep the bundled defaults or pick your own discovery relays before the first connection exists (catalog checkboxes or hand-added `wss://` URLs, up to 5); a chosen list replaces the defaults and persists instantly.
+- **Setup QR** — share your network setup, not your secrets: a Settings → Network generator packs your relays, credential-free ICE servers and the auto-join preference (plus an optional room name) into a static `#setup=` link or QR that preloads another device's first visit. Scanning discloses exactly what it would change and writes nothing until confirmed; room passwords and TURN credentials never enter a link; PNG download + native share; origin-locked to the deployment — a printed code stops working if the domain moves.
 - **Privacy controls** — mute by fingerprint, panic wipe, identity regeneration, transport-identity reset; only five `gritos:*` keys ever touch `localStorage`.
 - **Installable PWA** — offline app shell, exact connection states, explicit "new version available" toast.
 

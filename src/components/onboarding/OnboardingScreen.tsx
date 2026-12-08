@@ -4,6 +4,7 @@ import { RoomPicker, type RoomMode } from './RoomPicker'
 import { RelayPicker } from './RelayPicker'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { SetupLinkDisclosure } from '../common/SetupLinkDisclosure'
 import { Spinner } from '../common/Spinner'
 import { StyledSelect } from '../common/StyledSelect'
 import { BrandMark } from '../common/BrandMark'
@@ -14,6 +15,7 @@ import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useAppStore, type ThemeChoice } from '../../stores/useAppStore'
 import { clearRoomHash, parseRoomHash } from '../../lib/shareLinks'
+import { parseSetupHash, setupPayloadToSettingsPatch } from '../../lib/setupLinks'
 import { setLanguagePreference, useT, type LanguageSetting } from '../../i18n/index'
 import { LANGUAGE_OPTIONS, THEME_OPTIONS } from '../settings/appearanceOptions'
 
@@ -127,6 +129,12 @@ export function OnboardingScreen() {
   // parse now also carries the sealed flag: a flagged link renders the
   // passphrase prompt below and its join goes out as the options object.
   const [linkedRoom] = useState(() => parseRoomHash(window.location.hash))
+  // Issue #279 (task 3) — setup configuration carried by `#setup=<b64>`, read
+  // once on mount. Never applied silently: only an explicit Apply click writes
+  // to settings, and both Apply and Not now consume the hash so a reload never
+  // re-asks or re-applies.
+  const [pendingSetup, setPendingSetup] = useState(() => parseSetupHash(window.location.hash))
+  const [setupApplied, setSetupApplied] = useState(false)
   // Issue #294 — the sealed deep-link passphrase draft (and its G8 eye
   // state), collected INSIDE the enter form when the link is flagged: the
   // join only happens on 'Enter', so the field IS the before-join prompt.
@@ -169,6 +177,23 @@ export function OnboardingScreen() {
     setRoomError(null)
   }
 
+  // Issue #279 (task 3) — explicit confirm-to-apply for `#setup=` deep links.
+  // Settings are NEVER written on mount or on Enter without clicking Apply;
+  // both Apply and Not now clear the hash so a reload never re-asks.
+  const applySetup = () => {
+    if (pendingSetup === null) return
+    setSettings(setupPayloadToSettingsPatch(pendingSetup))
+    setPendingSetup(null)
+    setSetupApplied(true)
+    clearRoomHash()
+  }
+
+  const dismissSetup = () => {
+    if (pendingSetup === null) return
+    setPendingSetup(null)
+    clearRoomHash()
+  }
+
   const enter = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (busyRef.current) return
@@ -181,10 +206,11 @@ export function OnboardingScreen() {
       return
     }
 
-    // Issue #41 — the authoritative hash re-read (the mount read is
-    // display-only). One read serves both the #294 sealed refusal below and
-    // the join at the end of the sequence.
-    const linked = parseRoomHash(window.location.hash)
+    // Issue #41 + #279 — re-read the hash when still present, falling back to
+    // the mount-time `linkedRoom` when clicking Apply / Not now on a companion
+    // `#setup=` disclosure already consumed the hash. One read serves both the
+    // #294 sealed refusal below and the join at the end of the sequence.
+    const linked = parseRoomHash(window.location.hash) ?? linkedRoom
     // Issue #294 — a flagged link REQUIRES the passphrase before any join:
     // the refusal lands here, before the identity exists (the same
     // no-half-entered discipline as the checks above) — the reused inline
@@ -240,6 +266,15 @@ export function OnboardingScreen() {
         }
         setSettings({ autoJoinLobby: false })
       }
+    }
+
+    // Issue #279 — pressing Enter directly without clicking Apply leaves
+    // settings untouched (zero silent writes), dismisses the disclosure and
+    // consumes the hash BEFORE `enterWithNickname` mounts ChatLayout so the
+    // chat shell never re-prompts on the same setup link.
+    if (pendingSetup !== null) {
+      setPendingSetup(null)
+      clearRoomHash()
     }
 
     busyRef.current = true
@@ -345,6 +380,31 @@ export function OnboardingScreen() {
         <h1 className="text-5xl font-bold tracking-tight">gritos</h1>
         <p className="max-w-md text-center text-sm text-muted">{t('onboarding.tagline')}</p>
       </div>
+
+      {/* Issue #279 (task 3) — confirm-to-apply disclosure for `#setup=` deep
+          links. Rendered OUTSIDE `<form>` so Apply / Not now never submit
+          onboarding; buttons disable while Entering… just like RelayPicker. */}
+      {pendingSetup !== null && (
+        <section
+          aria-label={t('setupQr.disclosureTitle')}
+          className="w-full max-w-sm rounded-lg border border-border-strong bg-surface p-4"
+        >
+          <SetupLinkDisclosure
+            payload={pendingSetup}
+            onApply={applySetup}
+            onDismiss={dismissSetup}
+            disabled={entering}
+          />
+        </section>
+      )}
+      {setupApplied && (
+        <p
+          role="status"
+          className="w-full max-w-sm rounded-lg border border-border border-l-4 border-l-accent bg-surface px-3 py-2 text-xs text-muted"
+        >
+          {t('setupQr.appliedNotice')}
+        </p>
+      )}
 
       <form
         aria-label={t('onboarding.formAria')}
