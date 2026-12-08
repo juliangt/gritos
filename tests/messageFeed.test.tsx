@@ -110,11 +110,13 @@ describe('MessageFeed TTL expiry separator (issue #96)', () => {
       />,
     )
     // Same rendering path as the FIFO separator: a muted centered line at
-    // the top of the log, above the history.
+    // the top of the reading column, above the history (issue #312 moved
+    // the column inside the full-width log).
     const line = screen.getByText('— 2 expired messages —')
     expect(line).toBeInTheDocument()
     expect(line.className).toBe('my-1 text-center text-xs text-muted')
-    expect(container.querySelector('[role="log"]')?.firstElementChild).toBe(line)
+    const column = container.querySelector('[role="log"]')?.firstElementChild as HTMLElement
+    expect(column).toContainElement(line)
   })
 
   it('pluralizes the count exactly like the other feed counters', () => {
@@ -329,9 +331,12 @@ describe('MessageFeed recovered separator + dimming (issue #102)', () => {
     const line = screen.getByText('— messages recovered from peers —')
     expect(line).toBeInTheDocument()
     // Same rendering path as the FIFO/expired separators: a muted centered
-    // line at the top of the log.
+    // line at the top of the reading column (issue #312 moved the column
+    // inside the full-width log — and the column carries the max-w-3xl cap).
     expect(line.className).toBe('my-1 text-center text-xs text-muted')
-    expect(container.querySelector('[role="log"]')?.firstElementChild).toBe(line)
+    const column = container.querySelector('[role="log"]')?.firstElementChild as HTMLElement
+    expect(column).toHaveClass('max-w-3xl')
+    expect(column).toContainElement(line)
   })
 
   it('renders nothing when no rows were recovered', () => {
@@ -377,7 +382,8 @@ describe('MessageFeed recovered separator + dimming (issue #102)', () => {
       />,
     )
     const log = screen.getByRole('log')
-    const rows = [...log.children].filter((child) => child.tagName === 'DIV')
+    const column = log.firstElementChild as HTMLElement
+    const rows = [...column.children].filter((child) => child.tagName === 'DIV')
     expect(rows).toHaveLength(2)
     expect(rows[0]?.className).not.toContain('opacity-70')
     expect(rows[1]?.className).toContain('opacity-70')
@@ -629,8 +635,9 @@ describe('MessageItem own-row structure (audit D4)', () => {
     // cluster keeps the muted text-xs sizing on the text baseline.
     expect(meta).toHaveClass('inline-flex', 'items-baseline', 'whitespace-nowrap')
     expect(meta).toHaveClass('text-xs', 'text-muted')
-    // The body keeps its wrapping bound.
-    expect(body).toHaveClass('max-w-[85%]', 'break-words')
+    // The body keeps its wrapping bound (issue #312 caps desktop bubbles
+    // at 75 % from the sm edge).
+    expect(body).toHaveClass('max-w-[85%]', 'sm:max-w-[75%]', 'break-words')
   })
 
   it('receipts keep their aria-labels exactly (pending and delivered)', () => {
@@ -1065,10 +1072,10 @@ describe('MessageFeed author grouping (audit D5)', () => {
     return { ...makeMessages(1)[0]!, ...overrides }
   }
 
-  /** The feed's message rows (div children of the log; separators are `<p>`). */
+  /** The feed's message rows (div children of the centered column; separators are `<p>`). */
   function feedRows(): HTMLElement[] {
-    const log = screen.getByRole('log')
-    return [...log.children].filter((child) => child.tagName === 'DIV') as HTMLElement[]
+    const column = screen.getByRole('log').firstElementChild as HTMLElement
+    return [...column.children].filter((child) => child.tagName === 'DIV') as HTMLElement[]
   }
 
   beforeEach(() => {
@@ -1857,5 +1864,51 @@ describe('MessageItem soft bubbles & grouped corner rhythm (issue #311)', () => 
     render(<MessageFeed {...feedProps()} messages={[row()]} />)
     const log = screen.getByRole('log')
     expect(log).toHaveClass('overflow-x-hidden', 'overflow-y-auto')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #312 — the reading column: the `role="log"` scroller stays
+// full-width (`h-full w-full`) while everything it renders rides inside a
+// centered `max-w-3xl` column, so wide panes keep a comfortable line
+// length. The column keeps the feed's uniform 6 px gap (issue #311's
+// `-mt-0.5` grouping reference) and carries no overflow classes, so the
+// ⋯ dropdown and the beside-bubble rails never clip.
+// ---------------------------------------------------------------------------
+
+describe('MessageFeed reading column (issue #312)', () => {
+  function feedProps() {
+    return {
+      peers: [],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  function row(): Message {
+    return makeMessages(1)[0]!
+  }
+
+  afterEach(cleanup)
+
+  it('centers the feed content in a max-w-3xl column inside the full-width scroller (issue #312)', () => {
+    render(<MessageFeed {...feedProps()} messages={[row()]} />)
+    const log = screen.getByRole('log')
+    expect(log).toHaveClass('h-full', 'w-full', 'overflow-x-hidden', 'overflow-y-auto')
+    expect(log).not.toHaveClass('max-w-3xl')
+    const column = log.firstElementChild as HTMLElement
+    expect(column).toHaveClass(
+      'mx-auto',
+      'w-full',
+      'max-w-3xl',
+      'flex',
+      'flex-col',
+      'gap-1.5',
+      'px-4',
+      'py-3',
+    )
+    expect(column).toContainElement(screen.getByText('hola 0').closest('.group') as HTMLElement)
   })
 })

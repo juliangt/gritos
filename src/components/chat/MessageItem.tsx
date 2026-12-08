@@ -196,7 +196,9 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  *
  * Issue #311 — bubble geometry and the hover rail. The bubble is the row's
  * FIRST element (`data-bubble`, `max-w-[85%]` with `min-w-0` — a wide code
- * block scrolls horizontally inside instead of stretching the row) and
+ * block scrolls horizontally inside instead of stretching the row; issue
+ * #312 tightens the cap to `sm:max-w-[75%]` from the 640 px edge, so
+ * desktop bubbles read comfortably inside the centered reading column) and
  * deliberately ships NO `overflow-hidden`, so the ⋯ menu dropdown and the
  * A5 `before:-inset-3` hit areas never clip against the rounded corners.
  * Corner rhythm: the feed also derives `groupedAfter` (this row continues
@@ -710,7 +712,7 @@ export const MessageItem = memo(function MessageItem(props: {
           corners follow the grouped rhythm (bubbleRadiusClass). */}
       <div
         data-bubble={own ? 'own' : 'other'}
-        className={`relative max-w-[85%] min-w-0 break-words border px-3 py-2 text-sm leading-relaxed ${
+        className={`relative max-w-[85%] sm:max-w-[75%] min-w-0 break-words border px-3 py-2 text-sm leading-relaxed ${
           own
             ? 'border-bubble-own-border bg-bubble-own'
             : 'border-bubble-other-border bg-bubble-other'
