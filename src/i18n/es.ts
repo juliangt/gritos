@@ -215,8 +215,10 @@ export const es: Translations = {
 
   'settings.invalidRoomName':
     'Solo letras minúsculas, números, guiones y guiones bajos (1–32 caracteres)',
+  // Issue #313, task 7 — the ONE Private statement, single-sourced: the join
+  // popover and the onboarding RoomPicker render this same key.
   'settings.encryptedRoomHint':
-    'Quien no tenga la contraseña no encontrará esta sala. Su nombre nunca se guarda en este navegador.',
+    'Solo las personas con la contraseña encuentran esta sala; los mensajes viajan cifrados y su nombre nunca se guarda en este navegador.',
   'settings.emptyRoomPassword': 'Escribe una contraseña para la sala cifrada',
 
   // Phase 3 — the inline literals of the modal itself and its three tabs. The
@@ -826,22 +828,22 @@ export const es: Translations = {
 
   // Issue #294 — the sealed room (the third join kind: the link finds the
   // room, the messages travel sealed under a password that never travels):
-  // the mode label (open decision 3: «sala sellada»), the honest picker
-  // hint (the link finds the sala; the content is sealed; the metadata
-  // trade-off echoed) and THE load-bearing disclosure — sealed ≠ hidden:
-  // presence, nickname, join/leave, typing and IP stay visible to anyone
-  // in the swarm, only message content, files and recovered history are
-  // sealed (pinned verbatim in tests/i18nSpanish.test.ts, like the #292
+  // the mode label (open decision 3: «Sellada»), the honest picker
+  // hint (the link or the name finds the sala; the content is sealed; the
+  // metadata trade-off echoed) and THE load-bearing disclosure — sealed ≠
+  // hidden: presence, nickname, join/leave, typing and IP stay visible to
+  // anyone in the swarm, only message content, files and recovered history
+  // are sealed (pinned verbatim in tests/i18nSpanish.test.ts, like the #292
   // room hints). The share/QR caveat nuance (Task 6): the link carries no
   // password, whoever opens it is asked for the room password to read. The
   // passphrase row reuses the password-room keys above without re-wording
   // (settings.encryptedRoomHint does NOT carry over: its first clause is
   // the password room's promise and is false in this mode).
-  'sidebar.sealedRoomLabel': 'Sala sellada',
+  'sidebar.sealedRoomLabel': 'Sellada',
   'sidebar.sealedRoomHint':
-    'El enlace encuentra la sala; los mensajes viajan sellados bajo una contraseña que nunca viaja. Quien tenga el enlace puede ver quién está en la sala, pero solo la contraseña abre los mensajes.',
+    'El enlace o el nombre encuentra la sala; los mensajes quedan sellados bajo una contraseña que nunca viaja.',
   'sidebar.sealedMetadataNote':
-    'Una sala sellada no es oculta: cualquiera con el enlace (o que adivine el nombre de la sala) puede ver que estás ahí — tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP. Solo los mensajes, los archivos y el historial recuperado quedan sellados bajo la contraseña.',
+    'Una sala sellada no es oculta: quien tenga el enlace (o adivine el nombre) ve tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP — solo los mensajes, los archivos y el historial recuperado quedan sellados.',
   'sidebar.sealedShareCaveat':
     'El enlace no contiene ninguna contraseña: quien lo abra tendrá que escribir la contraseña de la sala para leer los mensajes.',
 
@@ -1285,9 +1287,10 @@ export const es: Translations = {
   // Privada password row REUSES the join popover's keys
   // (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
   // settings.emptyRoomPassword, settings.encryptedRoomHint) — no re-wording
-  // of load-bearing privacy strings. The two hints are the honest-privacy
-  // contract (R7): a public room's name IS its address, Privada the real
-  // isolation — pinned verbatim in tests/i18nSpanish.test.ts. The example in
+  // of load-bearing privacy strings. The public hint is the honest-privacy
+  // contract (R7): a public room's name IS its address — pinned verbatim in
+  // tests/i18nSpanish.test.ts; issue #313, task 7 — the Private contract
+  // rides the single-sourced `settings.encryptedRoomHint` instead. The example in
   // the placeholder is DATA (a real `fog`+`still`+`fox`+`bold` draw of
   // lib/nickname's wordlists), identical in both locales like 'zorro-bravo'.
   // Issue #313, task 6 — the collapsed disclosure's heading button: the
@@ -1301,10 +1304,12 @@ export const es: Translations = {
   'onboarding.roomSurpriseAria': 'Generar otro nombre de sala',
   'onboarding.roomModePublic': 'Pública',
   'onboarding.roomModePrivate': 'Privada',
+  // Issue #313, task 7 — the public hint is the minimal honest one-liner (the
+  // name IS the address); the Private counterpart (`roomPrivateHint`) is
+  // gone: the single-sourced `settings.encryptedRoomHint` under the password
+  // row carries the whole Private contract now.
   'onboarding.roomPublicHint':
-    'Una sala pública está abierta a cualquiera que conozca o adivine su nombre. Para una sala que solo pueda encontrar tu gente, elige Privada y comparte la contraseña solo con tu gente.',
-  'onboarding.roomPrivateHint':
-    'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
+    'Cualquier persona que conozca o adivine este nombre puede entrar en la sala.',
 
   // Issue #288 — el selector de relays de la pantalla de acceso: el resumen
   // de elegidos (par de plural …One/…Other junto a la línea de

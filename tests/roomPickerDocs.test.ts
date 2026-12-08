@@ -54,7 +54,9 @@ const referencedKeys = [...roomPickerRaw.matchAll(/\bt\('([a-z][a-zA-Z0-9.]*)'\)
 
 /** The onboarding section's own keys — the drift-prone new copy. Issue
  * #313, task 6 — the collapsed disclosure's heading button is the
- * section's visible title (the skip hint is deduped away). */
+ * section's visible title (the skip hint is deduped away). Issue #313,
+ * task 7 — the Private hint key is gone too: the Private contract is the
+ * reused `settings.encryptedRoomHint` (in REUSED_KEYS below). */
 const SECTION_KEYS = [
   'onboarding.roomConfigToggle',
   'onboarding.roomLabel',
@@ -64,7 +66,6 @@ const SECTION_KEYS = [
   'onboarding.roomModePublic',
   'onboarding.roomModePrivate',
   'onboarding.roomPublicHint',
-  'onboarding.roomPrivateHint',
 ] as const
 
 /** The popover keys the section reuses verbatim (the copy contract).

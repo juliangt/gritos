@@ -86,7 +86,7 @@ describe('JoinRoomPopover — the 3-way mode pick (issue #294, decision 1)', () 
 
     expect(screen.getByRole('radio', { name: 'Public' })).toBeChecked()
     expect(screen.getByRole('radio', { name: 'Private' })).not.toBeChecked()
-    expect(screen.getByRole('radio', { name: 'Sealed room' })).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Sealed' })).not.toBeChecked()
     // No secret row and no disclosures while Public.
     expect(screen.queryByLabelText('Room password')).not.toBeInTheDocument()
     expect(screen.queryByText(ENCRYPTED_ROOM_HINT)).not.toBeInTheDocument()
@@ -122,7 +122,7 @@ describe('JoinRoomPopover — Private mode (the RF-05 password room, unchanged b
     pickMode('Private')
     expect(screen.getByLabelText('Room password')).toBeEnabled()
     expect(screen.getByText(ENCRYPTED_ROOM_HINT)).toHaveTextContent(
-      'Whoever lacks the password will not find this room.',
+      'Only people with the password can find this room',
     )
     // The Private row carries NO sealed disclosure: the password room's
     // promise (settings.encryptedRoomHint) is true here, the sealed pair
@@ -175,7 +175,7 @@ describe('JoinRoomPopover — Sealed mode (issue #294)', () => {
   it('reveals the reused password row under BOTH honest disclosures, without the password-room promise', () => {
     render(<JoinRoomPopover onJoined={vi.fn()} />)
 
-    pickMode('Sealed room')
+    pickMode('Sealed')
 
     // The reused row (same keys as Private — the row reads the same in
     // both modes).
@@ -204,7 +204,7 @@ describe('JoinRoomPopover — Sealed mode (issue #294)', () => {
     fireEvent.change(screen.getByLabelText('Room name'), {
       target: { value: 'sellada' },
     })
-    pickMode('Sealed room')
+    pickMode('Sealed')
     fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))
 
     expect(screen.getByRole('alert')).toHaveTextContent(EMPTY_ROOM_PASSWORD_TEXT)
@@ -218,7 +218,7 @@ describe('JoinRoomPopover — Sealed mode (issue #294)', () => {
     fireEvent.change(screen.getByLabelText('Room name'), {
       target: { value: 'Mi Sala' },
     })
-    pickMode('Sealed room')
+    pickMode('Sealed')
     fireEvent.change(screen.getByLabelText('Room password'), {
       target: { value: 'frase-secreta' },
     })
@@ -246,7 +246,7 @@ describe('JoinRoomPopover — Sealed mode (issue #294)', () => {
     render(<JoinRoomPopover onJoined={vi.fn()} />)
 
     fireEvent.change(screen.getByLabelText('Room name'), { target: { value: 'sellada' } })
-    pickMode('Sealed room')
+    pickMode('Sealed')
     fireEvent.change(screen.getByLabelText('Room password'), { target: { value: 'frase' } })
     fireEvent.submit(screen.getByRole('form', { name: 'Join by name' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Active room limit reached (1)')
@@ -298,7 +298,7 @@ describe('password show/hide toggle (audit G8)', () => {
   it('the Sealed row shares the same eye contract', () => {
     render(<JoinRoomPopover onJoined={vi.fn()} />)
 
-    pickMode('Sealed room')
+    pickMode('Sealed')
     expect(screen.getByLabelText('Room password')).toHaveAttribute('type', 'password')
     fireEvent.click(screen.getByRole('button', { name: 'Show password' }))
     expect(screen.getByLabelText('Room password')).toHaveAttribute('type', 'text')

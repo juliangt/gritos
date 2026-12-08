@@ -342,15 +342,15 @@ export function RoomPicker({
             />
 
             {/* R7 — the honest-privacy contract of the CURRENT pick, in plain
-                language (a public room's name IS its address; Private the real
-                isolation; Sealed the #294 pair — what the mode does, then the
-                load-bearing sealed ≠ hidden disclosure, at pick time exactly
-                like the popover renders them under its own control). */}
+                language (a public room's name IS its address; Sealed the #294
+                pair — what the mode does, then the load-bearing sealed ≠
+                hidden disclosure, at pick time exactly like the popover
+                renders them under its own control). Issue #313, task 7 —
+                Private has no dedicated paragraph: its whole contract is the
+                single-sourced `settings.encryptedRoomHint` rendered by
+                PasswordRow under the password row. */}
             {mode === 'public' && (
               <p className="text-xs text-muted">{t('onboarding.roomPublicHint')}</p>
-            )}
-            {mode === 'private' && (
-              <p className="text-xs text-muted">{t('onboarding.roomPrivateHint')}</p>
             )}
             {mode === 'sealed' && (
               <>

@@ -238,7 +238,7 @@ describe('RoomPicker Surprise (issue #292, injected draw)', () => {
 })
 
 describe('RoomPicker mode pick (issue #292, R7)', () => {
-  it('flipping to Private reveals the password row + the private hint and hides the public hint; flipping back reverses', () => {
+  it('flipping to Private reveals the password row + the encrypted-room hint and hides the public hint; flipping back reverses', () => {
     render(<Harness />)
     openConfig()
 
@@ -251,15 +251,15 @@ describe('RoomPicker mode pick (issue #292, R7)', () => {
 
     expect(modeRadio('private')).toBeChecked()
     expect(modeRadio('public')).not.toBeChecked()
-    expect(screen.getByText(en['onboarding.roomPrivateHint'])).toBeInTheDocument()
     expect(screen.queryByText(en['onboarding.roomPublicHint'])).toBeNull()
     expect(passwordInput()).toBeInTheDocument()
+    // Issue #313, task 7 — the single-sourced hint IS the whole Private
+    // contract now (no dedicated paragraph beside it).
     expect(screen.getByText(en['settings.encryptedRoomHint'])).toBeInTheDocument()
 
     fireEvent.click(modeRadio('public'))
 
     expect(screen.getByText(en['onboarding.roomPublicHint'])).toBeInTheDocument()
-    expect(screen.queryByText(en['onboarding.roomPrivateHint'])).toBeNull()
     expect(screen.queryByLabelText(en['sidebar.roomPasswordAria'])).toBeNull()
     expect(screen.queryByText(en['settings.encryptedRoomHint'])).toBeNull()
   })
@@ -300,7 +300,6 @@ describe('RoomPicker sealed segment (issue #294, task 8)', () => {
     expect(screen.getByText(en['sidebar.sealedMetadataNote'])).toBeInTheDocument()
     // Neither plain-mode hint stands next to them.
     expect(screen.queryByText(en['onboarding.roomPublicHint'])).toBeNull()
-    expect(screen.queryByText(en['onboarding.roomPrivateHint'])).toBeNull()
     // The reused row (sidebar.roomPassword* keys verbatim), and the
     // popover's exact omission: settings.encryptedRoomHint is the password
     // room's promise (whoever lacks the password cannot find the room) and
@@ -498,7 +497,9 @@ describe('RoomPicker es locale (issue #119)', () => {
     // Issue #294 task 8 — the third segment translates through the reused
     // sidebar.sealedRoomLabel (the popover's own es value).
     expect(screen.getByRole('radio', { name: es['sidebar.sealedRoomLabel'] })).toBeInTheDocument()
-    expect(screen.getByText(es['onboarding.roomPrivateHint'])).toBeInTheDocument()
+    // Issue #313, task 7 — the Private contract is the single-sourced hint,
+    // translated through the shared key.
+    expect(screen.getByText(es['settings.encryptedRoomHint'])).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: es['onboarding.roomSurpriseAria'] }),
     ).toBeInTheDocument()

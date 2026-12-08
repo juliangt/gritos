@@ -321,11 +321,14 @@ export const en = {
 
   /** Join form (RF-02/RF-05): inline validation, the encrypted-room hint
    * (issue #31: a password room's name is never saved in this browser) and
-   * the empty-password error. */
+   * the empty-password error. Issue #313, task 7 — this hint is the ONE
+   * Private statement: the join popover and the onboarding RoomPicker render
+   * the same key (single-sourced, zero drift), and the picker's dedicated
+   * `onboarding.roomPrivateHint` is gone with this upgrade. */
   'settings.invalidRoomName':
     'Only lowercase letters, numbers, hyphens and underscores (1–32 characters)',
   'settings.encryptedRoomHint':
-    'Whoever lacks the password will not find this room. Its name is never saved in this browser.',
+    'Only people with the password can find this room; messages travel encrypted, and its name is never saved in this browser.',
   'settings.emptyRoomPassword': 'Write a password for the encrypted room',
 
   /**
@@ -1180,14 +1183,14 @@ export const en = {
    * reuses the password-room keys above (sidebar.roomPassword*,
    * sidebar.show/hidePasswordAria) — the row reads the same in both modes.
    * `settings.encryptedRoomHint` deliberately does NOT carry over: its
-   * first clause (whoever lacks the password cannot find the room) is the
+   * first clause (only people with the password can find the room) is the
    * password room's promise and is false in this mode.
    */
-  'sidebar.sealedRoomLabel': 'Sealed room',
+  'sidebar.sealedRoomLabel': 'Sealed',
   'sidebar.sealedRoomHint':
-    'The link finds the room; the messages travel sealed under a password that never travels. Whoever has the link can see who is in the room, but only the password opens the messages.',
+    'The link or the name finds the room; the messages stay sealed under a password that never travels.',
   'sidebar.sealedMetadataNote':
-    'A sealed room is not hidden: anyone with the link (or anyone who guesses the room name) can see that you are there — your nickname, when you join or leave, when you type and your IP address. Only the messages, files and recovered history stay sealed under the password.',
+    'A sealed room is not hidden: whoever has the link (or guesses the name) sees your nickname, when you join or leave, when you type and your IP address — only messages, files and recovered history stay sealed.',
   'sidebar.sealedShareCaveat':
     'The link contains no password: whoever opens it will be asked for the room password to read the messages.',
 
@@ -1834,14 +1837,12 @@ export const en = {
   /** R7 — the honest-privacy contract in plain language, pinned verbatim in
    * tests/i18nSpanish.test.ts: a public room is a namespace (its name IS the
    * address; the random prefill only makes an accidental meeting unlikely,
-   * never impossible), Private the real isolation. */
+   * never impossible). Issue #313, task 7 — the minimal one-liner; the
+   * Private counterpart (`onboarding.roomPrivateHint`) is gone: the
+   * single-sourced `settings.encryptedRoomHint` under the password row is
+   * the whole Private contract now. */
   'onboarding.roomPublicHint':
-    'A public room is open to anyone who knows or guesses its name. For a room only your people can find, choose Private and share the password with them.',
-  /** R7 — §9.4 in plain language: the discovery address derives from name
-   * and password TOGETHER, and §9.3 seals the messages with it. Pinned
-   * verbatim in tests/i18nSpanish.test.ts. */
-  'onboarding.roomPrivateHint':
-    'With a password, the name is combined with it: only people you give BOTH to can join, and messages travel encrypted.',
+    'Anyone who knows or guesses this name can join the room.',
 
   /**
    * Issue #288 — the relay picker on the onboarding screen: the chosen-count
