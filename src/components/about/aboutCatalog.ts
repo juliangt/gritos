@@ -376,3 +376,58 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`
+
+/**
+ * The single renderer behind `public/third-party-notices.txt` (issue #289,
+ * task 2): the standalone notice document served next to the app, so a
+ * hosted dist/ carries the third-party licenses outside the UI. One source,
+ * two outputs — the file is generated from this function's return value and
+ * must never be hand-edited away from it: `tests/thirdPartyNotices.test.ts`
+ * pins the file to these exact bytes (byte equality, trailing newline
+ * included), so a catalogue edit regenerates the notice instead of
+ * silencing the guard.
+ *
+ * Pure string building over the catalogue's runtime entries and
+ * `MIT_PERMISSION_TEXT` — no new imports, no DOM, no React, no Node APIs —
+ * so the About tab (task 3) can reuse the same facts unchanged. The section
+ * headings are plain-text furniture of the notice document only; they are
+ * NOT the i18n UI strings the About page renders.
+ */
+export function renderThirdPartyNotices(): string {
+  // The shipped scope only: the notice announces what runs in the
+  // visitor's browser, never the toolchain (tests/thirdPartyNotices.test.ts
+  // asserts no build-scope name appears in the output).
+  const runtime = ABOUT_CATALOG.filter((entry) => entry.scope === 'runtime')
+  // One block per library, each ending in a newline and joined with a
+  // newline: exactly one blank line between entries, and the last block
+  // still owns the blank line that precedes the next section.
+  const libraryBlocks = runtime
+    .map(
+      (entry) =>
+        `${entry.name} ${entry.version}\nCopyright line: ${entry.copyright}\nRepository: ${entry.repository}\n`,
+    )
+    .join('\n')
+  return `gritos — third-party software notices
+=====================================
+
+This file lists the open-source libraries the gritos application ships in its browser bundle. Every one of them is MIT-licensed; each entry below states the library's copyright line together with the exact version and repository that shipped, and the MIT permission text that covers them all is printed once in the next section. gritos itself is licensed under the MIT License too — its own notice closes this file.
+
+Libraries in the app
+--------------------
+
+${libraryBlocks}
+The MIT license
+---------------
+
+${runtime.map((entry) => entry.copyright).join('\n')}
+
+${MIT_PERMISSION_TEXT}
+
+gritos' own license
+-------------------
+
+gritos is licensed under the MIT License — Copyright (c) 2026 Julián Garcia Tuñón.
+The permission text above covers gritos as well. The full license file lives in the
+repository: https://github.com/juliangt/gritos/blob/main/LICENSE
+`
+}
