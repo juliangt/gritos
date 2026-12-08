@@ -122,13 +122,14 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
 
   it('pins the onboarding relay disclosures (#288)', () => {
     // The relay picker's privacy note (what a relay operator can and cannot
-    // see) and the discovery cost of a custom list (who will and will not
-    // find you) — both load-bearing, so verbatim pins.
+    // see) and the discovery cost of a custom list (agree on a common relay
+    // with the people you want to meet) — both load-bearing, so verbatim
+    // pins. Issue #313, task 8 — the custom hint tightened to one sentence.
     expect(es['onboarding.relaysPrivacyNote']).toBe(
       'Quien opera un relay ve tu dirección IP y cuándo te conectas, nunca el contenido de tus mensajes.',
     )
     expect(es['onboarding.relaysCustomHint']).toBe(
-      'Solo se contacta con los relays que elijas. Las personas que usen otros relays no te encontrarán aquí, así que queda con ellas en un relay común.',
+      'Solo se contacta con los relays que elijas: queda con la gente que quieres encontrar en un relay común.',
     )
   })
 
@@ -239,8 +240,9 @@ describe('relay picker copy (issue #288)', () => {
   })
 
   it('pins the chosen-relays summary plural pair in both es forms', () => {
-    expect(es['onboarding.relaysSummaryOne']).toBe('Relays: {count} elegido')
-    expect(es['onboarding.relaysSummaryOther']).toBe('Relays: {count} elegidos')
+    // Issue #313, task 8 — the terse "Relays: N custom" summary.
+    expect(es['onboarding.relaysSummaryOne']).toBe('Relays: {count} personalizado')
+    expect(es['onboarding.relaysSummaryOther']).toBe('Relays: {count} personalizados')
   })
 })
 

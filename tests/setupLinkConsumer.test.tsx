@@ -276,7 +276,7 @@ describe('OnboardingScreen setup-link consumer (fresh visitor)', () => {
     expect(window.location.hash).toBe('')
     expect(useSettingsStore.getState().settings.trackers).toEqual(['wss://only-relay.example'])
     // RelayPicker live-updates its summary from the store.
-    expect(screen.getByRole('button', { name: 'Relays: 1 chosen' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Relays: 1 custom' })).toBeInTheDocument()
 
     // Dismiss path on a fresh mount.
     unmount()

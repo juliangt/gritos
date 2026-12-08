@@ -1319,25 +1319,25 @@ export const es: Translations = {
   // alta, el control quitar por fila y el aviso de tope). `{count}`,
   // `{max}` y `{url}` son parámetros ({max} es MAX_RELAYS de
   // validateSettings) — nunca texto fijo.
-  'onboarding.relaysSummaryDefault': 'Relays: los predeterminados de la app',
-  'onboarding.relaysSummaryOne': 'Relays: {count} elegido',
-  'onboarding.relaysSummaryOther': 'Relays: {count} elegidos',
+  'onboarding.relaysSummaryDefault': 'Relays: predeterminados',
+  'onboarding.relaysSummaryOne': 'Relays: {count} personalizado',
+  'onboarding.relaysSummaryOther': 'Relays: {count} personalizados',
   'onboarding.relaysLegend': 'Relays usados para buscar personas',
   'onboarding.relaysModeDefault': 'Predeterminados',
-  'onboarding.relaysModeCustom': 'Elegir relays',
+  'onboarding.relaysModeCustom': 'Personalizados',
   'onboarding.relaysDefaultHint':
-    'La app usa los relays públicos que trae incorporados, así puedes encontrar a cualquiera. Los mensajes nunca pasan por los relays: solo sirven para que los pares se encuentren.',
+    'Se usan los relays públicos incluidos en la app; solo sirven para que los pares se encuentren y nunca transportan tus mensajes.',
   'onboarding.relaysCustomHint':
-    'Solo se contacta con los relays que elijas. Las personas que usen otros relays no te encontrarán aquí, así que queda con ellas en un relay común.',
+    'Solo se contacta con los relays que elijas: queda con la gente que quieres encontrar en un relay común.',
   'onboarding.relaysPrivacyNote':
     'Quien opera un relay ve tu dirección IP y cuándo te conectas, nunca el contenido de tus mensajes.',
   'onboarding.relaysYoursLegend': 'Tus relays',
-  'onboarding.relaysCatalogLegend': 'Relays públicos incluidos en la app',
+  'onboarding.relaysCatalogLegend': 'Relays públicos',
   'onboarding.relaysEmptyHint':
-    'Todavía no has elegido ningún relay: hasta que añadas uno, se usarán los predeterminados de la app.',
+    'Todavía no hay ningún relay: se usan los predeterminados de la app.',
   'onboarding.relaysAddLabel': 'URL del relay',
   'onboarding.relaysAddPlaceholder': 'wss://relay.example',
-  'onboarding.relaysAddButton': 'Añadir relay',
+  'onboarding.relaysAddButton': 'Añadir',
   'onboarding.relaysRemoveButton': 'Quitar {url}',
   'onboarding.relaysCapHint': 'Puedes elegir hasta {max} relays.',
 

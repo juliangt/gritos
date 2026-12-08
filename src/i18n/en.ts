@@ -1845,32 +1845,39 @@ export const en = {
     'Anyone who knows or guesses this name can join the room.',
 
   /**
-   * Issue #288 — the relay picker on the onboarding screen: the chosen-count
-   * summary (`…One`/`…Other` tPlural pair beside the defaults line), the
-   * group legend and the default/custom mode labels, the two honest hints,
-   * the privacy note, and the custom-list chrome (both group legends, the
-   * empty state, the add form, the per-row remove control and the cap
-   * hint). `{count}`, `{max}` and `{url}` are params ({max} is MAX_RELAYS
+   * Issue #288 — the relay picker on the onboarding screen: the summary
+   * (`…One`/`…Other` tPlural pair beside the defaults line), the group
+   * legend and the default/custom mode labels, the two honest hints, the
+   * privacy note, and the custom-list chrome (both group legends, the empty
+   * state, the add form, the per-row remove control and the cap hint).
+   * `{count}`, `{max}` and `{url}` are params ({max} is MAX_RELAYS
    * from validateSettings) — never typed into the copy.
+   *
+   * Issue #313, task 8 — the streamlined pass: the summary reads
+   * "Relays: default" / "Relays: N custom", the mode pick reads
+   * Default/Custom, the catalog legend and the add button shorten to
+   * "Public relays" / "Add", the two hints tighten to one sentence each
+   * (the empty hint follows), and every key here survives — nothing was
+   * dropped, only tightened.
    */
-  'onboarding.relaysSummaryDefault': "Relays: the app's defaults",
-  'onboarding.relaysSummaryOne': 'Relays: {count} chosen',
-  'onboarding.relaysSummaryOther': 'Relays: {count} chosen',
+  'onboarding.relaysSummaryDefault': 'Relays: default',
+  'onboarding.relaysSummaryOne': 'Relays: {count} custom',
+  'onboarding.relaysSummaryOther': 'Relays: {count} custom',
   'onboarding.relaysLegend': 'Relays used to find people',
   'onboarding.relaysModeDefault': 'Default',
-  'onboarding.relaysModeCustom': 'Choose relays',
+  'onboarding.relaysModeCustom': 'Custom',
   'onboarding.relaysDefaultHint':
-    'The app uses the public relays it ships with, so you can meet anyone. Messages never pass through relays: they only help peers find each other.',
+    'The bundled public relays are used; they only help peers find each other and never carry your messages.',
   'onboarding.relaysCustomHint':
-    "Only the relays you choose are contacted. People using other relays won't find you here, so agree on a relay with the people you want to meet.",
+    'Only the relays you choose are contacted: agree on one with the people you want to meet.',
   'onboarding.relaysPrivacyNote':
     'Relay operators see your IP address and when you connect, never the content of your messages.',
   'onboarding.relaysYoursLegend': 'Your relays',
-  'onboarding.relaysCatalogLegend': 'Public relays included in the app',
-  'onboarding.relaysEmptyHint': "No relay chosen yet: until you add one, the app's defaults are used.",
+  'onboarding.relaysCatalogLegend': 'Public relays',
+  'onboarding.relaysEmptyHint': "No relay added yet: the app's defaults are used.",
   'onboarding.relaysAddLabel': 'Relay URL',
   'onboarding.relaysAddPlaceholder': 'wss://relay.example',
-  'onboarding.relaysAddButton': 'Add relay',
+  'onboarding.relaysAddButton': 'Add',
   'onboarding.relaysRemoveButton': 'Remove {url}',
   'onboarding.relaysCapHint': 'You can choose up to {max} relays.',
 

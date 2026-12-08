@@ -612,7 +612,7 @@ and the browser used during manual execution.
 | QA-RP-7  | Choose relays, reload before Enter.                                                                                     | The summary shows the chosen count.                                                           |           |         |
 | QA-RP-8  | Keyboard only: reach the disclosure, expand, switch mode, tick, add, remove.                                            | A visible focus ring throughout; errors are announced.                                        |           |         |
 | QA-RP-9  | 375 px wide, `es`, the longest bundled host and a long custom URL.                                                      | No horizontal overflow.                                                                       |           |         |
-| QA-RP-10 | Panic wipe.                                                                                                             | Back on the home screen with "the app's defaults".                                            |           |         |
+| QA-RP-10 | Panic wipe.                                                                                                             | Back on the home screen with "Relays: default".                                               |           |         |
 
 ## Room picker (issue #292) — two origins, DevTools → Network → WS filter
 

@@ -137,6 +137,32 @@ describe('RelayPicker disclosure (issue #288)', () => {
   })
 })
 
+describe('RelayPicker streamlined layout (issue #313, task 8)', () => {
+  it('the collapsed toggle announces the terse default summary and the mode-group legend stays sr-only when expanded', () => {
+    render(<RelayPicker />)
+
+    expect(screen.getByRole('button', { name: 'Relays: default' })).toBeInTheDocument()
+    openPicker()
+    // The group name survives for screen readers only — the toggle above
+    // already names the group visually, so the visible repeat is gone.
+    expect(screen.getByText(en['onboarding.relaysLegend'])).toHaveClass('sr-only')
+  })
+
+  it('two added relays flip the toggle to the 2-custom plural and the Your-relays legend shows the 2/5 count', () => {
+    render(<RelayPicker />)
+    openPicker()
+    fireEvent.click(customRadio())
+
+    fireEvent.change(addInput(), { target: { value: 'wss://one.example' } })
+    fireEvent.click(addButton())
+    fireEvent.change(addInput(), { target: { value: 'wss://two.example' } })
+    fireEvent.click(addButton())
+
+    expect(screen.getByRole('button', { name: 'Relays: 2 custom' })).toBeInTheDocument()
+    expect(within(yoursFieldset()).getByText('2/5')).toBeInTheDocument()
+  })
+})
+
 describe('RelayPicker catalog toggles (issue #288, RF-07)', () => {
   it('ticking a catalog relay persists it to the store AND gritos:settings; unticking removes it', () => {
     render(<RelayPicker />)
@@ -276,8 +302,8 @@ describe('RelayPicker removal fallback (issue #288, rule R5)', () => {
     useSettingsStore.getState().setSettings({ trackers: [relay] })
     render(<RelayPicker />)
 
-    // Custom mode derived from storage: the chosen-count summary.
-    expect(screen.getByRole('button', { name: 'Relays: 1 chosen' })).toBeInTheDocument()
+    // Custom mode derived from storage: the custom-count summary.
+    expect(screen.getByRole('button', { name: 'Relays: 1 custom' })).toBeInTheDocument()
     openPicker()
 
     fireEvent.click(screen.getByRole('button', { name: `Remove ${relay}` }))
@@ -290,7 +316,7 @@ describe('RelayPicker removal fallback (issue #288, rule R5)', () => {
     expect(
       screen.getByRole('button', { name: en['onboarding.relaysSummaryDefault'] }),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Relays: 1 chosen' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Relays: 1 custom' })).toBeNull()
     expect(screen.getByText(en['onboarding.relaysEmptyHint'])).toBeInTheDocument()
   })
 
@@ -373,8 +399,8 @@ describe('RelayPicker es locale (issue #119)', () => {
 
     const relay = DEFAULT_RELAY_URLS[0] as string
     fireEvent.click(screen.getByRole('checkbox', { name: relay }))
-    // The chosen-count summary and the per-row remove action speak Spanish.
-    expect(screen.getByRole('button', { name: 'Relays: 1 elegido' })).toBeInTheDocument()
+    // The custom-count summary and the per-row remove action speak Spanish.
+    expect(screen.getByRole('button', { name: 'Relays: 1 personalizado' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: `Quitar ${relay}` })).toBeInTheDocument()
     // And the manual-entry form: «Añadir relay».
     expect(screen.getByRole('button', { name: es['onboarding.relaysAddButton'] })).toBeInTheDocument()

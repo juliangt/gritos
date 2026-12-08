@@ -503,13 +503,13 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
     openPicker()
     fireEvent.click(customRadio())
     fireEvent.click(screen.getByRole('checkbox', { name: first }))
-    expect(screen.getByRole('button', { name: 'Relays: 1 chosen' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Relays: 1 custom' })).toBeInTheDocument()
 
     unmount()
     render(<OnboardingScreen />)
     // The summary derives from storage alone (R4): the collapsed picker
     // announces the persisted count on the fresh mount.
-    expect(screen.getByRole('button', { name: 'Relays: 1 chosen' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Relays: 1 custom' })).toBeInTheDocument()
   })
 })
 

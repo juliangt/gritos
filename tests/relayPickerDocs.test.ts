@@ -116,7 +116,7 @@ describe('relay picker documentation and drift guards (issue #288)', () => {
     expect(specRaw).toContain('a collapsed relay-picker disclosure below the P2P callout')
     // §10.2 — the layout listing names the collapsed/expanded contract.
     expect(specRaw).toContain('a collapsed disclosure whose button text names what is in effect')
-    expect(specRaw).toContain('"Relays: the app\'s defaults" / "Relays: N chosen"')
+    expect(specRaw).toContain('"Relays: default" / "Relays: N custom"')
     // RF-07 — one gate, one cap, instant saves, a visible fallback.
     expect(specRaw).toContain('BOTH entry surfaces and the stored-list normalizer')
     expect(specRaw).toContain('`MAX_RELAYS` = 5')

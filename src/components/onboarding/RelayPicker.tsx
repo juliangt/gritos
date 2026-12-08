@@ -12,11 +12,16 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
 
 /**
  * Issue #288 — the relay picker on the onboarding screen: a collapsed APG
- * disclosure whose button text IS the summary ("the app's defaults" vs the
- * chosen-count plural pair), expanding into a Default/Choose-relays mode
+ * disclosure whose button text IS the summary ("Relays: default" vs the
+ * custom-count plural pair), expanding into a Default/Custom mode
  * pick and — in custom mode — the user's relay list, the bundled catalog,
  * the manual-entry form and the cap hint, with the privacy note at the
  * bottom of the panel.
+ *
+ * Issue #313, task 8 — the layout is tightened without dropping anything:
+ * the mode-group legend is screen-reader-only (the toggle above it already
+ * names the group visually), the "Your relays" legend carries a live
+ * `n/MAX_RELAYS` count, and the outer spacing steps down one gap.
  *
  * The rules it implements (docs/nostr-relay-plan.md, issue #288):
  *
@@ -156,12 +161,15 @@ export function RelayPicker({ disabled = false }: { disabled?: boolean }) {
       </h2>
 
       {expanded && (
-        <div id={BODY_ID} className="flex flex-col gap-3">
+        <div id={BODY_ID} className="flex flex-col gap-2">
           {/* The mode pick: the fieldset names the group through its legend
               AND carries the disabled floor natively (a disabled fieldset
-              disables the radio group inside it). */}
+              disables the radio group inside it). Issue #313, task 8 — the
+              legend is sr-only: the toggle above already names the group
+              visually ("Relays: …"), so the visible repeat would duplicate
+              it right under itself; screen readers keep the group name. */}
           <fieldset disabled={disabled} className="flex flex-col gap-1">
-            <legend className="text-sm font-medium">{t('onboarding.relaysLegend')}</legend>
+            <legend className="sr-only">{t('onboarding.relaysLegend')}</legend>
             <SegmentedControl
               name="onboarding-relay-mode"
               value={mode}
@@ -176,13 +184,20 @@ export function RelayPicker({ disabled = false }: { disabled?: boolean }) {
           {mode === 'default' ? (
             <p className="text-xs text-muted">{t('onboarding.relaysDefaultHint')}</p>
           ) : (
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-2">
               <p className="text-xs text-muted">{t('onboarding.relaysCustomHint')}</p>
 
               {/* The user's own list — the stored spelling, wrapping so no
-                  URL overflows a phone-width column (audit I5). */}
+                  URL overflows a phone-width column (audit I5). Issue #313,
+                  task 8 — the legend rides a live n/cap count (the
+                  tabular-nums span keeps the digits from jittering). */}
               <fieldset className="flex flex-col gap-1">
-                <legend className="text-sm font-medium">{t('onboarding.relaysYoursLegend')}</legend>
+                <legend className="text-sm font-medium">
+                  {t('onboarding.relaysYoursLegend')}{' '}
+                  <span className="text-xs text-muted tabular-nums">
+                    {trackers.length}/{MAX_RELAYS}
+                  </span>
+                </legend>
                 {trackers.length === 0 ? (
                   // R5 — the visible fallback while the custom panel is
                   // open on an empty list.
