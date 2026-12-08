@@ -203,6 +203,22 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     expect(es['setupQr.sameInstallNote']).toBe(
       'Apunta la cámara de otro dispositivo a este código para abrir este enlace de configuración. Solo funciona en esta misma aplicación.',
     )
+    // Load-bearing consumer disclosures (issue #279, task 3): explicit
+    // confirm-to-apply framing and upfront wholesale-replacement warnings.
+    expect(es['setupQr.disclosureTitle']).toBe('¿Aplicar la configuración de este enlace?')
+    expect(es['setupQr.disclosureHint']).toBe(
+      'Revisa qué quiere configurar este enlace. Nada cambia si no lo confirmas.',
+    )
+    expect(es['setupQr.disclosureRelaysOne']).toBe('{count} relay (reemplaza tu lista actual)')
+    expect(es['setupQr.disclosureRelaysOther']).toBe('{count} relays (reemplaza tu lista actual)')
+    expect(es['setupQr.disclosureIceOne']).toBe('{count} servidor ICE (reemplaza tu lista actual)')
+    expect(es['setupQr.disclosureIceOther']).toBe(
+      '{count} servidores ICE (reemplaza tu lista actual)',
+    )
+    expect(es['setupQr.disclosureAutoJoin']).toBe('Unirse automáticamente a #lobby: {state}')
+    expect(es['setupQr.applyButton']).toBe('Aplicar')
+    expect(es['setupQr.dismissButton']).toBe('Ahora no')
+    expect(es['setupQr.appliedNotice']).toBe('Configuración aplicada.')
   })
 })
 

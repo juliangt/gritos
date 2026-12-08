@@ -27,6 +27,7 @@ import { base64ToBytes, bytesToBase64 } from './crypto/dm'
 import { normalizeRoomName } from './p2p/roomManager'
 import { ROOM_HASH_PARAM, SEALED_FLAG_PARAM, SEALED_FLAG_VALUE } from './shareLinks'
 import { normalizeIceServers, normalizeTrackers } from './validateSettings'
+import type { Settings } from '../stores/useAppStore'
 
 /** Hash parameter identifying a setup payload: `#setup=<base64>` or `&setup=<base64>`. */
 export const SETUP_HASH_PARAM = 'setup='
@@ -259,4 +260,34 @@ export function buildSetupLink(
   }
 
   return `${origin}${pathname}#${parts.join('&')}`
+}
+
+/**
+ * Converts a validated `SetupPayload` into the `Partial<Settings>` patch to
+ * pass to `useSettingsStore.getState().setSettings(...)`.
+ *
+ * - Each included field performs a WHOLESALE replacement of that setting
+ *   (`relays` → `trackers`, `iceServers` → `iceServers`, `autoJoinLobby` →
+ *   `autoJoinLobby`); omitted fields are absent from the patch so existing
+ *   preferences (including `rememberTurnCredentials` and every unrelated
+ *   setting) stay untouched.
+ * - Belt-and-braces: `relays` and `iceServers` re-pass `normalizeTrackers` and
+ *   `normalizeIceServers(..., false)` so TURN `credential` fields can never
+ *   survive even for a hand-constructed payload, and returned arrays/objects
+ *   are fresh copies.
+ * - Pure helper: NEVER writes to the store on its own. Callers must only apply
+ *   the returned patch inside an explicit user confirmation handler.
+ */
+export function setupPayloadToSettingsPatch(payload: SetupPayload): Partial<Settings> {
+  const patch: Partial<Settings> = {}
+  if (payload.relays !== undefined) {
+    patch.trackers = normalizeTrackers(payload.relays)
+  }
+  if (payload.iceServers !== undefined) {
+    patch.iceServers = normalizeIceServers(payload.iceServers, false)
+  }
+  if (payload.autoJoinLobby !== undefined) {
+    patch.autoJoinLobby = payload.autoJoinLobby
+  }
+  return patch
 }

@@ -1509,6 +1509,23 @@ export const en = {
   'setupQr.shareTitle': 'gritos — setup link',
   'setupQr.copied': 'Link copied',
   'setupQr.copyFailed': 'Could not copy link',
+  /**
+   * Load-bearing consumer disclosures (issue #279, task 3): setup links NEVER
+   * apply silently; the disclosure names every included setting upfront and
+   * states wholesale replacement before the user confirms. Pinned verbatim in
+   * tests/i18nSpanish.test.ts.
+   */
+  'setupQr.disclosureTitle': 'Apply configuration from this link?',
+  'setupQr.disclosureHint':
+    'Review what this link wants to configure. Nothing changes unless you confirm.',
+  'setupQr.disclosureRelaysOne': '{count} relay (replaces your current list)',
+  'setupQr.disclosureRelaysOther': '{count} relays (replaces your current list)',
+  'setupQr.disclosureIceOne': '{count} ICE server (replaces your current list)',
+  'setupQr.disclosureIceOther': '{count} ICE servers (replaces your current list)',
+  'setupQr.disclosureAutoJoin': 'Auto-join #lobby: {state}',
+  'setupQr.applyButton': 'Apply',
+  'setupQr.dismissButton': 'Not now',
+  'setupQr.appliedNotice': 'Configuration applied.',
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, spec §12.2):

@@ -18,6 +18,8 @@ import { SlashHelpModal } from './SlashHelpModal'
 import { QuickSwitcher } from './QuickSwitcher'
 import { SettingsModal } from '../settings/SettingsModal'
 import { ConfirmDialog } from '../common/ConfirmDialog'
+import { Modal } from '../common/Modal'
+import { SetupLinkDisclosure } from '../common/SetupLinkDisclosure'
 import { BrandMark } from '../common/BrandMark'
 import { Spinner } from '../common/Spinner'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
@@ -37,7 +39,17 @@ import { useRoomShare } from '../../hooks/useRoomShare'
 import { useNotifications } from '../../hooks/useNotifications'
 import { useFileTransferUnread } from '../../hooks/useFileTransferUnread'
 import { useT } from '../../i18n/index'
-import { clearRoomHash, parseContactHash, parseRoomHash } from '../../lib/shareLinks'
+import {
+  clearRoomHash,
+  parseContactHash,
+  parseRoomHash,
+  type ParsedRoomHash,
+} from '../../lib/shareLinks'
+import {
+  parseSetupHash,
+  setupPayloadToSettingsPatch,
+  type SetupPayload,
+} from '../../lib/setupLinks'
 import { joinRoom, requestHistory } from '../../lib/p2p/roomManager'
 import { dmFeedLabel } from '../../lib/feed'
 import {
@@ -423,6 +435,23 @@ export function ChatLayout() {
   // cannot find peers (linked password rooms are indistinguishable from
   // nonexistent ones until then, RF-05).
   const [linkedRoomName, setLinkedRoomName] = useState<string | null>(null)
+  // Issue #279 (task 3) — setup deep links (`#setup=<b64>` or
+  // `#room=<name>&setup=<b64>`): parsed ONCE on mount into state so the
+  // confirm-to-apply modal renders BEFORE any automatic boot join dials the
+  // network. The hash is consumed immediately in the effect below so a reload
+  // never re-asks or re-applies. When absent (or invalid/hostile),
+  // `pendingSetup` is null and every existing boot path runs untouched.
+  const [pendingSetup, setPendingSetup] = useState<SetupPayload | null>(() =>
+    parseSetupHash(window.location.hash),
+  )
+  const [pendingSetupRoom, setPendingSetupRoom] = useState<ParsedRoomHash | null>(() =>
+    pendingSetup !== null ? parseRoomHash(window.location.hash) : null,
+  )
+  const deferredBootForSetupRef = useRef(pendingSetup !== null)
+  const setupResolvedRef = useRef(false)
+  useEffect(() => {
+    if (deferredBootForSetupRef.current) clearRoomHash()
+  }, [])
   // Issue #294 — a flagged (`&s=1`) deep link parks here instead of
   // joining: the sealed prompt collects the passphrase BEFORE any manager
   // call (see SealedJoinPrompt). Read ONCE in this lazy initializer (the
@@ -432,9 +461,58 @@ export function ChatLayout() {
   // a reload never re-triggers the flow.
   const [sealedPrompt, setSealedPrompt] = useState<{ name: string } | null>(() => {
     if (!window.isSecureContext) return null
+    if (pendingSetup !== null) return null
     const linked = parseRoomHash(window.location.hash)
     return linked !== null && linked.sealed ? { name: linked.name } : null
   })
+
+  // Issue #279 (task 3) — explicit resolution of a pending setup link modal.
+  // Settings are NEVER written unless `apply` is true (explicit Apply click);
+  // both Apply and Not now (or Esc/backdrop) then execute any deferred
+  // companion room / sealed prompt / auto-join lobby boot step over whichever
+  // settings are active.
+  const resolveSetup = (apply: boolean): void => {
+    if (pendingSetup === null || setupResolvedRef.current) return
+    setupResolvedRef.current = true
+    if (apply) {
+      useSettingsStore.getState().setSettings(setupPayloadToSettingsPatch(pendingSetup))
+    }
+    const companionRoom = pendingSetupRoom
+    setPendingSetup(null)
+    setPendingSetupRoom(null)
+
+    if (!window.isSecureContext) return
+    if (companionRoom !== null && companionRoom.sealed) {
+      setSealedPrompt({ name: companionRoom.name })
+      return
+    }
+    if (useSettingsStore.getState().settings.autoJoinLobby && companionRoom?.name !== 'lobby') {
+      void joinRoom('lobby')
+        .then((connection) => {
+          if (useAppStore.getState().activeView === null) {
+            useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
+          }
+        })
+        .catch(() => {
+          // Cap reached or invalid name: nothing to auto-join; the sidebar
+          // remains available.
+        })
+    }
+    if (companionRoom !== null) {
+      void joinRoom(companionRoom.name)
+        .then((connection) => {
+          setLinkedRoomName(companionRoom.name)
+          useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
+        })
+        .catch(() => {
+          // Cap reached or invalid name: nothing to auto-join; the sidebar
+          // remains available.
+        })
+    }
+  }
+
+  const applySetup = (): void => resolveSetup(true)
+  const dismissSetup = (): void => resolveSetup(false)
 
   useNotifications()
   // Audit G6 (issue #271) — offers landing in a non-active conversation
@@ -452,6 +530,7 @@ export function ChatLayout() {
   // unavailable and every join would reject: skip the attempt entirely —
   // NetworkErrorBanner explains why (issue #43).
   useEffect(() => {
+    if (deferredBootForSetupRef.current) return
     if (!window.isSecureContext) return
     if (!useSettingsStore.getState().settings.autoJoinLobby) return
     void joinRoom('lobby')
@@ -479,6 +558,7 @@ export function ChatLayout() {
   // the #41 recovery form is the password-room flow, while a sealed room's
   // unreadable state speaks through the wrong-passphrase hint.
   useEffect(() => {
+    if (deferredBootForSetupRef.current) return
     if (!window.isSecureContext) return
     const linked = parseRoomHash(window.location.hash)
     clearRoomHash()
@@ -1048,6 +1128,23 @@ export function ChatLayout() {
         }}
         onCancel={cancelClearFeed}
       />
+
+      {/* Issue #279 (task 3) — confirm-to-apply modal for `#setup=` deep links
+          on returning visits; Esc, backdrop and Not now dismiss without writing
+          settings and proceed to any companion room or lobby auto-join. */}
+      <Modal
+        open={pendingSetup !== null}
+        onClose={dismissSetup}
+        label={t('setupQr.disclosureTitle')}
+      >
+        {pendingSetup !== null && (
+          <SetupLinkDisclosure
+            payload={pendingSetup}
+            onApply={applySetup}
+            onDismiss={dismissSetup}
+          />
+        )}
+      </Modal>
     </div>
   )
 }

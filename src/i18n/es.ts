@@ -1075,6 +1075,19 @@ export const es: Translations = {
   'setupQr.shareTitle': 'gritos — enlace de configuración',
   'setupQr.copied': 'Enlace copiado',
   'setupQr.copyFailed': 'No se pudo copiar el enlace',
+  // Load-bearing consumer disclosures (issue #279, task 3) — pinned verbatim
+  // in tests/i18nSpanish.test.ts.
+  'setupQr.disclosureTitle': '¿Aplicar la configuración de este enlace?',
+  'setupQr.disclosureHint':
+    'Revisa qué quiere configurar este enlace. Nada cambia si no lo confirmas.',
+  'setupQr.disclosureRelaysOne': '{count} relay (reemplaza tu lista actual)',
+  'setupQr.disclosureRelaysOther': '{count} relays (reemplaza tu lista actual)',
+  'setupQr.disclosureIceOne': '{count} servidor ICE (reemplaza tu lista actual)',
+  'setupQr.disclosureIceOther': '{count} servidores ICE (reemplaza tu lista actual)',
+  'setupQr.disclosureAutoJoin': 'Unirse automáticamente a #lobby: {state}',
+  'setupQr.applyButton': 'Aplicar',
+  'setupQr.dismissButton': 'Ahora no',
+  'setupQr.appliedNotice': 'Configuración aplicada.',
 
   // -------------------------------------------------------------------------
   // wizard — the trackerless manual-DM wizard (issue #97, §12.2). (The
