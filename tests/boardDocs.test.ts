@@ -41,7 +41,11 @@ import {
  *     `onBoardChange`, `sendDrawOp`, `sendDrawUndo`, `sendDrawClear`,
  *     `requestBoardSync` — and never the store), and
  *  7. the lifecycle (R2: teardown/panic/identity-regeneration, nothing
- *     persisted, the five-keys invariant intact).
+ *     persisted, the five-keys invariant intact),
+ *  8. the mobile usability revision (issue #318): the §12.7 revision
+ *     paragraph (`BOARD_PICKER_COLORS`, `fitBoardSize`, the responsive
+ *     surface), the features bullet (6-color picker, the 10:7 fit, the
+ *     overlay) and the QA-300-3/-8 rows.
  *
  * The markdown is read through vite's `?raw` transform (no `node:fs` — the
  * project deliberately ships no Node types), so the assertions run against
@@ -182,5 +186,31 @@ describe('board documentation (issue #300, implemented)', () => {
 
     expect(readme).toContain('**Shared drawing board**')
     expect(readme).toContain('memory-only')
+  })
+
+  it('documents the mobile usability revision (issue #318) in spec, features and QA', () => {
+    // §12.7: the appended revision paragraph (the status lead stays historical).
+    expect(spec).toContain('**Mobile usability revision (issue #318).**')
+    expect(spec).toContain('`BOARD_PICKER_COLORS`')
+    expect(spec).toContain('Color 1..6')
+    expect(spec).toContain('`parseStroke` still accept 0..11')
+    expect(spec).toContain('`fitBoardSize`')
+    expect(spec).toContain('never stretched')
+    expect(spec).toContain('`cssWidth / 1000`')
+    expect(spec).toContain('full-viewport overlay')
+    expect(spec).toContain('`MessageFeed` staying mounted underneath')
+    // features: the 6-color picker subset, the 10:7 fit, the responsive surface.
+    expect(features).toContain('6-color picker')
+    expect(features).toContain('0..11')
+    expect(features).toContain('10:7')
+    expect(features).toContain('full-viewport overlay')
+    expect(features).toContain('`Escape`')
+    // QA-300-3/-8: the aspect comparison and the mobile overlay matrix.
+    expect(qaChecklist).toContain('identical 10:7 proportions')
+    expect(qaChecklist).toContain('375 × 667')
+    expect(qaChecklist).toContain('844 × 390')
+    expect(qaChecklist).toContain('full-viewport overlay')
+    expect(qaChecklist).toContain('6 color swatches')
+    expect(qaChecklist).toContain('40×40 px')
   })
 })
