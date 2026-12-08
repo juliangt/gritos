@@ -5,6 +5,7 @@ import { MessageFeed } from './MessageFeed'
 import { TypingBar } from './TypingBar'
 import { ChatInput } from './ChatInput'
 import { FileTransferCards } from './FileTransferCards'
+import { BoardPanel } from '../board/BoardCanvas'
 import { NetworkErrorBanner } from './NetworkErrorBanner'
 import { IceBlockedBanner } from './IceBlockedBanner'
 import { DirectModeBanner } from './DirectModeBanner'
@@ -394,6 +395,25 @@ export function ChatLayout() {
   useEffect(() => {
     if (contactFlow.open) clearRoomHash()
   }, [contactFlow.open])
+  // Issue #300 (§12.7) — the drawing board panel: the open flag rides WITH
+  // the conversation key, so a switch resets it without an effect (a stale
+  // key simply reads closed). The panel mounts inside the view branches,
+  // keyed per conversation, so a switch remounts it too.
+  const [boardState, setBoardState] = useState<{ key: string; open: boolean }>({
+    key: '',
+    open: false,
+  })
+  const conversationKey =
+    activeView?.kind === 'room'
+      ? `room:${activeView.id}`
+      : activeView?.kind === 'dm'
+        ? `dm:${activeView.peerId}`
+        : null
+  const boardOpen = conversationKey !== null && boardState.key === conversationKey && boardState.open
+  const toggleBoard = (): void => {
+    if (conversationKey === null) return
+    setBoardState({ key: conversationKey, open: !(boardState.key === conversationKey && boardState.open) })
+  }
   // The opt-in drives the contact surface's visibility; the flow itself is
   // closed when the channel turns off mid-flow (its knock could never
   // resolve with the swarm gone).
@@ -866,6 +886,26 @@ export function ChatLayout() {
               ariaLabel={dmFeedLabel(activeDm.peerNick)}
               emptyStateText={t('feed.emptyDm')}
             />
+            {/* Issue #300 (§12.7) — the DM board strip (decision (1a)): a
+                compact panel between feed and composer, keyed per
+                conversation so a switch remounts it (the once-per-session
+                catch-up ask lives in the hook). The descriptor picks the
+                engine: manual / signal-global / room-swarm DM. */}
+            {boardOpen && (
+              <BoardPanel
+                key={`board:${conversationKey ?? ''}`}
+                conversation={
+                  activeDm.manual === true
+                    ? { kind: 'manual', id: activeDm.peerId }
+                    : activeDm.global === true
+                      ? { kind: 'global', id: activeDm.peerId }
+                      : { kind: 'dm', id: activeDm.peerId }
+                }
+                ariaLabel={t('board.open') + ' · ' + activeDm.peerNick}
+                open={true}
+                onClose={toggleBoard}
+              />
+            )}
             {/* Issue #103 phase 4 — the transfer strip of the DM view: every
                 record with this peer (an incoming room-kind transfer from
                 the same peer is that peer's transfer all the same). */}
@@ -897,6 +937,7 @@ export function ChatLayout() {
               // «+ contact» entry); manual channels never show it (their
               // reconnect path is the blob wizard).
               onOpenContact={() => setContactFlow({ open: true, prefill: null })}
+              board={{ open: boardOpen, onToggle: toggleBoard }}
             />
           </>
         ) : activeRoom === null ? (
@@ -934,6 +975,17 @@ export function ChatLayout() {
                 room's swarm minus the DM-kind sends (those stay scoped to
                 their DM view). Card position is §12.4's UI call: a strip of
                 its own below the feed, never a feed row. */}
+            {/* Issue #300 (§12.7) — the room board strip (decision (1a)),
+                keyed per room so a switch remounts it. */}
+            {boardOpen && (
+              <BoardPanel
+                key={`board:${conversationKey ?? ''}`}
+                conversation={{ kind: 'room', id: activeRoom.id }}
+                ariaLabel={t('board.open') + ' · #' + activeRoom.name}
+                open={true}
+                onClose={toggleBoard}
+              />
+            )}
             <FileTransferCards
               records={fileTransfers.visibleInRoom(activeRoom.id)}
               peerNick={(peerId) =>
@@ -945,7 +997,10 @@ export function ChatLayout() {
               onDismiss={fileTransfers.dismiss}
             />
             <TypingBar typing={activeRoom.typing} peers={activeRoom.peers} />
-            <ChatInput room={activeRoom} />
+            <ChatInput
+              room={activeRoom}
+              board={{ open: boardOpen, onToggle: toggleBoard }}
+            />
           </>
         )}
       </div>

@@ -15,13 +15,17 @@ import {
   setPeerConnectionFactory,
   type ManualPeerState,
 } from '../src/lib/p2p/manualPeer'
+import type { Stroke } from '../src/lib/p2p/board'
 import {
   cancelManualDm,
+  getManualDmBoardSnapshot,
   manualDmKey,
   pasteManualAnswer,
   pasteManualInvite,
+  requestManualDmBoardSync,
   resetManualDmForTests,
   sendManualDm,
+  sendManualDmDrawOp,
   sendManualDmTyping,
   startManualDmAnswer,
   startManualDmInvite,
@@ -139,6 +143,7 @@ interface PeerSide {
   typingEvents: boolean[]
   receiptIds: string[]
   states: ManualPeerState[]
+  drawOps: unknown[]
 }
 
 /** The remote peer: a raw engine over the second PC of the pair. */
@@ -155,6 +160,7 @@ function makePeerSide(
     typingEvents: [],
     receiptIds: [],
     states: [],
+    drawOps: [],
   }
   const engine = new ManualPeerEngine({
     role: 'answer',
@@ -172,6 +178,11 @@ function makePeerSide(
       },
       onReceipt: (ids) => {
         side.receiptIds.push(...ids)
+      },
+      // Issue #300 — the manager's draw frames reach the peer engine's own
+      // dispatch (the board tests assert the wire shape through here).
+      onDrawOp: (op) => {
+        side.drawOps.push(op)
       },
     },
   })
@@ -500,5 +511,104 @@ describe('manualDmManager (issue #97, spec §12.2)', () => {
     expect(useAppStore.getState().activeView).toBeNull()
     expect(await sendManualDm(key, 'after the panic')).toBe(false)
     expect(reload).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #300 (spec §12.7) — the manual DM board: engine-side state keyed by
+// the `manual:<canonical-fp>` store key, the SAME pure reducer, one `draw`
+// frame family over the §12.2 channel. No mute gate exists on this path
+// (manual peers are explicit accepts — the documented deviation): the
+// per-action rolling caps and the drop-whole parser are the whole policy.
+// R4's author-scoping is structural: a 1:1 authenticated channel has exactly
+// one possible sender per direction.
+// ---------------------------------------------------------------------------
+
+describe('manual DM board (issue #300, task 3)', () => {
+  /** A valid wire stroke with a fresh id (the board-suite mold). */
+  function stroke(overrides: Partial<Stroke> = {}): Stroke {
+    return {
+      id: crypto.randomUUID(),
+      seq: 1,
+      tool: 'pen',
+      color: 2,
+      size: 2,
+      pts: [500, 500, 5500, 4500],
+      done: true,
+      ...overrides,
+    }
+  }
+
+  it('the local send folds under the own canonical fp and reaches the peer as a draw frame', async () => {
+    const { key, side } = await connectThroughManager()
+
+    expect(sendManualDmDrawOp(key, { kind: 'draw', stroke: stroke({ id: 'mb-local' }) })).toBe(
+      true,
+    )
+    await flushCrypto()
+
+    // The manager's board holds it authored by the OWN canonical fp.
+    const board = getManualDmBoardSnapshot(key)
+    expect(board?.strokes).toHaveLength(1)
+    expect(board?.strokes[0]?.id).toBe('mb-local')
+    expect(board?.strokes[0]?.author).toBe(canonicalFingerprint(useAppStore.getState().identity?.fingerprint ?? ''))
+
+    // The peer's engine dispatched the validated op.
+    const kinds = side.drawOps.map((op) => (op as { kind: string }).kind)
+    expect(kinds).toContain('draw')
+  })
+
+  it('the peer stroke authors under the peer fp; undo and clear are structurally author-scoped', async () => {
+    const { key, side } = await connectThroughManager()
+    sendManualDmDrawOp(key, { kind: 'draw', stroke: stroke({ id: 'mb-own' }) })
+    side.engine.sendDrawOp({ kind: 'draw', stroke: stroke({ id: 'mb-peer' }) })
+    await flushCrypto()
+    expect(getManualDmBoardSnapshot(key)?.strokes.map((s) => s.id)).toEqual(['mb-own', 'mb-peer'])
+
+    // The peer undoes BOTH ids but can only ever drop its own stroke.
+    side.engine.sendDrawOp({ kind: 'draw-undo', ids: ['mb-peer', 'mb-own'] })
+    await flushCrypto()
+    expect(getManualDmBoardSnapshot(key)?.strokes.map((s) => s.id)).toEqual(['mb-own'])
+
+    // The peer's clear drops only the peer-authored strokes.
+    side.engine.sendDrawOp({ kind: 'draw', stroke: stroke({ id: 'mb-peer-2' }) })
+    await flushCrypto()
+    side.engine.sendDrawOp({ kind: 'draw-clear' })
+    await flushCrypto()
+    expect(getManualDmBoardSnapshot(key)?.strokes.map((s) => s.id)).toEqual(['mb-own'])
+  })
+
+  it('the catch-up ask rides the draw-req frame and the answer applies from the peer', async () => {
+    const { key, side } = await connectThroughManager()
+    sendManualDmDrawOp(key, { kind: 'draw', stroke: stroke({ id: 'mb-held' }) })
+
+    expect(requestManualDmBoardSync(key)).toBe(true)
+    await flushCrypto()
+    expect(side.drawOps.map((op) => (op as { kind: string }).kind)).toContain('draw-req')
+
+    // The peer answers with its own batch; it lands on the manager's board.
+    side.engine.sendDrawLogBatches([[stroke({ id: 'mb-from-peer' })]])
+    await flushCrypto()
+    expect(getManualDmBoardSnapshot(key)?.strokes.map((s) => s.id)).toEqual([
+      'mb-held',
+      'mb-from-peer',
+    ])
+  })
+
+  it('a link drop keeps the board in memory; the panic wipe clears every board', async () => {
+    const { key, pair, side } = await connectThroughManager()
+    sendManualDmDrawOp(key, { kind: 'draw', stroke: stroke({ id: 'mb-keep' }) })
+    side.engine.sendDrawOp({ kind: 'draw', stroke: stroke({ id: 'mb-keep-peer' }) })
+    await flushCrypto()
+    expect(getManualDmBoardSnapshot(key)?.strokes).toHaveLength(2)
+
+    // The «desconectado» channel keeps its history — the board too.
+    dropPair(pair)
+    await flushCrypto()
+    expect(getManualDmBoardSnapshot(key)?.strokes).toHaveLength(2)
+
+    // The panic wipe (RF-08) clears the manual boards with everything else.
+    panicWipe()
+    expect(getManualDmBoardSnapshot(key)).toBeNull()
   })
 })

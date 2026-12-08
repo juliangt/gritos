@@ -234,6 +234,35 @@ describe('panicWipe (RF-08)', () => {
     expect(localStorage.getItem(SETTINGS_STORAGE_KEY)).toBeNull()
   })
 
+  it('wipes seeded room and DM drawing boards to null and creates no extra gritos:* storage key (issue #300)', async () => {
+    await seedActiveSession()
+    const keysBeforeDraw = Object.keys(localStorage).sort()
+    const roomId = Object.keys(useAppStore.getState().rooms)[0] as string
+    const peerId = 'peer-dm-board'
+    const stroke = {
+      id: 'stroke-panic-1',
+      seq: 1,
+      tool: 'pen' as const,
+      color: 0,
+      size: 4 as const,
+      pts: [100, 100, 200, 200],
+      done: true,
+    }
+    expect(manager.sendDrawOp(roomId, { kind: 'draw', stroke })).toBe(true)
+    expect(manager.sendDmDrawOp(peerId, { kind: 'draw', stroke })).toBe(true)
+    expect(manager.getBoardSnapshot(roomId)?.strokes).toHaveLength(1)
+    expect(manager.getDmBoardSnapshot(peerId)?.strokes).toHaveLength(1)
+
+    // Memory-only: drawing never adds a new gritos:* storage key.
+    expect(Object.keys(localStorage).sort()).toEqual(keysBeforeDraw)
+
+    await panicWipe({ reload: false })
+
+    expect(manager.getBoardSnapshot(roomId)).toBeNull()
+    expect(manager.getDmBoardSnapshot(peerId)).toBeNull()
+    expect(Object.keys(localStorage)).toEqual(['other-app:data'])
+  })
+
   it('never touches keys outside the gritos: namespace', () => {
     localStorage.setItem('other-app:data', 'keep-me')
     localStorage.setItem('gritos:identity', '{"nickname":"zorro-bravo"}')

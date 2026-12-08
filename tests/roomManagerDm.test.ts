@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as manager from '../src/lib/p2p/roomManager'
+import type { Stroke } from '../src/lib/p2p/board'
 import { useAppStore, type DmChannel } from '../src/stores/useAppStore'
+import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { computeFingerprint } from '../src/lib/crypto/identity'
 import {
   bytesToBase64,
@@ -1184,5 +1186,172 @@ describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
 
     await manager.leaveRoom(second.roomId)
     expect(manager.unackedCountsForTests().dms).toBe(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #300 (spec §12.7) — the room-swarm DM board: the five §7.1 board
+// actions ride the SAME swarm DIRECTED at the peer with the `dm: true`
+// marker (the `typing` action's mold), so a DM stroke never paints the room
+// board or anyone else's boards. The boards live module-side keyed by the
+// DM peer id (`unackedDms` mold), through the SAME pure reducer.
+// ---------------------------------------------------------------------------
+
+describe('room-swarm DM board (issue #300, task 3)', () => {
+  /** A valid wire stroke with a fresh id (the board-suite mold). */
+  function stroke(overrides: Partial<Stroke> = {}): Stroke {
+    return {
+      id: crypto.randomUUID(),
+      seq: 1,
+      tool: 'pen',
+      color: 0,
+      size: 4,
+      pts: [0, 0, 100, 100],
+      done: true,
+      ...overrides,
+    }
+  }
+
+  it('a directed draw with the dm marker lands on the SENDER peer id key only', async () => {
+    const { roomId, room } = await joinWithPeerA()
+    room.receive('draw', { stroke: stroke({ id: 'dm-1' }), dm: true }, A.id)
+
+    const dmBoard = manager.getDmBoardSnapshot(A.id)
+    expect(dmBoard?.strokes).toHaveLength(1)
+    expect(dmBoard?.strokes[0]?.id).toBe('dm-1')
+    expect(dmBoard?.strokes[0]?.author).toBe(A.id)
+    // The room board is a DIFFERENT space — untouched by the DM op.
+    expect(manager.getBoardSnapshot(roomId)).toBeNull()
+  })
+
+  it('the local user sends DIRECTED with the dm marker and folds under its own id', async () => {
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    expect(
+      manager.sendDmDrawOp(A.id, { kind: 'draw', stroke: stroke({ id: 'dm-local' }) }),
+    ).toBe(true)
+
+    const send = room.action('draw').sends[room.action('draw').sends.length - 1]
+    expect((send.data as { dm?: boolean }).dm).toBe(true)
+    expect(send.options).toEqual({ target: A.id })
+    const dmBoard = manager.getDmBoardSnapshot(A.id)
+    expect(dmBoard?.strokes).toHaveLength(1)
+    expect(dmBoard?.strokes[0]?.author).toBe(manager.getSelfPeerId())
+    // No broadcast board traffic: the room board was never materialized.
+    expect(room.action('draw').sends.every((s) => (s.data as { dm?: boolean }).dm === true)).toBe(
+      true,
+    )
+  })
+
+  it('catch-up: a directed draw-req is answered directed; a replayed draw-log falls', async () => {
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+    manager.sendDmDrawOp(A.id, { kind: 'draw', stroke: stroke({ id: 'dm-held' }) })
+    const logSendsBefore = room.action('draw-log').sends.length
+
+    // The peer asks (receive-side cap rides the connection's shared budget).
+    room.receive('draw-req', { dm: true }, A.id)
+    expect(room.action('draw-log').sends.length).toBe(logSendsBefore + 1)
+    const answer = room.action('draw-log').sends[room.action('draw-log').sends.length - 1]
+    expect((answer.data as { dm?: boolean }).dm).toBe(true)
+    expect(answer.options).toEqual({ target: A.id })
+
+    // The answer carries this side's held stroke (the asker keyed board).
+    const batch = (answer.data as { batch: Stroke[] }).batch
+    expect(batch.map((s) => s.id)).toEqual(['dm-held'])
+    const before = manager.getDmBoardSnapshot(A.id)
+    // Re-receiving the identical batch falls whole on the seen-set — the
+    // local send already applied it (content keys match), no churn, no
+    // re-attribution: first-arrival authorship stands (§9.5 note).
+    room.receive('draw-log', { batch, dm: true }, A.id)
+    expect(manager.getDmBoardSnapshot(A.id)).toBe(before)
+
+    // A genuinely NEW stroke in a draw-log from A authors under A (the
+    // answerer/sender transport id — the §9.5 residual).
+    room.receive(
+      'draw-log',
+      { batch: [stroke({ id: 'dm-new-from-a' })], dm: true },
+      A.id,
+    )
+    const after = manager.getDmBoardSnapshot(A.id)
+    expect(after?.strokes.map((s) => s.id)).toEqual(['dm-held', 'dm-new-from-a'])
+    expect(after?.strokes[1]?.author).toBe(A.id)
+  })
+
+  it('the local ask rides requestDmBoardSync once per budget and lands directed', async () => {
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    expect(manager.requestDmBoardSync(A.id)).toBe(true)
+    const req = room.action('draw-req').sends[room.action('draw-req').sends.length - 1]
+    expect((req.data as { dm?: boolean }).dm).toBe(true)
+    expect(req.options).toEqual({ target: A.id })
+    // The politeness budget: the second ask inside the window refuses.
+    expect(manager.requestDmBoardSync(A.id)).toBe(false)
+    expect(room.action('draw-req').sends).toHaveLength(1)
+  })
+
+  it('undo and clear over the DM are author-scoped (R4): the forged variant is a no-op', async () => {
+    const { roomId, room } = await joinWithPeerA()
+    // A authors one stroke over the wire; the local user authors the other.
+    room.receive('draw', { stroke: stroke({ id: 'dm-peer' }), dm: true }, A.id)
+    manager.sendDmDrawOp(A.id, { kind: 'draw', stroke: stroke({ id: 'dm-own' }) })
+    const before = manager.getDmBoardSnapshot(A.id)
+    expect(before?.strokes.map((s) => s.id)).toEqual(['dm-peer', 'dm-own'])
+    expect(before?.strokes.map((s) => s.author)).toEqual([A.id, manager.getSelfPeerId()])
+
+    // A's undo names BOTH ids but may only drop its OWN stroke (R4): the
+    // locally-authored 'dm-own' survives untouched.
+    room.receive('draw-undo', { ids: ['dm-peer', 'dm-own'], dm: true }, A.id)
+    expect(manager.getDmBoardSnapshot(A.id)?.strokes.map((s) => s.id)).toEqual(['dm-own'])
+
+    // A's clear removes ONLY A's strokes — the local user's stroke survives.
+    room.receive('draw', { stroke: stroke({ id: 'dm-peer-2' }), dm: true }, A.id)
+    room.receive('draw-clear', { dm: true }, A.id)
+    expect(manager.getDmBoardSnapshot(A.id)?.strokes.map((s) => s.id)).toEqual(['dm-own'])
+    // The room board stayed out of it the whole time.
+    expect(manager.getBoardSnapshot(roomId)).toBeNull()
+  })
+
+  it('room and DM traffic share the peer budget; the mute gate covers the DM marker too', async () => {
+    const { roomId, room } = await joinWithPeerA()
+    // Mute A (the settings store's canonical mute list — the shim's gate).
+    useSettingsStore.getState().muteFingerprint(A.fingerprint, 'A')
+    room.receive('draw', { stroke: stroke({ id: 'dm-muted' }), dm: true }, A.id)
+    expect(manager.getDmBoardSnapshot(A.id)).toBeNull()
+    useSettingsStore.getState().unmuteFingerprint(A.fingerprint)
+
+    // Flood A's shared draw budget (cap from lib/p2p/board): all 600 pass
+    // (the board FIFOs its own MAX_STROKES), and the 601st — DM or room —
+    // drops on the budget: one peer, one bucket per action, both markers.
+    for (let i = 0; i < 600; i++) {
+      room.receive('draw', { stroke: stroke({ id: `dm-flood-${i}` }), dm: true }, A.id)
+    }
+    // FIFO kept the newest 400: ids 200..599 — proof every one of the 600
+    // passed the budget (an early drop would shift this window).
+    const kept = manager.getDmBoardSnapshot(A.id)?.strokes.map((s) => s.id) ?? []
+    expect(kept).toHaveLength(400)
+    expect(kept[0]).toBe('dm-flood-200')
+    expect(kept[kept.length - 1]).toBe('dm-flood-599')
+    room.receive('draw', { stroke: stroke({ id: 'dm-flood-over' }), dm: true }, A.id)
+    room.receive('draw', { stroke: stroke({ id: 'room-flood-over' }) }, A.id)
+    expect(manager.getDmBoardSnapshot(A.id)?.strokes.map((s) => s.id)).toEqual(kept)
+    expect(manager.getBoardSnapshot(roomId)).toBeNull()
+  })
+
+  it('the last shared room leaving prunes the DM board; regeneration clears every board', async () => {
+    const first = await manager.joinRoom('uno')
+    const room1 = fake.rooms[fake.rooms.length - 1]
+    await fakePeerJoins(room1, A)
+    await flushMicrotasks()
+    room1.receive('draw', { stroke: stroke({ id: 'dm-live' }), dm: true }, A.id)
+    expect(manager.getDmBoardSnapshot(A.id)?.strokes).toHaveLength(1)
+
+    await manager.regenerateSessionIdentity()
+    expect(manager.getDmBoardSnapshot(A.id)).toBeNull()
+
+    await manager.leaveRoom(first.roomId)
+    expect(manager.getDmBoardSnapshot(A.id)).toBeNull()
   })
 })

@@ -1187,3 +1187,49 @@ describe('ChatInput DM status spans on phones (audit I5)', () => {
     )
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #300 (§12.7) — the board toggle rides the composer's control row
+// (the attachment-button recipe): aria-pressed carries the open state, the
+// toggle callback fires, and the button ignores the composer's blocked
+// state (drawing solo is legitimate).
+// ---------------------------------------------------------------------------
+
+describe('ChatInput board toggle (issue #300)', () => {
+  it('renders the toggle with aria-pressed and fires it; enabled while blocked', () => {
+    const onToggle = vi.fn()
+    const first = render(<ChatInput room={makeRoom()} board={{ open: false, onToggle }} />)
+    const toggle = screen.getByRole('button', { name: en['board.openAria'] })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(toggle).toBeEnabled()
+    fireEvent.click(toggle)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    render(<ChatInput room={makeRoom()} board={{ open: true, onToggle }} />)
+    expect(screen.getByRole('button', { name: en['board.openAria'] })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+  })
+
+  it('stays enabled in a blocked DM (unavailable peer) and fires onToggle', () => {
+    const onToggle = vi.fn()
+    render(
+      <ChatInput
+        dm={{ peerId: 'peer-offline', available: false }}
+        board={{ open: false, onToggle }}
+      />,
+    )
+    const toggle = screen.getByRole('button', { name: en['board.openAria'] })
+    expect(toggle).toBeEnabled()
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+  })
+
+  it('absent board prop renders no toggle', () => {
+    render(<ChatInput room={makeRoom()} />)
+    expect(screen.queryByRole('button', { name: en['board.openAria'] })).toBeNull()
+  })
+})

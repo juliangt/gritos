@@ -70,6 +70,29 @@ import {
   type SessionIdentity,
 } from '../crypto/identity'
 import {
+  DRAW_CLEAR_RATE_CAP,
+  DRAW_CLEAR_RATE_WINDOW_MS,
+  DRAW_LOG_RATE_CAP,
+  DRAW_LOG_RATE_WINDOW_MS,
+  DRAW_RATE_CAP,
+  DRAW_RATE_WINDOW_MS,
+  DRAW_REQ_RATE_CAP,
+  DRAW_REQ_RATE_WINDOW_MS,
+  DRAW_UNDO_RATE_CAP,
+  DRAW_UNDO_RATE_WINDOW_MS,
+  applyDrawOp,
+  emptyBoard,
+  isDrawControlPayload,
+  parseDrawBatch,
+  parseDrawUndo,
+  parseStroke,
+  takeLogBatches,
+  type BoardChangeListener,
+  type BoardState,
+  type DrawOp,
+  type Stroke,
+} from './board'
+import {
   ensureEphemeralSession,
   setEphemeralSession,
   type EphemeralSession,
@@ -136,7 +159,7 @@ import {
  * The single Trystero surface of the app (plan.md §3 architecture rules:
  * only this module may import trystero). Multi-room core — spec §6.3/§6.5:
  * a Map<roomId, RoomConnection>; each connection encapsulates its Trystero
- * room, its 17 registered actions (§7.1) and its status heuristic, and feeds
+ * room, its 22 registered actions (§7.1) and its status heuristic, and feeds
  * the Zustand store (§8.1).
  *
  * M3 adds the E2EE DM path (RF-04, §9.2): received raw public keys are kept
@@ -258,6 +281,22 @@ import {
  * `file-abort`), identity regeneration invalidates every transfer (the
  * §12.2 seam, wired at module load like the react/history subscriptions),
  * and the panic path calls the engine's abortAll directly (lib/panic.ts).
+ *
+ * Issue #300 (spec §12.7) — the shared drawing board, room-engine phase:
+ * five more actions (`draw` → `draw-req` → `draw-log` → `draw-undo` →
+ * `draw-clear`, registered after `file-abort` and before `ping`/`pong`),
+ * all cosmetic-class (§9.5): mute gate BEFORE any parsing in every shim,
+ * strict validation through lib/p2p/board.ts's pure parsers (drop-whole,
+ * silent), per-peer rolling rate caps, author-scoped mutation keyed on the
+ * sender's transport peer id. The boards live ENGINE-side (each
+ * connection's `board` field — the `transferRecords` precedent), read by
+ * the UI through the `getBoardSnapshot`/`onBoardChange` seams and mutated
+ * only through `sendDrawOp`/`sendDrawUndo`/`sendDrawClear`; the catch-up
+ * copies the hist-req/hist mold (`requestBoardSync` asks once per room per
+ * minute, parked while searching; peers holding strokes answer with
+ * `takeLogBatches` `draw-log` batches). Memory-only: the board dies with
+ * the connection (teardown/panic) and in the identity-regeneration sweep —
+ * nothing persists and nothing touches the message pipeline (R2/R5).
  *
  * Issue #294 — receive-path hardening for keyed rooms (password rooms today,
  * sealed rooms once they exist): a room holding a room key only accepts
@@ -523,6 +562,39 @@ export interface RoomConnection {
   status: RoomStatus
 }
 
+/**
+ * Issue #300 (spec §12.7) — the five board wire payloads (§7.1). The board
+ * module's `DrawOp` union is the REDUCER's vocabulary; on the wire the
+ * `kind` discriminant IS the action name, so these aliases strip it back off
+ * (the engine attaches/strips it on both paths). Type aliases, not
+ * interfaces, per the protocol.ts convention (Trystero's `DataPayload`
+ * JSON-value constraint).
+ *
+ * Issue #300 (task 3) — the optional `dm: true` marker (the `typing` action's
+ * `{on, dm: true}` mold) routes board traffic between the TWO board spaces a
+ * room swarm carries: absent → the ROOM board (the task 2 broadcast paths),
+ * present → the SENDER's room-swarm DM board (the directed `target` sends of
+ * the DM paths). Trystero delivers directed and broadcast messages
+ * identically to `onMessage`, so the marker is what makes the routing
+ * possible at all; it is strictly additive (old builds never read it — their
+ * handlers see the bare room shapes) and `isDrawControlPayload`'s
+ * unknown-fields-ignored convention keeps `{dm: true}` a valid control
+ * payload. A DM op is ALWAYS sent directed at the peer, so the marker plus
+ * the target together mean the room board and the other peers never see a
+ * DM stroke.
+ */
+type DrawDmMarker = { readonly dm?: true }
+type DrawStrokePayload = { readonly stroke: Stroke } & DrawDmMarker
+type DrawLogPayload = { readonly batch: Stroke[] } & DrawDmMarker
+type DrawUndoPayload = { readonly ids: string[] } & DrawDmMarker
+/** `draw-req` / `draw-clear` carry `{}` (rooms) or `{dm: true}` (DMs). */
+type DrawEmptyPayload = DrawDmMarker
+
+/** The wire's DM-marker read (runtime narrowing of the optional flag). */
+function isDmBoardPayload(data: unknown): boolean {
+  return (data as { dm?: unknown } | null)?.dm === true
+}
+
 interface RoomActions {
   presence: MessageAction<PresencePayload>
   /** Trystero delivers binary as ArrayBuffer; we always send Uint8Array. */
@@ -553,6 +625,22 @@ interface RoomActions {
   'file-ack': MessageAction<FileAckPayload>
   'file-end': MessageAction<FileEndPayload>
   'file-abort': MessageAction<FileAbortPayload>
+  /**
+   * Issue #300 (spec §12.7) — the five shared-board actions. The wire payloads
+   * carry the board module's `kind` discriminant as the ACTION NAME itself
+   * (the §7.1 `{stroke}` / `{}` / `{batch}` / `{ids}` shapes below); the pure
+   * parsers in `lib/p2p/board.ts` are the single validation gate.
+   */
+  /** The live stroke upsert `{stroke}` — broadcast, replace-by-id at receivers. */
+  draw: MessageAction<DrawStrokePayload>
+  /** The catch-up ask `{}` — broadcast, 1/min per peer both sides (the `hist-req` mold). */
+  'draw-req': MessageAction<DrawEmptyPayload>
+  /** The catch-up answer `{batch}` — broadcast, chunked by `takeLogBatches`. */
+  'draw-log': MessageAction<DrawLogPayload>
+  /** The author-scoped undo `{ids}` — receivers drop only the SENDER's strokes. */
+  'draw-undo': MessageAction<DrawUndoPayload>
+  /** The author-scoped clear `{}` — receivers drop only the SENDER's strokes. */
+  'draw-clear': MessageAction<DrawEmptyPayload>
   ping: MessageAction<PingPayload>
   pong: MessageAction<PongPayload>
 }
@@ -670,6 +758,38 @@ interface RoomInternals extends RoomConnection {
    * (memory-only).
    */
   readonly placeholderTimes: Map<string, number[]>
+  /**
+   * Issue #300 (spec §12.7) — the rolling receive-path budgets of the five
+   * board actions, one map per action keyed by sender peerId (the
+   * `reactTimes`/`histTimes` discipline verbatim: kept across peer leaves —
+   * clearing on leave would let rejoin churn reset the cap — and freed with
+   * the connection). Plus `boardAskTimes`: this tab's own `requestBoardSync`
+   * politeness budget, keyed by the own peerId like `historyAskTimes`.
+   */
+  readonly drawTimes: Map<string, number[]>
+  readonly drawReqTimes: Map<string, number[]>
+  readonly drawLogTimes: Map<string, number[]>
+  readonly drawUndoTimes: Map<string, number[]>
+  readonly drawClearTimes: Map<string, number[]>
+  readonly boardAskTimes: Map<string, number[]>
+  /**
+   * Issue #300 — the conversation's SHARED BOARD, memory-only engine state
+   * (the `transferRecords` precedent: never in `AppState`, R1/R2). Populated
+   * lazily on the first EFFECTIVE op (null until then — `getBoardSnapshot`
+   * returns null, catch-up answers nothing, and a no-op like a forged undo
+   * never materializes an empty board). Dies with the connection:
+   * `teardownConnection` drops the record (leave, panic, reset) and identity
+   * regeneration nulls it in the RF-07 sweep. Nothing persists.
+   */
+  board: BoardState | null
+  /**
+   * Issue #300 — a catch-up ask (`requestBoardSync`) tapped while the room
+   * had no DataChannel yet (§10.3): parked like `pendingHistReq` and flushed
+   * on the first peer join. The ask budget is consumed at accept time, so
+   * one open is one ask however the handshake plays out; dies with the
+   * connection.
+   */
+  pendingDrawReq: boolean
   /**
    * Issue #102 phase 3 — a history request tapped while the room had no
    * DataChannel yet (§10.3): parked fire-and-forget like sendChat's
@@ -1463,6 +1583,24 @@ export async function regenerateSessionIdentity(): Promise<SessionIdentity | nul
   unackedDms.clear()
   for (const connection of connections.values()) {
     connection.unackedChats.clear()
+  }
+  // Issue #300 (spec §12.7, R2) — the boards die in the same regeneration
+  // sweep (the abortAllFileTransfers stroke): every stroke arrived under the
+  // OLD identity's transport peers, so the board's authorship —the R4 undo
+  // key— is meaningless after regeneration. Memory-only: nothing persists,
+  // the next live op rebuilds from scratch. Task 3: the room-swarm DM
+  // boards die in the same stroke (the signal swarm and the manual manager
+  // clear their own boards in their halves of this pass).
+  for (const connection of connections.values()) {
+    connection.board = null
+    const listeners = boardChangeListeners.get(connection.roomId)
+    if (listeners !== undefined) {
+      for (const listener of [...listeners]) listener(null)
+    }
+  }
+  dmBoards.clear()
+  for (const listeners of dmBoardChangeListeners.values()) {
+    for (const listener of [...listeners]) listener(null)
   }
   return session
 }
@@ -2669,10 +2807,23 @@ function resendOnPeerJoin(connection: RoomInternals, peerId: string): void {
  * bounded as always. Called from teardownConnection, which leaveRoom runs
  * AFTER the connections-map removal (the shared-connection scan already
  * sees the post-leave world).
+ *
+ * Issue #300 (task 3, R2) — the same pass kills the peer's room-swarm DM
+ * board when the LAST shared room leaves: its Directed `target` transport
+ * is gone (the conversation is unreachable, the pendingChats precedent),
+ * memory-only by contract, and a re-connection rebuilds it through the
+ * catch-up ask. The peer's change subscribers drop with the board (a dead
+ * conversation has no board to notify about).
  */
 function pruneUnreachableDmEntries(): void {
   for (const peerId of [...unackedDms.keys()]) {
     if (findSharedConnection(peerId) === null) unackedDms.delete(peerId)
+  }
+  for (const peerId of [...dmBoards.keys()]) {
+    if (findSharedConnection(peerId) === null) {
+      dmBoards.delete(peerId)
+      dmBoardChangeListeners.delete(peerId)
+    }
   }
 }
 
@@ -3785,6 +3936,18 @@ function createConnection(init: {
     'file-ack': trysteroRoom.makeAction<FileAckPayload>('file-ack'),
     'file-end': trysteroRoom.makeAction<FileEndPayload>('file-end'),
     'file-abort': trysteroRoom.makeAction<FileAbortPayload>('file-abort'),
+    // Issue #300 (spec §12.7) — the five shared-board actions, registered
+    // together after the file block and before `ping`/`pong` (the reading
+    // order: live upsert, catch-up ask, catch-up answer, undo, clear — the
+    // order is NOT load-bearing: actions route by name). Same mixed-build
+    // tolerance as `react`/`hist`/`file-*`: an old build parks these
+    // payloads without firing a handler (silent §12.3 degradation — R6,
+    // the old build may draw alone locally).
+    draw: trysteroRoom.makeAction<DrawStrokePayload>('draw'),
+    'draw-req': trysteroRoom.makeAction<DrawEmptyPayload>('draw-req'),
+    'draw-log': trysteroRoom.makeAction<DrawLogPayload>('draw-log'),
+    'draw-undo': trysteroRoom.makeAction<DrawUndoPayload>('draw-undo'),
+    'draw-clear': trysteroRoom.makeAction<DrawEmptyPayload>('draw-clear'),
     ping: trysteroRoom.makeAction<PingPayload>('ping'),
     pong: trysteroRoom.makeAction<PongPayload>('pong'),
   }
@@ -3815,6 +3978,14 @@ function createConnection(init: {
     histTimes: new Map<string, number[]>(),
     historyAskTimes: new Map<string, number[]>(),
     placeholderTimes: new Map<string, number[]>(),
+    drawTimes: new Map<string, number[]>(),
+    drawReqTimes: new Map<string, number[]>(),
+    drawLogTimes: new Map<string, number[]>(),
+    drawUndoTimes: new Map<string, number[]>(),
+    drawClearTimes: new Map<string, number[]>(),
+    boardAskTimes: new Map<string, number[]>(),
+    board: null,
+    pendingDrawReq: false,
     pendingHistReq: null,
     recoveredAccepted: 0,
     recoveredChain: Promise.resolve(),
@@ -4063,6 +4234,32 @@ function createConnection(init: {
     if (isMuted(connection, peerId)) return
     handleFileAbort(fileHost, payload, peerId)
   })
+  // Issue #300 (spec §12.7) — the five board actions share ONE pre-parse
+  // gate: a muted sender's board traffic is content and drops before any
+  // parsing, cap or reducer fold (the same door as chat/dm/file, issue
+  // #95). Everything after the gate (strict validation, rolling caps, the
+  // stroke-log reducer, the catch-up answering) lives in the board engine
+  // handlers above, driven by lib/p2p/board.ts's pure half.
+  actions.draw.onMessage((payload, { peerId }) => {
+    if (isMuted(connection, peerId)) return
+    handleDrawStroke(connection, payload, peerId)
+  })
+  actions['draw-req'].onMessage((payload, { peerId }) => {
+    if (isMuted(connection, peerId)) return
+    handleDrawRequest(connection, payload, peerId)
+  })
+  actions['draw-log'].onMessage((payload, { peerId }) => {
+    if (isMuted(connection, peerId)) return
+    handleDrawLog(connection, payload, peerId)
+  })
+  actions['draw-undo'].onMessage((payload, { peerId }) => {
+    if (isMuted(connection, peerId)) return
+    handleDrawUndoOp(connection, payload, peerId)
+  })
+  actions['draw-clear'].onMessage((payload, { peerId }) => {
+    if (isMuted(connection, peerId)) return
+    handleDrawClearOp(connection, payload, peerId)
+  })
   actions.ping.onMessage((payload, { peerId }) => {
     if (typeof payload?.t !== 'number' || !Number.isFinite(payload.t)) return
     safeSend(connection.actions.pong, { t: payload.t } satisfies PongPayload, { target: peerId })
@@ -4156,6 +4353,13 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   if (parkedAsk !== null) {
     connection.pendingHistReq = null
     safeSend(connection.actions['hist-req'], parkedAsk)
+  }
+  // Issue #300 — a board catch-up ask tapped while the room was still
+  // hunting goes out now too (budget already paid at accept time; the
+  // parked ask dies with the connection if no peer ever joined).
+  if (connection.pendingDrawReq) {
+    connection.pendingDrawReq = false
+    safeSend(connection.actions['draw-req'], {} satisfies DrawEmptyPayload)
   }
   // Issue #301 (task 3) — trigger (a): the joiner never saw what went out
   // before it joined. The room's unacked chats re-broadcast VERBATIM (same
@@ -4541,6 +4745,623 @@ function handleHistBatch(connection: RoomInternals, data: unknown, peerId: strin
   }
 }
 
+// ---------------------------------------------------------------------------
+// Shared drawing board (issue #300, spec §12.7) — the engine wiring
+// ---------------------------------------------------------------------------
+
+/**
+ * Issue #300 — the board engine's room-side half. The pure half (the stroke
+ * data model, the strict validators, the stroke-log reducer, the batch
+ * packer) lives in `lib/p2p/board.ts`; this section registers the five §7.1
+ * actions' receive paths and exposes the seams the board UI (task 4) reads.
+ * The file-transfer mold applies whole: the boards are ENGINE state (each
+ * connection's `board` field, the `transferRecords` precedent) — never in
+ * `AppState` (R1/R2: no feed row, no unread, no receipt, no notification,
+ * no persistence; the board never touches the message pipeline, R5).
+ *
+ * Receive path of every action (the cosmetic-class gate order, §9.5): the
+ * shim's local-mute gate (issue #95 — a muted sender's board traffic is
+ * content and drops BEFORE any parsing, the same door as chat/dm/file),
+ * then the pure board-module validator (`parseStroke`/`parseDrawBatch`/
+ * `parseDrawUndo`/`isDrawControlPayload` — any violation drops the WHOLE
+ * payload silently, §7.3), then the per-peer rolling rate cap (before the
+ * reducer, so even a replay storm cannot churn the board), and only then
+ * the reducer fold (`applyDrawOp` — dedup, upsert-by-id, FIFO eviction and
+ * the author-scoped undo/clear all live there, keyed on the SENDER's
+ * transport peer id, R4). Zero arrival side effects beyond the board
+ * itself: no receipt answers a draw (there is no ACK concept — the upsert
+ * stream is its own delivery), nothing notifies, nothing persists.
+ *
+ * Catch-up (the `hist-req`/`hist` mold, issue #102): a peer's FIRST board
+ * open broadcasts one `draw-req {}` per room per minute (parked while the
+ * room is still hunting, flushed on the first peer join); every peer
+ * HOLDING strokes answers with `draw-log` batches cut by `takeLogBatches`
+ * (≤ 24 strokes and ≤ 48 KiB measured per batch, ≤ 6 batches, the NEWEST
+ * slice, oldest→newest so eraser ordering replays coherently). Answer
+ * strokes carry no author on the wire, so they re-key to the ANSWERER at
+ * arrival — the documented §9.5 residual — and the board's bounded
+ * seen-set dedups late answers, replays and live resends.
+ */
+
+/** One board-state change notification for `roomId` — the new state object.
+ * (Defined in `lib/p2p/board.ts` — the pure module every engine subscribes
+ * through — and re-exported here for the room seam's public API.) */
+export type { BoardChangeListener }
+
+/**
+ * Per-room board-change subscriptions (the fileTransfer listener-set mold,
+ * keyed by room since the UI subscribes per conversation). Memory-only UI
+ * wiring: entries die at unsubscribe, on room teardown (the dead
+ * conversation's entry is dropped) and in resetManagerForTests.
+ */
+const boardChangeListeners = new Map<string, Set<BoardChangeListener>>()
+
+/**
+ * Issue #300 — subscribes to one conversation's board changes; returns the
+ * unsubscribe function. Fires on every EFFECTIVE op (remote or local — the
+ * local sends fold through the same reducer, so the UI renders its own
+ * strokes from the same state), never on a no-op (an exact replay, a forged
+ * undo, a clear with none of the sender's strokes): the callback receives
+ * the new `BoardState` and can compare references to skip re-renders.
+ */
+export function onBoardChange(roomId: string, listener: BoardChangeListener): () => void {
+  let listeners = boardChangeListeners.get(roomId)
+  if (listeners === undefined) {
+    listeners = new Set<BoardChangeListener>()
+    boardChangeListeners.set(roomId, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) boardChangeListeners.delete(roomId)
+  }
+}
+
+function notifyBoardChange(roomId: string, state: BoardState): void {
+  const listeners = boardChangeListeners.get(roomId)
+  if (listeners === undefined) return
+  for (const listener of listeners) {
+    listener(state)
+  }
+}
+
+/**
+ * Issue #300 — the conversation's board as PLAIN state for the UI (R1: the
+ * canvas reads this snapshot, never the transport). Null when no effective
+ * op has ever landed (the lazy board does not exist yet); otherwise the
+ * current `BoardState` — arrival-ordered strokes, per-author seq marks, the
+ * dedup window. Read-only by convention: mutate nothing, re-render through
+ * `onBoardChange`.
+ */
+export function getBoardSnapshot(roomId: string): BoardState | null {
+  return connections.get(roomId)?.board ?? null
+}
+
+/**
+ * Folds one validated op into the connection's board under `authorPeerId`
+ * (the sender's transport peer id — the R4 author key) and notifies the
+ * subscribers on an effective op. The board materializes lazily: a no-op
+ * (a replay, a forged undo) on a virgin board stores nothing.
+ */
+function applyBoardOp(connection: RoomInternals, op: DrawOp, authorPeerId: string): void {
+  const before = connection.board ?? emptyBoard()
+  const next = applyDrawOp(before, op, authorPeerId)
+  if (next === before) return
+  connection.board = next
+  notifyBoardChange(connection.roomId, next)
+}
+
+/**
+ * Issue #300 — receive path of one `draw {stroke}` upsert. Gate order: the
+ * shim's mute gate, then `parseStroke` (the single validation gate — every
+ * cap and the 4 KiB encoded-size bound; violations drop whole) over the
+ * payload's UNWRAPPED `stroke` field, then the per-peer DRAW_RATE_CAP budget
+ * (600/min — the live-upsert headroom; the cap sits BEFORE the reducer so a
+ * flood cannot churn the dedup window), then the fold. Silent throughout.
+ */
+function handleDrawStroke(connection: RoomInternals, data: unknown, peerId: string): void {
+  // Issue #300 (task 3) — the DM marker routes to the sender's room-swarm DM
+  // board (below the shared mute gate, which the shim already applied: the
+  // room mute covers DM board traffic too — it is the same swarm, same peer).
+  if (isDmBoardPayload(data)) {
+    handleDmDrawStroke(connection, data, peerId)
+    return
+  }
+  const stroke = parseStroke((data as { stroke?: unknown } | null)?.stroke)
+  if (stroke === null) return
+  if (!consumeRollingBudget(connection.drawTimes, peerId, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS)) {
+    return
+  }
+  applyBoardOp(connection, { kind: 'draw', stroke }, peerId)
+}
+
+/**
+ * Issue #300 — receive path of one `draw-req {}` catch-up ask. Gate order:
+ * the shim's mute gate, then `isDrawControlPayload` (a `{}` payload; junk
+ * drops), then the per-peer 1/min cap (the `hist-req` mold — one ask per
+ * rolling minute per peer). What survives is answered DIRECTLY — the board
+ * has no consent layer (nothing sensitive to share; the mute gate is the
+ * whole policy): a peer holding strokes replies with at most
+ * DRAW_LOG_MAX_BATCHES `draw-log` batches, BROADCAST (the `hist` shape —
+ * every peer receives them and the seen-set dedups the replays; a peer who
+ * never opened the board still converges). A peer holding no strokes
+ * answers nothing.
+ */
+function handleDrawRequest(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isDmBoardPayload(data)) {
+    handleDmDrawRequest(connection, data, peerId)
+    return
+  }
+  if (!isDrawControlPayload(data)) return
+  if (!consumeRollingBudget(connection.drawReqTimes, peerId, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)) {
+    return
+  }
+  const board = connection.board
+  if (board === null || board.strokes.length === 0) return
+  for (const batch of takeLogBatches(board)) {
+    safeSend(connection.actions['draw-log'], { batch } satisfies DrawLogPayload)
+  }
+}
+
+/**
+ * Issue #300 — receive path of one `draw-log {batch}` answer. Gate order:
+ * the shim's mute gate, then `parseDrawBatch` (the full per-stroke contract
+ * on every member — ONE violation drops the WHOLE batch: a half-valid
+ * batch cannot apply a fraction of what the sender claimed), then the
+ * per-peer DRAW_LOG_RATE_CAP budget (6 batches/min — the `hist` figure),
+ * then the fold, where each stroke dedups through the board's seen-set and
+ * re-keys to the ANSWERER (the §9.5 residual documented in §12.7).
+ */
+function handleDrawLog(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isDmBoardPayload(data)) {
+    handleDmDrawLog(connection, data, peerId)
+    return
+  }
+  const batch = parseDrawBatch(data)
+  if (batch === null) return
+  if (!consumeRollingBudget(connection.drawLogTimes, peerId, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS)) {
+    return
+  }
+  applyBoardOp(connection, { kind: 'draw-log', batch }, peerId)
+}
+
+/**
+ * Issue #300 — receive path of one `draw-undo {ids}`. Gate order: the
+ * shim's mute gate, then `parseDrawUndo` (1..20 well-formed ids, dedup'd),
+ * then the per-peer 30/min cap (the react figure), then the fold — which
+ * drops ONLY the sender's own matching strokes (R4: a forged undo of
+ * another peer's stroke is a no-op).
+ */
+function handleDrawUndoOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isDmBoardPayload(data)) {
+    handleDmDrawUndoOp(connection, data, peerId)
+    return
+  }
+  const ids = parseDrawUndo(data)
+  if (ids === null) return
+  if (
+    !consumeRollingBudget(
+      connection.drawUndoTimes,
+      peerId,
+      DRAW_UNDO_RATE_CAP,
+      DRAW_UNDO_RATE_WINDOW_MS,
+    )
+  ) {
+    return
+  }
+  applyBoardOp(connection, { kind: 'draw-undo', ids }, peerId)
+}
+
+/**
+ * Issue #300 — receive path of one `draw-clear {}`. Gate order: the shim's
+ * mute gate, then `isDrawControlPayload`, then the per-peer 30/min cap,
+ * then the fold — which clears ONLY the sender's own strokes (R4: nobody's
+ * clear ever touches other people's work).
+ */
+function handleDrawClearOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isDmBoardPayload(data)) {
+    handleDmDrawClearOp(connection, data, peerId)
+    return
+  }
+  if (!isDrawControlPayload(data)) return
+  if (
+    !consumeRollingBudget(
+      connection.drawClearTimes,
+      peerId,
+      DRAW_CLEAR_RATE_CAP,
+      DRAW_CLEAR_RATE_WINDOW_MS,
+    )
+  ) {
+    return
+  }
+  applyBoardOp(connection, { kind: 'draw-clear' }, peerId)
+}
+
+/**
+ * Issue #300 — the UI's send seam for a LOCAL board op (R1: the canvas
+ * never touches the transport). The op folds into the local board under
+ * THIS page's transport peer id (the same reducer, same dedup/evict/author
+ * rules) and is broadcast on the matching §7.1 action. `draw-req`/`draw-log`
+ * are protocol-internal (never a local op) and refuse; the stroke/ids are
+ * re-validated through the SAME pure parsers as the receive path — one
+ * validation gate both directions — so an invalid local op is dropped
+ * silently (false). Applies locally even while the room is still hunting
+ * for peers (memory-only board, best-effort wire); false for an unknown
+ * room or an invalid op. Never throws.
+ */
+export function sendDrawOp(roomId: string, op: DrawOp): boolean {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return false
+  switch (op.kind) {
+    case 'draw': {
+      const stroke = parseStroke(op.stroke)
+      if (stroke === null) return false
+      applyBoardOp(connection, { kind: 'draw', stroke }, connection.selfPeerId)
+      safeSend(connection.actions.draw, { stroke } satisfies DrawStrokePayload)
+      return true
+    }
+    case 'draw-undo':
+      return sendDrawUndo(roomId, op.ids)
+    case 'draw-clear':
+      return sendDrawClear(roomId)
+    case 'draw-req':
+    case 'draw-log':
+      return false
+  }
+}
+
+/**
+ * Issue #300 — the UI's undo seam (R1/R4): removes the LOCAL user's own
+ * strokes by id (the reducer re-keys them to this page's transport peer id)
+ * and broadcasts `draw-undo {ids}` — every peer applies the same
+ * author-scoped rule, so only this user's strokes vanish anywhere. The ids
+ * pass `parseDrawUndo` (1..20 well-formed ids, the same gate as the wire);
+ * false for an unknown room or invalid ids, true when applied. The local
+ * fold fires `onBoardChange` like any effective op.
+ */
+export function sendDrawUndo(roomId: string, ids: string[]): boolean {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return false
+  const validated = parseDrawUndo({ ids })
+  if (validated === null) return false
+  applyBoardOp(connection, { kind: 'draw-undo', ids: validated }, connection.selfPeerId)
+  safeSend(connection.actions['draw-undo'], { ids: validated } satisfies DrawUndoPayload)
+  return true
+}
+
+/**
+ * Issue #300 — the UI's clear seam (R1/R4): removes ALL the LOCAL user's
+ * own strokes from the board and broadcasts `draw-clear {}` — author-scoped
+ * everywhere, so other members' work is untouched on every peer. True when
+ * applied (even when the board held none of this user's strokes — the wire
+ * still tells the others), false for an unknown room.
+ */
+export function sendDrawClear(roomId: string): boolean {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return false
+  applyBoardOp(connection, { kind: 'draw-clear' }, connection.selfPeerId)
+  safeSend(connection.actions['draw-clear'], {} satisfies DrawEmptyPayload)
+  return true
+}
+
+/**
+ * Issue #300 — the catch-up ask the board UI fires on a conversation's
+ * FIRST board open per session: broadcasts one `draw-req {}` so every peer
+ * holding strokes answers with `draw-log` batches (the `hist-req` mold).
+ * The HISTORY_ASK_RATE_CAP discipline verbatim: a per-room politeness
+ * budget of one ask per rolling minute (the asker's and the receivers' caps
+ * are the same DRAW_REQ_RATE_CAP figure), consumed when the ask is ACCEPTED
+ * (sent or parked) — a tap while the room is still hunting for peers parks
+ * the ask and leaves with the first peer join; a rejected ask (unknown
+ * room, exhausted budget) consumes nothing. The board being empty is NOT a
+ * refusal: asking is how it stops being empty. Returns whether the ask was
+ * accepted. Never throws.
+ */
+export function requestBoardSync(roomId: string): boolean {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return false
+  if (
+    !consumeRollingBudget(
+      connection.boardAskTimes,
+      connection.selfPeerId,
+      DRAW_REQ_RATE_CAP,
+      DRAW_REQ_RATE_WINDOW_MS,
+    )
+  ) {
+    return false
+  }
+  if (connection.status === 'connected') {
+    safeSend(connection.actions['draw-req'], {} satisfies DrawEmptyPayload)
+  } else {
+    connection.pendingDrawReq = true
+  }
+  return true
+}
+
+// ---------------------------------------------------------------------------
+// Shared drawing board — the ROOM-SWARM DM half (issue #300, task 3)
+// ---------------------------------------------------------------------------
+
+/**
+ * Issue #300 (task 3, spec §12.7) — the board engine's room-swarm DM half. A
+ * room-backed DM rides the SAME swarm as its shared room (the `dm`/`receipt`
+ * directed `target` pattern), so its board ops ride the SAME five §7.1
+ * actions, DIRECTED at the peer and marked `dm: true` (the `typing` action's
+ * `{on, dm: true}` mold — the marker is the only way a receiver can tell a
+ * DM op from a room op, because Trystero delivers directed and broadcast
+ * messages identically). A DM op NEVER reaches the room board or any other
+ * peer: the target send delivers it to the recipient alone, and the marker
+ * routes the fold to the sender's DM board.
+ *
+ * The boards live MODULE-side, keyed by the DM peer id (the store's `dms`
+ * key — the `unackedDms` mold): a DM conversation survives shared-room
+ * churn (it rides whichever room holds the peer through
+ * `findSharedConnection`), so its board must too. Every board is the same
+ * pure reducer's state (`lib/p2p/board.ts` — no duplicated logic), lazily
+ * materialized on the first effective op. The board key scheme the UI
+ * (task 4) composes: `room:<roomId>` (the room engine above), `dm:<peerId>`
+ * (HERE), `dm:<fp>` with `global: true` (the signal swarm's engine in
+ * signalChannel.ts) and `manual:<fp>` (manualDmManager.ts).
+ *
+ * Gates (the cosmetic-class order, §9.5): the shim's mute gate already
+ * applied before the marker routing (the room mute covers DM board traffic
+ * — same swarm, same peer), then the SAME pure validators, then the SAME
+ * per-peer rolling budgets as the room ops (the connection's `drawTimes` et
+ * al. — one peer, one budget per action, room and DM traffic combined), and
+ * only then the fold under the SENDER's transport peer id (R4). Catch-up:
+ * a directed `draw-req {dm: true}` is answered from the holder's board FOR
+ * THE ASKER with directed `{batch, dm: true}` sends (never broadcast — a
+ * DM answer must not paint anyone else's boards).
+ */
+
+/** Per-peer DM boards, keyed by the DM conversation's peer id (lazily set). */
+const dmBoards = new Map<string, BoardState | null>()
+
+/** Per-peer DM board-change subscriptions (the room map's mold, keyed by peer). */
+const dmBoardChangeListeners = new Map<string, Set<BoardChangeListener>>()
+
+/** This tab's own DM catch-up ask budget, per peer (1/min, the room mold). */
+const dmBoardAskTimes = new Map<string, number[]>()
+
+/** Subscribes to one DM conversation's board changes (the room seam's mold). */
+export function onDmBoardChange(peerId: string, listener: BoardChangeListener): () => void {
+  let listeners = dmBoardChangeListeners.get(peerId)
+  if (listeners === undefined) {
+    listeners = new Set<BoardChangeListener>()
+    dmBoardChangeListeners.set(peerId, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) dmBoardChangeListeners.delete(peerId)
+  }
+}
+
+function notifyDmBoardChange(peerId: string, state: BoardState): void {
+  const listeners = dmBoardChangeListeners.get(peerId)
+  if (listeners === undefined) return
+  for (const listener of listeners) {
+    listener(state)
+  }
+}
+
+/**
+ * The DM conversation's board as plain state for the UI — null before the
+ * first effective op, exactly like the room seam. Read-only by convention.
+ */
+export function getDmBoardSnapshot(peerId: string): BoardState | null {
+  return dmBoards.get(peerId) ?? null
+}
+
+/**
+ * Folds one validated op into the peer's DM board under `authorPeerId` and
+ * notifies the subscribers on an effective op (the room `applyBoardOp` mold,
+ * module-keyed).
+ */
+function applyDmBoardOp(peerId: string, op: DrawOp, authorPeerId: string): void {
+  const before = dmBoards.get(peerId) ?? emptyBoard()
+  const next = applyDrawOp(before, op, authorPeerId)
+  if (next === before) return
+  dmBoards.set(peerId, next)
+  notifyDmBoardChange(peerId, next)
+}
+
+/**
+ * Receive path of one directed `draw {stroke, dm: true}` — the room
+ * handler's gates over the SENDER's DM board. The sender's transport peer id
+ * is both the cap key (the connection's shared `drawTimes` budget — one
+ * peer, one budget) and the R4 author key.
+ */
+function handleDmDrawStroke(connection: RoomInternals, data: unknown, peerId: string): void {
+  const stroke = parseStroke((data as { stroke?: unknown } | null)?.stroke)
+  if (stroke === null) return
+  if (!consumeRollingBudget(connection.drawTimes, peerId, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS)) {
+    return
+  }
+  applyDmBoardOp(peerId, { kind: 'draw', stroke }, peerId)
+}
+
+/**
+ * Receive path of one directed `draw-req {dm: true}`: answered from THIS
+ * side's DM board FOR THE ASKER (keyed by the asker's peer id), DIRECTED
+ * back at the asker — never broadcast (a DM answer must not paint the other
+ * peers' DM boards for us). The `isDrawControlPayload` gate accepts
+ * `{dm: true}` by the unknown-fields-ignored convention; the receiver cap
+ * rides the connection's shared `drawReqTimes` budget.
+ */
+function handleDmDrawRequest(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (!isDrawControlPayload(data)) return
+  if (!consumeRollingBudget(connection.drawReqTimes, peerId, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)) {
+    return
+  }
+  const board = dmBoards.get(peerId)
+  if (board === null || board === undefined || board.strokes.length === 0) return
+  for (const batch of takeLogBatches(board)) {
+    safeSend(connection.actions['draw-log'], { batch, dm: true } satisfies DrawLogPayload, {
+      target: peerId,
+    })
+  }
+}
+
+/** Receive path of one directed `draw-log {batch, dm: true}` catch-up answer. */
+function handleDmDrawLog(connection: RoomInternals, data: unknown, peerId: string): void {
+  const batch = parseDrawBatch(data)
+  if (batch === null) return
+  if (!consumeRollingBudget(connection.drawLogTimes, peerId, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS)) {
+    return
+  }
+  applyDmBoardOp(peerId, { kind: 'draw-log', batch }, peerId)
+}
+
+/** Receive path of one directed `draw-undo {ids, dm: true}` (author-scoped, R4). */
+function handleDmDrawUndoOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  const ids = parseDrawUndo(data)
+  if (ids === null) return
+  if (
+    !consumeRollingBudget(
+      connection.drawUndoTimes,
+      peerId,
+      DRAW_UNDO_RATE_CAP,
+      DRAW_UNDO_RATE_WINDOW_MS,
+    )
+  ) {
+    return
+  }
+  applyDmBoardOp(peerId, { kind: 'draw-undo', ids }, peerId)
+}
+
+/** Receive path of one directed `draw-clear {dm: true}` (author-scoped, R4). */
+function handleDmDrawClearOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (!isDrawControlPayload(data)) return
+  if (
+    !consumeRollingBudget(
+      connection.drawClearTimes,
+      peerId,
+      DRAW_CLEAR_RATE_CAP,
+      DRAW_CLEAR_RATE_WINDOW_MS,
+    )
+  ) {
+    return
+  }
+  applyDmBoardOp(peerId, { kind: 'draw-clear' }, peerId)
+}
+
+/**
+ * The DM conversation guard of every DM board send seam: the channel must
+ * exist and be ROOM-backed (a `global: true` channel rides the signal
+ * swarm's engine — its seams live in signalChannel.ts). Returns the shared
+ * connection carrying the peer, or null when the guard fails.
+ */
+function dmBoardConnection(peerId: string): RoomInternals | null {
+  const channel = useAppStore.getState().dms[peerId]
+  if (channel === undefined || channel.global === true) return null
+  return findSharedConnection(peerId)
+}
+
+/**
+ * Issue #300 (task 3) — the DM board's send seam for a LOCAL op (R1: the
+ * canvas never touches the transport). Mirrors the room `sendDrawOp`: the
+ * validated op folds into the peer's DM board under THIS page's transport
+ * peer id and goes out DIRECTED at the peer (`target` + the `dm: true`
+ * marker) — the room board and the other peers never see it. The local fold
+ * applies even while the peer is unreachable (draw alone locally, R6 — the
+ * strokes reach the peer at its next catch-up ask, answered from this
+ * board); the wire send is best-effort and skips silently then.
+ * `draw-req`/`draw-log` are protocol-internal and refuse. False for a
+ * non-room-backed channel, an unknown endpoint identity or an invalid op.
+ * Never throws.
+ */
+export function sendDmDrawOp(peerId: string, op: DrawOp): boolean {
+  const connection = dmBoardConnection(peerId)
+  const author = connection?.selfPeerId ?? getSelfPeerId()
+  if (author === '') return false
+  switch (op.kind) {
+    case 'draw': {
+      const stroke = parseStroke(op.stroke)
+      if (stroke === null) return false
+      applyDmBoardOp(peerId, { kind: 'draw', stroke }, author)
+      if (connection !== null) {
+        safeSend(connection.actions.draw, { stroke, dm: true } satisfies DrawStrokePayload, {
+          target: peerId,
+        })
+      }
+      return true
+    }
+    case 'draw-undo':
+      return sendDmDrawUndo(peerId, op.ids)
+    case 'draw-clear':
+      return sendDmDrawClear(peerId)
+    case 'draw-req':
+    case 'draw-log':
+      return false
+  }
+}
+
+/**
+ * Issue #300 (task 3) — the DM board's undo seam (R1/R4): drops the LOCAL
+ * user's own strokes from the peer's DM board and sends `draw-undo` DIRECTED
+ * at the peer (marker + target) — only the recipient applies it, keyed on
+ * this page's transport peer id, so only this user's strokes vanish there.
+ */
+export function sendDmDrawUndo(peerId: string, ids: string[]): boolean {
+  const connection = dmBoardConnection(peerId)
+  const author = connection?.selfPeerId ?? getSelfPeerId()
+  if (author === '') return false
+  const validated = parseDrawUndo({ ids })
+  if (validated === null) return false
+  applyDmBoardOp(peerId, { kind: 'draw-undo', ids: validated }, author)
+  if (connection !== null) {
+    safeSend(connection.actions['draw-undo'], { ids: validated, dm: true } satisfies DrawUndoPayload, {
+      target: peerId,
+    })
+  }
+  return true
+}
+
+/**
+ * Issue #300 (task 3) — the DM board's clear seam (R1/R4): wipes the LOCAL
+ * user's own strokes from the peer's DM board and sends `draw-clear` DIRECTED
+ * at the peer — author-scoped everywhere, the recipient's own view of this
+ * user's work goes, nobody else's.
+ */
+export function sendDmDrawClear(peerId: string): boolean {
+  const connection = dmBoardConnection(peerId)
+  const author = connection?.selfPeerId ?? getSelfPeerId()
+  if (author === '') return false
+  applyDmBoardOp(peerId, { kind: 'draw-clear' }, author)
+  if (connection !== null) {
+    safeSend(connection.actions['draw-clear'], { dm: true } satisfies DrawEmptyPayload, {
+      target: peerId,
+    })
+  }
+  return true
+}
+
+/**
+ * Issue #300 (task 3) — the DM board's catch-up ask (the room
+ * `requestBoardSync` mold): one `draw-req {dm: true}` DIRECTED at the peer
+ * so it answers from its board FOR US with directed `draw-log` batches. The
+ * same politeness budget (one ask per DM per rolling minute, the
+ * DRAW_REQ_RATE_CAP figure both sides agree on), consumed when the ask is
+ * ACCEPTED; refused without consuming for a non-room-backed channel or a
+ * peer sharing no live room (a DM board has no hunting state to park an ask
+ * in — the conversation itself is simply unavailable). Returns whether the
+ * ask was accepted. Never throws.
+ */
+export function requestDmBoardSync(peerId: string): boolean {
+  const connection = dmBoardConnection(peerId)
+  if (connection === null) return false
+  if (
+    !consumeRollingBudget(dmBoardAskTimes, peerId, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)
+  ) {
+    return false
+  }
+  safeSend(connection.actions['draw-req'], { dm: true } satisfies DrawEmptyPayload, {
+    target: peerId,
+  })
+  return true
+}
+
 /** Local-only feed line (RF-06): never sent over the wire, no dedup needed. */
 function appendSystemMessage(roomId: string, text: string): void {
   useAppStore.getState().appendMessage(roomId, {
@@ -4814,6 +5635,13 @@ function teardownConnection(connection: RoomInternals): void {
   // connection and its active transfers fail locally (no file-abort: the
   // channels are going away).
   roomTornDown(connection.roomId)
+  // Issue #300 (spec §12.7, R2) — the board is memory-only per conversation:
+  // it dies with the connection here (leave, the panic wipe, test reset all
+  // run this pass), joining the same sweep as the file-transfer host. The
+  // room's change subscribers are dropped with it (a dead conversation has
+  // no board to notify about); unsubscribes after teardown stay harmless.
+  connection.board = null
+  boardChangeListeners.delete(connection.roomId)
   // M4 (RF-05) — leaving discards the room key: the password and its derived
   // key exist only for the lifetime of the connection.
   connection.roomKey = null
@@ -4886,6 +5714,13 @@ export function resetManagerForTests(): void {
   onRecovered(appendRecoveredToStore)
   dmListeners.clear()
   mentionListeners.clear()
+  // Issue #300 — the board engine's UI subscriptions start pristine too
+  // (the boards themselves died with the teardown loop above). Task 3: the
+  // DM board maps start pristine as well.
+  boardChangeListeners.clear()
+  dmBoards.clear()
+  dmBoardChangeListeners.clear()
+  dmBoardAskTimes.clear()
   // Issue #103 — the engine's records, sessions, hosts, rate budgets and
   // seams die with the manager's state: tests start pristine.
   resetFileTransfersForTests()
@@ -4930,6 +5765,12 @@ export function abortAllRooms(): void {
   // Issue #301 (task 3, R7) — the panic wipe takes the DM unacked map with
   // it (every room chat map died with its teardownConnection above).
   unackedDms.clear()
+  // Issue #300 (task 3, R2) — the room-swarm DM boards die in the same
+  // stroke (the per-peer prune ran with each teardown above; the explicit
+  // clear guarantees it regardless of reachability), subscribers included.
+  dmBoards.clear()
+  dmBoardChangeListeners.clear()
+  dmBoardAskTimes.clear()
 }
 
 /**

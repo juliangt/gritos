@@ -166,12 +166,17 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
     expect(fake.configs[1]?.config).toMatchObject({ identity: 'none' })
   })
 
-  it('registers exactly the 17 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103)', async () => {
+  it('registers exactly the 22 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103, board #300)', async () => {
     const { room } = await join('lobby')
     expect([...room.actions.keys()].sort()).toEqual(
       [
         'chat',
         'dm',
+        'draw',
+        'draw-clear',
+        'draw-log',
+        'draw-req',
+        'draw-undo',
         'ephkeys',
         'file-abort',
         'file-ack',

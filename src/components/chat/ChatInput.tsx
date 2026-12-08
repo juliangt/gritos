@@ -214,6 +214,14 @@ export function ChatInput(props: {
    * peer. Absent → the guidance stays text-only.
    */
   onOpenContact?: () => void
+  /**
+   * Issue #300 (§12.7) — the drawing board toggle (ChatLayout owns the open
+   * state and mounts the strip panel; the composer row only hosts the
+   * button, the attachment-button recipe). Present whenever the active
+   * conversation has a board (every kind); drawing solo is legitimate even
+   * while the composer is blocked, so the button ignores `blocked`.
+   */
+  board?: { open: boolean; onToggle: () => void }
 }) {
   // Issue #119 — locale subscription: rendered strings (TTL labels, the
   // slash popup chrome, hints) resolve through `t` (live snapshot).
@@ -860,6 +868,24 @@ export function ChatInput(props: {
               className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
             >
               {t('files.attachButton')}
+            </button>
+          )}
+          {/* Issue #300 (§12.7) — the drawing board toggle (the attachment
+              recipe). aria-pressed carries the open state (shape + text,
+              never color alone); drawing solo is legitimate, so the button
+              ignores the composer's blocked state. */}
+          {props.board !== undefined && (
+            <button
+              type="button"
+              aria-label={t('board.openAria')}
+              aria-pressed={props.board.open}
+              onClick={props.board.onToggle}
+              className={
+                buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1 text-xs') +
+                ` ${ACTION_AREA}`
+              }
+            >
+              {t('board.open')}
             </button>
           )}
           {/* Audit G2 (issue #267) — the disconnected state is no longer a

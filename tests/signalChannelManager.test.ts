@@ -14,11 +14,14 @@ import {
   rejectKnock,
   resetSignalChannelForTests,
   sendSignalDm,
+  sendSignalDmDrawOp,
   sendSignalDmTyping,
   setGlobalDmEnabled,
   signalDmTransport,
   type SignalKnock,
 } from '../src/lib/p2p/signalChannel'
+import { getSignalDmBoardSnapshot, requestSignalDmBoardSync } from '../src/lib/p2p/signalChannel'
+import type { Stroke } from '../src/lib/p2p/board'
 import {
   MAX_SIGNAL_PRESENCE,
   WHOAMI_RATE_CAP,
@@ -1690,4 +1693,124 @@ describe('bounded resend engine (issue #301, task 3 — signal swarm)', () => {
     expect(channelOf(peer).available).toBe(true)
     expect(dmSends(freshRoom)).toHaveLength(0) // the map died with the swarm
   }, 15_000)
+})
+
+// ---------------------------------------------------------------------------
+// Issue #300 (spec §12.7) — the signal-swarm DM board: the five board
+// actions exist on the global swarm too, keyed by the keys-derived fp (the
+// route-nothing discipline: no keys announce → no board to key), the SAME
+// pure reducer, directed catch-up answers, the mute gate before any parse.
+// ---------------------------------------------------------------------------
+
+describe('signal-swarm DM board (issue #300, task 3)', () => {
+  /** A valid wire stroke with a fresh id (the board-suite mold). */
+  function stroke(overrides: Partial<Stroke> = {}): Stroke {
+    return {
+      id: crypto.randomUUID(),
+      seq: 1,
+      tool: 'pen',
+      color: 3,
+      size: 8,
+      pts: [10, 10, 9000, 6000],
+      done: true,
+      ...overrides,
+    }
+  }
+
+  /** Opens the fp-keyed channel through the honest consent flow (the #298
+   * suite's mold): keys landed → knock routes → accept opens. */
+  function openChannelWith(room: FakeTrysteroRoom, peer: FakeRemotePeer): string {
+    room.receive('knock', { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } }, peer.id)
+    acceptKnock(peer.fingerprint)
+    return canon(peer.fingerprint)
+  }
+
+  it('a peer draw lands on the peer fp-keyed board; the mute gate drops a muted sender', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    const key = openChannelWith(room, peer)
+
+    room.receive('draw', { stroke: stroke({ id: 'sw-1' }) }, peer.id)
+    const board = getSignalDmBoardSnapshot(key)
+    expect(board?.strokes).toHaveLength(1)
+    expect(board?.strokes[0]?.id).toBe('sw-1')
+    expect(board?.strokes[0]?.author).toBe(peer.id)
+
+    // The mute gate runs BEFORE the parse (the board handler's own gate).
+    useSettingsStore.getState().muteFingerprint(peer.fingerprint, 'zorro-b')
+    room.receive('draw', { stroke: stroke({ id: 'sw-muted' }) }, peer.id)
+    expect(getSignalDmBoardSnapshot(key)?.strokes).toHaveLength(1)
+    useSettingsStore.getState().unmuteFingerprint(peer.fingerprint)
+
+    // Route-nothing (issue #150): a peer whose keys never landed has no fp
+    // to key a board from — the stroke drops silently (the known board is
+    // the only one, and it is unchanged).
+    room.receive('draw', { stroke: stroke({ id: 'sw-ghost' }) }, 'peer-ghost')
+    expect(getSignalDmBoardSnapshot(key)?.strokes.map((s) => s.id)).toEqual(['sw-1'])
+  })
+
+  it('the local user sends DIRECTED with the marker-free swarm shape and folds under its own id', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    const key = openChannelWith(room, peer)
+
+    expect(sendSignalDmDrawOp(key, { kind: 'draw', stroke: stroke({ id: 'sw-local' }) })).toBe(
+      true,
+    )
+    const send = room.action('draw').sends[room.action('draw').sends.length - 1]
+    expect((send.data as { stroke?: Stroke }).stroke?.id).toBe('sw-local')
+    expect(send.options).toEqual({ target: peer.id })
+    const board = getSignalDmBoardSnapshot(key)
+    expect(board?.strokes).toHaveLength(1)
+    // The local user authors under the swarm's OWN transport peer id (the
+    // FAKE_SELF_PEER_ID space — the R4 key for this side's undo/clear).
+    expect(board?.strokes[0]?.author).toBe(FAKE_SELF_PEER_ID)
+  })
+
+  it('catch-up: the ask is directed; the answer batch applies and replays fall', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    const key = openChannelWith(room, peer)
+    sendSignalDmDrawOp(key, { kind: 'draw', stroke: stroke({ id: 'sw-held' }) })
+
+    expect(requestSignalDmBoardSync(key)).toBe(true)
+    const req = room.action('draw-req').sends[room.action('draw-req').sends.length - 1]
+    expect(req.options).toEqual({ target: peer.id })
+    // The politeness budget: a second ask inside the window refuses.
+    expect(requestSignalDmBoardSync(key)).toBe(false)
+
+    // The peer answers with its own stroke: applied, authored by the peer.
+    room.receive('draw-log', { batch: [stroke({ id: 'sw-from-b' })] }, peer.id)
+    const board = getSignalDmBoardSnapshot(key)
+    expect(board?.strokes.map((s) => s.id)).toEqual(['sw-held', 'sw-from-b'])
+    expect(board?.strokes[1]?.author).toBe(peer.id)
+
+    // A replay falls on the seen-set.
+    const before = getSignalDmBoardSnapshot(key)
+    room.receive('draw-log', { batch: [stroke({ id: 'sw-from-b' })] }, peer.id)
+    expect(getSignalDmBoardSnapshot(key)).toBe(before)
+  })
+
+  it('undo and clear are author-scoped across identities; teardown clears the boards', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    const key = openChannelWith(room, peer)
+    room.receive('draw', { stroke: stroke({ id: 'sw-peer' }) }, peer.id)
+    sendSignalDmDrawOp(key, { kind: 'draw', stroke: stroke({ id: 'sw-own' }) })
+    expect(getSignalDmBoardSnapshot(key)?.strokes.map((s) => s.id)).toEqual(['sw-peer', 'sw-own'])
+
+    // The peer's forged undo of the local user's stroke is a no-op; its own
+    // stroke drops.
+    room.receive('draw-undo', { ids: ['sw-peer', 'sw-own'] }, peer.id)
+    expect(getSignalDmBoardSnapshot(key)?.strokes.map((s) => s.id)).toEqual(['sw-own'])
+
+    // Leaving the swarm (the toggle) kills every swarm board — memory-only.
+    setGlobalDmEnabled(false)
+    await until(() => !isSignalChannelJoined(), 'swarm never left')
+    expect(getSignalDmBoardSnapshot(key)).toBeNull()
+  })
 })
