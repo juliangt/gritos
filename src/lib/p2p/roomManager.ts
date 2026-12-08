@@ -1593,8 +1593,15 @@ export async function regenerateSessionIdentity(): Promise<SessionIdentity | nul
   // clear their own boards in their halves of this pass).
   for (const connection of connections.values()) {
     connection.board = null
+    const listeners = boardChangeListeners.get(connection.roomId)
+    if (listeners !== undefined) {
+      for (const listener of [...listeners]) listener(null)
+    }
   }
   dmBoards.clear()
+  for (const listeners of dmBoardChangeListeners.values()) {
+    for (const listener of [...listeners]) listener(null)
+  }
   return session
 }
 

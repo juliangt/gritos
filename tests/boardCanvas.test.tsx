@@ -58,7 +58,6 @@ function stubCanvasEnvironment(): void {
 }
 
 declare global {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface HTMLCanvasElement {
     __ctx?: CanvasRenderingContext2D
   }
@@ -88,8 +87,9 @@ async function joinRoomWithCanvas(): Promise<{ roomId: string; room: FakeTryster
 }
 
 describe('board canvas UI (issue #300, task 4)', () => {
-  it('renders the labeled canvas, the tools row and the honesty hint when open; nothing when closed', async () => {
-    const { roomId } = await joinRoomWithCanvas()
+  it('renders the labeled canvas, the tools row and the honesty hint when open; nothing and zero draw-req when closed', async () => {
+    const { roomId, room } = await joinRoomWithCanvas()
+    room.peerJoin('peer-1')
 
     const { unmount } = render(
       <BoardPanel
@@ -100,6 +100,7 @@ describe('board canvas UI (issue #300, task 4)', () => {
       />,
     )
     expect(screen.queryByRole('img', { name: 'Shared board' })).toBeNull()
+    expect(room.action('draw-req').sends).toHaveLength(0)
     unmount()
 
     render(
@@ -110,6 +111,7 @@ describe('board canvas UI (issue #300, task 4)', () => {
         onClose={() => {}}
       />,
     )
+    expect(room.action('draw-req').sends).toHaveLength(1)
     // The §10.4-style a11y surface: a role="img" canvas with the label.
     const canvas = screen.getByRole('img', { name: 'Shared board' })
     expect(canvas.tagName).toBe('CANVAS')

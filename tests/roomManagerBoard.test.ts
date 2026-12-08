@@ -177,7 +177,7 @@ describe('issue #300 — onBoardChange (the subscribe seam)', () => {
     const { roomId, room } = await joinWithPeer(A)
     const changes: string[] = []
     const unsubscribe = manager.onBoardChange(roomId, (state) => {
-      changes.push(`remote:${state.strokes.length}`)
+      changes.push(`remote:${state?.strokes.length ?? 0}`)
     })
 
     room.receive('draw', drawPayload(stroke({ id: 's-1' })), A.id)

@@ -72,13 +72,14 @@ export interface BoardPanelProps {
 }
 
 export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPanelProps) {
-  const board = useBoard(conversation)
+  const board = useBoard(conversation, open)
   const [tool, setTool] = useState<Tool>('pen')
   const [color, setColor] = useState<number>(0)
   const [size, setSize] = useState<2 | 4 | 8 | 16>(4)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const inProgress = useRef<InProgressStroke | null>(null)
   const lastUpsert = useRef(0)
+  const seqRef = useRef(0)
   const rafRef = useRef<number | null>(null)
 
   /** Full repaint of the committed board + the in-progress stroke. */
@@ -130,15 +131,16 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
     if (progress !== null) paintStroke(progress as Stroke)
   }, [board.snapshot])
 
-  // Repaint on every committed snapshot and on resize (DPR-aware).
+  // Repaint on every committed snapshot, on open transitions and on resize (DPR-aware).
   useEffect(() => {
+    if (!open) return
     render()
     const parent = canvasRef.current?.parentElement ?? null
     if (parent === null || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => render())
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [render])
+  }, [open, render])
 
   const scheduleRender = useCallback((): void => {
     if (rafRef.current !== null) return
@@ -173,12 +175,13 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
   const upsertInProgress = useCallback(
     (done: boolean): void => {
       const stroke = inProgress.current
-      if (stroke === null) return
+      if (stroke === null || stroke.pts.length < 2) return
+      seqRef.current += 1
       board.sendOp({
         kind: 'draw',
         stroke: {
           id: stroke.id,
-          seq: stroke.pts.length / 2,
+          seq: seqRef.current,
           tool: stroke.tool,
           color: stroke.color,
           size: stroke.size,
@@ -243,6 +246,13 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
         const point = pointerToLogical(event as React.PointerEvent<HTMLCanvasElement>)
         if (point !== null) stroke.pts.push(point.x, point.y)
       }
+      if (stroke.pts.length > STROKE_MAX_POINTS * 2) {
+        stroke.pts = stroke.pts.slice(-STROKE_MAX_POINTS * 2)
+      }
+      // A single-point tap or pre-move pointercancel still paints as a dot.
+      if (stroke.pts.length === 2) {
+        stroke.pts.push(stroke.pts[0] ?? 0, stroke.pts[1] ?? 0)
+      }
       upsertInProgress(true)
       inProgress.current = null
       scheduleRender()
@@ -285,17 +295,19 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
         onClear={() => board.clearOwn()}
         onClose={onClose}
       />
-      <canvas
-        ref={canvasRef}
-        role="img"
-        aria-label={ariaLabel}
-        className="min-h-0 w-full flex-1 touch-none rounded-md border border-border bg-bg"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={(event) => finishStroke(event, true)}
-        onPointerCancel={() => finishStroke()}
-        onPointerLeave={(event) => finishStroke(event, true)}
-      />
+      <div className="relative min-h-0 w-full flex-1">
+        <canvas
+          ref={canvasRef}
+          role="img"
+          aria-label={ariaLabel}
+          className="block h-full w-full touch-none rounded-md border border-border bg-bg"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={(event) => finishStroke(event, true)}
+          onPointerCancel={() => finishStroke()}
+          onPointerLeave={(event) => finishStroke(event, true)}
+        />
+      </div>
     </section>
   )
 }

@@ -125,6 +125,7 @@ export function BoardTools({
       <button
         type="button"
         onClick={onClear}
+        disabled={!canUndo}
         aria-label={t('board.clear')}
         title={t('board.clear')}
         className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}

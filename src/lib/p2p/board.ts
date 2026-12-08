@@ -291,7 +291,7 @@ export type DrawOp =
  * the PURE module because all four engines subscribe through the same
  * contract; each engine keeps its own listener registry.
  */
-export type BoardChangeListener = (state: BoardState) => void
+export type BoardChangeListener = (state: BoardState | null) => void
 
 /** Options of takeLogBatches — the answer's batch budget. */
 export interface TakeLogBatchesOptions {

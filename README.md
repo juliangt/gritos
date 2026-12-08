@@ -58,6 +58,7 @@ A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling 
 - **Self-destructing messages** — per-message TTLs of 30 s / 5 min / 1 h, enforced in memory by every peer.
 - **Opt-in history gossip** — a late joiner may ask the room for its last 50 messages; peers answer only if they opted in; nothing is persisted.
 - **P2P file & image transfer** — up to 20 MB per file, consent-first (no auto-download ever), E2EE whenever the conversation is, inline images, with the SHA-256 content hash (shown before you accept, verified on completion).
+- **Shared drawing board** — a live, memory-only collaborative canvas toggled from the composer in any room or DM (fixed 10000 × 7000 geometry, 12 colors, 4 sizes, pen/eraser, author-scoped undo/clear, late-join catch-up on open).
 
 **Input & polish**
 

@@ -648,6 +648,9 @@ function disposeManualTransports(markDisconnected: boolean): void {
     if (markDisconnected) useAppStore.getState().setManualDmAvailable(key, false)
   }
   manualBoards.clear()
+  for (const listeners of manualBoardChangeListeners.values()) {
+    for (const listener of [...listeners]) listener(null)
+  }
   manualBoardChangeListeners.clear()
   manualBoardAskTimes.clear()
   if (typingTimer !== null) {

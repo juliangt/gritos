@@ -422,6 +422,27 @@ describe('sealed-room copy (issue #294)', () => {
   })
 })
 
+describe('shared drawing board copy (issue #300)', () => {
+  it('pins the load-bearing honesty copy in both English and Spanish', () => {
+    expect(en['board.hint']).toBe('{n} strokes · memory-only — lost when the tab closes')
+    expect(es['board.hint']).toBe(
+      '{n} trazos · solo en memoria — se pierde al cerrar la pestaña',
+    )
+    expect(en['board.open']).toBe('Drawing board')
+    expect(es['board.open']).toBe('Pizarra de dibujo')
+    expect(en['board.openAria']).toBe('Open the shared drawing board')
+    expect(es['board.openAria']).toBe('Abrir la pizarra de dibujo compartida')
+    expect(en['board.undo']).toBe('Undo my last stroke')
+    expect(es['board.undo']).toBe('Deshacer mi último trazo')
+    expect(en['board.clear']).toBe('Clear my strokes')
+    expect(es['board.clear']).toBe('Borrar mis trazos')
+    expect(en['board.tool.pen']).toBe('Pen')
+    expect(es['board.tool.pen']).toBe('Lápiz')
+    expect(en['board.tool.eraser']).toBe('Eraser')
+    expect(es['board.tool.eraser']).toBe('Goma de borrar')
+  })
+})
+
 describe('glossary invariants (es.ts header, enforced)', () => {
   it('never translates relay (audit I1): the loanword stays, «rastreador»/«repetidor»/«tracker» are banned', () => {
     // Audit I1 unified the user-facing discovery term to "relays" in BOTH

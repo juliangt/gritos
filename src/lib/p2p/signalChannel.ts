@@ -1453,6 +1453,9 @@ onIdentityMaterialRebroadcast((session, ephemeral) => {
   swarmNetRecovering = false
   swarm.unackedDms.clear()
   swarm.boards.clear()
+  for (const listeners of signalBoardChangeListeners.values()) {
+    for (const listener of [...listeners]) listener(null)
+  }
 })
 
 // ---------------------------------------------------------------------------

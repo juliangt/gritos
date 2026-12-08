@@ -117,7 +117,10 @@ const MANUAL_SEAMS: BoardSeams = {
   getSelfAuthor: getManualSelfAuthorId,
 }
 
-export function useBoard(conversation: BoardConversation): {
+export function useBoard(
+  conversation: BoardConversation,
+  enabled = true,
+): {
   snapshot: BoardState | null
   /** The local user's author id on this board (the undo/clear key). */
   selfAuthorId: string
@@ -135,9 +138,12 @@ export function useBoard(conversation: BoardConversation): {
           : MANUAL_SEAMS
   const id = conversation.id
 
-  const [snapshot, setSnapshot] = useState<BoardState | null>(() => seams.getSnapshot(id))
+  const [snapshot, setSnapshot] = useState<BoardState | null>(() =>
+    enabled ? seams.getSnapshot(id) : null,
+  )
 
   useEffect(() => {
+    if (!enabled) return
     // The engines notify on effective ops only; the listener re-reads the
     // seam so every open hook instance renders the honest state at once.
     // The INITIAL snapshot comes from the lazy useState initializer — a
@@ -147,7 +153,8 @@ export function useBoard(conversation: BoardConversation): {
     const unsubscribe = seams.subscribe(id, (state) => {
       setSnapshot(state)
     })
-    // The first open of this conversation this session asks for catch-up.
+    // The first open of this conversation this session asks for catch-up
+    // (spec §12.7: a peer who never opens the board never requests).
     const syncKey = `${conversation.kind}:${id}`
     if (!syncedBoards.has(syncKey)) {
       syncedBoards.add(syncKey)
@@ -155,7 +162,7 @@ export function useBoard(conversation: BoardConversation): {
     }
     return unsubscribe
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the descriptor's fields are stable per mount (keyed by conversation)
-  }, [conversation.kind, id])
+  }, [conversation.kind, id, enabled])
 
   return {
     snapshot,

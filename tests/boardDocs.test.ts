@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import spec from '../docs/spec.md?raw'
+import features from '../docs/features.md?raw'
+import limitations from '../docs/limitations.md?raw'
+import qaChecklist from '../docs/qa-checklist.md?raw'
+import readme from '../README.md?raw'
 import {
   BOARD_SEEN_CAP,
   DRAW_CLEAR_RATE_CAP,
@@ -44,18 +48,15 @@ import {
  * the exact bytes on disk.
  */
 
-describe('board documentation (issue #300, task 2 + task 3 status)', () => {
-  it('carries the §12.7 design note with the task-3 status lead', () => {
+describe('board documentation (issue #300, implemented)', () => {
+  it('carries the §12.7 design note with the implemented status lead', () => {
     expect(spec).toContain('### 12.7 Design note: the shared drawing board (issue #300)')
-    expect(spec).toContain(
-      '**Status: in progress (issue #300) — room wire implemented (task 2), DM transports implemented (task 3).**',
-    )
+    expect(spec).toContain('**Status: implemented (issue #300).**')
     expect(spec).toContain('the five §7.1 actions are on the wire')
     expect(spec).toContain('`draw` → `draw-req` → `draw-log` → `draw-undo` → `draw-clear`')
     expect(spec).toContain('before `ping`/`pong`')
     expect(spec).toContain('the registration list is pinned by `tests/roomManager.test.ts` (22 actions)')
-    // What is still pending, stated honestly.
-    expect(spec).toContain('Still pending: the canvas UI (task 4)')
+    expect(spec).not.toContain('Still pending:')
     expect(spec).not.toContain('wire-pending')
     // Task 3: the DM transports paragraph (three boards, one reducer).
     expect(spec).toContain('**DM transports (task 3 — three boards per conversation kind, one reducer).**')
@@ -160,5 +161,26 @@ describe('board documentation (issue #300, task 2 + task 3 status)', () => {
     expect(spec).toContain('identity regeneration (RF-07) nulls every live board')
     expect(spec).toContain('the five-`gritos:*`-keys invariant stays intact')
     expect(spec).toContain('A reload loses every board')
+  })
+
+  it('documents the shipped board guarantees and limitations across features, limitations, QA and README', () => {
+    expect(features).toContain('**Shared drawing board (issue #300)**')
+    expect(features).toContain('10000 × 7000')
+    expect(features).toContain('author-scoped undo and clear')
+    expect(features).toContain('memory-only')
+
+    expect(limitations).toContain('13. **Shared drawing board trade-offs (issue #300):**')
+    expect(limitations).toContain('pointer-only')
+    expect(limitations).toContain('400 strokes')
+    expect(limitations).toContain('6 × 24 strokes')
+    expect(limitations).toContain('re-key to the answerer')
+
+    expect(qaChecklist).toContain('## Shared drawing board (issue #300)')
+    for (let i = 1; i <= 8; i++) {
+      expect(qaChecklist).toContain(`| QA-300-${i} |`)
+    }
+
+    expect(readme).toContain('**Shared drawing board**')
+    expect(readme).toContain('memory-only')
   })
 })
