@@ -1037,3 +1037,81 @@ describe('OnboardingScreen room section — the collapsed disclosure (issue #313
     }
   })
 })
+
+describe('OnboardingScreen column order and form-associated Enter button (issue #313, task 13)', () => {
+  it('stacks Room configuration directly above Relay configuration with Enter → at the very bottom', () => {
+    render(<OnboardingScreen />)
+
+    const nicknameField = input()
+    const roomToggle = screen.getByRole('button', { name: en['onboarding.roomConfigToggle'] })
+    const relayToggle = summaryButton()
+    const enterButton = screen.getByRole('button', { name: en['onboarding.enterButton'] })
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+
+    // Document order: Nickname → Room configuration → Relay configuration → Enter →.
+    expect(nicknameField.compareDocumentPosition(roomToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    expect(roomToggle.compareDocumentPosition(relayToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    expect(relayToggle.compareDocumentPosition(enterButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+
+    // RelayPicker stays outside the enter form (no nested-form hazard), while
+    // the bottom Enter button targets the enter form via HTML5 `form="..."`.
+    expect(enterForm.contains(relayToggle)).toBe(false)
+    expect(enterForm.contains(enterButton)).toBe(false)
+    expect(enterForm).toHaveAttribute('id', 'onboarding-enter-form')
+    expect(enterButton).toHaveAttribute('type', 'submit')
+    expect(enterButton).toHaveAttribute('form', 'onboarding-enter-form')
+    expect((enterButton as HTMLButtonElement).form).toBe(enterForm)
+  })
+
+  it('clicking the bottom Enter → button submits the form via form="onboarding-enter-form", creating the identity and joining #lobby', async () => {
+    render(<OnboardingScreen />)
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+
+    fireEvent.click(screen.getByRole('button', { name: en['onboarding.enterButton'] }))
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    const lobbyRoomId = await deriveRoomId('lobby')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: lobbyRoomId })
+    })
+    expect(useAppStore.getState().rooms[lobbyRoomId]?.name).toBe('lobby')
+  })
+
+  it('submitting a manual relay inside RelayPicker never submits onboarding or joins a room', () => {
+    render(<OnboardingScreen />)
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    openPicker()
+    fireEvent.click(customRadio())
+
+    const relayForm = relayAddInput().form
+    expect(relayForm).not.toBeNull()
+    expect(relayForm).not.toBe(enterForm)
+    expect(enterForm.contains(relayForm)).toBe(false)
+
+    // Submitting via the manual-entry Add button must not submit onboarding.
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://relay.example' } })
+    fireEvent.click(relayAddButton())
+
+    // Submitting RelayPicker's manual-entry form directly (e.g. pressing Enter
+    // inside the relay URL input) must also never submit onboarding.
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://second.example' } })
+    fireEvent.submit(relayForm as HTMLFormElement)
+
+    expect(useSettingsStore.getState().settings.trackers).toEqual([
+      'wss://relay.example',
+      'wss://second.example',
+    ])
+    expect(useAppStore.getState().identity).toBeNull()
+    expect(localStorage.getItem(IDENTITY_STORAGE_KEY)).toBeNull()
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: en['onboarding.enterButton'] })).toBeEnabled()
+  })
+})

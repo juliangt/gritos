@@ -112,8 +112,9 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     expect(specRaw).toContain('a `#room=` deep link keeps precedence over the choice')
     expect(specRaw).toContain('turns `autoJoinLobby` off once at enter (decision 1b)')
     expect(specRaw).toContain('no visit auto-joins `#lobby` afterward')
-    // §10.2 — the layout listing, in wireframe order, between the nickname
-    // field and the action row.
+    // §10.2 — the layout listing, in wireframe order: nickname field, then
+    // "Room configuration" stacked directly above "Relay configuration", with
+    // the "Enter →" action row at the very bottom (issue #313, task 13).
     expect(specRaw).toContain('the room picker — directly below the nickname field (issue #292)')
     expect(specRaw).toContain('arriving written with the shared `lobby` default')
     expect(specRaw).toContain(
@@ -122,7 +123,19 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // The review's icon-only dice: both generator controls are glyphs
     // riding their own field rows, named for screen readers.
     expect(specRaw).toContain('an icon-only glyph control riding the field row')
-    expect(specRaw).toContain('The action row carries only the primary "Enter →" button')
+    expect(specRaw).toContain('the action row carries only the primary "Enter →" button')
+    // Issue #313, task 13 — §10.2 wireframe order matches the live column:
+    // "Room configuration" → "Relay configuration" → "Enter →".
+    const onboardingSection = specRaw.slice(
+      specRaw.indexOf('### 10.2 Onboarding'),
+      specRaw.indexOf('### 10.3 Connection states'),
+    )
+    const roomIdx = onboardingSection.indexOf(`"${en['onboarding.roomConfigToggle']}"`)
+    const relayIdx = onboardingSection.indexOf(`"${en['onboarding.relayConfigToggle']}"`)
+    const enterIdx = onboardingSection.indexOf(`"${en['onboarding.enterButton']}"`)
+    expect(roomIdx).toBeGreaterThan(-1)
+    expect(relayIdx).toBeGreaterThan(roomIdx)
+    expect(enterIdx).toBeGreaterThan(relayIdx)
     expect(specRaw).toContain('live `#normalized` preview')
     expect(specRaw).toContain(
       'removed the form-level `#lobby` auto-join hint from the onboarding screen',
