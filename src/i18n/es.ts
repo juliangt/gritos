@@ -1290,7 +1290,6 @@ export const es: Translations = {
   // isolation — pinned verbatim in tests/i18nSpanish.test.ts. The example in
   // the placeholder is DATA (a real `fog`+`still`+`fox`+`bold` draw of
   // lib/nickname's wordlists), identical in both locales like 'zorro-bravo'.
-  'onboarding.roomLegend': 'Tu sala',
   'onboarding.roomLabel': 'Nombre de la sala',
   'onboarding.roomPlaceholder': 'p. ej. fog-still-fox-bold',
   'onboarding.roomNameAria': 'Sala en la que entrarás al iniciar',

@@ -402,11 +402,10 @@ describe('RoomPicker skip hint (issue #292, autoJoinLobby)', () => {
 })
 
 describe('RoomPicker es locale (issue #119)', () => {
-  it('flips the legend, the field, the pick, the surprise action and the Private row under the es locale', () => {
+  it('flips the field, the pick, the surprise action and the Private row under the es locale', () => {
     setLocale('es')
     render(<Harness initialMode="private" />)
 
-    expect(screen.getByText(es['onboarding.roomLegend'])).toBeInTheDocument()
     const field = screen.getByLabelText(es['onboarding.roomNameAria'])
     expect(field).toHaveAttribute('placeholder', es['onboarding.roomPlaceholder'])
     expect(screen.getByRole('radio', { name: es['onboarding.roomModePublic'] })).toBeInTheDocument()

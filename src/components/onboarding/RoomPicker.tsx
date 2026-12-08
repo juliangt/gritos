@@ -43,8 +43,8 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
  * from here would drag trystero and i18n into the onboarding bundle.
  *
  * Structure, per the issue: one fieldset (the native disabled floor, the
- * RelayPicker mode-group idiom) under the roomLegend — the name field with
- * its INLINE die rotator (the accessible name is roomNameAria: two
+ * RelayPicker mode-group idiom) — the name field with its INLINE die
+ * rotator (the accessible name is roomNameAria: two
  * room-name inputs exist in the app, so the visible label deliberately
  * does NOT carry the name; the die carries roomSurpriseAria, its own name,
  * so the two identically-glyphed generator controls stay distinguishable —
@@ -200,8 +200,6 @@ export function RoomPicker({
           two glyph buttons (die, eye) still carry an explicit disabled,
           mirroring the RelayPicker's mixed usage. */}
       <fieldset disabled={disabled} className="flex flex-col gap-2">
-        <legend className="text-sm font-medium">{t('onboarding.roomLegend')}</legend>
-
         {/* The name field: the visible label keeps the plain wording, the
             aria-label carries the destination context (two room-name
             inputs exist in the app — the sidebar join form has the other).

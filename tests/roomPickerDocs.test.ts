@@ -54,7 +54,6 @@ const referencedKeys = [...roomPickerRaw.matchAll(/\bt\('([a-z][a-zA-Z0-9.]*)'\)
 
 /** The onboarding section's own keys — the drift-prone new copy. */
 const SECTION_KEYS = [
-  'onboarding.roomLegend',
   'onboarding.roomLabel',
   'onboarding.roomNameAria',
   'onboarding.roomPlaceholder',
@@ -130,7 +129,6 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // quotes (the relay recipe's import-from-the-dictionary move): rewording
     // either side — copy or doc — breaks the pair loudly. Issue #294 task 8
     // — the pick's three segments, the third named by the popover's key.
-    expect(specRaw).toContain(`"${en['onboarding.roomLegend']}"`)
     expect(specRaw).toContain(`"${en['onboarding.roomSurpriseAria']}"`)
     expect(specRaw).toContain(
       `"${en['onboarding.roomModePublic']}" | "${en['onboarding.roomModePrivate']}" | "${en['sidebar.sealedRoomLabel']}"`,

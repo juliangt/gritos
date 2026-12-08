@@ -244,9 +244,7 @@ describe('relay picker copy (issue #288)', () => {
 })
 
 describe('onboarding room section copy (issue #292)', () => {
-  it('pins the ten room keys verbatim in both dictionaries', () => {
-    expect(en['onboarding.roomLegend']).toBe('Your room')
-    expect(es['onboarding.roomLegend']).toBe('Tu sala')
+  it('pins the nine room keys verbatim in both dictionaries', () => {
     expect(en['onboarding.roomLabel']).toBe('Room name')
     expect(es['onboarding.roomLabel']).toBe('Nombre de la sala')
     expect(en['onboarding.roomNameAria']).toBe('Room name for your first chat')

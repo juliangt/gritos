@@ -1805,8 +1805,6 @@ export const en = {
    * of load-bearing privacy strings.
    */
 
-  /** The section's group legend, the onboarding.relaysLegend sibling. */
-  'onboarding.roomLegend': 'Your room',
   /** The visible label; the accessible name (roomNameAria) carries the
    * destination context instead, so the field cannot be confused with the
    * sidebar join form's room-name input. */
