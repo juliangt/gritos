@@ -23,6 +23,7 @@ import {
   buildPresenceCaps,
   chunkHistBatches,
   createEnvelope,
+  derivePeerCompat,
   filterDmForSelf,
   isOversized,
   isWithinFreshnessWindow,
@@ -38,6 +39,7 @@ import {
   validateReceipt,
   type Envelope,
   type PeerCaps,
+  type PeerChannelCompat,
 } from '../src/lib/p2p/protocol'
 
 function validChat(overrides: Partial<Envelope> = {}): Envelope {
@@ -981,4 +983,89 @@ describe('presence wire format (issue #298: byte-identical when caps is absent)'
       dmPv: DM_PROTOCOL_VERSION,
     })
   })
+})
+
+describe('derivePeerCompat (issue #298, spec §12.1: the one pure compat derivation)', () => {
+  // Table-driven over the exact §12.1 mixed-build matrix: (announce?, ephkeys?)
+  // → channel state, with ownDmPv pinned at the live DM_PROTOCOL_VERSION.
+  const matrix: Array<{
+    what: string
+    announced: PeerCaps | null | undefined
+    hasEphkeys: boolean
+    expected: PeerChannelCompat
+  }> = [
+    {
+      what: 'announce matching dmPv → compatible (even with no ephkeys signal)',
+      announced: { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION },
+      hasEphkeys: false,
+      expected: 'compatible',
+    },
+    {
+      what: 'announce matching dmPv with ephkeys too → compatible',
+      announced: { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION },
+      hasEphkeys: true,
+      expected: 'compatible',
+    },
+    {
+      what: 'announce with a foreign dmPv → formatIncompatible (ephkeys irrelevant)',
+      announced: { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION - 1 },
+      hasEphkeys: true,
+      expected: 'formatIncompatible',
+    },
+    {
+      what: 'announce with a foreign dmPv and no ephkeys → formatIncompatible',
+      announced: { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION + 1 },
+      hasEphkeys: false,
+      expected: 'formatIncompatible',
+    },
+    {
+      what: 'a pv mismatch alone NEVER blocks — informational, dmPv decides',
+      announced: { pv: PROTOCOL_VERSION + 1, dmPv: DM_PROTOCOL_VERSION },
+      hasEphkeys: false,
+      expected: 'compatible',
+    },
+    {
+      what: 'announce absent + ephkeys → compatible (pre-#298 post-#93 build)',
+      announced: undefined,
+      hasEphkeys: true,
+      expected: 'compatible',
+    },
+    {
+      what: 'announce absent + no ephkeys → legacy (pre-#93 build)',
+      announced: undefined,
+      hasEphkeys: false,
+      expected: 'legacy',
+    },
+    {
+      what: 'a dropped announce (null) folds into absent — no announcement state',
+      announced: null,
+      hasEphkeys: true,
+      expected: 'compatible',
+    },
+    {
+      what: 'a dropped announce (null) with no ephkeys → legacy',
+      announced: null,
+      hasEphkeys: false,
+      expected: 'legacy',
+    },
+    {
+      what: 'boundary announce values stay plain integer comparisons',
+      announced: { pv: MIN_CAP_VALUE, dmPv: MIN_CAP_VALUE },
+      hasEphkeys: false,
+      expected: 'formatIncompatible',
+    },
+    {
+      what: 'boundary dmPv matching ours → compatible',
+      announced: { pv: MAX_CAP_VALUE, dmPv: DM_PROTOCOL_VERSION },
+      hasEphkeys: false,
+      expected: 'compatible',
+    },
+  ]
+  for (const row of matrix) {
+    it(row.what, () => {
+      expect(derivePeerCompat(row.announced, row.hasEphkeys, DM_PROTOCOL_VERSION)).toBe(
+        row.expected,
+      )
+    })
+  }
 })

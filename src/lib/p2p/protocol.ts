@@ -680,6 +680,47 @@ export function parsePresenceCaps(raw: unknown): PeerCaps | null | undefined {
 }
 
 /**
+ * Issue #298 (spec §12.1) — the three per-peer, per-channel compatibility
+ * states a DM channel's counterpart resolves to, generalizing the binary
+ * `legacyPeer` flag of issue #93:
+ * - `compatible` — DMs can flow: either a `caps` announce whose `dmPv` matches
+ *   ours, or (a pre-#298 build, announce absent) a peer that announced
+ *   `ephkeys`, whose DM format version is unknown but which every build since
+ *   #93 could open — today's behavior preserved verbatim.
+ * - `legacy` — no announce at all AND no `ephkeys`: a pre-#93 build that can
+ *   neither open our DMs nor send one (the issue #93 state, unchanged).
+ * - `formatIncompatible` — an announce whose `dmPv` differs from ours: the
+ *   peer's app is outdated (or ahead); every DM would die at the §7.3 `v`
+ *   gate in both directions. `pv` mismatches NEVER reach this state — the
+ *   protocol generation is informational, per-envelope `v` stays the only
+ *   format truth.
+ */
+export type PeerChannelCompat = 'compatible' | 'legacy' | 'formatIncompatible'
+
+/**
+ * Issue #298 (spec §12.1) — the ONE pure derivation behind both DM paths
+ * (room swarm and signal swarm): folds a peer's announced capabilities (the
+ * `parsePresenceCaps` verdict) and the reactive `ephkeys` signal into its
+ * channel state. An announce PRESENT and valid decides alone — `dmPv` vs
+ * `ownDmPv`; the announce is the newer, more specific signal and a peer that
+ * announces can be judged by what it states. Absent (or null — a dropped
+ * announce leaves no state; folded into absent defensively) falls back to the
+ * reactive signal: `ephkeys` present means a post-#93 build whose DM format
+ * version predates the announce field — compatible, exactly the pre-#298
+ * reading of that peer; nothing known at all means pre-#93 — legacy.
+ */
+export function derivePeerCompat(
+  announced: PeerCaps | null | undefined,
+  hasEphkeys: boolean,
+  ownDmPv: number,
+): PeerChannelCompat {
+  if (announced != null) {
+    return announced.dmPv === ownDmPv ? 'compatible' : 'formatIncompatible'
+  }
+  return hasEphkeys ? 'compatible' : 'legacy'
+}
+
+/**
  * Issue #102 — sender-side chunking for `hist`: packs chat envelopes (in
  * input order) into batches of at most MAX_HISTORY_BATCH envelopes whose
  * JSON-encoded `{batch}` payload measures at most MAX_HISTORY_BATCH_BYTES

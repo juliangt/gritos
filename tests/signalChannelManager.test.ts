@@ -365,6 +365,132 @@ describe('presence LRU (MAX_SIGNAL_PRESENCE, keyed by the keys-derived fp — is
 })
 
 // ---------------------------------------------------------------------------
+// Issue #298 (spec §7.1/§12.1) — the capability announce over the signal
+// swarm: the whoami burst carries `caps`, the per-peer compat recompute
+// (`derivePeerCompat`) feeds the fp-keyed channels exactly like the room
+// swarm's, under the same drop-whole discipline.
+// ---------------------------------------------------------------------------
+
+describe('capability announce and per-peer compat (issue #298, signal swarm)', () => {
+  /** Opens the fp-keyed channel with `peer` through the honest consent flow
+   * (keys landed → knock routes → accept opens) and returns its key. */
+  function openChannelWith(room: FakeTrysteroRoom, peer: FakeRemotePeer): string {
+    room.receive(
+      'knock',
+      { type: 'knock', from: { fp: peer.fingerprint, nick: 'zorro-b' } },
+      peer.id,
+    )
+    acceptKnock(peer.fingerprint)
+    return canon(peer.fingerprint)
+  }
+
+  /** The full join burst of a #298-capable peer: whoami (caps as given),
+   * keys, ephkeys. */
+  async function peerJoinsWithCaps(
+    room: FakeTrysteroRoom,
+    peer: FakeRemotePeer,
+    caps: Record<string, unknown> | undefined,
+    options: { announceEphemeral?: boolean } = {},
+  ): Promise<void> {
+    room.peerJoin(peer.id)
+    room.receive(
+      'whoami',
+      { nick: 'zorro-b', fp: peer.fingerprint, ...(caps === undefined ? {} : { caps }) },
+      peer.id,
+    )
+    room.receive('keys', peer.rawPublicKey, peer.id)
+    if (options.announceEphemeral !== false) {
+      room.receive('ephkeys', peer.ephRawKey, peer.id)
+    }
+    await flushCrypto()
+  }
+
+  it('the manager announces its own caps in the whoami join burst', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    room.peerJoin(peer.id)
+    await flushCrypto()
+    const sends = room.action('whoami').sends
+    expect(sends.length).toBeGreaterThan(0)
+    for (const send of sends) {
+      expect(send.data).toMatchObject({ caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION } })
+    }
+    expect(sends[0]?.options).toEqual({ target: peer.id })
+  })
+
+  it('a peer announcing caps {pv:1, dmPv:3} opens its channel formatIncompatible', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await peerJoinsWithCaps(room, peer, { pv: 1, dmPv: 3 })
+    const key = openChannelWith(room, peer)
+    const channel = useAppStore.getState().dms[key]
+    expect(channel?.available).toBe(true)
+    expect(channel?.compat).toBe('formatIncompatible')
+  })
+
+  it('a peer announcing caps {pv:1, dmPv:4} is compatible; a pv mismatch alone never blocks', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await peerJoinsWithCaps(room, peer, { pv: 2, dmPv: DM_PROTOCOL_VERSION })
+    const key = openChannelWith(room, peer)
+    expect(useAppStore.getState().dms[key]?.compat).toBe('compatible')
+  })
+
+  it('a caps-less peer with ephkeys stays compatible; without ephkeys opens legacy', async () => {
+    const room = await enableSwarm()
+    // The pre-#298 shape: {nick, fp} only, ephemeral announced — today's
+    // world, compatible.
+    const peer = await makeFakeRemotePeer('peer-b')
+    await peerJoinsWithCaps(room, peer, undefined)
+    const key = openChannelWith(room, peer)
+    expect(useAppStore.getState().dms[key]?.compat).toBe('compatible')
+
+    // No ephkeys either: no capability signal at all — the legacy state the
+    // binary flag used to express, now via the channel-open recompute.
+    const ghost = await makeFakeRemotePeer('peer-ghost')
+    await peerJoinsWithCaps(room, ghost, undefined, { announceEphemeral: false })
+    const ghostKey = openChannelWith(room, ghost)
+    expect(useAppStore.getState().dms[ghostKey]?.compat).toBe('legacy')
+  })
+
+  it('a whoami with malformed caps loses its WHOLE payload: no presence row, no state', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    room.peerJoin(peer.id)
+    // Exactly-two-keys violation (spec §7.3 drop-whole): an extra key.
+    room.receive(
+      'whoami',
+      { nick: 'zorro-b', fp: peer.fingerprint, caps: { pv: 1, dmPv: 3, extra: 1 } },
+      peer.id,
+    )
+    room.receive('keys', peer.rawPublicKey, peer.id)
+    room.receive('ephkeys', peer.ephRawKey, peer.id)
+    await flushCrypto()
+    // The nick never reached presence and the foreign dmPv was never
+    // tracked: the channel derives from the reactive signals only.
+    expect(getSignalPresence()).toEqual([])
+    const key = openChannelWith(room, peer)
+    expect(useAppStore.getState().dms[key]?.compat).toBe('compatible')
+  })
+
+  it('the compat state clears when the peer leaves', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await peerJoinsWithCaps(room, peer, { pv: 1, dmPv: 3 })
+    const key = openChannelWith(room, peer)
+    expect(useAppStore.getState().dms[key]?.compat).toBe('formatIncompatible')
+
+    room.peerLeave(peer.id)
+    await flushCrypto()
+    const channel = useAppStore.getState().dms[key]
+    expect(channel?.available).toBe(false)
+    // The derived state clears with the peer's signals gone — a rejoin
+    // re-derives from the fresh join burst.
+    expect(channel?.compat).toBe('compatible')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Knocking out
 // ---------------------------------------------------------------------------
 

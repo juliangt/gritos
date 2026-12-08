@@ -13,6 +13,7 @@ import {
   MAX_HISTORY_BATCH_BYTES,
   MAX_HISTORY_REQUEST,
   MAX_REACT_BATCH,
+  buildPresenceCaps,
   parseEnvelope,
   type Envelope,
 } from '../src/lib/p2p/protocol'
@@ -362,7 +363,7 @@ describe('status transitions (spec §10.3)', () => {
 })
 
 describe('presence and keys on peer join (§7.1)', () => {
-  it('sends presence {nick, fp} and the raw 65-byte key, directed', async () => {
+  it('sends presence {nick, fp, caps} and the raw 65-byte key, directed', async () => {
     const { room } = await join('lobby')
     room.peerJoin('peer-1')
     await flushMicrotasks()
@@ -370,10 +371,13 @@ describe('presence and keys on peer join (§7.1)', () => {
     const identity = manager.getSessionIdentity()
     expect(identity).not.toBeNull()
 
+    // Issue #298 — the announce carries the coarse caps pair on top of the
+    // §7.1 {nick, fp} shape (strictly additive; pre-#298 receivers ignore it).
     const presence = room.lastSend('presence')
     expect(presence.data).toEqual({
       nick: identity?.identity.nickname,
       fp: identity?.identity.fingerprint,
+      caps: buildPresenceCaps(),
     })
     expect(presence.options).toEqual({ target: 'peer-1' })
 
@@ -479,7 +483,11 @@ describe('presence and keys on peer join (§7.1)', () => {
     // Broadcast (no target) with the new nick on every active room.
     const lobbyBroadcast = lobby.room.lastSend('presence')
     expect(lobbyBroadcast.options).toBeUndefined()
-    expect(lobbyBroadcast.data).toEqual({ nick: 'nuevo-apodo', fp: identity?.identity.fingerprint })
+    expect(lobbyBroadcast.data).toEqual({
+      nick: 'nuevo-apodo',
+      fp: identity?.identity.fingerprint,
+      caps: buildPresenceCaps(),
+    })
     const devBroadcast = dev.room.lastSend('presence')
     expect(devBroadcast.options).toBeUndefined()
     expect(dev.room.action('presence').sends).toHaveLength(devSendsBefore + 1)

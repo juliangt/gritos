@@ -4,7 +4,7 @@ import { t, tPlural, type LanguageSetting, type TranslationKey } from '../i18n/i
 // design (roomManager wires events INTO this store): both sides only touch
 // each other inside function bodies, never at module-evaluation time.
 import { setDirectMode as setTransportDirectMode } from '../lib/p2p/roomManager'
-import { REACT_EMOJIS, type ReactEmoji } from '../lib/p2p/protocol'
+import { REACT_EMOJIS, type PeerChannelCompat, type ReactEmoji } from '../lib/p2p/protocol'
 // Issue #295 — the transport taxonomy types and the pure room-level
 // aggregation. Strictly pure and RTC-free (no Trystero surface, R1 intact):
 // the store only summarizes plain data sampled elsewhere (the
@@ -432,12 +432,17 @@ export interface DmChannel {
    */
   verified: boolean
   /**
-   * Issue #93 (spec §12.1): true while the peer is connected but has never
-   * announced a session-ephemeral key (`ephkeys`) — a legacy build that can
-   * neither open our v2 dms nor send one. The composer blocks with an
-   * explicit hint instead of letting messages vanish silently.
+   * Issue #93 (spec §12.1), generalized by issue #298 (spec §12.1) — the
+   * peer's channel compatibility state, recomputed by the backing swarm's
+   * manager on every presence/`ephkeys`/join/leave change: `compatible` while
+   * DMs can flow, `legacy` for a connected peer with no capability signal at
+   * all (a pre-#93 build that can neither open our dms nor send one), and
+   * `formatIncompatible` for a peer whose announced DM format version differs
+   * from ours (every DM would die at the §7.3 `v` gate). The composer blocks
+   * on the latter two with an explicit hint instead of letting messages
+   * vanish silently.
    */
-  legacyPeer: boolean
+  compat: PeerChannelCompat
   /**
    * Issue #97 (spec §12.2) — additive marker, true ONLY on trackerless
    * manual channels (keyed `manual:<fingerprint>` in `manualDms`): DmList
@@ -939,11 +944,12 @@ export interface AppActions {
    */
   setDmVerified: (peerId: string, verified: boolean) => void
   /**
-   * Issue #93 (spec §12.1) — flips the channel's legacy-peer flag (a
-   * connected peer without a session-ephemeral announce). Recomputed by the
-   * room manager on every peer/room/`ephkeys` change.
+   * Issue #93 (spec §12.1), generalized by issue #298 (spec §12.1) — writes
+   * the channel's peer compatibility state (`compatible`/`legacy`/
+   * `formatIncompatible`, the `derivePeerCompat` verdict). Recomputed by the
+   * backing swarm's manager on every presence/`ephkeys`/peer change.
    */
-  setDmLegacyPeer: (peerId: string, legacyPeer: boolean) => void
+  setDmCompat: (peerId: string, compat: PeerChannelCompat) => void
   /**
    * Issue #97 (spec §12.2) — the manual-channel mirrors of the `dms` slice
    * above, over `manualDms` (key `manual:<canonical-fingerprint>`). Same
@@ -1366,7 +1372,7 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
               typing: {},
               keyChanged: false,
               verified: false,
-              legacyPeer: false,
+              compat: 'compatible',
             },
           },
         }
@@ -1517,13 +1523,14 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       return { dms: { ...state.dms, [peerId]: { ...channel, verified } } }
     }),
 
-  // Issue #93 (spec §12.1) — same guarded write discipline as
-  // `setDmAvailable`: the store is only touched when the value changes.
-  setDmLegacyPeer: (peerId, legacyPeer) =>
+  // Issue #93 (spec §12.1), generalized by issue #298 — same guarded write
+  // discipline as `setDmAvailable`: the store is only touched when the value
+  // changes.
+  setDmCompat: (peerId, compat) =>
     set((state) => {
       const channel = state.dms[peerId]
-      if (channel === undefined || channel.legacyPeer === legacyPeer) return state
-      return { dms: { ...state.dms, [peerId]: { ...channel, legacyPeer } } }
+      if (channel === undefined || channel.compat === compat) return state
+      return { dms: { ...state.dms, [peerId]: { ...channel, compat } } }
     }),
 
   // ---------------------------------------------------------------------------
@@ -1549,7 +1556,7 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
               typing: {},
               keyChanged: false,
               verified: false,
-              legacyPeer: false,
+              compat: 'compatible',
               manual: true,
             },
           },
@@ -1672,7 +1679,7 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
               typing: {},
               keyChanged: false,
               verified: false,
-              legacyPeer: false,
+              compat: 'compatible',
               global: true,
             },
           },

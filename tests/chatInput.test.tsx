@@ -207,7 +207,7 @@ describe('ChatInput DM composer (RF-04, issue #93)', () => {
   })
 
   it('blocks the composer with the legacy-peer hint (issue #93)', () => {
-    render(<ChatInput dm={{ peerId: 'peer-9', available: true, legacyPeer: true }} />)
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, compat: 'legacy' }} />)
 
     expect(textarea()).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
@@ -321,7 +321,7 @@ describe('ChatInput TTL selector (issue #96)', () => {
     expect(ttlSelect()).toHaveValue('3600')
     roomView.unmount()
 
-    render(<ChatInput dm={{ peerId: 'peer-9', available: true, legacyPeer: true }} />)
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, compat: 'legacy' }} />)
     expect(ttlSelect()).toBeDisabled()
   })
 })
@@ -1139,7 +1139,7 @@ describe('ChatInput DM status spans on phones (audit I5)', () => {
   })
 
   it('the legacy-peer notice takes the same full-width phone row', () => {
-    render(<ChatInput dm={{ peerId: 'peer-9', available: true, legacyPeer: true }} />)
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, compat: 'legacy' }} />)
 
     expect(screen.getByText(DM_LEGACY_PEER_TEXT)).toHaveClass(
       'max-sm:order-last',

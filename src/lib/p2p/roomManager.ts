@@ -23,14 +23,16 @@ import {
   type Settings,
 } from '../../stores/useAppStore'
 import { DEFAULT_SETTINGS, getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
-import { createEnvelope, PROTOCOL_VERSION } from './protocol'
+import { createEnvelope, buildPresenceCaps, PROTOCOL_VERSION } from './protocol'
 import {
   BoundedSeenIds,
+  DM_PROTOCOL_VERSION,
   MAX_HISTORY_REQUEST,
   MAX_PLAINTEXT_LENGTH,
   MAX_REACT_BATCH,
   REACT_EMOJIS,
   chunkHistBatches,
+  derivePeerCompat,
   filterDmForSelf,
   isOversized,
   isWithinFutureSkew,
@@ -38,6 +40,7 @@ import {
   parseEnvelope,
   parseHistBatch,
   parseHistReq,
+  parsePresenceCaps,
   parseReact,
   reactSeenKey,
   shouldProcess,
@@ -46,6 +49,7 @@ import {
   type Envelope,
   type HistPayload,
   type HistReqPayload,
+  type PeerCaps,
   type PingPayload,
   type PongPayload,
   type PresencePayload,
@@ -160,8 +164,16 @@ import {
  * salt — deriving requires the identity private key of one end, so a
  * copied identity public key cannot impersonate. A connected peer that
  * never announces `ephkeys` (a pre-#93 build) gets an explicit legacy
- * state — `sendDm` refuses and the channel flags `legacyPeer` — instead of
- * the silent message loss of §12.1's mixed-room degradation.
+ * state — `sendDm` refuses (the derivation has no ephemeral announce to
+ * ECDH over) and the channel flags it — instead of the silent message loss
+ * of §12.1's mixed-room degradation.
+ *
+ * Issue #298 (spec §7.1/§12.1) — the presence announce carries the coarse
+ * `caps: {pv, dmPv}` capability field (`buildPresenceCaps`, strictly parsed
+ * drop-whole on receive), and the binary legacy flag generalizes into the
+ * three-state per-peer `PeerChannelCompat` (`derivePeerCompat`) recomputed
+ * for both DM paths: a peer whose announced DM format version differs from
+ * ours is `formatIncompatible`, one with no signal at all stays `legacy`.
  *
  * Issue #95 — local moderation: the mute list (`gritos:settings`
  * .mutedFingerprints, keyed by identity fingerprint) gates the receive
@@ -554,6 +566,14 @@ interface RoomInternals extends RoomConnection {
    * anchor) and never displayed: the ephemeral key changes every session.
    */
   readonly peerEphFps: Map<string, string>
+  /**
+   * Issue #298 (spec §7.1/§12.1) — the `PeerCaps` each peer ANNOUNCED via the
+   * `presence` `caps` field (LATEST announce wins: an announce without the
+   * field clears the entry — a pre-#298 build never sends one). Feeds the
+   * per-peer `PeerChannelCompat` recompute (spec §12.1); a UX hint only — it
+   * gates no envelope (§7.3). Dies with the peer (leave) and the connection.
+   */
+  readonly peerCaps: Map<string, PeerCaps>
   /** Peers whose presence was already announced in the feed (join lines). */
   readonly announcedPeers: Set<string>
   /**
@@ -1182,13 +1202,20 @@ export function setNickname(nickname: string): void {
   broadcastPresence()
 }
 
-/** §7.1 — announces {nick, fp} to every peer of every active room. */
+/**
+ * §7.1 — announces {nick, fp} to every peer of every active room. Issue #298
+ * (spec §7.1) — the announce carries the coarse `caps` capability field (the
+ * exact PROTOCOL_VERSION/DM_PROTOCOL_VERSION pair this build runs); strictly
+ * ADDITIVE: pre-#298 receivers ignore the unknown field, so their behavior is
+ * byte-identical.
+ */
 export function broadcastPresence(): void {
   const identity = sessionIdentity
   if (identity === null) return
   const payload: PresencePayload = {
     nick: identity.identity.nickname,
     fp: identity.identity.fingerprint,
+    caps: buildPresenceCaps(),
   }
   for (const connection of connections.values()) {
     safeSend(connection.actions.presence, payload)
@@ -2107,10 +2134,16 @@ function emitDmReceived(peerId: string, nick: string, text: string): void {
  * RF-04 — recomputes `DmChannel.available` for every channel: a peer is
  * available while it shares at least one active room. Runs after every
  * peer join/leave and room removal; true→false keeps the history in memory.
- * Issue #93 (spec §12.1) — it also recomputes `legacyPeer`: a CONNECTED
- * peer without an announced session-ephemeral key runs a pre-#93 build that
- * can neither open our dms nor send one — the channel flags it so the UI
- * shows an explicit hint instead of losing messages silently.
+ * Issue #93 (spec §12.1), generalized by issue #298 — it also recomputes the
+ * per-peer `PeerChannelCompat` via `derivePeerCompat`: a CONNECTED peer with
+ * no capability signal at all (no `caps` announce, no `ephkeys`) runs a
+ * pre-#93 build that can neither open our dms nor send one (`legacy`), and a
+ * peer whose announced DM format version differs from ours would lose every
+ * DM at the §7.3 `v` gate (`formatIncompatible`) — the channel records the
+ * state so the UI can show an explicit hint instead of losing messages
+ * silently. A DISCONNECTED peer derives nothing (the announce and the
+ * ephemeral key die with it): its state clears to `compatible` — the
+ * RF-04 disconnected state owns the warning until it rejoins.
  */
 function refreshDmAvailability(): void {
   const state = useAppStore.getState()
@@ -2120,14 +2153,20 @@ function refreshDmAvailability(): void {
   }
   for (const [peerId, channel] of Object.entries(state.dms)) {
     // Issue #105 (spec §12.5) — signal-backed channels are keyed by identity
-    // fingerprint and backed by ANOTHER swarm: their available/legacy state
+    // fingerprint and backed by ANOTHER swarm: their available/compat state
     // is owned by the signal manager, this room-swarm recomputation must
     // never touch them.
     if (channel.global === true) continue
     const available = connected.has(peerId)
     if (available !== channel.available) state.setDmAvailable(peerId, available)
-    const legacyPeer = available && peerEphemeralKeyOf(peerId) === null
-    if (legacyPeer !== channel.legacyPeer) state.setDmLegacyPeer(peerId, legacyPeer)
+    const compat = available
+      ? derivePeerCompat(
+          peerCapsOf(peerId),
+          peerEphemeralKeyOf(peerId) !== null,
+          DM_PROTOCOL_VERSION,
+        )
+      : 'compatible'
+    if (compat !== channel.compat) state.setDmCompat(peerId, compat)
   }
 }
 
@@ -2281,8 +2320,8 @@ export function roomDmTransport(peerId: string): DmTransport | null {
  * signal DMs keep identical behavior by construction. Returns the envelope,
  * or null when there is no identity, the peer is unavailable (no shared
  * room), its key is unknown, it never announced an ephemeral key (a legacy
- * build: DM unavailable — the channel's `legacyPeer` state makes this
- * visible instead of losing messages silently), or the text exceeds the
+ * build: DM unavailable — the channel's `compat` state makes this visible
+ * instead of losing messages silently), or the text exceeds the
  * 4000-char protocol limit (§7.3).
  */
 export async function sendDm(peerId: string, text: string, ttl?: number): Promise<Envelope | null> {
@@ -2393,7 +2432,7 @@ export async function resolveTransferKey(ctx: TransferKeyContext): Promise<Crypt
   // DM branch — the sendDm guard sequence through the room transport (issue
   // #105: one shared DmTransport path for the guard order and key
   // resolution). No session-ephemeral announce (a legacy build) or
-  // missing identity key resolves null — a DM channel's `legacyPeer` state
+  // missing identity key resolves null — a DM channel's `compat` state
   // makes that visible.
   const identity = sessionIdentity
   if (identity === null) return null
@@ -2832,6 +2871,22 @@ export function peerEphemeralKeyOf(
 }
 
 /**
+ * Issue #298 (spec §7.1/§12.1) — the `PeerCaps` `peerId` last ANNOUNCED via
+ * the `presence` `caps` field in any active room (first connection holding
+ * it), or undefined when it has never announced one — the pre-#298 case the
+ * compat recompute judges by the reactive `ephkeys` signal alone. The
+ * transport peerId is one per page load across every swarm (issue #154), so
+ * the same cross-connection scan discipline as `peerEphemeralKeyOf` applies.
+ */
+function peerCapsOf(peerId: string): PeerCaps | undefined {
+  for (const connection of connections.values()) {
+    const caps = connection.peerCaps.get(peerId)
+    if (caps !== undefined) return caps
+  }
+  return undefined
+}
+
+/**
  * Reconciles the DM channel of `peerId` with its TOFU pin: the pinned
  * first-seen fingerprint (`gritos:tofu`) is authoritative for display, and
  * a live fingerprint that differs flags the channel `keyChanged` (advisory)
@@ -2977,6 +3032,7 @@ function createConnection(init: {
     peerKeyFps: new Map<string, string>(),
     peerEphKeys: new Map<string, Uint8Array>(),
     peerEphFps: new Map<string, string>(),
+    peerCaps: new Map<string, PeerCaps>(),
     announcedPeers: new Set<string>(),
     announcedNicks: new Map<string, string>(),
     systemLineTimes: new Map<string, number[]>(),
@@ -3026,6 +3082,19 @@ function createConnection(init: {
     if (typeof payload?.nick !== 'string' || typeof payload?.fp !== 'string') {
       return
     }
+    // Issue #298 (spec §7.1/§7.3) — the optional `caps` announce rides the
+    // SAME drop-whole discipline as every payload field: a caps that fails
+    // the strict parse voids the ENTIRE presence (a capability announcement
+    // is never partially honored) — no nick update, no join line, no state.
+    // Valid or absent, the per-peer capability state tracks the LATEST
+    // announce (a build either always announces or never does), and the
+    // channel compat recompute runs right after — the announce may be the
+    // first signal that a DM channel's peer is format-incompatible.
+    const caps = parsePresenceCaps(payload)
+    if (caps === null) return
+    if (caps === undefined) connection.peerCaps.delete(peerId)
+    else connection.peerCaps.set(peerId, caps)
+    refreshDmAvailability()
     // Issue #28 — the remote nick is sanitized at the boundary (control/
     // invisible characters stripped, length capped). When nothing legible
     // remains the peerId-prefix default set on peer join is kept, instead
@@ -3309,9 +3378,15 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
 
   const identity = sessionIdentity
   if (identity !== null) {
+    // Issue #298 — the directed presence burst carries the `caps` announce
+    // like every other presence send (additive; pre-#298 joiners ignore it).
     safeSend(
       connection.actions.presence,
-      { nick: identity.identity.nickname, fp: identity.identity.fingerprint },
+      {
+        nick: identity.identity.nickname,
+        fp: identity.identity.fingerprint,
+        caps: buildPresenceCaps(),
+      },
       { target: peerId },
     )
     safeSend(connection.actions.keys, identity.rawPublicKey, { target: peerId })
@@ -3354,6 +3429,9 @@ function handlePeerLeave(connection: RoomInternals, peerId: string): void {
   // Issue #93 — the ephemeral material dies with the peer too.
   connection.peerEphKeys.delete(peerId)
   connection.peerEphFps.delete(peerId)
+  // Issue #298 — the announced caps die with the peer too (the recompute
+  // below clears the channel's compat state with `available` gone).
+  connection.peerCaps.delete(peerId)
   // Issue #103 (spec §12.4) — a reconnect mid-transfer FAILS the transfer,
   // no resume: offsets and accumulators are per-connection memory.
   onPeerGone(connection.roomId, peerId)

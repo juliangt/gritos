@@ -267,7 +267,7 @@ describe('DM view (RF-04)', () => {
   // session-ephemeral announce) gets its own honest composer state — the
   // history stays readable, sending is hard-blocked with a hint.
   it('blocks the composer with the legacy hint when the peer is a legacy build', () => {
-    useAppStore.getState().setDmLegacyPeer('peer-9', true)
+    useAppStore.getState().setDmCompat('peer-9', 'legacy')
     render(<ChatLayout />)
 
     // The peer is still connected: header shows the normal peer count and
@@ -284,8 +284,8 @@ describe('DM view (RF-04)', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   })
 
-  it('keeps the composer enabled for a v2-capable peer (legacyPeer false)', () => {
-    // Default channel state from beforeEach: legacyPeer is false.
+  it('keeps the composer enabled for a v2-capable peer (compat compatible)', () => {
+    // Default channel state from beforeEach: compat is 'compatible'.
     render(<ChatLayout />)
     expect(
       screen.queryByText('This peer runs an older version without per-session encrypted DMs'),
