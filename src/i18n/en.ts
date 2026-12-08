@@ -1875,6 +1875,21 @@ export const en = {
    * both). Rendered by roomStatusText.
    */
   'errors.roomNotFound': 'Room #{name} not found with that password',
+
+  // Issue #300 (§12.7) — the shared drawing board. es tuteo; the hint and
+  // labels speak the memory-only honesty (the board dies with the tab).
+  'board.toolLabel': 'Drawing tool',
+  'board.tool.pen': 'Pen',
+  'board.tool.eraser': 'Eraser',
+  'board.colorLabel': 'Stroke color',
+  'board.colorName': 'Color {n}',
+  'board.sizeLabel': 'Stroke size',
+  'board.undo': 'Undo my last stroke',
+  'board.clear': 'Clear my strokes',
+  'board.close': 'Close the board',
+  'board.hint': '{n} strokes · memory-only — lost when the tab closes',
+  'board.open': 'Drawing board',
+  'board.openAria': 'Open the shared drawing board',
 } as const
 
 /** Every legal dictionary key — the flat dotted literal union above. */

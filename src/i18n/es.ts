@@ -1321,4 +1321,19 @@ export const es: Translations = {
    */
   'errors.directModeJoinBlocked':
     'El modo directo está activo: los relays están desconectados. Apágalo en Ajustes → Red para entrar en salas.',
+
+  // Issue #300 (§12.7) — la pizarra compartida. Es tuteo; el hint habla de
+  // la honestidad de memoria (la pizarra muere con la pestaña).
+  'board.toolLabel': 'Herramienta de dibujo',
+  'board.tool.pen': 'Lápiz',
+  'board.tool.eraser': 'Goma de borrar',
+  'board.colorLabel': 'Color del trazo',
+  'board.colorName': 'Color {n}',
+  'board.sizeLabel': 'Tamaño del trazo',
+  'board.undo': 'Deshacer mi último trazo',
+  'board.clear': 'Borrar mis trazos',
+  'board.close': 'Cerrar la pizarra',
+  'board.hint': '{n} trazos · solo en memoria — se pierde al cerrar la pestaña',
+  'board.open': 'Pizarra de dibujo',
+  'board.openAria': 'Abrir la pizarra de dibujo compartida',
 }

@@ -2133,3 +2133,13 @@ export function resetSignalChannelForTests(): void {
   knockListeners.clear()
   knockResolutionListeners.clear()
 }
+
+/**
+ * Issue #300 (task 4) — the swarm's OWN transport peer id, the author key
+ * the board engine stamps this side's ops under (the R4 undo/clear key for
+ * the tools' "own strokes" reading). Page-load-wide (the `selfPeerId`
+ * docblock), never identity-bearing.
+ */
+export function getSignalSelfPeerId(): string {
+  return swarmRef?.selfPeerId ?? ''
+}

@@ -706,3 +706,13 @@ onSessionIdentityRegenerated(invalidateManualDmsOnIdentityRegeneration)
 export function resetManualDmForTests(): void {
   abortAllManualDms()
 }
+
+/**
+ * Issue #300 (task 4) — this side's manual board author id: the OWN
+ * canonical fingerprint (the same key `applyManualBoardOp` stamps the local
+ * user's ops under — the R4 undo/clear key for the tools' "own strokes"
+ * reading). Empty string without an identity (a wiped store).
+ */
+export function getManualSelfAuthorId(): string {
+  return ownManualAuthorId() ?? ''
+}
