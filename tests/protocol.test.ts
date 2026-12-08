@@ -3,6 +3,7 @@ import { NICKNAME_MAX_LENGTH } from '../src/lib/nickname'
 import {
   BoundedSeenIds,
   DM_PROTOCOL_VERSION,
+  MAX_CAP_VALUE,
   MAX_CLOCK_SKEW_MS,
   MAX_ENCRYPTED_BODY_CHARS,
   MAX_ENVELOPE_AGE_MS,
@@ -14,10 +15,12 @@ import {
   MAX_PLAINTEXT_LENGTH,
   MAX_REACT_BATCH,
   MAX_RECEIPT_BATCH,
+  MIN_CAP_VALUE,
   MIN_MESSAGE_TTL_S,
   PROTOCOL_VERSION,
   REACT_EMOJIS,
   SEEN_IDS_CAP,
+  buildPresenceCaps,
   chunkHistBatches,
   createEnvelope,
   filterDmForSelf,
@@ -28,11 +31,13 @@ import {
   parseEnvelope,
   parseHistBatch,
   parseHistReq,
+  parsePresenceCaps,
   parseReact,
   reactSeenKey,
   shouldProcess,
   validateReceipt,
   type Envelope,
+  type PeerCaps,
 } from '../src/lib/p2p/protocol'
 
 function validChat(overrides: Partial<Envelope> = {}): Envelope {
@@ -831,5 +836,149 @@ describe('chunkHistBatches (issue #102: sender-side size-margin chunking)', () =
 
   it('returns no batches for empty input', () => {
     expect(chunkHistBatches([])).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #298 — the optional `presence` capability field `caps` (spec
+// §7.1/§7.3/§12.1): the announce-side builder and the strict receive-side
+// validation under the drop-whole discipline.
+// ---------------------------------------------------------------------------
+
+function presencePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { nick: 'zorro-bravo', fp: 'A31F 09BC 77D2 4E5A', ...overrides }
+}
+
+describe('buildPresenceCaps (issue #298, spec §7.1/§12.1: coarse announce)', () => {
+  it('announces the exact current protocol constants', () => {
+    expect(PROTOCOL_VERSION).toBe(1)
+    expect(DM_PROTOCOL_VERSION).toBe(4)
+    expect(buildPresenceCaps()).toEqual({ pv: 1, dmPv: 4 })
+    expect(Object.keys(buildPresenceCaps())).toEqual(['pv', 'dmPv'])
+  })
+
+  it('returns a fresh pair per call, always inside the wire bounds', () => {
+    const a = buildPresenceCaps()
+    const b = buildPresenceCaps()
+    expect(a).not.toBe(b) // no shared mutable reference
+    expect(a).toEqual(b)
+    for (const caps of [a, b]) {
+      expect(caps.pv).toBeGreaterThanOrEqual(MIN_CAP_VALUE)
+      expect(caps.pv).toBeLessThanOrEqual(MAX_CAP_VALUE)
+      expect(caps.dmPv).toBeGreaterThanOrEqual(MIN_CAP_VALUE)
+      expect(caps.dmPv).toBeLessThanOrEqual(MAX_CAP_VALUE)
+    }
+  })
+})
+
+describe('parsePresenceCaps (issue #298, spec §7.3: strict, drop-whole)', () => {
+  it('pins the wire bounds at 1..99', () => {
+    expect(MIN_CAP_VALUE).toBe(1)
+    expect(MAX_CAP_VALUE).toBe(99)
+  })
+
+  it('ABSENT caps is valid — a legacy sender announces nothing (undefined)', () => {
+    expect(parsePresenceCaps(presencePayload())).toBeUndefined()
+    expect(parsePresenceCaps(presencePayload({ caps: undefined }))).toBeUndefined()
+    // This validator decides the caps field alone: a payload missing fp
+    // too is not its verdict — nick/fp stay the handler's loose checks.
+    expect(parsePresenceCaps({ nick: 'solo' })).toBeUndefined()
+  })
+
+  it('accepts a valid announcement, normalized to exactly the two keys', () => {
+    const parsed = parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4 } }))
+    expect(parsed).toEqual({ pv: 1, dmPv: 4 })
+    expect(Object.keys(parsed as PeerCaps)).toEqual(['pv', 'dmPv'])
+  })
+
+  it('accepts the boundary integers 1 and 99 on both members', () => {
+    expect(
+      parsePresenceCaps(presencePayload({ caps: { pv: MIN_CAP_VALUE, dmPv: MIN_CAP_VALUE } })),
+    ).toEqual({ pv: 1, dmPv: 1 })
+    expect(
+      parsePresenceCaps(presencePayload({ caps: { pv: MAX_CAP_VALUE, dmPv: MAX_CAP_VALUE } })),
+    ).toEqual({ pv: 99, dmPv: 99 })
+    expect(
+      parsePresenceCaps(presencePayload({ caps: { pv: MIN_CAP_VALUE, dmPv: MAX_CAP_VALUE } })),
+    ).toEqual({ pv: 1, dmPv: 99 })
+  })
+
+  it('drops the WHOLE payload on an out-of-range member (0, 100, negative)', () => {
+    for (const bad of [0, 100, -1, MIN_CAP_VALUE - 1, MAX_CAP_VALUE + 1]) {
+      expect(parsePresenceCaps(presencePayload({ caps: { pv: bad, dmPv: 4 } }))).toBeNull()
+      expect(parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: bad } }))).toBeNull()
+    }
+  })
+
+  it('drops the WHOLE payload on a non-integer, NaN or non-number member', () => {
+    for (const bad of [
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      '1',
+      null,
+      true,
+    ]) {
+      expect(parsePresenceCaps(presencePayload({ caps: { pv: bad, dmPv: 4 } }))).toBeNull()
+      expect(parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: bad } }))).toBeNull()
+    }
+  })
+
+  it('drops the WHOLE payload on a missing or extra key', () => {
+    expect(parsePresenceCaps(presencePayload({ caps: { pv: 1 } }))).toBeNull()
+    expect(parsePresenceCaps(presencePayload({ caps: { dmPv: 4 } }))).toBeNull()
+    expect(parsePresenceCaps(presencePayload({ caps: {} }))).toBeNull()
+    expect(parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, extra: 1 } }))).toBeNull()
+    // A key present with an undefined value is NOT absent — it is a violation.
+    expect(
+      parsePresenceCaps(presencePayload({ caps: { pv: undefined, dmPv: 4 } })),
+    ).toBeNull()
+  })
+
+  it('drops the WHOLE payload when caps is not a plain object', () => {
+    for (const bad of [[1, 4], null, 42, 'caps', true]) {
+      expect(parsePresenceCaps(presencePayload({ caps: bad }))).toBeNull()
+    }
+  })
+
+  it('never mutates the payload and reads only the caps field', () => {
+    const payload = presencePayload({ caps: { pv: 1, dmPv: 4 } })
+    const snapshot = JSON.stringify(payload)
+    parsePresenceCaps(payload)
+    expect(JSON.stringify(payload)).toBe(snapshot)
+  })
+
+  it('mixed builds — an OLD build announce (no caps) parses as before', () => {
+    const oldWire = JSON.parse(JSON.stringify({ nick: 'zorro-bravo', fp: 'A31F' }))
+    expect(Object.keys(oldWire)).toEqual(['nick', 'fp'])
+    expect(parsePresenceCaps(oldWire)).toBeUndefined()
+  })
+})
+
+describe('presence wire format (issue #298: byte-identical when caps is absent)', () => {
+  it('the caps-less announce emits no new keys, both directions keep working', () => {
+    // Exactly what the room manager builds and sends today: task 3 attaches
+    // caps explicitly at the call site — the builder is never auto-merged.
+    const legacy = { nick: 'zorro-bravo', fp: 'A31F' }
+    const legacyJson = JSON.stringify(legacy)
+    expect(legacyJson).toBe('{"nick":"zorro-bravo","fp":"A31F"}')
+    expect(legacyJson).not.toContain('caps')
+
+    // An old build's announce crossing the wire into this build: parses
+    // fine, no announcement.
+    const roundTripped = JSON.parse(legacyJson) as Record<string, unknown>
+    expect(roundTripped).toEqual(legacy)
+    expect(parsePresenceCaps(roundTripped)).toBeUndefined()
+
+    // A new build's announce rides the same action: caps survives a JSON
+    // round-trip intact and validates to the live constants.
+    const announced = { nick: 'zorro-bravo', fp: 'A31F', caps: buildPresenceCaps() }
+    const announcedRoundTrip = JSON.parse(JSON.stringify(announced)) as Record<string, unknown>
+    expect(announcedRoundTrip).toEqual(announced)
+    expect(parsePresenceCaps(announcedRoundTrip)).toEqual({
+      pv: PROTOCOL_VERSION,
+      dmPv: DM_PROTOCOL_VERSION,
+    })
   })
 })
