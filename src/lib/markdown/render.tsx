@@ -64,7 +64,10 @@ function CodeBlock({ code }: { code: string }) {
   }
   return (
     <div className="relative my-1">
-      <pre className="overflow-x-auto rounded-lg border border-border bg-fill-subtle p-2 font-mono text-xs">
+      {/* Issue #311: translucent text fill + subtle border stays distinct on
+       * both neutral (other) and warm-tinted (own) bubbles across both themes;
+       * pr-8 keeps code clear of the top-right copy button. */}
+      <pre className="overflow-x-auto rounded-lg border border-text/[0.10] bg-text/[0.06] p-2 pr-8 font-mono text-xs dark:border-text/[0.14] dark:bg-text/[0.09]">
         <code>{code}</code>
       </pre>
       <button
@@ -104,11 +107,14 @@ function renderInlineToken(token: InlineToken, keyPrefix: string): ReactNode {
     case 'italic':
       return <em key={keyPrefix}>{token.value}</em>
     case 'code':
-      // Audit A3: bg-surface was invisible on the feed background (1.04:1);
-      // the dedicated subtle fill keeps the chip readable in both themes.
+      // Issue #311: bubble-adaptive translucent fill + hairline border stays
+      // distinct on all four bubble surfaces (light/dark, own/other).
       // Audit C3 — a tiny inline chip is a pill (rounded-full).
       return (
-        <code key={keyPrefix} className="rounded-full bg-fill-subtle px-1 font-mono text-[0.9em]">
+        <code
+          key={keyPrefix}
+          className="rounded-full border border-text/[0.08] bg-text/[0.06] px-1.5 font-mono text-[0.9em] dark:border-text/[0.12] dark:bg-text/[0.10]"
+        >
           {token.value}
         </code>
       )
@@ -125,13 +131,14 @@ function renderInlineToken(token: InlineToken, keyPrefix: string): ReactNode {
         </a>
       )
     case 'mention':
-      // Audit A3: the same neutral subtle fill as code chips; the accent
-      // text alone marks the mention (also a contrast gain over the old
-      // accent/20 tint in both themes). Audit C3 — pill, like code chips.
+      // Issue #311: accent-bordered pill with light surface fill and dark
+      // translucent accent fill preserves >= 4.5:1 --gritos-accent contrast on
+      // both own and other bubbles in both themes. Audit C3 — pill, like code.
       return (
         <span
           key={keyPrefix}
-          className="rounded-full bg-fill-subtle px-0.5 font-medium text-accent"
+          data-mention=""
+          className="rounded-full border border-accent/30 bg-surface px-1 font-medium text-accent dark:border-accent/35 dark:bg-accent/[0.15]"
         >
           {token.value}
         </span>

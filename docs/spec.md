@@ -615,11 +615,11 @@ Issue #295 — the Settings → Network "Live status" section is the same diagno
 
 ### 10.4 Feed and input
 
-- Flat bubbles (no per-message boxes): the author in a stable color derived from `hash(peerId)` → hue, `HH:MM` time, Markdown body.
+- Soft, theme-aware message bubbles (issue #311): incoming messages sit on a neutral lift (`--gritos-bubble-other` / `--gritos-bubble-other-border`) and own messages on a warm accent-harmonized surface (`--gritos-bubble-own` / `--gritos-bubble-own-border`), wrapping the author header (peer name in a stable color derived from `hash(peerId)` → hue), `HH:MM` timestamp, provenance/expiry badges, and Markdown body. Consecutive messages from the same author group tightly with softened inner-edge corners facing continuations (resets on another author, > 5 min gap, or any divider/system line); hover/focus actions float in an out-of-flow rail beside the bubble, aggregated reaction chips sit beneath the bubble, the quick-react picker opens out of flow, and inline `<code>`, fenced `<pre>`, and `@mention` chips adapt their contrast to both bubble surfaces in light and dark themes.
 - Author names show the nickname the peer ANNOUNCES in `presence` (issue #153) — the value bound to its DTLS-authenticated transport identity, the same one the peer list (RF-06) shows. The per-envelope `nick` (7.2) is display-only: it appears only for authors that have already left (their announced entry is gone). Recovered rows (7.3) additionally carry a visible `recovered` badge next to the time: the sharer declares every replayed row's author, so the badge keeps a forged attribution from passing as an ordinary row.
 - Discreet system separators for joins/leaves, for the FIFO cap and for local mutes (issue #95: "@nick was muted").
 - Input: an auto-growing textarea (max 6 lines), a character counter from 3800/4000, Markdown contextual help (`**bold** · *italic* · \`code\``).
-- Own messages align right with dimmed `✓`/`✓✓`.
+- Own messages align right inside the soft warm-tinted own bubble (`--gritos-bubble-own`) with inline trailing `HH:MM` and dimmed `✓`/`✓✓` receipt markers.
 
 ### 10.5 Notifications
 
