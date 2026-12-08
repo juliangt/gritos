@@ -435,7 +435,9 @@ export function OnboardingScreen() {
             linked-room hint below stands alone and `enter` ignores the
             choice. Every draft handler also clears the enter-time room
             error (editing the field retires a stale refusal, the nickname
-            input's own contract). */}
+            input's own contract); the same refusal doubles as the picker's
+            `hasError` (issue #313, task 6) — it forces the collapsed
+            disclosure open until a draft edit clears it. */}
         {linkedRoom === null && (
           <>
             <RoomPicker
@@ -455,6 +457,7 @@ export function OnboardingScreen() {
                 setRoomError(null)
               }}
               surprise={surpriseRoom}
+              hasError={roomError !== null}
               disabled={entering}
             />
           </>
@@ -497,8 +500,10 @@ export function OnboardingScreen() {
             but must never promise the lobby next to a chosen room: with a
             drawn/typed room name in the field, Enter joins THAT room (and
             flips the setting), so the note only stands for a deep-link
-            screen (today's layout, R1) or the untouched lobby default (the
-            skip the section's own hint offers). */}
+            screen (today's layout, R1) or the untouched lobby default.
+            Issue #313, task 6 — with the picker's own skip hint deduped
+            away, this form-level note is the ONE #lobby promise left,
+            serving both screens. */}
         {autoJoinLobby && (linkedRoom !== null || isDefaultRoomDraft(roomName)) && (
           <p className="text-center text-xs text-muted">{t('onboarding.lobbyHint')}</p>
         )}

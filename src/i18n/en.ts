@@ -1805,6 +1805,11 @@ export const en = {
    * of load-bearing privacy strings.
    */
 
+  /** Issue #313, task 6 — the collapsed disclosure's heading button: the
+   * whole room configuration folds behind it by default (the relay
+   * picker's APG pattern), so this toggle IS the section's visible title.
+   * Sentence case per docs/copy-style.md rule 1. */
+  'onboarding.roomConfigToggle': 'Room configuration',
   /** The visible label; the accessible name (roomNameAria) carries the
    * destination context instead, so the field cannot be confused with the
    * sidebar join form's room-name input. */
@@ -1837,13 +1842,6 @@ export const en = {
    * verbatim in tests/i18nSpanish.test.ts. */
   'onboarding.roomPrivateHint':
     'With a password, the name is combined with it: only people you give BOTH to can join, and messages travel encrypted.',
-  /** Shown while the draft IS the untouched default — the lobby name the
-   * field arrives written with, or an emptied field — under the same
-   * `autoJoinLobby` condition as onboarding.lobbyHint: Enter then behaves
-   * exactly as today, and the hint must not promise the lobby when the
-   * setting forbids it. */
-  'onboarding.roomSkipHint':
-    'This is the shared #lobby: leave it as is (or empty) and you will join it as usual.',
 
   /**
    * Issue #288 — the relay picker on the onboarding screen: the chosen-count

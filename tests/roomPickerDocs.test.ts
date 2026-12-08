@@ -52,8 +52,11 @@ const referencedKeys = [...roomPickerRaw.matchAll(/\bt\('([a-z][a-zA-Z0-9.]*)'\)
   (match) => match[1],
 )
 
-/** The onboarding section's own keys — the drift-prone new copy. */
+/** The onboarding section's own keys — the drift-prone new copy. Issue
+ * #313, task 6 — the collapsed disclosure's heading button is the
+ * section's visible title (the skip hint is deduped away). */
 const SECTION_KEYS = [
+  'onboarding.roomConfigToggle',
   'onboarding.roomLabel',
   'onboarding.roomNameAria',
   'onboarding.roomPlaceholder',
@@ -62,7 +65,6 @@ const SECTION_KEYS = [
   'onboarding.roomModePrivate',
   'onboarding.roomPublicHint',
   'onboarding.roomPrivateHint',
-  'onboarding.roomSkipHint',
 ] as const
 
 /** The popover keys the section reuses verbatim (the copy contract).
@@ -130,6 +132,9 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // either side — copy or doc — breaks the pair loudly. Issue #294 task 8
     // — the pick's three segments, the third named by the popover's key.
     expect(specRaw).toContain(`"${en['onboarding.roomSurpriseAria']}"`)
+    // Issue #313, task 6 — the collapsed disclosure's heading button, the
+    // section's visible title in the wireframe.
+    expect(specRaw).toContain(`"${en['onboarding.roomConfigToggle']}"`)
     expect(specRaw).toContain(
       `"${en['onboarding.roomModePublic']}" | "${en['onboarding.roomModePrivate']}" | "${en['sidebar.sealedRoomLabel']}"`,
     )

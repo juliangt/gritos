@@ -1290,6 +1290,11 @@ export const es: Translations = {
   // isolation — pinned verbatim in tests/i18nSpanish.test.ts. The example in
   // the placeholder is DATA (a real `fog`+`still`+`fox`+`bold` draw of
   // lib/nickname's wordlists), identical in both locales like 'zorro-bravo'.
+  // Issue #313, task 6 — the collapsed disclosure's heading button: the
+  // whole room configuration folds behind it by default (the relay
+  // picker's APG pattern), so this toggle IS the section's visible title.
+  // «Sala» per the es glossary.
+  'onboarding.roomConfigToggle': 'Configuración de sala',
   'onboarding.roomLabel': 'Nombre de la sala',
   'onboarding.roomPlaceholder': 'p. ej. fog-still-fox-bold',
   'onboarding.roomNameAria': 'Sala en la que entrarás al iniciar',
@@ -1300,8 +1305,6 @@ export const es: Translations = {
     'Una sala pública está abierta a cualquiera que conozca o adivine su nombre. Para una sala que solo pueda encontrar tu gente, elige Privada y comparte la contraseña solo con tu gente.',
   'onboarding.roomPrivateHint':
     'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
-  'onboarding.roomSkipHint':
-    'Este es el #lobby compartido: déjalo tal cual (o vacío) y entrarás en él como siempre.',
 
   // Issue #288 — el selector de relays de la pantalla de acceso: el resumen
   // de elegidos (par de plural …One/…Other junto a la línea de

@@ -245,6 +245,10 @@ describe('relay picker copy (issue #288)', () => {
 
 describe('onboarding room section copy (issue #292)', () => {
   it('pins the nine room keys verbatim in both dictionaries', () => {
+    // Issue #313, task 6 — the collapsed disclosure's heading button (the
+    // section's visible title); «sala» per the es glossary.
+    expect(en['onboarding.roomConfigToggle']).toBe('Room configuration')
+    expect(es['onboarding.roomConfigToggle']).toBe('Configuración de sala')
     expect(en['onboarding.roomLabel']).toBe('Room name')
     expect(es['onboarding.roomLabel']).toBe('Nombre de la sala')
     expect(en['onboarding.roomNameAria']).toBe('Room name for your first chat')
@@ -266,12 +270,6 @@ describe('onboarding room section copy (issue #292)', () => {
     )
     expect(es['onboarding.roomPrivateHint']).toBe(
       'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
-    )
-    expect(en['onboarding.roomSkipHint']).toBe(
-      'This is the shared #lobby: leave it as is (or empty) and you will join it as usual.',
-    )
-    expect(es['onboarding.roomSkipHint']).toBe(
-      'Este es el #lobby compartido: déjalo tal cual (o vacío) y entrarás en él como siempre.',
     )
   })
 
