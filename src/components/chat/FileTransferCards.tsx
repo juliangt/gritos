@@ -382,19 +382,24 @@ export function FileTransferCards(props: {
   return (
     <section
       aria-label={t('files.cardsRegionLabel')}
-      className="flex flex-col gap-2 border-t border-border bg-surface px-3 py-2"
+      className="border-t border-border bg-surface py-2"
     >
-      {props.records.map((record) => (
-        <FileTransferCard
-          key={record.key}
-          record={record}
-          nick={props.peerNick(record.peerId)}
-          onAccept={props.onAccept}
-          onDecline={props.onDecline}
-          onCancel={props.onCancel}
-          onDismiss={props.onDismiss}
-        />
-      ))}
+      {/* Issue #312 — the border/surface strip stays full-bleed while the
+          cards center in the feed's reading column (`px-3` keeps their
+          inset on the strip). */}
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-3">
+        {props.records.map((record) => (
+          <FileTransferCard
+            key={record.key}
+            record={record}
+            nick={props.peerNick(record.peerId)}
+            onAccept={props.onAccept}
+            onDecline={props.onDecline}
+            onCancel={props.onCancel}
+            onDismiss={props.onDismiss}
+          />
+        ))}
+      </div>
     </section>
   )
 }

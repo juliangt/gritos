@@ -182,8 +182,14 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
   it('keeps the mobile composer Send anchored on row 1 and caps textarea growth at 96px (issue #310)', async () => {
     await renderMobileApp()
 
+    // Issue #312 — the #310 grid placement resolves against the centered
+    // reading-column wrapper inside the full-bleed composer strip.
+    expect(screen.getByLabelText('Write a message').parentElement).toHaveClass(
+      'grid',
+      'grid-cols-[minmax(0,1fr)_auto]',
+    )
     const form = screen.getByRole('form', { name: 'Message' })
-    expect(form).toHaveClass('grid', 'grid-cols-[minmax(0,1fr)_auto]')
+    expect(form).toHaveClass('pb-safe-2')
 
     const textarea = screen.getByLabelText('Write a message') as HTMLTextAreaElement
     const sendButton = screen.getByRole('button', { name: 'Send' })

@@ -58,6 +58,10 @@ import { useMentionCandidates } from '../../hooks/useMentionCandidates'
  * Both separators carry `role="separator"` with an accessible label, and a
  * row landing right after either renders as a GROUP START (the D5 nick
  * rule), so the visual break never hides the author.
+ *
+ * Issue #312 — the scroller itself stays full-width; everything it renders
+ * rides inside a centered `max-w-3xl` reading column, so wide panes keep a
+ * comfortable line length.
  */
 export function MessageFeed(props: {
   messages: readonly Message[]
@@ -179,150 +183,158 @@ export function MessageFeed(props: {
         role="log"
         aria-live="polite"
         aria-label={props.ariaLabel}
-        className="flex h-full flex-col gap-1.5 overflow-x-hidden overflow-y-auto px-4 py-3"
+        className="h-full w-full overflow-x-hidden overflow-y-auto"
       >
-        {props.fifoTrimmed && (
-          <p className="my-1 text-center text-xs text-muted">{t('feed.fifoSeparator')}</p>
-        )}
-        {props.expiredCount > 0 && (
-          <p className="my-1 text-center text-xs text-muted">
-            {expiredSeparatorText(props.expiredCount)}
-          </p>
-        )}
-        {props.recoveredCount > 0 && (
-          <p className="my-1 text-center text-xs text-muted">{t('feed.recoveredSeparator')}</p>
-        )}
-        {props.messages.length === 0 && props.emptyStateText !== undefined ? (
-          props.emptyActions === undefined ? (
-            <p role="status" className="my-8 text-center text-sm text-muted">
-              {props.emptyStateText}
+        {/* Issue #312 — the centered reading column: every child of the feed
+            rides inside one `max-w-3xl` column while the scroller above
+            stays full-width. `gap-1.5` keeps issue #311's `-mt-0.5` group
+            pull anchored to the same 6 px reference, and the column carries
+            NO overflow classes so the ⋯ dropdown and the beside-bubble
+            rails never clip. */}
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 px-4 py-3">
+          {props.fifoTrimmed && (
+            <p className="my-1 text-center text-xs text-muted">{t('feed.fifoSeparator')}</p>
+          )}
+          {props.expiredCount > 0 && (
+            <p className="my-1 text-center text-xs text-muted">
+              {expiredSeparatorText(props.expiredCount)}
             </p>
-          ) : (
-            // Audit D11 — the room's upgraded empty state: a small centered
-            // block (no card chrome — the feed stays minimalist) with H1's
-            // calm narrative line, ONE factual sentence on how discovery
-            // works (serverless: the link IS the room) and the two CTAs,
-            // riding the header's share/QR seam. It vanishes on the first
-            // message like the old line did, and coexists with the D10
-            // history card (rendered right below — the card only offers
-            // when a peer can answer; the CTAs never conflict with it).
-            // Plain content: role="status" keeps the polite announcement
-            // the old line had, nothing else.
-            <div role="status" className="my-8 flex flex-col items-center gap-2 text-center">
-              <p className="max-w-sm text-sm text-muted">{props.emptyStateText}</p>
-              <p className="max-w-sm text-xs text-muted">{t('feed.emptyRoomDiscovery')}</p>
-              {/* Audit A5 — both CTAs grow the ≥40 px hit area; audit C4 —
-                  both from the shared secondary variant. */}
-              <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+          )}
+          {props.recoveredCount > 0 && (
+            <p className="my-1 text-center text-xs text-muted">{t('feed.recoveredSeparator')}</p>
+          )}
+          {props.messages.length === 0 && props.emptyStateText !== undefined ? (
+            props.emptyActions === undefined ? (
+              <p role="status" className="my-8 text-center text-sm text-muted">
+                {props.emptyStateText}
+              </p>
+            ) : (
+              // Audit D11 — the room's upgraded empty state: a small centered
+              // block (no card chrome — the feed stays minimalist) with H1's
+              // calm narrative line, ONE factual sentence on how discovery
+              // works (serverless: the link IS the room) and the two CTAs,
+              // riding the header's share/QR seam. It vanishes on the first
+              // message like the old line did, and coexists with the D10
+              // history card (rendered right below — the card only offers
+              // when a peer can answer; the CTAs never conflict with it).
+              // Plain content: role="status" keeps the polite announcement
+              // the old line had, nothing else.
+              <div role="status" className="my-8 flex flex-col items-center gap-2 text-center">
+                <p className="max-w-sm text-sm text-muted">{props.emptyStateText}</p>
+                <p className="max-w-sm text-xs text-muted">{t('feed.emptyRoomDiscovery')}</p>
+                {/* Audit A5 — both CTAs grow the ≥40 px hit area; audit C4 —
+                    both from the shared secondary variant. */}
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={props.emptyActions.onShare}
+                    className={
+                      buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+                    }
+                  >
+                    {t('feed.emptyRoomShareCta')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={props.emptyActions.onShowQr}
+                    className={
+                      buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+                    }
+                  >
+                    {t('feed.emptyRoomQrCta')}
+                  </button>
+                </div>
+              </div>
+            )
+          ) : null}
+          {props.historyAsk !== undefined && (
+            <section
+              aria-label={t('settings.historyAskLabel')}
+              className="mx-auto my-2 w-full max-w-sm rounded-lg border border-border bg-surface px-3 py-2 text-center"
+            >
+              <p className="text-sm">{t('settings.historyAskText')}</p>
+              <div className="mt-2 flex justify-center gap-2">
+                {/* Audit A5 — both consent buttons carry a ≥40 px hit area.
+                    Audit C4 — both from the shared variants. */}
                 <button
                   type="button"
-                  onClick={props.emptyActions.onShare}
-                  className={
-                    buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
-                  }
+                  onClick={props.historyAsk.onAsk}
+                  className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
                 >
-                  {t('feed.emptyRoomShareCta')}
+                  {t('settings.historyAskConfirm')}
                 </button>
                 <button
                   type="button"
-                  onClick={props.emptyActions.onShowQr}
-                  className={
-                    buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
-                  }
+                  onClick={props.historyAsk.onDismiss}
+                  className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
                 >
-                  {t('feed.emptyRoomQrCta')}
+                  {t('settings.historyAskDismiss')}
                 </button>
               </div>
-            </div>
-          )
-        ) : null}
-        {props.historyAsk !== undefined && (
-          <section
-            aria-label={t('settings.historyAskLabel')}
-            className="mx-auto my-2 w-full max-w-sm rounded-lg border border-border bg-surface px-3 py-2 text-center"
-          >
-            <p className="text-sm">{t('settings.historyAskText')}</p>
-            <div className="mt-2 flex justify-center gap-2">
-              {/* Audit A5 — both consent buttons carry a ≥40 px hit area.
-                  Audit C4 — both from the shared variants. */}
-              <button
-                type="button"
-                onClick={props.historyAsk.onAsk}
-                className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
-              >
-                {t('settings.historyAskConfirm')}
-              </button>
-              <button
-                type="button"
-                onClick={props.historyAsk.onDismiss}
-                className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
-              >
-                {t('settings.historyAskDismiss')}
-              </button>
-            </div>
-          </section>
-        )}
-        {/* Audit D5 — grouping is a pure function of the rendered order:
-            a row is `grouped` iff it directly follows a row it belongs to
-            (lib/feed's belongsToGroup). Rebuilt from scratch on every
-            render, so FIFO trims and ordered insertions keep it honest.
-            Audit D6 — a day separator renders before a row whose local
-            calendar day differs from the previous row's (lib/feed's
-            differsLocalDay, the D5 day-key rule; the day break already
-            breaks groups), and the accent unread divider renders before
-            the first unread row (the mount-frozen boundary). A row right
-            after the unread divider is forced to a GROUP START — the
-            divider can land between same-day rows of one author, and the
-            nick must show across a visual break. */}
-        {props.messages.map((message, index) => {
-          const previous = index > 0 ? props.messages[index - 1] : undefined
-          const next = index + 1 < props.messages.length ? props.messages[index + 1] : undefined
-          const dayLabel =
-            previous !== undefined && differsLocalDay(previous.ts, message.ts)
-              ? daySeparatorLabel(message.ts, dayLabelNow)
-              : null
-          const isUnreadBoundary = index === unreadBoundary
-          // Issue #311 — the mirror of `grouped`: whether this row CONTINUES
-          // into its successor under the same pure rule, so MessageItem can
-          // soften the bubble's trailing corner. `!nextIsUnreadBoundary`
-          // keeps a bubble right before the unread divider from flattening
-          // its bottom inner corner against the visual break.
-          const nextIsUnreadBoundary = index + 1 === unreadBoundary
-          const groupedAfter =
-            next !== undefined && !nextIsUnreadBoundary && belongsToGroup(message, next)
-          return (
-            <Fragment key={message.id}>
-              {dayLabel !== null && (
-                <div role="separator" aria-label={dayLabel} className="my-2 flex items-center gap-3">
-                  <span aria-hidden="true" className="h-px flex-1 bg-border" />
-                  <span className="text-xs text-muted">{dayLabel}</span>
-                  <span aria-hidden="true" className="h-px flex-1 bg-border" />
-                </div>
-              )}
-              {isUnreadBoundary && (
-                <div
-                  role="separator"
-                  aria-label={t('feed.unreadDivider')}
-                  className="gritos-fade-in my-2 flex items-center gap-3"
-                >
-                  <span aria-hidden="true" className="h-px flex-1 bg-accent" />
-                  <span className="text-xs font-medium text-accent">{t('feed.unreadDivider')}</span>
-                  <span aria-hidden="true" className="h-px flex-1 bg-accent" />
-                </div>
-              )}
-              <MessageItem
-                message={message}
-                grouped={
-                  previous !== undefined && !isUnreadBoundary && belongsToGroup(previous, message)
-                }
-                groupedAfter={groupedAfter}
-                peers={props.peers}
-                mentionCandidates={mentionCandidates}
-                ownNickname={ownNickname}
-              />
-            </Fragment>
-          )
-        })}
+            </section>
+          )}
+          {/* Audit D5 — grouping is a pure function of the rendered order:
+              a row is `grouped` iff it directly follows a row it belongs to
+              (lib/feed's belongsToGroup). Rebuilt from scratch on every
+              render, so FIFO trims and ordered insertions keep it honest.
+              Audit D6 — a day separator renders before a row whose local
+              calendar day differs from the previous row's (lib/feed's
+              differsLocalDay, the D5 day-key rule; the day break already
+              breaks groups), and the accent unread divider renders before
+              the first unread row (the mount-frozen boundary). A row right
+              after the unread divider is forced to a GROUP START — the
+              divider can land between same-day rows of one author, and the
+              nick must show across a visual break. */}
+          {props.messages.map((message, index) => {
+            const previous = index > 0 ? props.messages[index - 1] : undefined
+            const next = index + 1 < props.messages.length ? props.messages[index + 1] : undefined
+            const dayLabel =
+              previous !== undefined && differsLocalDay(previous.ts, message.ts)
+                ? daySeparatorLabel(message.ts, dayLabelNow)
+                : null
+            const isUnreadBoundary = index === unreadBoundary
+            // Issue #311 — the mirror of `grouped`: whether this row CONTINUES
+            // into its successor under the same pure rule, so MessageItem can
+            // soften the bubble's trailing corner. `!nextIsUnreadBoundary`
+            // keeps a bubble right before the unread divider from flattening
+            // its bottom inner corner against the visual break.
+            const nextIsUnreadBoundary = index + 1 === unreadBoundary
+            const groupedAfter =
+              next !== undefined && !nextIsUnreadBoundary && belongsToGroup(message, next)
+            return (
+              <Fragment key={message.id}>
+                {dayLabel !== null && (
+                  <div role="separator" aria-label={dayLabel} className="my-2 flex items-center gap-3">
+                    <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                    <span className="text-xs text-muted">{dayLabel}</span>
+                    <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                  </div>
+                )}
+                {isUnreadBoundary && (
+                  <div
+                    role="separator"
+                    aria-label={t('feed.unreadDivider')}
+                    className="gritos-fade-in my-2 flex items-center gap-3"
+                  >
+                    <span aria-hidden="true" className="h-px flex-1 bg-accent" />
+                    <span className="text-xs font-medium text-accent">{t('feed.unreadDivider')}</span>
+                    <span aria-hidden="true" className="h-px flex-1 bg-accent" />
+                  </div>
+                )}
+                <MessageItem
+                  message={message}
+                  grouped={
+                    previous !== undefined && !isUnreadBoundary && belongsToGroup(previous, message)
+                  }
+                  groupedAfter={groupedAfter}
+                  peers={props.peers}
+                  mentionCandidates={mentionCandidates}
+                  ownNickname={ownNickname}
+                />
+              </Fragment>
+            )
+          })}
+        </div>
       </div>
       {newCount > 0 && <NewMessagesButton count={newCount} onClick={jumpToBottom} />}
     </div>

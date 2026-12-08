@@ -597,409 +597,418 @@ export function ChatInput(props: {
           Issue #310 — 2-column CSS Grid keeps the single Send button anchored
           beside the textarea on row 1 on narrow phones (`max-sm`) while
           secondary tools wrap independently on row 2, and restores Send to
-          the right end of row 2 on `sm:` without changing DOM / Tab order. */}
+          the right end of row 2 on `sm:` without changing DOM / Tab order.
+          Issue #312 — that grid moves onto an inner wrapper capped to
+          `max-w-3xl` and centered (`mx-auto`), aligning the composer's
+          content with the feed's centered reading column; the border/
+          surface/padding chrome stays full-bleed on the form strip, and
+          `relative` moves to the wrapper so both popups (`absolute
+          bottom-full left-0`) still anchor above the textarea's left edge. */}
       <form
         aria-label={t('chat.composerLabel')}
         onSubmit={handleSubmit}
-        className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 border-t border-border bg-surface px-3 pt-2 pb-safe-2 sm:gap-x-3 sm:gap-y-1"
+        className="border-t border-border bg-surface px-3 pt-2 pb-safe-2"
       >
-        {slashOpen && (
-          <ul
-            id={SLASH_LISTBOX_ID}
-            role="listbox"
-            aria-label={t('slash.popupLabel')}
-            className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface py-1 shadow-elevated-md"
-          >
-            {slashCandidates.map((def, index) => (
-              <li
-                key={def.verb}
-                id={`${SLASH_OPTION_ID_PREFIX}-${def.verb}`}
-                role="option"
-                aria-selected={index === activeIndex}
-                // Hover only syncs the highlight; picking happens on click.
-                onMouseEnter={() => setActiveIndex(index)}
-                // The popup must never steal the focus from the textarea.
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => selectCandidate(def)}
-                className={`flex cursor-pointer flex-col gap-0.5 px-3 py-1.5 ${
-                  index === activeIndex ? 'bg-bg' : ''
-                }`}
-              >
-                <code className="font-mono text-sm text-text">{def.usage}</code>
-                <span className="text-xs text-muted">{def.help}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {mentionOpen && (
-          /* Audit D13 — the @-mention popup: the slash popup's rendering
-             pattern verbatim (floating above the composer, C2 elevation,
-             options never focusable so the textarea keeps the focus), fed
-             by the conversation roster. Mutually exclusive with the slash
-             popup by construction. */
-          <ul
-            id={MENTION_LISTBOX_ID}
-            role="listbox"
-            aria-label={t('chat.mentionPopupLabel')}
-            className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface py-1 shadow-elevated-md"
-          >
-            {mentionMatches.map((nick, index) => (
-              <li
-                key={nick}
-                id={`${MENTION_OPTION_ID_PREFIX}-${index}`}
-                role="option"
-                aria-selected={index === activeMentionIndex}
-                onMouseEnter={() => setActiveIndex(index)}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => insertMention(nick)}
-                className={`flex cursor-pointer items-center gap-0.5 px-3 py-1.5 text-sm ${
-                  index === activeMentionIndex ? 'bg-bg' : ''
-                }`}
-              >
-                {/* The '@' echo is chrome (muted); the nick itself is the
-                    completion's data. Plain composer text goes out — the
-                    chip styling happens at render, per the highlighting. */}
-                <span className="text-muted">@</span>
-                <span className="font-medium text-text">{nick}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          aria-label={t('chat.messageAria')}
-          // Audit D14 — the placeholder matches what the device shows: the
-          // «(Markdown)» advertising only while the Markdown hint span is
-          // visible (≥640 px) AND is the content actually rendered (audit
-          // D15: in newline mode the span swaps to the send hint, so the
-          // plain copy runs there too); the plain copy under it.
-          placeholder={t(markdownHintShown ? 'chat.messagePlaceholder' : 'chat.messagePlaceholderPlain')}
-          value={value}
-          disabled={blocked}
-          // Issue #99 — ARIA combobox pattern for the slash popup: the
-          // textarea keeps the focus and announces the active candidate
-          // through aria-activedescendant (the options are never focusable).
-          // Audit A12 — the pattern is honest only while a popup is
-          // actually open (the code's own gating: a `/`-token value with
-          // candidates and no Esc dismissal). Audit D13 — the mention
-          // popup rides the SAME gating: either open popup turns the
-          // textarea into a combobox naming ITS listbox, and at rest —
-          // plain text, an empty composer, a dismissed token or a
-          // candidate-less token — the textarea announces as a plain
-          // textarea, never as a phantom collapsed combobox; the popup keys
-          // are gated on the same open conditions, so the keyboard contract
-          // is unchanged.
-          role={slashOpen || mentionOpen ? 'combobox' : undefined}
-          aria-expanded={(slashOpen || mentionOpen) || undefined}
-          aria-controls={
-            slashOpen ? SLASH_LISTBOX_ID : mentionOpen ? MENTION_LISTBOX_ID : undefined
-          }
-          aria-activedescendant={
-            activeCandidate !== undefined
-              ? `${SLASH_OPTION_ID_PREFIX}-${activeCandidate.verb}`
-              : mentionOpen
-                ? `${MENTION_OPTION_ID_PREFIX}-${activeMentionIndex}`
-                : undefined
-          }
-          aria-autocomplete={slashOpen || mentionOpen ? 'list' : undefined}
-          onChange={(event) => {
-            setValue(event.target.value)
-            // Audit D13 — the caret rides every edit (the @-token is
-            // anchored at it); jsdom-independent: real browsers report the
-            // fresh caret here too.
-            setCaret(event.target.selectionStart)
-            setSlashDismissed(false)
-            setMentionDismissed(false)
-            setActiveIndex(0)
-            setHint(null)
-            resizeTextarea()
-            if (event.target.value !== '') signalTyping()
-          }}
-          onBlur={stopTypingSignal}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              // Audit D15 — the composerEnter preference gates the plain
-              // Enter. In 'newline' mode a bare Enter (no Ctrl/Cmd, no
-              // Shift, no open popup) falls through to the textarea's
-              // native line break: sending waits for Ctrl/Cmd+Enter, the
-              // Send button or a popup pick. Everything else keeps the
-              // exact pre-D15 bindings: the default 'send' mode sends,
-              // Shift+Enter breaks the line in BOTH modes (it never enters
-              // this branch), Ctrl/Cmd+Enter sends in both modes, and an
-              // open slash/mention popup keeps picking on Enter in both
-              // modes (the D13/A12 popup precedence wins over the mode).
-              const newlineThrough =
-                composerEnter === 'newline' &&
-                !event.ctrlKey &&
-                !event.metaKey &&
-                activeCandidate === undefined &&
-                activeMention === undefined
-              if (newlineThrough) return
-              event.preventDefault()
-              // Popup open: Enter picks the active candidate, never sends
-              // (the slash popup wins if both states were somehow live —
-              // they are mutually exclusive by construction).
-              if (activeCandidate !== undefined) selectCandidate(activeCandidate)
-              else if (activeMention !== undefined) insertMention(activeMention)
-              else submit()
-              return
-            }
-            if (activeCandidate !== undefined) {
-              switch (event.key) {
-                case 'ArrowDown':
-                  event.preventDefault()
-                  setActiveIndex((index) => (index + 1) % slashCandidates.length)
-                  return
-                case 'ArrowUp':
-                  event.preventDefault()
-                  setActiveIndex(
-                    (index) => (index - 1 + slashCandidates.length) % slashCandidates.length,
-                  )
-                  return
-                case 'Tab':
-                  // Shift+Tab keeps its normal focus-move meaning.
-                  if (!event.shiftKey) {
-                    event.preventDefault()
-                    selectCandidate(activeCandidate)
-                  }
-                  return
-                case 'Escape':
-                  event.preventDefault()
-                  setSlashDismissed(true)
-                  return
-              }
-            } else if (activeMention !== undefined) {
-              // Audit D13 — the mention popup's keyboard model, the slash
-              // popup's exact contract: ↑ ↓ cycle with wraparound, Enter
-              // and Tab insert (Shift+Tab keeps its focus-move meaning),
-              // Esc dismisses (typing re-opens).
-              switch (event.key) {
-                case 'ArrowDown':
-                  event.preventDefault()
-                  setActiveIndex((index) => (index + 1) % mentionMatches.length)
-                  return
-                case 'ArrowUp':
-                  event.preventDefault()
-                  setActiveIndex(
-                    (index) => (index - 1 + mentionMatches.length) % mentionMatches.length,
-                  )
-                  return
-                case 'Tab':
-                  if (!event.shiftKey) {
-                    event.preventDefault()
-                    insertMention(activeMention)
-                  }
-                  return
-                case 'Escape':
-                  event.preventDefault()
-                  setMentionDismissed(true)
-                  return
-              }
-            } else if (event.key === 'Escape') {
-              // Popup already closed: a second Esc clears a stale hint.
-              setHint(null)
-            }
-          }}
-          className="col-start-1 col-end-2 row-start-1 min-h-10 max-h-36 compact-shell:max-h-24 w-full min-w-0 resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50 sm:col-end-3"
-        />
-        {/* Audit A5 — every control in this bar carries a ≥40 px hit area
-            (`min-h-10` / ACTION_AREA, hitArea.ts): the audit measured the
-            Send button at 28 px and the TTL select / Attach at 26 px. The
-            fonts stay as they are — only the clickable box grows, and the
-            bar keeps its single row (items-center). */}
-        {/* Audit I5 — on phones the bar may wrap: the DM status spans below
-            take their own full-width last row (`max-sm:order-last
-            max-sm:basis-full`, the B1/B2 idiom) because their Spanish copy
-            (the ~150-char disconnected hint, the compat-blocked notices —
-            #93's 62-char legacy line and #298's ~100-char outdated-app one)
-            squeezed into a ~140 px column between Attach and Send, clipping
-            the TTL select down to its bare chevron. At ≥640 px the bar is
-            the untouched single row. */}
-        <div className="col-start-1 col-end-3 row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted max-sm:flex-wrap sm:col-end-2 sm:gap-3">
-          {/* Audit D15 — the helper line swaps its copy with the Enter-mode
-              pick: 'send' keeps the Markdown tips; 'newline' names the send
-              paths (Ctrl/Cmd+Enter, and the always-visible Send button)
-              instead — without it a newline-mode composer would give no
-              visible clue of how to send. The span keeps its `hidden
-              sm:inline` scoping (phones keep the Send button as the always
-              visible affordance), so the placeholder's D14 advertising keys
-              on the CONTENT rendered (markdownHintShown), not the viewport
-              alone. */}
-          <span className="hidden sm:inline">
-            {composerEnter === 'send' ? t('chat.markdownHint') : t('chat.enterNewlineHint')}
-          </span>
-          {/* Issue #96 — native select (keyboard-operable by construction);
-            hard-blocked together with the composer on a disconnected or
-            compat-blocked DM peer, still usable while a room is queueing.
-            Audit D16 — the themed StyledSelect chrome (native semantics
-            kept, OS artwork stripped); the text size stays this bar's
-            `text-xs`. */}
-          <StyledSelect
-            aria-label={t('common.ttlSelectLabel')}
-            value={ttlDraft}
+        <div className="relative mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 sm:gap-x-3 sm:gap-y-1">
+          {slashOpen && (
+            <ul
+              id={SLASH_LISTBOX_ID}
+              role="listbox"
+              aria-label={t('slash.popupLabel')}
+              className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface py-1 shadow-elevated-md"
+            >
+              {slashCandidates.map((def, index) => (
+                <li
+                  key={def.verb}
+                  id={`${SLASH_OPTION_ID_PREFIX}-${def.verb}`}
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  // Hover only syncs the highlight; picking happens on click.
+                  onMouseEnter={() => setActiveIndex(index)}
+                  // The popup must never steal the focus from the textarea.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => selectCandidate(def)}
+                  className={`flex cursor-pointer flex-col gap-0.5 px-3 py-1.5 ${
+                    index === activeIndex ? 'bg-bg' : ''
+                  }`}
+                >
+                  <code className="font-mono text-sm text-text">{def.usage}</code>
+                  <span className="text-xs text-muted">{def.help}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {mentionOpen && (
+            /* Audit D13 — the @-mention popup: the slash popup's rendering
+               pattern verbatim (floating above the composer, C2 elevation,
+               options never focusable so the textarea keeps the focus), fed
+               by the conversation roster. Mutually exclusive with the slash
+               popup by construction. */
+            <ul
+              id={MENTION_LISTBOX_ID}
+              role="listbox"
+              aria-label={t('chat.mentionPopupLabel')}
+              className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface py-1 shadow-elevated-md"
+            >
+              {mentionMatches.map((nick, index) => (
+                <li
+                  key={nick}
+                  id={`${MENTION_OPTION_ID_PREFIX}-${index}`}
+                  role="option"
+                  aria-selected={index === activeMentionIndex}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => insertMention(nick)}
+                  className={`flex cursor-pointer items-center gap-0.5 px-3 py-1.5 text-sm ${
+                    index === activeMentionIndex ? 'bg-bg' : ''
+                  }`}
+                >
+                  {/* The '@' echo is chrome (muted); the nick itself is the
+                      completion's data. Plain composer text goes out — the
+                      chip styling happens at render, per the highlighting. */}
+                  <span className="text-muted">@</span>
+                  <span className="font-medium text-text">{nick}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            aria-label={t('chat.messageAria')}
+            // Audit D14 — the placeholder matches what the device shows: the
+            // «(Markdown)» advertising only while the Markdown hint span is
+            // visible (≥640 px) AND is the content actually rendered (audit
+            // D15: in newline mode the span swaps to the send hint, so the
+            // plain copy runs there too); the plain copy under it.
+            placeholder={t(markdownHintShown ? 'chat.messagePlaceholder' : 'chat.messagePlaceholderPlain')}
+            value={value}
             disabled={blocked}
-            onChange={(event) => setTtlDraft(event.target.value)}
-            className="max-w-full text-xs"
-          >
-            <option value="">{t('common.noExpiryLabel')}</option>
-            {TTL_CHOICES.map((seconds) => (
-              <option key={seconds} value={seconds}>
-                {ttlChoiceLabel(seconds)}
-              </option>
-            ))}
-          </StyledSelect>
-          {ttlDraft !== '' && (
-            /* Audit D7 (P1) — the expiry pick silently persisted across
-               sends, indicated only by this small native select. While an
-               expiry is armed (non-default), a visible accent chip (the C8
-               accent border/text vocabulary) rides BESIDE the select: the
-               localized label reuses the picked option's exact copy, and
-               the ✕ (C4 ghost + A5 hit area) resets the select to the
-               default. Layout stays on the bar's single row: the chip is
-               `min-h-10` — the same floor the select already sets — and
-               flex keeps everything on one line (items-center). */
-            <span className="inline-flex min-h-10 max-w-full items-center gap-0.5 rounded-full border border-accent py-0.5 pl-2.5 pr-1 text-xs text-accent">
-              <span>{t('common.ttlChipLabel', { choice: ttlChoiceLabel(Number(ttlDraft)) })}</span>
+            // Issue #99 — ARIA combobox pattern for the slash popup: the
+            // textarea keeps the focus and announces the active candidate
+            // through aria-activedescendant (the options are never focusable).
+            // Audit A12 — the pattern is honest only while a popup is
+            // actually open (the code's own gating: a `/`-token value with
+            // candidates and no Esc dismissal). Audit D13 — the mention
+            // popup rides the SAME gating: either open popup turns the
+            // textarea into a combobox naming ITS listbox, and at rest —
+            // plain text, an empty composer, a dismissed token or a
+            // candidate-less token — the textarea announces as a plain
+            // textarea, never as a phantom collapsed combobox; the popup keys
+            // are gated on the same open conditions, so the keyboard contract
+            // is unchanged.
+            role={slashOpen || mentionOpen ? 'combobox' : undefined}
+            aria-expanded={(slashOpen || mentionOpen) || undefined}
+            aria-controls={
+              slashOpen ? SLASH_LISTBOX_ID : mentionOpen ? MENTION_LISTBOX_ID : undefined
+            }
+            aria-activedescendant={
+              activeCandidate !== undefined
+                ? `${SLASH_OPTION_ID_PREFIX}-${activeCandidate.verb}`
+                : mentionOpen
+                  ? `${MENTION_OPTION_ID_PREFIX}-${activeMentionIndex}`
+                  : undefined
+            }
+            aria-autocomplete={slashOpen || mentionOpen ? 'list' : undefined}
+            onChange={(event) => {
+              setValue(event.target.value)
+              // Audit D13 — the caret rides every edit (the @-token is
+              // anchored at it); jsdom-independent: real browsers report the
+              // fresh caret here too.
+              setCaret(event.target.selectionStart)
+              setSlashDismissed(false)
+              setMentionDismissed(false)
+              setActiveIndex(0)
+              setHint(null)
+              resizeTextarea()
+              if (event.target.value !== '') signalTyping()
+            }}
+            onBlur={stopTypingSignal}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                // Audit D15 — the composerEnter preference gates the plain
+                // Enter. In 'newline' mode a bare Enter (no Ctrl/Cmd, no
+                // Shift, no open popup) falls through to the textarea's
+                // native line break: sending waits for Ctrl/Cmd+Enter, the
+                // Send button or a popup pick. Everything else keeps the
+                // exact pre-D15 bindings: the default 'send' mode sends,
+                // Shift+Enter breaks the line in BOTH modes (it never enters
+                // this branch), Ctrl/Cmd+Enter sends in both modes, and an
+                // open slash/mention popup keeps picking on Enter in both
+                // modes (the D13/A12 popup precedence wins over the mode).
+                const newlineThrough =
+                  composerEnter === 'newline' &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  activeCandidate === undefined &&
+                  activeMention === undefined
+                if (newlineThrough) return
+                event.preventDefault()
+                // Popup open: Enter picks the active candidate, never sends
+                // (the slash popup wins if both states were somehow live —
+                // they are mutually exclusive by construction).
+                if (activeCandidate !== undefined) selectCandidate(activeCandidate)
+                else if (activeMention !== undefined) insertMention(activeMention)
+                else submit()
+                return
+              }
+              if (activeCandidate !== undefined) {
+                switch (event.key) {
+                  case 'ArrowDown':
+                    event.preventDefault()
+                    setActiveIndex((index) => (index + 1) % slashCandidates.length)
+                    return
+                  case 'ArrowUp':
+                    event.preventDefault()
+                    setActiveIndex(
+                      (index) => (index - 1 + slashCandidates.length) % slashCandidates.length,
+                    )
+                    return
+                  case 'Tab':
+                    // Shift+Tab keeps its normal focus-move meaning.
+                    if (!event.shiftKey) {
+                      event.preventDefault()
+                      selectCandidate(activeCandidate)
+                    }
+                    return
+                  case 'Escape':
+                    event.preventDefault()
+                    setSlashDismissed(true)
+                    return
+                }
+              } else if (activeMention !== undefined) {
+                // Audit D13 — the mention popup's keyboard model, the slash
+                // popup's exact contract: ↑ ↓ cycle with wraparound, Enter
+                // and Tab insert (Shift+Tab keeps its focus-move meaning),
+                // Esc dismisses (typing re-opens).
+                switch (event.key) {
+                  case 'ArrowDown':
+                    event.preventDefault()
+                    setActiveIndex((index) => (index + 1) % mentionMatches.length)
+                    return
+                  case 'ArrowUp':
+                    event.preventDefault()
+                    setActiveIndex(
+                      (index) => (index - 1 + mentionMatches.length) % mentionMatches.length,
+                    )
+                    return
+                  case 'Tab':
+                    if (!event.shiftKey) {
+                      event.preventDefault()
+                      insertMention(activeMention)
+                    }
+                    return
+                  case 'Escape':
+                    event.preventDefault()
+                    setMentionDismissed(true)
+                    return
+                }
+              } else if (event.key === 'Escape') {
+                // Popup already closed: a second Esc clears a stale hint.
+                setHint(null)
+              }
+            }}
+            className="col-start-1 col-end-2 row-start-1 min-h-10 max-h-36 compact-shell:max-h-24 w-full min-w-0 resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50 sm:col-end-3"
+          />
+          {/* Audit A5 — every control in this bar carries a ≥40 px hit area
+              (`min-h-10` / ACTION_AREA, hitArea.ts): the audit measured the
+              Send button at 28 px and the TTL select / Attach at 26 px. The
+              fonts stay as they are — only the clickable box grows, and the
+              bar keeps its single row (items-center). */}
+          {/* Audit I5 — on phones the bar may wrap: the DM status spans below
+              take their own full-width last row (`max-sm:order-last
+              max-sm:basis-full`, the B1/B2 idiom) because their Spanish copy
+              (the ~150-char disconnected hint, the compat-blocked notices —
+              #93's 62-char legacy line and #298's ~100-char outdated-app one)
+              squeezed into a ~140 px column between Attach and Send, clipping
+              the TTL select down to its bare chevron. At ≥640 px the bar is
+              the untouched single row. */}
+          <div className="col-start-1 col-end-3 row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted max-sm:flex-wrap sm:col-end-2 sm:gap-3">
+            {/* Audit D15 — the helper line swaps its copy with the Enter-mode
+                pick: 'send' keeps the Markdown tips; 'newline' names the send
+                paths (Ctrl/Cmd+Enter, and the always-visible Send button)
+                instead — without it a newline-mode composer would give no
+                visible clue of how to send. The span keeps its `hidden
+                sm:inline` scoping (phones keep the Send button as the always
+                visible affordance), so the placeholder's D14 advertising keys
+                on the CONTENT rendered (markdownHintShown), not the viewport
+                alone. */}
+            <span className="hidden sm:inline">
+              {composerEnter === 'send' ? t('chat.markdownHint') : t('chat.enterNewlineHint')}
+            </span>
+            {/* Issue #96 — native select (keyboard-operable by construction);
+              hard-blocked together with the composer on a disconnected or
+              compat-blocked DM peer, still usable while a room is queueing.
+              Audit D16 — the themed StyledSelect chrome (native semantics
+              kept, OS artwork stripped); the text size stays this bar's
+              `text-xs`. */}
+            <StyledSelect
+              aria-label={t('common.ttlSelectLabel')}
+              value={ttlDraft}
+              disabled={blocked}
+              onChange={(event) => setTtlDraft(event.target.value)}
+              className="max-w-full text-xs"
+            >
+              <option value="">{t('common.noExpiryLabel')}</option>
+              {TTL_CHOICES.map((seconds) => (
+                <option key={seconds} value={seconds}>
+                  {ttlChoiceLabel(seconds)}
+                </option>
+              ))}
+            </StyledSelect>
+            {ttlDraft !== '' && (
+              /* Audit D7 (P1) — the expiry pick silently persisted across
+                 sends, indicated only by this small native select. While an
+                 expiry is armed (non-default), a visible accent chip (the C8
+                 accent border/text vocabulary) rides BESIDE the select: the
+                 localized label reuses the picked option's exact copy, and
+                 the ✕ (C4 ghost + A5 hit area) resets the select to the
+                 default. Layout stays on the bar's single row: the chip is
+                 `min-h-10` — the same floor the select already sets — and
+                 flex keeps everything on one line (items-center). */
+              <span className="inline-flex min-h-10 max-w-full items-center gap-0.5 rounded-full border border-accent py-0.5 pl-2.5 pr-1 text-xs text-accent">
+                <span>{t('common.ttlChipLabel', { choice: ttlChoiceLabel(Number(ttlDraft)) })}</span>
+                <button
+                  type="button"
+                  aria-label={t('common.ttlChipDismiss')}
+                  title={t('common.ttlChipDismiss')}
+                  onClick={() => setTtlDraft('')}
+                  className={
+                    buttonStyle('ghost', 'rounded-full px-1 text-accent hover:text-text') +
+                    ` ${HIT_AREA}`
+                  }
+                >
+                  <CloseIcon size={12} />
+                </button>
+              </span>
+            )}
+            {/* Issue #103 phase 4 — the attachment entry: opens the pre-send
+              dialog with the file picker, the encryption notice and the
+              recipient scope. Blocked with the composer on a disconnected or
+              compat-blocked DM peer (a refused transfer teaches nothing new)
+              and hidden on manual channels, whose engine has no file host. */}
+            {(room !== undefined || dm?.manual !== true) && (
               <button
                 type="button"
-                aria-label={t('common.ttlChipDismiss')}
-                title={t('common.ttlChipDismiss')}
-                onClick={() => setTtlDraft('')}
+                aria-label={t('files.attachLabel')}
+                disabled={blocked}
+                onClick={() => setFileDialogOpen(true)}
+                className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
+              >
+                {t('files.attachButton')}
+              </button>
+            )}
+            {/* Issue #300 (§12.7) — the drawing board toggle (the attachment
+                recipe). aria-pressed carries the open state (shape + text,
+                never color alone); drawing solo is legitimate, so the button
+                ignores the composer's blocked state. */}
+            {props.board !== undefined && (
+              <button
+                type="button"
+                aria-label={t('board.openAria')}
+                aria-pressed={props.board.open}
+                onClick={props.board.onToggle}
                 className={
-                  buttonStyle('ghost', 'rounded-full px-1 text-accent hover:text-text') +
-                  ` ${HIT_AREA}`
+                  buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1 text-xs') +
+                  ` ${ACTION_AREA}`
                 }
               >
-                <CloseIcon size={12} />
+                {t('board.open')}
               </button>
-            </span>
-          )}
-          {/* Issue #103 phase 4 — the attachment entry: opens the pre-send
-            dialog with the file picker, the encryption notice and the
-            recipient scope. Blocked with the composer on a disconnected or
-            compat-blocked DM peer (a refused transfer teaches nothing new)
-            and hidden on manual channels, whose engine has no file host. */}
-          {(room !== undefined || dm?.manual !== true) && (
-            <button
-              type="button"
-              aria-label={t('files.attachLabel')}
-              disabled={blocked}
-              onClick={() => setFileDialogOpen(true)}
-              className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
-            >
-              {t('files.attachButton')}
-            </button>
-          )}
-          {/* Issue #300 (§12.7) — the drawing board toggle (the attachment
-              recipe). aria-pressed carries the open state (shape + text,
-              never color alone); drawing solo is legitimate, so the button
-              ignores the composer's blocked state. */}
-          {props.board !== undefined && (
-            <button
-              type="button"
-              aria-label={t('board.openAria')}
-              aria-pressed={props.board.open}
-              onClick={props.board.onToggle}
-              className={
-                buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1 text-xs') +
-                ` ${ACTION_AREA}`
-              }
-            >
-              {t('board.open')}
-            </button>
-          )}
-          {/* Audit G2 (issue #267) — the disconnected state is no longer a
-              dead end: the status spells out BOTH paths out of it (a shared
-              room again, or a manual DM) and wires the one natural action —
-              the shared contact flow opener, which is exactly the "start a
-              manual DM with their fingerprint" path (the fingerprint itself
-              stays copyable in the DM header above). Manual channels keep
-              the bare RF-04 wording: their disconnect is the WebRTC link
-              dying, not a shared-room loss, so the room guidance would lie
-              and their reconnect path is the blob wizard, not this seam. */}
-          {disconnected &&
-            (dm?.manual === true ? (
+            )}
+            {/* Audit G2 (issue #267) — the disconnected state is no longer a
+                dead end: the status spells out BOTH paths out of it (a shared
+                room again, or a manual DM) and wires the one natural action —
+                the shared contact flow opener, which is exactly the "start a
+                manual DM with their fingerprint" path (the fingerprint itself
+                stays copyable in the DM header above). Manual channels keep
+                the bare RF-04 wording: their disconnect is the WebRTC link
+                dying, not a shared-room loss, so the room guidance would lie
+                and their reconnect path is the blob wizard, not this seam. */}
+            {disconnected &&
+              (dm?.manual === true ? (
+                <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
+                  {t('dm.peerDisconnected')}
+                </span>
+              ) : (
+                <span
+                  className="flex flex-wrap items-center gap-x-2 gap-y-1 text-accent max-sm:order-last max-sm:basis-full"
+                  role="status"
+                >
+                  {t('dm.disconnectedHint')}
+                  {onOpenContact !== undefined && (
+                    <button
+                      type="button"
+                      onClick={onOpenContact}
+                      className={buttonStyle('secondary', 'px-2 text-xs') + ` ${ACTION_AREA}`}
+                    >
+                      {t('dm.manualDmAction')}
+                    </button>
+                  )}
+                </span>
+              ))}
+            {/* Issue #93/#298 task 4 — the compat-blocked peer's hint: the
+                state-appropriate line (legacy build vs outdated app), exactly
+                one, same slot and role="status" rendering as the disconnected
+                states above. */}
+            {compatHintKey !== null && (
               <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
-                {t('dm.peerDisconnected')}
+                {t(compatHintKey)}
               </span>
-            ) : (
+            )}
+            {/* Audit D12 (P2) — the room queue note ('Queued until connected…')
+                is REMOVED, not reworded: it rendered for every not-yet-connected
+                room, and one static line cannot be accurate across the three
+                states that land here — a healthy empty room (the default
+                first-run state; the feed's D11 narrative owns it), the
+                transient 'Found N people — connecting…' handshake (the peer is
+                NOT alone, so an 'you're alone' reword would lie) and a real
+                network `error` (the E1 header label + NetworkErrorBanner own
+                it). Each state already has its owner, and once a message
+                actually queues the D9 per-row 'Queued — not sent yet' marker
+                says so at the point of relevance. Sends still queue locally —
+                only the note is gone. The DM states above keep the accent: a
+                disconnected or compat-blocked peer IS a problem. */}
+            {/* Issue #99 — the rejected-submit hint (unknown verb, parse-level
+              error): same static role="status" region pattern as the DM
+              states above; transient by content, cleared on edit/send/Esc.
+              Audit C8 — an error hint speaks in text-danger, while the DM
+              statuses above stay on the accent and the room queue note (H1)
+              on the muted neutral. */}
+            {hint !== null && (
+              <span className="text-danger max-sm:order-last max-sm:basis-full" role="status">
+                {hint}
+              </span>
+            )}
+            {showCounter && (
               <span
-                className="flex flex-wrap items-center gap-x-2 gap-y-1 text-accent max-sm:order-last max-sm:basis-full"
-                role="status"
+                className={`ml-auto tabular-nums ${overLimit ? 'font-semibold text-accent' : ''}`}
+                aria-live="polite"
               >
-                {t('dm.disconnectedHint')}
-                {onOpenContact !== undefined && (
-                  <button
-                    type="button"
-                    onClick={onOpenContact}
-                    className={buttonStyle('secondary', 'px-2 text-xs') + ` ${ACTION_AREA}`}
-                  >
-                    {t('dm.manualDmAction')}
-                  </button>
-                )}
+                {value.length}/{MAX_PLAINTEXT_LENGTH}
               </span>
-            ))}
-          {/* Issue #93/#298 task 4 — the compat-blocked peer's hint: the
-              state-appropriate line (legacy build vs outdated app), exactly
-              one, same slot and role="status" rendering as the disconnected
-              states above. */}
-          {compatHintKey !== null && (
-            <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
-              {t(compatHintKey)}
-            </span>
-          )}
-          {/* Audit D12 (P2) — the room queue note ('Queued until connected…')
-              is REMOVED, not reworded: it rendered for every not-yet-connected
-              room, and one static line cannot be accurate across the three
-              states that land here — a healthy empty room (the default
-              first-run state; the feed's D11 narrative owns it), the
-              transient 'Found N people — connecting…' handshake (the peer is
-              NOT alone, so an 'you're alone' reword would lie) and a real
-              network `error` (the E1 header label + NetworkErrorBanner own
-              it). Each state already has its owner, and once a message
-              actually queues the D9 per-row 'Queued — not sent yet' marker
-              says so at the point of relevance. Sends still queue locally —
-              only the note is gone. The DM states above keep the accent: a
-              disconnected or compat-blocked peer IS a problem. */}
-          {/* Issue #99 — the rejected-submit hint (unknown verb, parse-level
-            error): same static role="status" region pattern as the DM
-            states above; transient by content, cleared on edit/send/Esc.
-            Audit C8 — an error hint speaks in text-danger, while the DM
-            statuses above stay on the accent and the room queue note (H1)
-            on the muted neutral. */}
-          {hint !== null && (
-            <span className="text-danger max-sm:order-last max-sm:basis-full" role="status">
-              {hint}
-            </span>
-          )}
-          {showCounter && (
-            <span
-              className={`ml-auto tabular-nums ${overLimit ? 'font-semibold text-accent' : ''}`}
-              aria-live="polite"
-            >
-              {value.length}/{MAX_PLAINTEXT_LENGTH}
-            </span>
-          )}
+            )}
+          </div>
+          {/* Audit C4 — the Send primary from the shared variant: gains the
+              press (`active:opacity-80`) state, and the disabled step joins
+              the single 50 % opacity the rest of the app uses.
+              Issue #310 — direct grid child of the centered column wrapper
+              (DOM order stays textarea → toolbar → Send for desktop Tab
+              flow) with explicit `text-xs` so desktop typography stays
+              byte-identical. */}
+          <button
+            type="submit"
+            disabled={!canSend}
+            className={
+              buttonStyle(
+                'primary',
+                'col-start-2 col-end-3 row-start-1 shrink-0 self-end px-3 py-1.5 text-xs sm:row-start-2 sm:self-center',
+              ) + ` ${ACTION_AREA}`
+            }
+          >
+            {t('common.send')}
+          </button>
         </div>
-        {/* Audit C4 — the Send primary from the shared variant: gains the
-            press (`active:opacity-80`) state, and the disabled step joins
-            the single 50 % opacity the rest of the app uses.
-            Issue #310 — direct grid child of `<form>` (DOM order stays
-            textarea → toolbar → Send for desktop Tab flow) with explicit
-            `text-xs` so desktop typography stays byte-identical. */}
-        <button
-          type="submit"
-          disabled={!canSend}
-          className={
-            buttonStyle(
-              'primary',
-              'col-start-2 col-end-3 row-start-1 shrink-0 self-end px-3 py-1.5 text-xs sm:row-start-2 sm:self-center',
-            ) + ` ${ACTION_AREA}`
-          }
-        >
-          {t('common.send')}
-        </button>
       </form>
       {fileDialog}
     </>

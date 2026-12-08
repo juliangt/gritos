@@ -1253,8 +1253,24 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
   it('uses a 2-column grid pairing textarea and Send on row 1 while secondary tools wrap on row 2', () => {
     render(<ChatInput room={makeRoom()} />)
 
+    // Issue #312 — the form is the full-bleed chrome strip only: border,
+    // surface background and safe-area padding stay edge-to-edge.
     const form = screen.getByRole('form', { name: en['chat.composerLabel'] })
-    expect(form).toHaveClass('grid', 'grid-cols-[minmax(0,1fr)_auto]')
+    expect(form).toHaveClass('border-t', 'border-border', 'bg-surface', 'px-3', 'pt-2', 'pb-safe-2')
+    expect(form).not.toHaveClass('relative', 'grid')
+
+    // The #310 2-column grid moved onto the centered reading-column
+    // wrapper inside the strip; `relative` keeps both popups anchored
+    // above the textarea's left edge.
+    const grid = textarea().parentElement as HTMLElement
+    expect(grid).toHaveClass(
+      'relative',
+      'mx-auto',
+      'grid',
+      'w-full',
+      'max-w-3xl',
+      'grid-cols-[minmax(0,1fr)_auto]',
+    )
 
     const input = textarea()
     expect(input).toHaveClass('col-start-1', 'col-end-2', 'row-start-1', 'sm:col-end-3', 'min-w-0')
@@ -1283,8 +1299,9 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
       'sm:col-end-2',
       'max-sm:flex-wrap',
     )
-    // Send sits as a direct grid child of <form>, outside the wrapping toolbar.
-    expect(sendButton.parentElement).toBe(form)
+    // Send sits as a direct grid child of the centered column wrapper,
+    // outside the wrapping toolbar.
+    expect(sendButton.parentElement).toBe(grid)
     expect(toolbar).not.toContainElement(sendButton)
   })
 
