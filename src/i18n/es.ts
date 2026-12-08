@@ -690,11 +690,17 @@ export const es: Translations = {
   'feed.encryptedPlaceholder': '🔒 mensaje cifrado',
 
   // -------------------------------------------------------------------------
-  // dm — direct-message surfaces (RF-04, TOFU/#22, legacy peer #93).
+  // dm — direct-message surfaces (RF-04, TOFU/#22, bloqueos de compat #93/#298).
   // -------------------------------------------------------------------------
 
   'dm.peerDisconnected': 'El par se ha desconectado',
+  // Issue #93 (§12.1) — frozen wording, quoted verbatim in docs/spec.md.
   'dm.legacyPeer': 'Este par usa una versión anterior sin DMs cifrados por sesión',
+  // Issue #298 task 4 (§12.1) — the OTHER blocked compat state: the peer's
+  // app announces a DM format foreign to ours; the way out is theirs
+  // (reload or update). Tuteo, per docs/copy-style.md rule 8.
+  'dm.incompatiblePeer':
+    'Este par usa una app desactualizada que no puede abrir nuestros DMs: pídele que recargue o actualice.',
   'dm.verifyNotice': 'Compárala con tu contacto para verificar su identidad',
 
   // Auditoría G2 (#267) — la huella verificada: la marca sustituye al
