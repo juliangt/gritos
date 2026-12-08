@@ -269,6 +269,10 @@ async function deliverFileFromA(options: DeliverOptions): Promise<{
     const doneRecord = files.getFileTransferRecord(transferKey)
     expect(doneRecord?.state).toBe('done')
     expect(doneRecord?.transferred).toBe(chunks)
+    // Issue #299 — the announced hash was verified against the assembled
+    // plaintext and the record says so (every offer this helper builds
+    // carries the true hash, so completion here is always a match).
+    expect(doneRecord?.hashVerified).toBe(true)
     const blob = blobRegistry.get(url as string)
     expect(blob).toBeDefined()
     const assembled = new Uint8Array(await (blob as Blob).arrayBuffer())
@@ -355,6 +359,9 @@ async function driveManagerSender(
   expect(record?.state).toBe('done')
   expect(record?.transferred).toBe(chunks)
   expect(record?.url).toBeNull() // senders mint no URL
+  // Issue #299 — verification is receiver-only: a sender's record never
+  // claims it, whatever its announced hash.
+  expect(record?.hashVerified).toBe(false)
   return outcome
 }
 
@@ -880,6 +887,160 @@ describe('content hash (issue #299, §12.4)', () => {
     expect(Object.keys(files.getFileTransfers())).toHaveLength(0)
     // Not even a rejection: invalid metas are dropped whole (§7.3).
     expect(room.action('file-abort').sends).toHaveLength(0)
+  })
+
+  it('receiver verifies the announced hash at completion and marks the record hashVerified', async () => {
+    const { roomId, room } = await joinPasswordRoomWithA()
+    const key = await manager.resolveTransferKey({ kind: 'room', roomId })
+    if (key === null) throw new Error('no room key')
+    // Sealed mode: the digest runs over the DECRYPTED slices (2.5 chunks —
+    // full slices plus the exact tail).
+    const bytes = patternBytes(files.FILE_CHUNK_PAYLOAD_BYTES * 2 + 500)
+    const { url, transferKey } = await deliverFileFromA({ roomId, room, bytes, sealKey: key })
+    const record = files.getFileTransferRecord(transferKey)
+    expect(record?.state).toBe('done')
+    expect(record?.hashVerified).toBe(true)
+    // The verified file keeps its usable object URL.
+    expect(record?.url).toBe(url)
+    expect(blobRegistry.get(url)?.size).toBe(bytes.length)
+    expect(revokedUrls).not.toContain(url)
+  })
+
+  it('fails with checksum-mismatch when the content does not match the announced hash', async () => {
+    const { room } = await joinPublicRoomWithA()
+    const bytes = patternBytes(files.FILE_CHUNK_PAYLOAD_BYTES + 10) // 2 chunks
+    const id = crypto.randomUUID()
+    const meta: FileMeta = {
+      id,
+      name: 'mentiroso.bin',
+      size: bytes.length,
+      mime: '',
+      chunks: 2,
+      enc: false,
+      // A VALID 64-char hex that is not the SHA-256 of the content below:
+      // the metadata lies, and the byte-sum completeness test cannot see it.
+      hash: await sha256Hex(patternBytes(999)),
+    }
+    room.receive('file-meta', meta, A.id)
+    await flushCrypto()
+    const transferKey = files.transferKeyOf(A.id, id)
+    await expect(files.acceptFileTransfer(transferKey)).resolves.toBe(true)
+    const failed: string[] = []
+    files.onFileFailed((_rid, peerId, failedId, reason) => {
+      if (peerId === A.id && failedId === id) failed.push(reason)
+    })
+    const fileId = await fileIdOf(id)
+    for (let seq = 1; seq <= 2; seq += 1) {
+      const plain = bytes.slice(
+        (seq - 1) * files.FILE_CHUNK_PAYLOAD_BYTES,
+        seq * files.FILE_CHUNK_PAYLOAD_BYTES,
+      )
+      room.receive('file-chunk', makeFrame(fileId, seq, plain), A.id)
+      await tick()
+    }
+    // The digest runs inside the async chunk pipeline — wait for it.
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(transferKey)
+      expect(record?.state).toBe('failed')
+      expect(record?.failureReason).toBe('checksum-mismatch')
+      expect(record?.url).toBeNull()
+    })
+    expect(failed).toEqual(['checksum-mismatch'])
+    // Mint-never, not mint-then-revoke: no object URL was ever created, so
+    // there is nothing in the registry and nothing to revoke.
+    expect(blobRegistry.size).toBe(0)
+    expect(revokedUrls).toHaveLength(0)
+    // The grant-0 ack never left: the wire must not read "delivered".
+    const finalAcks = ackSendsOf(room).filter((send) => {
+      const data = send.data as { id: string; grant: number }
+      return data.id === id && data.grant === 0
+    })
+    expect(finalAcks).toHaveLength(0)
+    // The sender is told so it does not stall out.
+    expect(room.action('file-abort').sends).toEqual([
+      { data: { id }, options: { target: A.id } },
+    ])
+  })
+
+  it('fails with checksum-mismatch when a chunk is corrupted in transit (the real catch)', async () => {
+    const { roomId, room } = await joinPublicRoomWithA()
+    // Exactly 2 chunks (2 × slice): the flipped byte must stay INSIDE the
+    // per-seq length discipline so the digest, not size-limit, catches it.
+    const bytes = patternBytes(files.FILE_CHUNK_PAYLOAD_BYTES * 2)
+    // The offer announces the TRUE hash of the content.
+    const { transferKey, fileId } = await deliverFileFromA({
+      roomId,
+      room,
+      bytes,
+      sealKey: null,
+      autoAccept: false,
+    })
+    await expect(files.acceptFileTransfer(transferKey)).resolves.toBe(true)
+    room.receive(
+      'file-chunk',
+      makeFrame(fileId, 1, bytes.slice(0, files.FILE_CHUNK_PAYLOAD_BYTES)),
+      A.id,
+    )
+    await tick()
+    // Chunk 2 flips one cleartext byte on the wire — exactly the corruption
+    // a DTLS-only public room cannot catch on its own.
+    const tampered = Uint8Array.from(bytes.slice(files.FILE_CHUNK_PAYLOAD_BYTES))
+    tampered[0] ^= 0xff
+    room.receive('file-chunk', makeFrame(fileId, 2, tampered), A.id)
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(transferKey)
+      expect(record?.state).toBe('failed')
+      expect(record?.failureReason).toBe('checksum-mismatch')
+      expect(record?.url).toBeNull()
+    })
+    expect(blobRegistry.size).toBe(0)
+  })
+
+  it('a legacy (absent-hash) offer completes silently with no verified flag', async () => {
+    const { room } = await joinPublicRoomWithA()
+    const bytes = patternBytes(files.FILE_CHUNK_PAYLOAD_BYTES + 10)
+    const id = crypto.randomUUID()
+    // No `hash` key at all: a pre-#299 sender. parseFileMeta accepted it
+    // (mixed builds) and completion must proceed EXACTLY as before — no
+    // verification, no flag, no visible difference.
+    const meta: FileMeta = {
+      id,
+      name: 'viejo.bin',
+      size: bytes.length,
+      mime: '',
+      chunks: 2,
+      enc: false,
+    }
+    room.receive('file-meta', meta, A.id)
+    await flushCrypto()
+    const transferKey = files.transferKeyOf(A.id, id)
+    await expect(files.acceptFileTransfer(transferKey)).resolves.toBe(true)
+    const fileId = await fileIdOf(id)
+    for (let seq = 1; seq <= 2; seq += 1) {
+      const plain = bytes.slice(
+        (seq - 1) * files.FILE_CHUNK_PAYLOAD_BYTES,
+        seq * files.FILE_CHUNK_PAYLOAD_BYTES,
+      )
+      room.receive('file-chunk', makeFrame(fileId, seq, plain), A.id)
+      await tick()
+    }
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(transferKey)
+      expect(record?.state).toBe('done')
+      expect(record?.transferred).toBe(2)
+    })
+    const record = files.getFileTransferRecord(transferKey)
+    expect(record?.hashVerified).toBe(false)
+    expect(record?.url).toMatch(/^blob:/)
+    // Completion proceeds exactly as today: the final grant-0 ack leaves and
+    // the assembled blob is the announced content.
+    const finalAcks = ackSendsOf(room).filter((send) => {
+      const data = send.data as { id: string; grant: number }
+      return data.id === id && data.grant === 0
+    })
+    expect(finalAcks).toHaveLength(1)
+    const blob = blobRegistry.get(record?.url as string)
+    expectBytesEqual(new Uint8Array(await (blob as Blob).arrayBuffer()), bytes)
   })
 })
 

@@ -492,6 +492,7 @@ const FILE_FAILURE_KEYS: Record<FileFailureReason, TranslationKey> = {
   crypto: 'files.failureCrypto',
   completeness: 'files.failureCompleteness',
   'identity-regenerated': 'files.failureIdentityRegenerated',
+  'checksum-mismatch': 'files.failureChecksumMismatch',
 }
 
 /**

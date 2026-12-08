@@ -975,6 +975,12 @@ export const es: Translations = {
   'files.failureCompleteness': 'Falló: el archivo llegó incompleto.',
   'files.failureIdentityRegenerated': 'Falló: la identidad de la sesión se ha regenerado.',
 
+  // Issue #299 — el contenido recibido no coincide con el hash anunciado en
+  // la oferta (una transferencia corrupta o metadatos erróneos): el archivo
+  // se rechaza entero y la salida honesta es que lo reenvíen.
+  'files.failureChecksumMismatch':
+    'Falló: el contenido recibido no coincide con el hash anunciado para el archivo — la transferencia puede haber llegado corrupta o los metadatos eran erróneos. Pide al remitente que lo reenvíe.',
+
   'files.downloadButton': 'Descargar',
   'files.dismissButton': 'Descartar',
 

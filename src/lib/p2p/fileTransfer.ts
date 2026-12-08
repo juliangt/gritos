@@ -1,5 +1,5 @@
 import { sealChunk, openChunk } from '../crypto/chunkCipher'
-import { sha256Hex } from '../crypto/hashes'
+import { sha256Hex, sha256HexOfChunks } from '../crypto/hashes'
 import { REMOTE_NICK_INVISIBLE_PATTERN } from '../nickname'
 import type { TransferKeyContext } from './roomManager'
 
@@ -39,7 +39,10 @@ import type { TransferKeyContext } from './roomManager'
  *   transfer from a DM transfer riding the same swarm, and GCM
  *   authentication disambiguates safely), accumulated under the hard
  *   `MAX_FILE_BYTES` cap, and assembled into a Blob + revocable object URL
- *   on completion.
+ *   on completion — but only AFTER the announced `meta.hash` (issue #299),
+ *   when present, is verified against the assembled plaintext: a mismatch
+ *   fails the transfer with the parts released and no URL ever minted
+ *   (absent hash → legacy sender, completion proceeds unverified).
  *
  * Flow control (§12.4): the receiver owns the window — its FIRST
  * `file-ack {id, nextSeq: 1, grant: 8}` IS the acceptance; every data ack
@@ -193,7 +196,10 @@ export type FileTransferDirection = 'send' | 'receive'
 
 /**
  * Why a transfer hit `failed`. `completeness` covers both a byte-sum
- * mismatch at assembly and the file-end fail-fast with missing chunks.
+ * mismatch at assembly and the file-end fail-fast with missing chunks;
+ * `checksum-mismatch` (issue #299) covers the assembled plaintext not
+ * matching the announced `meta.hash` — the content is refused whole (parts
+ * released, no URL minted, no file surfaced) and the sender is told.
  */
 export type FileFailureReason =
   | 'stall'
@@ -204,6 +210,7 @@ export type FileFailureReason =
   | 'crypto'
   | 'completeness'
   | 'identity-regenerated'
+  | 'checksum-mismatch'
 
 /** What Phase 4 renders the consent/progress card from — one transfer. */
 export interface FileTransferRecord {
@@ -222,6 +229,13 @@ export interface FileTransferRecord {
   url: string | null
   /** Set iff state === 'failed'. */
   failureReason: FileFailureReason | null
+  /**
+   * Receiver-only (issue #299): true iff the assembled plaintext matched
+   * `meta.hash` at completion. Senders and legacy (absent-hash) transfers
+   * stay false — no verification ran on them. Memory-only: the flag lives
+   * and dies with the record, like every other field of the map.
+   */
+  hashVerified: boolean
 }
 
 /** States that count against MAX_TRANSFERS_PER_PEER and keep machinery alive. */
@@ -710,6 +724,7 @@ export async function sendFileTransfer(
     transferred: 0,
     url: null,
     failureReason: null,
+    hashVerified: false, // senders never verify (issue #299 is receiver-side)
   }
   let resolveSettled: ((terminal: SendFileTerminalState) => void) | null = null
   const settled = new Promise<SendFileTerminalState>((resolve) => {
@@ -949,6 +964,27 @@ async function processChunk(
       transitionTerminal(session, 'failed', 'completeness', { notifyPeer: true })
       return
     }
+    // Issue #299 — receiver verification, on the already-consented
+    // transfer's completion: when the offer announced a hash, digest the
+    // assembled PLAINTEXT parts (already in memory — no new reads) and
+    // compare case-exact against `meta.hash`. BEFORE the final ack: the
+    // grant-0 ack is the wire's "delivered", so a corrupt or mislabelled
+    // payload must not earn it — the sender learns through this transfer's
+    // `file-abort` instead. Mismatch → `checksum-mismatch`, parts released
+    // by the terminal funnel, NO object URL minted, no file surfaced.
+    // Absent hash → a legacy sender: completion proceeds unverified.
+    if (meta.hash !== undefined) {
+      const digest = await sha256HexOfChunks((session.parts ?? []) as Uint8Array[])
+      // The digest's await opens a window for a concurrent terminal
+      // transition (cancel, mute abort, peer drop): if one landed, this
+      // pipeline tail must not revive the transfer.
+      if (record.state !== 'transferring') return
+      if (digest !== meta.hash) {
+        transitionTerminal(session, 'failed', 'checksum-mismatch', { notifyPeer: true })
+        return
+      }
+      record.hashVerified = true
+    }
     session.host.send(
       'file-ack',
       { id: meta.id, nextSeq: meta.chunks + 1, grant: 0 } satisfies FileAckPayload,
@@ -1055,6 +1091,7 @@ export function handleFileMeta(host: FileTransferHost, raw: unknown, peerId: str
     transferred: 0,
     url: null,
     failureReason: null,
+    hashVerified: false, // set true at completion iff the content matched meta.hash
   }
   transferRecords.set(key, record)
   const session: TransferSession = {

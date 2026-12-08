@@ -1376,6 +1376,13 @@ export const en = {
   'files.failureCrypto': 'Failed: the content could not be decrypted.',
   'files.failureCompleteness': 'Failed: the file arrived incomplete.',
   'files.failureIdentityRegenerated': 'Failed: the session identity was regenerated.',
+  /**
+   * Issue #299 — the received content does not match the hash announced in
+   * the offer (a corrupted transfer or wrong metadata): the file is refused
+   * whole and the honest way out is a resend.
+   */
+  'files.failureChecksumMismatch':
+    'Failed: the received content does not match the hash announced for the file — the transfer may have arrived corrupted or the metadata was wrong. Ask the sender to resend it.',
 
   /** Download affordance on a done, non-image transfer (receiver side). */
   'files.downloadButton': 'Download',
