@@ -1845,24 +1845,24 @@ export const en = {
     'Anyone who knows or guesses this name can join the room.',
 
   /**
-   * Issue #288 — the relay picker on the onboarding screen: the summary
-   * (`…One`/`…Other` tPlural pair beside the defaults line), the group
-   * legend and the default/custom mode labels, the two honest hints, the
-   * privacy note, and the custom-list chrome (both group legends, the empty
-   * state, the add form, the per-row remove control and the cap hint).
-   * `{count}`, `{max}` and `{url}` are params ({max} is MAX_RELAYS
+   * Issue #288 — the relay picker on the onboarding screen: the disclosure
+   * toggle, the group legend and the default/custom mode labels, the two
+   * honest hints, the privacy note, and the custom-list chrome (both group
+   * legends, the empty state, the add form, the per-row remove control and
+   * the cap hint). `{max}` and `{url}` are params (`{max}` is `MAX_RELAYS`
    * from validateSettings) — never typed into the copy.
    *
-   * Issue #313, task 8 — the streamlined pass: the summary reads
-   * "Relays: default" / "Relays: N custom", the mode pick reads
+   * Issue #313, task 8 — the streamlined pass: the mode pick reads
    * Default/Custom, the catalog legend and the add button shorten to
-   * "Public relays" / "Add", the two hints tighten to one sentence each
-   * (the empty hint follows), and every key here survives — nothing was
-   * dropped, only tightened.
+   * "Public relays" / "Add", and the two hints tighten to one sentence each
+   * (the empty hint follows).
+   *
+   * Issue #313, task 11 — the disclosure toggle is renamed to
+   * "Relay configuration" (`onboarding.relayConfigToggle`), matching
+   * "Room configuration" (`onboarding.roomConfigToggle`); the old
+   * `onboarding.relaysSummaryDefault` / `One` / `Other` keys are removed.
    */
-  'onboarding.relaysSummaryDefault': 'Relays: default',
-  'onboarding.relaysSummaryOne': 'Relays: {count} custom',
-  'onboarding.relaysSummaryOther': 'Relays: {count} custom',
+  'onboarding.relayConfigToggle': 'Relay configuration',
   'onboarding.relaysLegend': 'Relays used to find people',
   'onboarding.relaysModeDefault': 'Default',
   'onboarding.relaysModeCustom': 'Custom',

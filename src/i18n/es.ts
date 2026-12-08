@@ -1311,17 +1311,14 @@ export const es: Translations = {
   'onboarding.roomPublicHint':
     'Cualquier persona que conozca o adivine este nombre puede entrar en la sala.',
 
-  // Issue #288 — el selector de relays de la pantalla de acceso: el resumen
-  // de elegidos (par de plural …One/…Other junto a la línea de
-  // predeterminados), la leyenda del grupo y las etiquetas de modo, las dos
-  // ayudas honestas, la nota de privacidad y el cuerpo de la lista
-  // personalizada (las dos leyendas, el estado vacío, el formulario de
-  // alta, el control quitar por fila y el aviso de tope). `{count}`,
-  // `{max}` y `{url}` son parámetros ({max} es MAX_RELAYS de
-  // validateSettings) — nunca texto fijo.
-  'onboarding.relaysSummaryDefault': 'Relays: predeterminados',
-  'onboarding.relaysSummaryOne': 'Relays: {count} personalizado',
-  'onboarding.relaysSummaryOther': 'Relays: {count} personalizados',
+  // Issue #288 — onboarding relay picker: the disclosure toggle (issue #313,
+  // task 11 — renamed to "Configuración de relays" to match "Configuración de
+  // sala"; the old relaysSummary* keys are removed), the group legend and
+  // mode labels, the two honest hints, the privacy note, and the custom-list
+  // chrome (both legends, the empty state, the add form, the per-row remove
+  // control and the cap hint). `{max}` and `{url}` are params (`{max}` is
+  // MAX_RELAYS from validateSettings) — never hard-coded text.
+  'onboarding.relayConfigToggle': 'Configuración de relays',
   'onboarding.relaysLegend': 'Relays usados para buscar personas',
   'onboarding.relaysModeDefault': 'Predeterminados',
   'onboarding.relaysModeCustom': 'Personalizados',

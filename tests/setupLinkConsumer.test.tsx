@@ -275,8 +275,10 @@ describe('OnboardingScreen setup-link consumer (fresh visitor)', () => {
     fireEvent.click(screen.getByRole('button', { name: en['setupQr.applyButton'] }))
     expect(window.location.hash).toBe('')
     expect(useSettingsStore.getState().settings.trackers).toEqual(['wss://only-relay.example'])
-    // RelayPicker live-updates its summary from the store.
-    expect(screen.getByRole('button', { name: 'Relays: 1 custom' })).toBeInTheDocument()
+    // Expanding RelayPicker reflects the applied relay live from the store.
+    fireEvent.click(screen.getByRole('button', { name: en['onboarding.relayConfigToggle'] }))
+    expect(screen.getByRole('radio', { name: en['onboarding.relaysModeCustom'] })).toBeChecked()
+    expect(screen.getByText('wss://only-relay.example')).toBeInTheDocument()
 
     // Dismiss path on a fresh mount.
     unmount()

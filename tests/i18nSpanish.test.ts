@@ -239,10 +239,11 @@ describe('relay picker copy (issue #288)', () => {
     expect(es['settings.relayErrorFull']).toBe('Puedes añadir hasta {max} relays.')
   })
 
-  it('pins the chosen-relays summary plural pair in both es forms', () => {
-    // Issue #313, task 8 — the terse "Relays: N custom" summary.
-    expect(es['onboarding.relaysSummaryOne']).toBe('Relays: {count} personalizado')
-    expect(es['onboarding.relaysSummaryOther']).toBe('Relays: {count} personalizados')
+  it('pins the relay configuration disclosure toggle in both locales', () => {
+    // Issue #313, task 11 — matches "Room configuration" / "Configuración de sala"
+    // (`relay(s)` and `configuración` per the es glossary).
+    expect(en['onboarding.relayConfigToggle']).toBe('Relay configuration')
+    expect(es['onboarding.relayConfigToggle']).toBe('Configuración de relays')
   })
 })
 

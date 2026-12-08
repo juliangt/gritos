@@ -46,7 +46,8 @@ const submitForm = () => fireEvent.submit(screen.getByRole('form', { name: 'Ente
 
 // Issue #288 — the relay picker's controls, addressed the way the
 // RelayPicker suite addresses them (the en dictionary pins the strings).
-const summaryButton = () => screen.getByRole('button', { name: /^Relays:/ })
+const summaryButton = () =>
+  screen.getByRole('button', { name: en['onboarding.relayConfigToggle'] })
 const openPicker = () => fireEvent.click(summaryButton())
 const customRadio = () => screen.getByRole('radio', { name: en['onboarding.relaysModeCustom'] })
 const relayAddInput = () =>
@@ -497,19 +498,24 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
     }
   })
 
-  it('shows the chosen-count summary after unmount + remount (the choice persists)', () => {
+  it('persists the chosen relay after unmount + remount (opens into custom mode with it checked)', () => {
     const first = DEFAULT_RELAY_URLS[0] as string
     const { unmount } = render(<OnboardingScreen />)
     openPicker()
     fireEvent.click(customRadio())
     fireEvent.click(screen.getByRole('checkbox', { name: first }))
-    expect(screen.getByRole('button', { name: 'Relays: 1 custom' })).toBeInTheDocument()
+    expect(useSettingsStore.getState().settings.trackers).toEqual([first])
 
     unmount()
     render(<OnboardingScreen />)
-    // The summary derives from storage alone (R4): the collapsed picker
-    // announces the persisted count on the fresh mount.
-    expect(screen.getByRole('button', { name: 'Relays: 1 custom' })).toBeInTheDocument()
+    // The mode derives from storage alone (R4): expanding the collapsed
+    // disclosure on a fresh mount opens straight into custom mode with the
+    // chosen relay listed and checked.
+    expect(summaryButton()).toHaveAttribute('aria-expanded', 'false')
+    openPicker()
+    expect(customRadio()).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: first })).toBeChecked()
+    expect(screen.getByRole('button', { name: `Remove ${first}` })).toBeInTheDocument()
   })
 })
 

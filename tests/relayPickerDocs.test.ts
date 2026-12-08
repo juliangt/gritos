@@ -115,8 +115,7 @@ describe('relay picker documentation and drift guards (issue #288)', () => {
     // RF-01 — choosing relays is an onboarding acceptance criterion.
     expect(specRaw).toContain('a collapsed relay-picker disclosure below the P2P callout')
     // §10.2 — the layout listing names the collapsed/expanded contract.
-    expect(specRaw).toContain('a collapsed disclosure whose button text names what is in effect')
-    expect(specRaw).toContain('"Relays: default" / "Relays: N custom"')
+    expect(specRaw).toContain('a collapsed "Relay configuration" disclosure')
     // RF-07 — one gate, one cap, instant saves, a visible fallback.
     expect(specRaw).toContain('BOTH entry surfaces and the stored-list normalizer')
     expect(specRaw).toContain('`MAX_RELAYS` = 5')
@@ -134,7 +133,7 @@ describe('relay picker documentation and drift guards (issue #288)', () => {
   })
 
   it('points first-visit users at the home-screen picker from the relay runbook', () => {
-    expect(runbookRaw).toContain('collapsed "Relays" disclosure directly below the P2P callout')
+    expect(runbookRaw).toContain('collapsed "Relay configuration" disclosure directly below the P2P callout')
   })
 
   it('ships the manual QA matrix (QA-RP-1..10) in docs/qa-checklist.md', () => {

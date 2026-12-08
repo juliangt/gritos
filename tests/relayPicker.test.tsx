@@ -22,12 +22,12 @@ import { SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSetting
 import { installFakeTrystero } from './fakeTrystero'
 
 /**
- * Issue #288 — the onboarding RelayPicker: an APG disclosure whose button
- * text is the storage-derived summary, a Default/Choose-relays mode pick
- * (R4: the mode derives from storage; R5: emptying falls back visibly and
- * custom never seeds), the identity-keyed catalog + manual entry writing
- * `setSettings({ trackers })` on EVERY change (RF-07), the MAX_RELAYS cap
- * and the R1 guarantee that the picker never joins a room.
+ * Issue #288 — the onboarding RelayPicker: an APG disclosure whose heading
+ * button reads "Relay configuration" (issue #313, task 11), expanding into a
+ * Default/Custom mode pick (R4: the mode derives from storage; R5: emptying
+ * falls back visibly and custom never seeds), the identity-keyed catalog +
+ * manual entry writing `setSettings({ trackers })` on EVERY change (RF-07),
+ * the MAX_RELAYS cap and the R1 guarantee that the picker never joins a room.
  *
  * Real timers: vitest fake timers swallow Node's webcrypto resolution under
  * jsdom (the onboarding suite's note) — nothing here needs fake time anyway.
@@ -58,13 +58,13 @@ function storedTrackers(): string[] {
   return (JSON.parse(raw as string) as { trackers: string[] }).trackers
 }
 
-/** The disclosure toggle, addressed by its visible summary text. */
-function summaryButton(): HTMLElement {
-  return screen.getByRole('button', { name: /^Relays:/ })
+/** The disclosure toggle, addressed by its localized heading label. */
+function toggleButton(label: string = en['onboarding.relayConfigToggle']): HTMLElement {
+  return screen.getByRole('button', { name: label })
 }
 
-function openPicker(): void {
-  fireEvent.click(summaryButton())
+function openPicker(label: string = en['onboarding.relayConfigToggle']): void {
+  fireEvent.click(toggleButton(label))
 }
 
 function customRadio(): HTMLElement {
@@ -92,12 +92,12 @@ function fullSeed(): string[] {
 }
 
 describe('RelayPicker disclosure (issue #288)', () => {
-  it('starts collapsed with the Default summary; clicking the toggle opens the panel and flips aria-expanded', () => {
+  it('starts collapsed with the Relay configuration toggle; clicking the toggle opens the panel and flips aria-expanded', () => {
     render(<RelayPicker />)
 
-    const toggle = screen.getByRole('button', { name: en['onboarding.relaysSummaryDefault'] })
+    const toggle = screen.getByRole('button', { name: en['onboarding.relayConfigToggle'] })
     // The APG pattern: the button lives inside the h2 and its accessible
-    // name IS the visible summary (no aria-label override).
+    // name IS the visible toggle text (no aria-label override).
     expect(toggle.closest('h2')).not.toBeNull()
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).toHaveAttribute('aria-controls', 'onboarding-relay-body')
@@ -137,18 +137,18 @@ describe('RelayPicker disclosure (issue #288)', () => {
   })
 })
 
-describe('RelayPicker streamlined layout (issue #313, task 8)', () => {
-  it('the collapsed toggle announces the terse default summary and the mode-group legend stays sr-only when expanded', () => {
+describe('RelayPicker streamlined layout (issue #313, tasks 8 & 11)', () => {
+  it('the collapsed toggle reads Relay configuration and the mode-group legend stays sr-only when expanded', () => {
     render(<RelayPicker />)
 
-    expect(screen.getByRole('button', { name: 'Relays: default' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Relay configuration' })).toBeInTheDocument()
     openPicker()
     // The group name survives for screen readers only — the toggle above
     // already names the group visually, so the visible repeat is gone.
     expect(screen.getByText(en['onboarding.relaysLegend'])).toHaveClass('sr-only')
   })
 
-  it('two added relays flip the toggle to the 2-custom plural and the Your-relays legend shows the 2/5 count', () => {
+  it('adding two relays keeps the Relay configuration toggle and updates the Your-relays legend to 2/5', () => {
     render(<RelayPicker />)
     openPicker()
     fireEvent.click(customRadio())
@@ -158,7 +158,7 @@ describe('RelayPicker streamlined layout (issue #313, task 8)', () => {
     fireEvent.change(addInput(), { target: { value: 'wss://two.example' } })
     fireEvent.click(addButton())
 
-    expect(screen.getByRole('button', { name: 'Relays: 2 custom' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Relay configuration' })).toBeInTheDocument()
     expect(within(yoursFieldset()).getByText('2/5')).toBeInTheDocument()
   })
 })
@@ -297,26 +297,29 @@ describe('RelayPicker cap (issue #288, MAX_RELAYS)', () => {
 })
 
 describe('RelayPicker removal fallback (issue #288, rule R5)', () => {
-  it('removing the last relay flips the summary back to the Default text and shows the empty hint', () => {
+  it('removing the last relay empties storage and shows the empty hint while keeping the custom panel open', () => {
     const relay = 'wss://relay.example'
     useSettingsStore.getState().setSettings({ trackers: [relay] })
     render(<RelayPicker />)
 
-    // Custom mode derived from storage: the custom-count summary.
-    expect(screen.getByRole('button', { name: 'Relays: 1 custom' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: en['onboarding.relayConfigToggle'] }),
+    ).toBeInTheDocument()
     openPicker()
+    // Custom mode derived from storage on expand: the stored relay is listed.
+    expect(customRadio()).toBeChecked()
+    expect(within(yoursFieldset()).getByText('1/5')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: `Remove ${relay}` }))
 
-    // Storage emptied (RF-07) and the summary — derived from storage, never
-    // cached — flips to the defaults line even though the custom panel stays
-    // open, now showing the empty hint.
+    // Storage emptied (RF-07) while the custom panel stays open showing
+    // the empty hint (R5's visible fallback) and 0/5 in the Your-relays legend.
     expect(useSettingsStore.getState().settings.trackers).toEqual([])
     expect(storedTrackers()).toEqual([])
     expect(
-      screen.getByRole('button', { name: en['onboarding.relaysSummaryDefault'] }),
+      screen.getByRole('button', { name: en['onboarding.relayConfigToggle'] }),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Relays: 1 custom' })).toBeNull()
+    expect(within(yoursFieldset()).getByText('0/5')).toBeInTheDocument()
     expect(screen.getByText(en['onboarding.relaysEmptyHint'])).toBeInTheDocument()
   })
 
@@ -331,7 +334,7 @@ describe('RelayPicker removal fallback (issue #288, rule R5)', () => {
     expect(useSettingsStore.getState().settings.trackers).toEqual([])
     expect(storedTrackers()).toEqual([])
     expect(
-      screen.getByRole('button', { name: en['onboarding.relaysSummaryDefault'] }),
+      screen.getByRole('button', { name: en['onboarding.relayConfigToggle'] }),
     ).toBeInTheDocument()
     // Back on Default the custom panel is gone (the defaults hint shows).
     expect(screen.queryByLabelText(en['onboarding.relaysAddLabel'])).toBeNull()
@@ -350,7 +353,7 @@ describe('RelayPicker disabled state (issue #288)', () => {
     openPicker()
     view.rerender(<RelayPicker disabled />)
 
-    const toggle = screen.getByRole('button', { name: /^Relays:/ })
+    const toggle = toggleButton()
     expect(toggle).toBeDisabled()
     // The mode radios disable through the native disabled-fieldset floor.
     expect(screen.getByRole('radio', { name: en['onboarding.relaysModeDefault'] })).toBeDisabled()
@@ -386,23 +389,23 @@ describe('RelayPicker never joins a room (issue #288, rule R1)', () => {
 })
 
 describe('RelayPicker es locale (issue #119)', () => {
-  it('flips the summary, the legends and the actions under the es locale', () => {
+  it('flips the disclosure toggle, the legends and the actions under the es locale', () => {
     setLocale('es')
     render(<RelayPicker />)
 
     expect(
-      screen.getByRole('button', { name: es['onboarding.relaysSummaryDefault'] }),
+      screen.getByRole('button', { name: es['onboarding.relayConfigToggle'] }),
     ).toBeInTheDocument()
-    openPicker()
+    openPicker(es['onboarding.relayConfigToggle'])
     expect(screen.getByText(es['onboarding.relaysLegend'])).toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: es['onboarding.relaysModeCustom'] }))
 
     const relay = DEFAULT_RELAY_URLS[0] as string
     fireEvent.click(screen.getByRole('checkbox', { name: relay }))
-    // The custom-count summary and the per-row remove action speak Spanish.
-    expect(screen.getByRole('button', { name: 'Relays: 1 personalizado' })).toBeInTheDocument()
+    // The disclosure toggle and the per-row remove action speak Spanish.
+    expect(screen.getByRole('button', { name: 'Configuración de relays' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: `Quitar ${relay}` })).toBeInTheDocument()
-    // And the manual-entry form: «Añadir relay».
+    // And the manual-entry form: «Añadir».
     expect(screen.getByRole('button', { name: es['onboarding.relaysAddButton'] })).toBeInTheDocument()
     expect(
       useSettingsStore.getState().settings.trackers,
