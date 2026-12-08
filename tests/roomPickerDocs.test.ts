@@ -80,7 +80,6 @@ const REUSED_KEYS = [
   'sidebar.roomPasswordPlaceholder',
   'sidebar.showPasswordAria',
   'sidebar.hidePasswordAria',
-  'sidebar.joinPreview',
   'sidebar.sealedRoomLabel',
   'sidebar.sealedRoomHint',
   'settings.encryptedRoomHint',

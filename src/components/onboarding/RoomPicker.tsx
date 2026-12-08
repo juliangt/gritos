@@ -306,19 +306,17 @@ export function RoomPicker({
                   <RefreshIcon size={16} />
                 </button>
               </div>
-              {/* The join popover's live normalization preview, verbatim: the
-                  recipe '#' + normalized while typing, '—' when the rule
-                  refuses (its own inline of the same check feeds it). Issue
-                  #313, task 5 — the row gains the NicknameInput counter idiom:
-                  the live N/32 of the raw draft (the field's own maxLength
-                  ceiling), the same muted tabular-nums typography and
-                  aria-hidden decoration, anchored to the row's right whether
-                  or not the preview stands. */}
+              {/* Live normalization preview ('#' + normalized while typing,
+                  '—' when the rule refuses) paired with the NicknameInput
+                  counter idiom (issue #313, task 5): the live N/32 of the raw
+                  draft anchored right. Issue #313 — the verbose "You will
+                  join" prefix (`sidebar.joinPreview`) is omitted on onboarding
+                  so only the compact `#normalized` token renders beside the
+                  counter. */}
               <div className="flex items-baseline justify-between gap-2">
                 {showNameFeedback && (
-                  <p className="text-xs text-muted">
-                    {t('sidebar.joinPreview')}{' '}
-                    <span className="font-mono text-text">#{validName ? normalized : '—'}</span>
+                  <p className="font-mono text-xs text-muted">
+                    #{validName ? normalized : '—'}
                   </p>
                 )}
                 <span className="ml-auto text-xs text-muted tabular-nums" aria-hidden="true">

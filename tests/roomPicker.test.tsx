@@ -129,7 +129,8 @@ describe('RoomPicker live preview (issue #292, RF-02)', () => {
 
     fireEvent.change(nameInput(), { target: { value: 'my-room' } })
     expect(screen.getByText('#my-room')).toBeInTheDocument()
-    expect(screen.getByText(en['sidebar.joinPreview'])).toBeInTheDocument()
+    // Issue #313 — the verbose "You will join" prefix is omitted on onboarding.
+    expect(screen.queryByText(en['sidebar.joinPreview'])).toBeNull()
     expect(screen.getByText('7/32')).toBeInTheDocument()
 
     // The popover's normalization recipe: lowercase + whitespace runs → '-'.
