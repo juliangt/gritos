@@ -99,7 +99,7 @@ export function OnboardingSummary({
   return (
     <aside
       aria-label={t('onboarding.summaryHeading')}
-      className="w-full max-w-sm rounded-lg border border-border bg-surface px-4 py-3 md:w-56 md:shrink-0"
+      className="w-full max-w-sm rounded-lg border border-border bg-surface px-4 py-3 md:w-72 md:shrink-0 lg:w-80"
     >
       <h2 className="mb-2.5 text-xs font-medium text-muted">
         {t('onboarding.summaryHeading')}
@@ -111,7 +111,7 @@ export function OnboardingSummary({
             className={
               normalizedNick === ''
                 ? 'min-w-0 truncate text-right italic text-muted'
-                : 'min-w-0 truncate text-right font-mono text-text'
+                : 'min-w-0 break-all text-right font-mono text-text'
             }
           >
             {normalizedNick === '' ? t('onboarding.summaryRandom') : normalizedNick}
@@ -120,7 +120,7 @@ export function OnboardingSummary({
 
         <div className="flex items-baseline justify-between gap-3">
           <dt className="shrink-0 text-muted">{t('onboarding.summaryRoom')}</dt>
-          <dd className={`min-w-0 truncate text-right ${roomClass}`}>{roomLabel}</dd>
+          <dd className={`min-w-0 break-all text-right ${roomClass}`}>{roomLabel}</dd>
         </div>
 
         {modeLabel !== null && (
@@ -143,7 +143,7 @@ export function OnboardingSummary({
                 {trackers.map((url) => (
                   <li
                     key={url}
-                    className="truncate text-right font-mono text-[11px] text-muted"
+                    className="min-w-0 break-all text-right font-mono text-[11px] text-muted"
                   >
                     {relayHost(url)}
                   </li>

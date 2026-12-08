@@ -426,7 +426,7 @@ export function OnboardingScreen() {
           (`md:`) the minimalist live configuration summary rides beside the
           form column; on narrow mobile viewports it stacks cleanly below with
           zero horizontal overflow. */}
-      <div className="flex w-full max-w-2xl flex-col items-center gap-6 md:flex-row md:items-start md:justify-center md:gap-8">
+      <div className="flex w-full max-w-3xl flex-col items-center gap-6 md:flex-row md:items-start md:justify-center md:gap-8">
         {/* Issue #313, task 13 — single column wrapper so RoomPicker (inside the
             enter form) and RelayPicker (outside it, keeping its own manual-entry
             form unnested) sit directly one under the other, with the primary

@@ -1286,4 +1286,18 @@ describe('OnboardingScreen configuration summary (issue #313, task 14)', () => {
     expect(summary.getByText(es['onboarding.summaryIce'])).toBeInTheDocument()
     expect(summary.getByText('1 personalizado')).toBeInTheDocument()
   })
+
+  it('renders a 32-character room name in full inside the summary without truncation (issue #313, task 16)', () => {
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    openRoomConfig()
+    const maxLenRoom = 'abcdefghijklmnopqrstuvwxyz012345'
+    fireEvent.change(roomInput(), { target: { value: maxLenRoom } })
+
+    const roomValue = summary.getByText(`#${maxLenRoom}`)
+    expect(roomValue).toBeInTheDocument()
+    expect(roomValue).toHaveClass('break-all')
+    expect(roomValue).not.toHaveClass('truncate')
+  })
 })
