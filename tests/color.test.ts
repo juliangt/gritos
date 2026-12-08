@@ -231,6 +231,119 @@ describe('subtle fill token (src/styles/index.css, audit A3)', () => {
   })
 })
 
+describe('message bubble tokens (src/styles/index.css, issue #311)', () => {
+  it('ships the audited bubble surface and border values per theme', () => {
+    expect(tokenOf(LIGHT, 'bubble-other', ':root')).toBe('#ffffff')
+    expect(tokenOf(LIGHT, 'bubble-other-border', ':root')).toBe('#e7e5e4')
+    expect(tokenOf(LIGHT, 'bubble-own', ':root')).toBe('#fff3e8')
+    expect(tokenOf(LIGHT, 'bubble-own-border', ':root')).toBe('#f2d8c2')
+
+    expect(tokenOf(DARK, 'bubble-other', '.dark')).toBe('#181513')
+    expect(tokenOf(DARK, 'bubble-other-border', '.dark')).toBe('#292524')
+    expect(tokenOf(DARK, 'bubble-own', '.dark')).toBe('#241913')
+    expect(tokenOf(DARK, 'bubble-own-border', '.dark')).toBe('#3a271d')
+
+    for (const name of [
+      'bubble-other',
+      'bubble-other-border',
+      'bubble-own',
+      'bubble-own-border',
+    ] as const) {
+      expect(tokenOf(DARK, name, '.dark'), `dark vs light --gritos-${name}`).not.toBe(
+        tokenOf(LIGHT, name, ':root'),
+      )
+    }
+  })
+
+  it('maintains noticeable separation between bubbles, borders, and the feed background', () => {
+    for (const [theme, tokens] of [
+      [':root', LIGHT],
+      ['.dark', DARK],
+    ] as const) {
+      const bg = tokenOf(tokens, 'bg', theme)
+      const bubbleOther = tokenOf(tokens, 'bubble-other', theme)
+      const bubbleOtherBorder = tokenOf(tokens, 'bubble-other-border', theme)
+      const bubbleOwn = tokenOf(tokens, 'bubble-own', theme)
+      const bubbleOwnBorder = tokenOf(tokens, 'bubble-own-border', theme)
+
+      expect(bubbleOther, `${theme} bubble-other vs bg`).not.toBe(bg)
+      expect(bubbleOwn, `${theme} bubble-own vs bg`).not.toBe(bg)
+      expect(bubbleOwn, `${theme} bubble-own vs bubble-other`).not.toBe(bubbleOther)
+      expect(bubbleOwnBorder, `${theme} bubble-own-border vs bubble-other-border`).not.toBe(
+        bubbleOtherBorder,
+      )
+
+      expect(
+        contrast(bubbleOwn, bubbleOther),
+        `${theme} bubble-own vs bubble-other`,
+      ).toBeGreaterThan(1.05)
+      expect(contrast(bubbleOther, bg), `${theme} bubble-other vs bg`).toBeGreaterThan(1.04)
+      expect(contrast(bubbleOwn, bg), `${theme} bubble-own vs bg`).toBeGreaterThan(1.04)
+
+      if (theme === '.dark') {
+        expect(contrast(bubbleOther, bg), '.dark bubble-other vs bg').toBeGreaterThan(1.08)
+        expect(contrast(bubbleOwn, bg), '.dark bubble-own vs bg').toBeGreaterThan(1.12)
+      }
+
+      expect(
+        contrast(bubbleOtherBorder, bg),
+        `${theme} bubble-other-border vs bg`,
+      ).toBeGreaterThanOrEqual(1.15)
+      expect(
+        contrast(bubbleOtherBorder, bubbleOther),
+        `${theme} bubble-other-border vs bubble-other`,
+      ).toBeGreaterThanOrEqual(1.15)
+      expect(
+        contrast(bubbleOwnBorder, bg),
+        `${theme} bubble-own-border vs bg`,
+      ).toBeGreaterThanOrEqual(1.15)
+      expect(
+        contrast(bubbleOwnBorder, bubbleOwn),
+        `${theme} bubble-own-border vs bubble-own`,
+      ).toBeGreaterThanOrEqual(1.15)
+    }
+  })
+
+  it('keeps text, muted text, and accent WCAG AA (≥ 4.5:1) inside both bubbles in both themes', () => {
+    for (const [theme, tokens] of [
+      [':root', LIGHT],
+      ['.dark', DARK],
+    ] as const) {
+      for (const bubbleName of ['bubble-other', 'bubble-own'] as const) {
+        const bubble = tokenOf(tokens, bubbleName, theme)
+        for (const fgName of ['text', 'text-muted', 'accent'] as const) {
+          expect(
+            contrast(tokenOf(tokens, fgName, theme), bubble),
+            `${theme} --gritos-${fgName} on --gritos-${bubbleName}`,
+          ).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    }
+  })
+
+  it('keeps all 12 author palette colors WCAG AA (≥ 4.5:1) inside incoming bubbles in both themes', () => {
+    for (const [theme, tokens] of [
+      [':root', LIGHT],
+      ['.dark', DARK],
+    ] as const) {
+      const bubbleOther = tokenOf(tokens, 'bubble-other', theme)
+      for (let index = 0; index < AUTHOR_PALETTE_SIZE; index += 1) {
+        expect(
+          contrast(tokenOf(tokens, `author-${index}`, theme), bubbleOther),
+          `${theme} author-${index} on bubble-other`,
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  it('maps the four bubble tokens into the Tailwind color namespace', () => {
+    expect(stylesCss).toMatch(/--color-bubble-other:\s*var\(--gritos-bubble-other\)/)
+    expect(stylesCss).toMatch(/--color-bubble-other-border:\s*var\(--gritos-bubble-other-border\)/)
+    expect(stylesCss).toMatch(/--color-bubble-own:\s*var\(--gritos-bubble-own\)/)
+    expect(stylesCss).toMatch(/--color-bubble-own-border:\s*var\(--gritos-bubble-own-border\)/)
+  })
+})
+
 describe('semantic status tokens (src/styles/index.css, audit C8)', () => {
   /* Usage modes after the C8 migration (what each token renders as, and
    * therefore which WCAG minimum applies):

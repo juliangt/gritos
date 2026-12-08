@@ -39,7 +39,10 @@ import { useMentionCandidates } from '../../hooks/useMentionCandidates'
  * local day, no system line in between — the pure rule lives in
  * `lib/feed.ts`'s `belongsToGroup`). A continuation row passes `grouped` to
  * its MessageItem, which drops the repeated nickname and tightens the
- * spacing; the first row of every group renders exactly as before.
+ * spacing; the first row of every group renders exactly as before. Issue
+ * #311 — it also computes the mirror direction (`groupedAfter`: this row
+ * continues into its successor, never across the unread divider) so the
+ * message bubbles soften the corners shared inside one author's burst.
  *
  * Audit D6 (P2) — the feed inserts two kinds of hairline separators between
  * rows: a DAY separator (centered, muted) between rows whose local calendar
@@ -176,7 +179,7 @@ export function MessageFeed(props: {
         role="log"
         aria-live="polite"
         aria-label={props.ariaLabel}
-        className="flex h-full flex-col gap-1 overflow-y-auto px-4 py-3"
+        className="flex h-full flex-col gap-1.5 overflow-x-hidden overflow-y-auto px-4 py-3"
       >
         {props.fifoTrimmed && (
           <p className="my-1 text-center text-xs text-muted">{t('feed.fifoSeparator')}</p>
@@ -273,11 +276,20 @@ export function MessageFeed(props: {
             nick must show across a visual break. */}
         {props.messages.map((message, index) => {
           const previous = index > 0 ? props.messages[index - 1] : undefined
+          const next = index + 1 < props.messages.length ? props.messages[index + 1] : undefined
           const dayLabel =
             previous !== undefined && differsLocalDay(previous.ts, message.ts)
               ? daySeparatorLabel(message.ts, dayLabelNow)
               : null
           const isUnreadBoundary = index === unreadBoundary
+          // Issue #311 — the mirror of `grouped`: whether this row CONTINUES
+          // into its successor under the same pure rule, so MessageItem can
+          // soften the bubble's trailing corner. `!nextIsUnreadBoundary`
+          // keeps a bubble right before the unread divider from flattening
+          // its bottom inner corner against the visual break.
+          const nextIsUnreadBoundary = index + 1 === unreadBoundary
+          const groupedAfter =
+            next !== undefined && !nextIsUnreadBoundary && belongsToGroup(message, next)
           return (
             <Fragment key={message.id}>
               {dayLabel !== null && (
@@ -303,6 +315,7 @@ export function MessageFeed(props: {
                 grouped={
                   previous !== undefined && !isUnreadBoundary && belongsToGroup(previous, message)
                 }
+                groupedAfter={groupedAfter}
                 peers={props.peers}
                 mentionCandidates={mentionCandidates}
                 ownNickname={ownNickname}

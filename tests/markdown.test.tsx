@@ -21,9 +21,17 @@ describe('markdown subset (RF-03)', () => {
     expect(screen.getByText('italic').closest('em')).toBeInTheDocument()
     const code = screen.getByText('code').closest('code')
     expect(code).toBeInTheDocument()
-    // Audit A3: the chip fill must be the dedicated subtle token (the old
-    // bg-surface read 1.04:1 on the feed background).
-    expect(code).toHaveClass('bg-fill-subtle')
+    // Issue #311: inline code uses a bubble-adaptive translucent fill and
+    // subtle border so it stays distinct on own and other bubbles in both themes.
+    expect(code).toHaveClass(
+      'rounded-full',
+      'border',
+      'border-text/[0.08]',
+      'bg-text/[0.06]',
+      'px-1.5',
+      'dark:border-text/[0.12]',
+      'dark:bg-text/[0.10]',
+    )
     const link = screen.getByText('link').closest('a')
     expect(link).toHaveAttribute('href', 'https://example.org')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
@@ -33,8 +41,18 @@ describe('markdown subset (RF-03)', () => {
     renderText('before\n```\n**not bold** and <b>html</b>\n```\nafter')
     const pre = screen.getByText('**not bold** and <b>html</b>').closest('pre')
     expect(pre).toBeInTheDocument()
-    // Audit A3: pre shares the subtle fill token with inline code.
-    expect(pre).toHaveClass('bg-fill-subtle')
+    // Issue #311: fenced code uses a bubble-adaptive fill + border across both
+    // themes and reserves right padding for the top-right copy button.
+    expect(pre).toHaveClass(
+      'overflow-x-auto',
+      'rounded-lg',
+      'border',
+      'border-text/[0.10]',
+      'bg-text/[0.06]',
+      'pr-8',
+      'dark:border-text/[0.14]',
+      'dark:bg-text/[0.09]',
+    )
     expect(screen.queryByText('not bold', { selector: 'strong' })).not.toBeInTheDocument()
     expect(screen.getByText('before')).toBeInTheDocument()
     expect(screen.getByText('after')).toBeInTheDocument()
@@ -115,10 +133,23 @@ describe('mentions (RF-03)', () => {
       'luna-cauta',
       'zorro-bravo',
     ])
-    const highlights = container.querySelectorAll('span.bg-fill-subtle')
+    const highlights = container.querySelectorAll('span[data-mention]')
     expect(highlights).toHaveLength(2)
     expect(highlights[0]?.textContent).toBe('@Luna-Cauta')
     expect(highlights[1]?.textContent).toBe('@ZORRO-BRAVO')
+    for (const chip of highlights) {
+      expect(chip).toHaveClass(
+        'rounded-full',
+        'border',
+        'border-accent/30',
+        'bg-surface',
+        'px-1',
+        'font-medium',
+        'text-accent',
+        'dark:border-accent/35',
+        'dark:bg-accent/[0.15]',
+      )
+    }
   })
 
   it('respects word boundaries: a word char before @ blocks the mention', () => {
@@ -133,7 +164,7 @@ describe('mentions (RF-03)', () => {
     const { container } = renderText('write to a@b.com and @nobody', ['b'])
     // a@b.com: 'a' before @ is a word char → never a mention.
     // @nobody: not in the candidates → plain text.
-    expect(container.querySelectorAll('span.bg-fill-subtle')).toHaveLength(0)
+    expect(container.querySelectorAll('span[data-mention]')).toHaveLength(0)
     expect(container.textContent).toContain('a@b.com')
     expect(container.textContent).toContain('@nobody')
   })
@@ -228,7 +259,7 @@ describe('autolinking bare URLs (audit D8)', () => {
     expect(links).toHaveLength(2)
     expect(links[0]).toHaveAttribute('href', 'https://a.org')
     expect(links[1]).toHaveAttribute('href', 'https://b.org/x')
-    const highlights = container.querySelectorAll('span.bg-fill-subtle')
+    const highlights = container.querySelectorAll('span[data-mention]')
     expect(highlights).toHaveLength(1)
     expect(highlights[0]?.textContent).toBe('@luna')
     // textContent keeps only rendered content: the explicit link contributes
@@ -344,10 +375,17 @@ describe('code block copy button (audit D14)', () => {
     // never selects or disturbs it (clipboard writes move no focus).
     expect(pre!.querySelector('button')).toBeNull()
     expect(container.querySelector('button')).toBe(pre!.nextElementSibling)
-    // Layout rhythm and the block's visual vocabulary are unchanged (they
-    // moved from the pre onto the positioning wrapper).
+    // Layout rhythm and the block's bubble-adaptive visual vocabulary stay intact.
     expect(container.firstElementChild).toHaveClass('relative', 'my-1')
-    expect(pre).toHaveClass('bg-fill-subtle', 'border-border', 'overflow-x-auto')
+    expect(pre).toHaveClass(
+      'border',
+      'border-text/[0.10]',
+      'bg-text/[0.06]',
+      'dark:border-text/[0.14]',
+      'dark:bg-text/[0.09]',
+      'pr-8',
+      'overflow-x-auto',
+    )
     // The raw code stays the pre's whole text (the icon button adds none).
     expect(container.textContent).toBe('code line')
   })

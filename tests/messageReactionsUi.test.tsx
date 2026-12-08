@@ -589,3 +589,69 @@ describe('own-row reactions after the D4 restructure', () => {
     expect(toggleReaction).toHaveBeenCalledWith('room-1', 'm0', '🎉')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #311 — the bubble geometry keeps the reaction UI out of the
+// message's box: the chips render as a sibling BENEATH the [data-bubble],
+// the quick-pick bar stays an out-of-flow sibling anchored to the row root,
+// and the hover actions float in an absolute rail beside the bubble — no
+// padding change or layout shift on the bubble itself.
+// ---------------------------------------------------------------------------
+
+describe('reaction UI around the bubble (issue #311)', () => {
+  it('chips sit beneath the bubble, the bar stays an out-of-flow sibling, hover actions float beside it', () => {
+    const view = renderFeed([makeMessage({ reactions: { '👍': [SELF_ID] } })])
+
+    const bubble = screen.getByText('hola 0').closest('[data-bubble]') as HTMLElement
+    expect(bubble).toHaveAttribute('data-bubble', 'other')
+
+    // Chips: a sibling of the bubble (not inside it), directly beneath.
+    const chips = chipsRow()
+    expect(chips.parentElement).toBe(bubble.parentElement)
+    expect(chips.previousElementSibling).toBe(bubble)
+
+    // Hover actions: an out-of-flow rail inside the bubble's box but
+    // positioned BESIDE it (left-full on other-author rows) — absolute, so
+    // it can never shift the bubble's layout, and the bubble keeps the
+    // fixed px-3/py-2 recipe.
+    const opener = screen.getByRole('button', { name: REACTION_ADD_LABEL })
+    const rail = opener.parentElement as HTMLElement
+    expect(rail.parentElement).toBe(bubble)
+    expect(rail).toHaveClass('absolute', 'top-1/2', '-translate-y-1/2', 'left-full', 'pl-1.5')
+    expect(rail).not.toHaveClass('right-full')
+    expect(bubble).toHaveClass('px-3', 'py-2')
+
+    // The quick-pick bar stays an out-of-flow sibling of the bubble,
+    // anchored to the row root right below it.
+    fireEvent.click(opener)
+    const bar = screen.getByRole('group', { name: REACTION_BAR_LABEL })
+    expect(bar.parentElement).toBe(bubble.parentElement)
+    expect(bar.previousElementSibling).toBe(bubble)
+    expect(bar).toHaveClass('absolute', 'top-full', 'z-10')
+
+    // Escape closes the pinned bar so the own-row rerender starts clean.
+    fireEvent.keyDown(screen.getByText('hola 0'), { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: REACTION_BAR_LABEL })).not.toBeInTheDocument()
+
+    // Own rows mirror the rail to the bubble's LEFT edge; the chips keep
+    // the same beneath-the-bubble slot.
+    view.rerender(
+      <MessageFeed
+        messages={[makeMessage({ authorId: 'self', reactions: { '👍': [SELF_ID] } })]}
+        peers={PEERS}
+        fifoTrimmed={false}
+        expiredCount={0}
+        recoveredCount={0}
+        ariaLabel="feed"
+      />,
+    )
+    const ownBubble = screen.getByText('hola 0').closest('[data-bubble]') as HTMLElement
+    expect(ownBubble).toHaveAttribute('data-bubble', 'own')
+    const ownRail = screen.getByRole('button', { name: REACTION_ADD_LABEL })
+      .parentElement as HTMLElement
+    expect(ownRail.parentElement).toBe(ownBubble)
+    expect(ownRail).toHaveClass('right-full', 'pr-1.5')
+    expect(ownRail).not.toHaveClass('left-full')
+    expect(chipsRow().previousElementSibling).toBe(ownBubble)
+  })
+})
