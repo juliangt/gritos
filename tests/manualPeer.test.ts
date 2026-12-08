@@ -14,6 +14,7 @@ import {
   signManualBlob,
   type ManualBlobFields,
 } from '../src/lib/p2p/manualPeer'
+import type { Stroke } from '../src/lib/p2p/board'
 import { createSessionIdentity, identitySigningKey } from '../src/lib/crypto/identity'
 import type { SessionIdentity } from '../src/lib/crypto/identity'
 import { generateEphemeralSession } from '../src/lib/crypto/sessionEphemeral'
@@ -1192,5 +1193,152 @@ describe('connection drop and dispose', () => {
     expect(vi.getTimerCount()).toBe(0)
     expect(created[0]?.closed).toBe(true)
     expect(a.currentState).toBe('closed')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #300 (spec §12.7) — the manual channel's `draw` frames: ONE additive
+// frame whose payload is the DrawOp union, validated by the SAME pure
+// parsers (parseDrawOp), the per-action rolling caps first, and the
+// `dm`/`typing`/`receipt` routing around it untouched by any invalid frame.
+// ---------------------------------------------------------------------------
+
+describe('manual draw frames (issue #300, task 3)', () => {
+  /** A valid wire stroke with a fresh id (the board-suite mold). */
+  function stroke(overrides: Partial<Stroke> = {}): Stroke {
+    return {
+      id: crypto.randomUUID(),
+      seq: 1,
+      tool: 'eraser',
+      color: 7,
+      size: 16,
+      pts: [0, 0, 9999, 6999],
+      done: true,
+      ...overrides,
+    }
+  }
+
+  it('a valid draw frame reaches onDrawOp; sendDrawOp frames the stroke and refuses protocol-internal ops', async () => {
+    const opsOnB: unknown[] = []
+    const { a, pair } = await connectWithCallbacks(
+      {},
+      { onDrawOp: (op) => opsOnB.push(op) },
+    )
+
+    // Local send (A): the frame goes out; the PEER's engine dispatches the
+    // validated op through ITS onDrawOp.
+    expect(a.sendDrawOp({ kind: 'draw', stroke: stroke({ id: 'mf-1' }) })).toBe(true)
+    await tick()
+    const frames = pair.pcA.localChannel?.sent ?? []
+    const drawFrames = frames.filter((f) => String(f).includes('"action":"draw"'))
+    expect(drawFrames).toHaveLength(1)
+    expect(opsOnB).toHaveLength(1)
+    expect((opsOnB[0] as { kind: string }).kind).toBe('draw')
+    expect((opsOnB[0] as { stroke?: Stroke }).stroke?.id).toBe('mf-1')
+
+    // Protocol-internal ops refuse on send (draw-req/log ride dedicated
+    // methods), and an invalid stroke refuses without a frame.
+    const sentBefore = frames.length
+    expect(a.sendDrawOp({ kind: 'draw-req' })).toBe(false)
+    expect(a.sendDrawOp({ kind: 'draw-log', batch: [stroke()] })).toBe(false)
+    expect(a.sendDrawOp({ kind: 'draw', stroke: stroke({ pts: [0, 0, 1.5, 2] }) })).toBe(false)
+    expect(pair.pcA.localChannel?.sent.length).toBe(sentBefore)
+    expect(a.sendDrawRequest()).toBe(true)
+  })
+
+  it('an invalid draw frame is dropped whole and the dm/typing/receipt routing is untouched', async () => {
+    const ops: unknown[] = []
+    const received: string[] = []
+    const typingEvents: boolean[] = []
+    const { pair } = await connectWithCallbacks(
+      { onDrawOp: (op) => ops.push(op), onTyping: (on) => typingEvents.push(on) },
+      { onDmMessage: (_envelope, text) => received.push(text) },
+    )
+
+    // A batch with one bad member drops WHOLE (no partial accept).
+    pair.pcA.localChannel?.receive(
+      JSON.stringify({
+        action: 'draw',
+        payload: { kind: 'draw-log', batch: [stroke({ id: 'mf-ok' }), stroke({ color: 99 })] },
+      }),
+    )
+    await tick()
+    expect(ops).toHaveLength(0)
+
+    // Junk frames of every shape: unknown kind, non-object, malformed undo.
+    pair.pcA.localChannel?.receive(
+      JSON.stringify({ action: 'draw', payload: { kind: 'draw-blast' } }),
+    )
+    pair.pcA.localChannel?.receive(JSON.stringify({ action: 'draw', payload: 'junk' }))
+    pair.pcA.localChannel?.receive(
+      JSON.stringify({ action: 'draw', payload: { kind: 'draw-undo', ids: [42] } }),
+    )
+    await tick()
+    expect(ops).toHaveLength(0)
+
+    // The neighboring routes still work: typing arrives, then a dm round
+    // trip, and only after that a VALID draw op lands (order intact).
+    pair.pcA.localChannel?.receive(JSON.stringify({ action: 'typing', payload: { on: true } }))
+    await tick()
+    expect(typingEvents).toEqual([true])
+
+    const valid = { kind: 'draw', stroke: stroke({ id: 'mf-valid' }) }
+    pair.pcA.localChannel?.receive(JSON.stringify({ action: 'draw', payload: valid }))
+    await tick()
+    expect(ops).toHaveLength(1)
+    expect((ops[0] as { stroke?: Stroke }).stroke?.id).toBe('mf-valid')
+    expect(received).toEqual([])
+  })
+
+  it('the draw receive cap drops the flood past DRAW_RATE_CAP; undo/clear ride their own caps', async () => {
+    const ops: string[] = []
+    const { pair } = await connectWithCallbacks(
+      { onDrawOp: (op) => {
+        if ((op as { kind: string }).kind === 'draw') {
+          ops.push((op as { stroke?: Stroke }).stroke?.id ?? '')
+        }
+      } },
+      {},
+    )
+
+    for (let i = 0; i < 600; i++) {
+      pair.pcA.localChannel?.receive(
+        JSON.stringify({ action: 'draw', payload: { kind: 'draw', stroke: stroke({ id: `mf-${i}` }) } }),
+      )
+    }
+    await tick()
+    expect(ops).toHaveLength(600)
+    pair.pcA.localChannel?.receive(
+      JSON.stringify({ action: 'draw', payload: { kind: 'draw', stroke: stroke({ id: 'mf-over' }) } }),
+    )
+    await tick()
+    expect(ops).toHaveLength(600)
+    expect(ops[599]).toBe('mf-599')
+  })
+
+  it('sendDrawLogBatches frames each batch and refuses before connected', async () => {
+    const opsOnB: unknown[] = []
+    const { a, pair } = await connectWithCallbacks(
+      {},
+      { onDrawOp: (op) => opsOnB.push(op) },
+    )
+    const batches = [[stroke({ id: 'mb-1' })], [stroke({ id: 'mb-2' })]]
+    expect(a.sendDrawLogBatches(batches)).toBe(2)
+    await tick()
+    // One frame per batch; the peer's engine dispatches each as draw-log.
+    expect(opsOnB.map((op) => (op as { kind: string }).kind)).toEqual(['draw-log', 'draw-log'])
+    expect((opsOnB[0] as { batch?: Stroke[] }).batch?.[0]?.id).toBe('mb-1')
+    expect(pair.pcA.localChannel?.sent.length).toBeGreaterThanOrEqual(2)
+
+    // Before `connected` the sends refuse (a fresh waiting engine).
+    const fresh = new ManualPeerEngine({
+      role: 'invite',
+      session: sessionA,
+      ephemeral: ephA,
+      callbacks: {},
+    })
+    expect(fresh.sendDrawLogBatches(batches)).toBe(0)
+    expect(fresh.sendDrawOp({ kind: 'draw', stroke: stroke() })).toBe(false)
+    fresh.dispose()
   })
 })

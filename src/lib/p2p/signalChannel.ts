@@ -31,6 +31,29 @@ import {
   type TypingPayload,
 } from './protocol'
 import {
+  DRAW_CLEAR_RATE_CAP,
+  DRAW_CLEAR_RATE_WINDOW_MS,
+  DRAW_LOG_RATE_CAP,
+  DRAW_LOG_RATE_WINDOW_MS,
+  DRAW_RATE_CAP,
+  DRAW_RATE_WINDOW_MS,
+  DRAW_REQ_RATE_CAP,
+  DRAW_REQ_RATE_WINDOW_MS,
+  DRAW_UNDO_RATE_CAP,
+  DRAW_UNDO_RATE_WINDOW_MS,
+  applyDrawOp,
+  emptyBoard,
+  isDrawControlPayload,
+  parseDrawBatch,
+  parseDrawUndo,
+  parseStroke,
+  takeLogBatches,
+  type BoardState,
+  type BoardChangeListener,
+  type DrawOp,
+  type Stroke,
+} from './board'
+import {
   MAX_RESEND_BURST,
   RAW_PUBLIC_KEY_LENGTH,
   RECEIPT_DEBOUNCE_MS,
@@ -306,6 +329,28 @@ interface SignalSwarm {
    * passes) and the identity-regeneration rebroadcast pass.
    */
   readonly unackedDms: Map<string, Map<string, UnackedEntry>>
+  /**
+   * Issue #300 (task 3, spec §12.7) — the swarm's per-conversation DM
+   * boards, keyed by the channel key (the peer's KEYS-DERIVED canonical fp,
+   * the store's `dms` key — the SAME key every signal DM surface uses),
+   * lazily materialized on the first effective op. Pure-reducer state
+   * (`lib/p2p/board.ts`); memory-only, dying with the swarm teardown (the
+   * toggle-off and panic passes), the identity-regeneration sweep and the
+   * test reset.
+   */
+  readonly boards: Map<string, BoardState | null>
+  /** Received-draw timestamps per transport peerId (DRAW_RATE_CAP budget). */
+  readonly drawTimes: Map<string, number[]>
+  /** Received-draw-req timestamps per transport peerId (DRAW_REQ_RATE_CAP). */
+  readonly drawReqTimes: Map<string, number[]>
+  /** Received-draw-log timestamps per transport peerId (DRAW_LOG_RATE_CAP). */
+  readonly drawLogTimes: Map<string, number[]>
+  /** Received-draw-undo timestamps per transport peerId (DRAW_UNDO_RATE_CAP). */
+  readonly drawUndoTimes: Map<string, number[]>
+  /** Received-draw-clear timestamps per transport peerId (DRAW_CLEAR_RATE_CAP). */
+  readonly drawClearTimes: Map<string, number[]>
+  /** This tab's own catch-up ask budget, per channel key (DRAW_REQ_RATE_CAP). */
+  readonly boardAskTimes: Map<string, number[]>
   receiptTimer: ReturnType<typeof setTimeout> | null
   typingTimer: ReturnType<typeof setInterval> | null
   /**
@@ -343,8 +388,28 @@ function makeSignalActions(room: AuxiliarySwarmRoom) {
     dm: room.makeAction<Envelope>('dm'),
     typing: room.makeAction<TypingPayload>('typing'),
     receipt: room.makeAction<ReceiptPayload>('receipt'),
+    // Issue #300 (task 3, spec §12.7) — the shared-board actions over the
+    // signal swarm. Every board conversation here IS a DM (the swarm has no
+    // room boards), so — unlike the room swarm — no `dm` marker and no
+    // routing: each op rides the sender's fp-keyed DM board, and DM ops are
+    // DIRECTED at the peer (a broadcast board op would paint every other
+    // swarm member's DM board for the sender). The payloads are the §7.1
+    // shapes (`{stroke}` / `{}` / `{batch}` / `{ids}`); lib/p2p/board.ts's
+    // pure parsers are the single validation gate.
+    draw: room.makeAction<SignalDrawStrokePayload>('draw'),
+    'draw-req': room.makeAction<SignalDrawEmptyPayload>('draw-req'),
+    'draw-log': room.makeAction<SignalDrawLogPayload>('draw-log'),
+    'draw-undo': room.makeAction<SignalDrawUndoPayload>('draw-undo'),
+    'draw-clear': room.makeAction<SignalDrawEmptyPayload>('draw-clear'),
   }
 }
+
+/** Issue #300 (task 3) — the §7.1 board payload shapes (aliases, the
+ * protocol.ts convention; the `kind` discriminant IS the action name). */
+type SignalDrawStrokePayload = { readonly stroke: Stroke }
+type SignalDrawLogPayload = { readonly batch: Stroke[] }
+type SignalDrawUndoPayload = { readonly ids: string[] }
+type SignalDrawEmptyPayload = Record<string, never>
 
 // ---------------------------------------------------------------------------
 // Module state
@@ -815,6 +880,135 @@ function handleSignalReceipt(swarm: SignalSwarm, payload: ReceiptPayload, peerId
   removeUnackedSignalDmsOnReceipt(swarm, channelKey, payload.ids)
 }
 
+// ---------------------------------------------------------------------------
+// Shared drawing board — the GLOBAL-CHANNEL DM half (issue #300, task 3)
+// ---------------------------------------------------------------------------
+
+/**
+ * Issue #300 (task 3, spec §12.7) — the board engine's signal-swarm half. A
+ * signal-backed DM conversation is keyed by the peer's KEYS-DERIVED
+ * canonical fingerprint (the store's `dms` key), and every board op arriving
+ * over this swarm is a DM op BY CONSTRUCTION (the swarm has no room boards)
+ * — no marker, no routing: the fold lands in the sender's fp-keyed board.
+ * DM ops travel DIRECTED at the peer (`target`), so a swarm member never
+ * paints another member's DM board (a broadcast op WOULD: every receiver
+ * folds into its board for the sender — the directed discipline is what
+ * keeps a DM board 1:1).
+ *
+ * Gate order (the cosmetic-class discipline, §9.5 — the signal-swarm mold of
+ * `handleSignalTyping`/`handleSignalDm`): the sender's keys-derived fp MUST
+ * have landed (route-nothing, issue #150 — it is both the board's key and
+ * the mute key), then the local-mute gate BEFORE any parsing, then the pure
+ * board validators (drop-whole), then the per-peer rolling caps (transport
+ * peerId keyed — the same figures as the room engine), and only then the
+ * reducer fold under the SENDER's transport peerId (R4's author key — the
+ * same key the directed `draw-undo`/`draw-clear` are honored by). Zero
+ * arrival effects beyond the board itself (R5).
+ */
+
+/** The board gate both halves share: the sender's fp must exist and not be muted. */
+function signalBoardSenderFp(swarm: SignalSwarm, peerId: string): string | null {
+  const senderFp = swarm.peerKeyFps.get(peerId)
+  if (senderFp === undefined) return null // route-nothing (issue #150): no key → no board to key
+  if (isMutedFingerprint(senderFp)) return null // the mute gate, pre-parse (issue #95)
+  return senderFp
+}
+
+/** Folds one validated op into `channelKey`'s board under `authorPeerId`. */
+function applySignalBoardOp(
+  swarm: SignalSwarm,
+  channelKey: string,
+  op: DrawOp,
+  authorPeerId: string,
+): void {
+  const before = swarm.boards.get(channelKey) ?? emptyBoard()
+  const next = applyDrawOp(before, op, authorPeerId)
+  if (next === before) return
+  swarm.boards.set(channelKey, next)
+  notifySignalBoardChange(channelKey, next)
+}
+
+/** Receive path of one directed `draw {stroke}` (the room handler's gates). */
+function handleSignalDraw(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const senderFp = signalBoardSenderFp(swarm, peerId)
+  if (senderFp === null) return
+  const stroke = parseStroke((data as { stroke?: unknown } | null)?.stroke)
+  if (stroke === null) return
+  if (!consumeRollingBudget(swarm.drawTimes, peerId, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS)) return
+  applySignalBoardOp(swarm, senderFp, { kind: 'draw', stroke }, peerId)
+}
+
+/**
+ * Receive path of one directed `draw-req {}`: answered from this side's
+ * board FOR THE ASKER (keyed by the asker's fp) with directed `draw-log`
+ * batches (never broadcast — a DM answer must not paint the other swarm
+ * members' boards for us). A peer holding no strokes answers nothing.
+ */
+function handleSignalDrawRequest(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const senderFp = signalBoardSenderFp(swarm, peerId)
+  if (senderFp === null) return
+  if (!isDrawControlPayload(data)) return
+  if (!consumeRollingBudget(swarm.drawReqTimes, peerId, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)) {
+    return
+  }
+  const board = swarm.boards.get(senderFp)
+  if (board === null || board === undefined || board.strokes.length === 0) return
+  for (const batch of takeLogBatches(board)) {
+    safeSend(swarm.actions['draw-log'], { batch } satisfies SignalDrawLogPayload, {
+      target: peerId,
+    })
+  }
+}
+
+/** Receive path of one directed `draw-log {batch}` catch-up answer. */
+function handleSignalDrawLog(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const senderFp = signalBoardSenderFp(swarm, peerId)
+  if (senderFp === null) return
+  const batch = parseDrawBatch(data)
+  if (batch === null) return
+  if (!consumeRollingBudget(swarm.drawLogTimes, peerId, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS)) {
+    return
+  }
+  applySignalBoardOp(swarm, senderFp, { kind: 'draw-log', batch }, peerId)
+}
+
+/** Receive path of one directed `draw-undo {ids}` (author-scoped, R4). */
+function handleSignalDrawUndoOp(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const senderFp = signalBoardSenderFp(swarm, peerId)
+  if (senderFp === null) return
+  const ids = parseDrawUndo(data)
+  if (ids === null) return
+  if (
+    !consumeRollingBudget(
+      swarm.drawUndoTimes,
+      peerId,
+      DRAW_UNDO_RATE_CAP,
+      DRAW_UNDO_RATE_WINDOW_MS,
+    )
+  ) {
+    return
+  }
+  applySignalBoardOp(swarm, senderFp, { kind: 'draw-undo', ids }, peerId)
+}
+
+/** Receive path of one directed `draw-clear {}` (author-scoped, R4). */
+function handleSignalDrawClearOp(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const senderFp = signalBoardSenderFp(swarm, peerId)
+  if (senderFp === null) return
+  if (!isDrawControlPayload(data)) return
+  if (
+    !consumeRollingBudget(
+      swarm.drawClearTimes,
+      peerId,
+      DRAW_CLEAR_RATE_CAP,
+      DRAW_CLEAR_RATE_WINDOW_MS,
+    )
+  ) {
+    return
+  }
+  applySignalBoardOp(swarm, senderFp, { kind: 'draw-clear' }, peerId)
+}
+
 /**
  * DM receive path over the signal swarm — the room path's guard sequence
  * (mute pre-parse → parseEnvelope v3-only → directed-to-self → dedup →
@@ -1104,6 +1298,13 @@ async function joinSignalSwarm(): Promise<void> {
       pendingKnocks: new Map(),
       pendingReceipts: new Map(),
       unackedDms: new Map<string, Map<string, UnackedEntry>>(),
+      boards: new Map<string, BoardState | null>(),
+      drawTimes: new Map<string, number[]>(),
+      drawReqTimes: new Map<string, number[]>(),
+      drawLogTimes: new Map<string, number[]>(),
+      drawUndoTimes: new Map<string, number[]>(),
+      drawClearTimes: new Map<string, number[]>(),
+      boardAskTimes: new Map<string, number[]>(),
       receiptTimer: null,
       typingTimer: null,
       unsubscribePeerJoin,
@@ -1117,6 +1318,14 @@ async function joinSignalSwarm(): Promise<void> {
     actions.dm.onMessage((data, context) => handleSignalDm(swarm, data, context.peerId))
     actions.typing.onMessage((data, context) => handleSignalTyping(swarm, data, context.peerId))
     actions.receipt.onMessage((data, context) => handleSignalReceipt(swarm, data, context.peerId))
+    // Issue #300 (task 3) — the board receive paths (mute gate first, inside
+    // each handler — the signal swarm's gate resolves the fp from the keys
+    // announce, the same door as typing/dm).
+    actions.draw.onMessage((data, context) => handleSignalDraw(swarm, data, context.peerId))
+    actions['draw-req'].onMessage((data, context) => handleSignalDrawRequest(swarm, data, context.peerId))
+    actions['draw-log'].onMessage((data, context) => handleSignalDrawLog(swarm, data, context.peerId))
+    actions['draw-undo'].onMessage((data, context) => handleSignalDrawUndoOp(swarm, data, context.peerId))
+    actions['draw-clear'].onMessage((data, context) => handleSignalDrawClearOp(swarm, data, context.peerId))
     swarmRef = swarm
   } finally {
     joining = false
@@ -1159,6 +1368,17 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
   swarmNetRecovering = false
   swarm.pendingReceipts.clear()
   swarm.unackedDms.clear()
+  // Issue #300 (task 3, R2) — the DM boards die with the swarm teardown in
+  // the same stroke (the toggle-off AND panic passes both come through
+  // here), their change subscribers with them.
+  swarm.boards.clear()
+  swarm.drawTimes.clear()
+  swarm.drawReqTimes.clear()
+  swarm.drawLogTimes.clear()
+  swarm.drawUndoTimes.clear()
+  swarm.drawClearTimes.clear()
+  swarm.boardAskTimes.clear()
+  signalBoardChangeListeners.clear()
   if (markDisconnected) {
     const state = useAppStore.getState()
     for (const [key, channel] of Object.entries(state.dms)) {
@@ -1225,9 +1445,14 @@ onIdentityMaterialRebroadcast((session, ephemeral) => {
   // half of the sweep): memory-only latch state never outlives an RF-07.
   // Issue #301 (task 3) — the unacked map dies in the same sweep (the old
   // identity's envelopes are meaningless under the new keys; the room
-  // engine clears its own maps in its half of the pass).
+  // engine clears its own maps in its half of the pass). Issue #300 (task
+  // 3, R2) — the DM boards die in the same stroke: every stroke arrived
+  // under the OLD identity's transport peerIds, so the R4 author key is
+  // meaningless afterwards (the room engine clears its room + room-swarm DM
+  // boards in its own half; the manual manager its own).
   swarmNetRecovering = false
   swarm.unackedDms.clear()
+  swarm.boards.clear()
 })
 
 // ---------------------------------------------------------------------------
@@ -1720,6 +1945,165 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
 /** §7.1 DM typing over the signal channel (best-effort, like the room path). */
 export function sendSignalDmTyping(fp: string, on: boolean): void {
   signalDmTransport(fp)?.sendTyping(on)
+}
+
+// ---------------------------------------------------------------------------
+// DM board seams (issue #300, task 3) — the UI (task 4) reads/writes here
+// ---------------------------------------------------------------------------
+
+/**
+ * Per-channel DM board-change subscriptions (the room engine's listener-set
+ * mold, keyed by the canonical fp). Engine wiring only — entries die at
+ * unsubscribe, on the swarm teardown (a dead conversation has no board to
+ * notify about) and in the test reset.
+ */
+const signalBoardChangeListeners = new Map<string, Set<BoardChangeListener>>()
+
+/**
+ * Issue #300 (task 3) — subscribes to one signal DM conversation's board
+ * changes; returns the unsubscribe function (the room seam's contract:
+ * fires on every effective op, never on a no-op, callback gets the new
+ * state and can compare references).
+ */
+export function onSignalDmBoardChange(fp: string, listener: BoardChangeListener): () => void {
+  const channelKey = canonicalFingerprint(fp)
+  let listeners = signalBoardChangeListeners.get(channelKey)
+  if (listeners === undefined) {
+    listeners = new Set<BoardChangeListener>()
+    signalBoardChangeListeners.set(channelKey, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) signalBoardChangeListeners.delete(channelKey)
+  }
+}
+
+function notifySignalBoardChange(channelKey: string, state: BoardState): void {
+  const listeners = signalBoardChangeListeners.get(channelKey)
+  if (listeners === undefined) return
+  for (const listener of listeners) {
+    listener(state)
+  }
+}
+
+/**
+ * Issue #300 (task 3) — the signal DM conversation's board as plain state
+ * for the UI: null while the swarm is off, the channel is unknown or no
+ * effective op has ever landed; otherwise the current `BoardState`.
+ * Read-only by convention — mutate nothing, re-render through
+ * `onSignalDmBoardChange`.
+ */
+export function getSignalDmBoardSnapshot(fp: string): BoardState | null {
+  const swarm = swarmRef
+  if (swarm === null) return null
+  return swarm.boards.get(canonicalFingerprint(fp)) ?? null
+}
+
+/**
+ * Issue #300 (task 3) — the signal DM board's send seam for a LOCAL op
+ * (R1: the canvas never touches the transport). The op folds into the
+ * channel's board under the swarm's local transport peerId (the R4 author
+ * key receivers honor) and goes out DIRECTED at the peer (the
+ * `signalDmTransport` resolution: only a peer whose announced key derives
+ * `channelKey` is reachable). The local fold applies even while the peer is
+ * unreachable (draw alone locally, R6 — the strokes reach the peer at its
+ * next catch-up ask); the wire send is best-effort and skips silently then.
+ * `draw-req`/`draw-log` are protocol-internal and refuse. False when the
+ * swarm is off or the op is invalid. Never throws.
+ */
+export function sendSignalDmDrawOp(fp: string, op: DrawOp): boolean {
+  const swarm = swarmRef
+  if (swarm === null) return false
+  const channelKey = canonicalFingerprint(fp)
+  const transport = signalDmTransport(channelKey)
+  switch (op.kind) {
+    case 'draw': {
+      const stroke = parseStroke(op.stroke)
+      if (stroke === null) return false
+      applySignalBoardOp(swarm, channelKey, { kind: 'draw', stroke }, swarm.selfPeerId)
+      if (transport !== null) {
+        safeSend(swarm.actions.draw, { stroke } satisfies SignalDrawStrokePayload, {
+          target: transport.peerId,
+        })
+      }
+      return true
+    }
+    case 'draw-undo':
+      return sendSignalDmDrawUndo(channelKey, op.ids)
+    case 'draw-clear':
+      return sendSignalDmDrawClear(channelKey)
+    case 'draw-req':
+    case 'draw-log':
+      return false
+  }
+}
+
+/**
+ * Issue #300 (task 3) — the signal DM board's undo seam (R1/R4): drops the
+ * LOCAL user's own strokes from the channel's board and sends `draw-undo`
+ * DIRECTED at the peer, author-keyed on the swarm's local transport peerId.
+ */
+export function sendSignalDmDrawUndo(fp: string, ids: string[]): boolean {
+  const swarm = swarmRef
+  if (swarm === null) return false
+  const channelKey = canonicalFingerprint(fp)
+  const validated = parseDrawUndo({ ids })
+  if (validated === null) return false
+  const transport = signalDmTransport(channelKey)
+  applySignalBoardOp(swarm, channelKey, { kind: 'draw-undo', ids: validated }, swarm.selfPeerId)
+  if (transport !== null) {
+    safeSend(swarm.actions['draw-undo'], { ids: validated } satisfies SignalDrawUndoPayload, {
+      target: transport.peerId,
+    })
+  }
+  return true
+}
+
+/**
+ * Issue #300 (task 3) — the signal DM board's clear seam (R1/R4): wipes the
+ * LOCAL user's own strokes from the channel's board and sends `draw-clear`
+ * DIRECTED at the peer — author-scoped everywhere.
+ */
+export function sendSignalDmDrawClear(fp: string): boolean {
+  const swarm = swarmRef
+  if (swarm === null) return false
+  const channelKey = canonicalFingerprint(fp)
+  const transport = signalDmTransport(channelKey)
+  applySignalBoardOp(swarm, channelKey, { kind: 'draw-clear' }, swarm.selfPeerId)
+  if (transport !== null) {
+    safeSend(swarm.actions['draw-clear'], {} satisfies SignalDrawEmptyPayload, {
+      target: transport.peerId,
+    })
+  }
+  return true
+}
+
+/**
+ * Issue #300 (task 3) — the signal DM board's catch-up ask (the room
+ * `requestBoardSync` mold): one `draw-req {}` DIRECTED at the peer so it
+ * answers from its board FOR US with directed `draw-log` batches. The same
+ * politeness budget (one ask per channel per rolling minute, the
+ * DRAW_REQ_RATE_CAP figure both sides agree on), consumed when the ask is
+ * ACCEPTED; refused without consuming while the swarm is off or the peer is
+ * not reachable (a signal DM board has no hunting state to park an ask in).
+ * Returns whether the ask was accepted. Never throws.
+ */
+export function requestSignalDmBoardSync(fp: string): boolean {
+  const swarm = swarmRef
+  if (swarm === null) return false
+  const channelKey = canonicalFingerprint(fp)
+  const transport = signalDmTransport(channelKey)
+  if (transport === null) return false
+  if (
+    !consumeRollingBudget(swarm.boardAskTimes, channelKey, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)
+  ) {
+    return false
+  }
+  safeSend(swarm.actions['draw-req'], {} satisfies SignalDrawEmptyPayload, {
+    target: transport.peerId,
+  })
+  return true
 }
 
 // ---------------------------------------------------------------------------

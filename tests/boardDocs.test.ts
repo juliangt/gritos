@@ -44,17 +44,27 @@ import {
  * the exact bytes on disk.
  */
 
-describe('board documentation (issue #300, task 2)', () => {
-  it('carries the §12.7 design note with the task-2 status lead', () => {
+describe('board documentation (issue #300, task 2 + task 3 status)', () => {
+  it('carries the §12.7 design note with the task-3 status lead', () => {
     expect(spec).toContain('### 12.7 Design note: the shared drawing board (issue #300)')
-    expect(spec).toContain('**Status: in progress (issue #300) — room wire implemented (task 2).**')
+    expect(spec).toContain(
+      '**Status: in progress (issue #300) — room wire implemented (task 2), DM transports implemented (task 3).**',
+    )
     expect(spec).toContain('the five §7.1 actions are on the wire')
     expect(spec).toContain('`draw` → `draw-req` → `draw-log` → `draw-undo` → `draw-clear`')
     expect(spec).toContain('before `ping`/`pong`')
     expect(spec).toContain('the registration list is pinned by `tests/roomManager.test.ts` (22 actions)')
     // What is still pending, stated honestly.
-    expect(spec).toContain('Still pending: the DM transports (task 3')
+    expect(spec).toContain('Still pending: the canvas UI (task 4)')
     expect(spec).not.toContain('wire-pending')
+    // Task 3: the DM transports paragraph (three boards, one reducer).
+    expect(spec).toContain('**DM transports (task 3 — three boards per conversation kind, one reducer).**')
+    expect(spec).toContain('`room:<roomId>`')
+    expect(spec).toContain('`dm:<peerId>`')
+    expect(spec).toContain('`manual:<canonical-fp>`')
+    expect(spec).toContain('additive `dm: true` marker')
+    expect(spec).toContain("ONE additive `'draw'` JSON frame")
+    expect(spec).toContain('NO mute gate exists on the manual path')
   })
 
   it('documents the five board actions in the §7.1 table, in lockstep with the engine constants', () => {

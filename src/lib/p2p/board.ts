@@ -284,6 +284,15 @@ export type DrawOp =
   | { readonly kind: 'draw-undo'; readonly ids: string[] }
   | { readonly kind: 'draw-clear' }
 
+/**
+ * Issue #300 (task 3) — one board-state change notification, shared by every
+ * engine's subscribe seam (room, DM, signal swarm, manual): the NEW state
+ * object (reference-comparable — a no-op never notifies). The type lives in
+ * the PURE module because all four engines subscribe through the same
+ * contract; each engine keeps its own listener registry.
+ */
+export type BoardChangeListener = (state: BoardState) => void
+
 /** Options of takeLogBatches — the answer's batch budget. */
 export interface TakeLogBatchesOptions {
   /**
@@ -531,6 +540,46 @@ export function parseDrawUndo(raw: unknown): string[] | null {
  */
 export function isDrawControlPayload(raw: unknown): boolean {
   return isPlainObject(raw)
+}
+
+/**
+ * Issue #300 (task 3) — the one-frame validator of the MANUAL DM channel
+ * (spec §12.2): the manual wire speaks ONE additive `draw` frame whose
+ * payload is the `DrawOp` union itself (the `kind` discriminant rides the
+ * payload — the framing Trystero's action names provide everywhere else).
+ * This is the single gate from `unknown` into a validated member, reusing
+ * the EXACT room parsers per discriminant (`parseStroke` / `parseDrawBatch`
+ * / `parseDrawUndo` / `isDrawControlPayload` — never a parallel contract),
+ * drop-whole on any violation (§7.3): an unknown `kind`, a non-object, or
+ * one bad member returns null and the frame is silently discarded — the
+ * `dm`/`typing`/`receipt` routing around it is untouched. The room and
+ * signal swarms never call this (their five action names ARE the
+ * discriminant); it exists so the manual engine validates with the same
+ * pure parsers as every other transport.
+ */
+export function parseDrawOp(raw: unknown): DrawOp | null {
+  if (!isPlainObject(raw)) return null
+  const candidate = raw as Record<string, unknown>
+  switch (candidate.kind) {
+    case 'draw': {
+      const stroke = parseStroke(candidate.stroke)
+      return stroke === null ? null : { kind: 'draw', stroke }
+    }
+    case 'draw-req':
+      return isDrawControlPayload(candidate) ? { kind: 'draw-req' } : null
+    case 'draw-log': {
+      const batch = parseDrawBatch(candidate)
+      return batch === null ? null : { kind: 'draw-log', batch }
+    }
+    case 'draw-undo': {
+      const ids = parseDrawUndo(candidate)
+      return ids === null ? null : { kind: 'draw-undo', ids }
+    }
+    case 'draw-clear':
+      return isDrawControlPayload(candidate) ? { kind: 'draw-clear' } : null
+    default:
+      return null
+  }
 }
 
 // ---------------------------------------------------------------------------

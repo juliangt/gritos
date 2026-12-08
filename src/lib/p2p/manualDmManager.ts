@@ -1,5 +1,17 @@
 import { ManualPeerEngine, ManualPeerError, type ManualPeerState } from './manualPeer'
 import type { Envelope } from './protocol'
+import {
+  DRAW_REQ_RATE_CAP,
+  DRAW_REQ_RATE_WINDOW_MS,
+  applyDrawOp,
+  emptyBoard,
+  parseDrawUndo,
+  parseStroke,
+  takeLogBatches,
+  type BoardChangeListener,
+  type BoardState,
+  type DrawOp,
+} from './board'
 import { canonicalFingerprint } from '../crypto/dm'
 import {
   ensureSessionIdentity,
@@ -90,6 +102,27 @@ const connectedEngines = new Map<string, ManualPeerEngine>()
 
 /** Channel key of every engine that reached `connected` (callback routing). */
 const engineKeys = new WeakMap<ManualPeerEngine, string>()
+
+/**
+ * Issue #300 (task 3, spec §12.7) — the manual DM boards, keyed by the store
+ * key `manual:<canonical-fp>` (the issue's third board key space; the room
+ * engine holds `room:<roomId>` and `dm:<peerId>`, the signal swarm
+ * `dm:<fp>`). Pure-reducer state (`lib/p2p/board.ts` — the SAME reducer as
+ * every transport, no duplicated logic), lazily materialized on the first
+ * effective op, memory-only: the boards die in `disposeManualTransports`'
+ * pass (the RF-08 panic wipe and the RF-07 regeneration both come through
+ * it) and in the test reset. A post-connect LINK DROP keeps the board (the
+ * «desconectado» channel keeps its history in memory too); a fresh exchange
+ * retaking the channel continues the SAME board, and the peer's strokes
+ * catch up through the `draw` frame's `draw-req` ask.
+ */
+const manualBoards = new Map<string, BoardState | null>()
+
+/** Per-channel manual board-change subscriptions (the engines' listener mold). */
+const manualBoardChangeListeners = new Map<string, Set<BoardChangeListener>>()
+
+/** This side's catch-up ask budget, per channel (1/min, the swarm mold). */
+const manualBoardAskTimes = new Map<string, number[]>()
 
 /** Typing sweeper of the manual channels (mirror of the room-path timer). */
 let typingTimer: ReturnType<typeof setInterval> | null = null
@@ -239,6 +272,24 @@ async function createWiredEngine(
         const key = ref.current === null ? undefined : engineKeys.get(ref.current)
         if (key === undefined) return
         useAppStore.getState().markManualDmMessagesDelivered(key, ids)
+      },
+      // Issue #300 (task 3) — one validated board op from the peer's `draw`
+      // frame (the engine applied the parser gate and the per-action cap).
+      // The fold keys on the REMOTE's canonical fp (the channel's own key
+      // — the only possible sender on a 1:1 authenticated channel, so R4's
+      // author-scoping is structural here), and a `draw-req` is answered
+      // from this side's board through the engine's ≤ 6-frame reply.
+      onDrawOp: (op) => {
+        const engine = ref.current
+        const key = engine === null ? undefined : engineKeys.get(engine)
+        if (engine === null || engine === undefined || key === undefined) return
+        if (op.kind === 'draw-req') {
+          const board = manualBoards.get(key)
+          if (board === null || board === undefined || board.strokes.length === 0) return
+          engine.sendDrawLogBatches(takeLogBatches(board))
+          return
+        }
+        applyManualBoardOp(key, op, manualChannelPeerId(key))
       },
     },
     iceServers: useSettingsStore.getState().settings.iceServers,
@@ -404,12 +455,189 @@ export function sendManualDmTyping(key: string, on: boolean): void {
   connectedEngines.get(key)?.sendTyping(on)
 }
 
+// ---------------------------------------------------------------------------
+// Shared drawing board (issue #300, task 3, spec §12.7) — the manual path
+// ---------------------------------------------------------------------------
+
+/**
+ * Issue #300 (task 3) — the manual DM board engine. The board state lives
+ * HERE (module-side, keyed by the `manual:<canonical-fp>` store key — the
+ * engine stays transport-only: validate, cap, frame); the fold is the SAME
+ * pure reducer as every other transport. The remote's strokes author under
+ * the channel's own canonical fp (the `manual:` prefix stripped — a 1:1
+ * authenticated channel has exactly one possible sender, so R4's
+ * author-scoping is structural: its undo can only ever drop its own
+ * strokes); the local user's stroke author under their own canonical fp.
+ *
+ * Reception policy: NO mute gate exists on this path — manual peers are
+ * explicit blob accepts and no mute list covers them (the documented
+ * deviation); the engine's per-action rolling caps (the same figures as the
+ * swarms) plus the drop-whole parser are the whole policy. Zero chat
+ * effects (R5): no feed row, no receipt, no unread — a draw frame never
+ * touches the message pipeline.
+ */
+
+/** The canonical peer fp a manual channel key carries (the R4 author key). */
+function manualChannelPeerId(key: string): string {
+  return key.startsWith(MANUAL_DM_KEY_PREFIX) ? key.slice(MANUAL_DM_KEY_PREFIX.length) : key
+}
+
+/** The local author id (the own canonical fp), or null without an identity. */
+function ownManualAuthorId(): string | null {
+  const identity = getSessionIdentity()
+  if (identity === null) return null
+  return canonicalFingerprint(identity.identity.fingerprint)
+}
+
+/** Folds one validated op into the channel's board under `authorPeerId`. */
+function applyManualBoardOp(key: string, op: DrawOp, authorPeerId: string): void {
+  const before = manualBoards.get(key) ?? emptyBoard()
+  const next = applyDrawOp(before, op, authorPeerId)
+  if (next === before) return
+  manualBoards.set(key, next)
+  notifyManualBoardChange(key, next)
+}
+
+function notifyManualBoardChange(key: string, state: BoardState): void {
+  const listeners = manualBoardChangeListeners.get(key)
+  if (listeners === undefined) return
+  for (const listener of listeners) {
+    listener(state)
+  }
+}
+
+/**
+ * Issue #300 (task 3) — subscribes to one manual channel's board changes;
+ * returns the unsubscribe function (the engines' shared seam contract:
+ * effective ops only, reference-comparable state).
+ */
+export function onManualDmBoardChange(key: string, listener: BoardChangeListener): () => void {
+  let listeners = manualBoardChangeListeners.get(key)
+  if (listeners === undefined) {
+    listeners = new Set<BoardChangeListener>()
+    manualBoardChangeListeners.set(key, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) manualBoardChangeListeners.delete(key)
+  }
+}
+
+/**
+ * Issue #300 (task 3) — the manual channel's board as plain state for the
+ * UI: null before the first effective op (or for a key that never drew);
+ * otherwise the current `BoardState`. Read-only by convention.
+ */
+export function getManualDmBoardSnapshot(key: string): BoardState | null {
+  return manualBoards.get(key) ?? null
+}
+
+/**
+ * Issue #300 (task 3) — the manual board's send seam for a LOCAL op (R1):
+ * the validated op folds into the channel's board under the local canonical
+ * fp and goes out as the additive `draw` frame through the live engine.
+ * The local fold applies even while the link is down (draw alone locally —
+ * the strokes reach the peer at its next catch-up ask); the wire send is
+ * only possible through a connected engine (a single-use manual channel has
+ * no queue). `draw-req`/`draw-log` are protocol-internal and refuse. False
+ * without an identity or for an invalid op. Never throws.
+ */
+export function sendManualDmDrawOp(key: string, op: DrawOp): boolean {
+  const author = ownManualAuthorId()
+  if (author === null) return false
+  switch (op.kind) {
+    case 'draw': {
+      const stroke = parseStroke(op.stroke)
+      if (stroke === null) return false
+      applyManualBoardOp(key, { kind: 'draw', stroke }, author)
+      connectedEngines.get(key)?.sendDrawOp({ kind: 'draw', stroke })
+      return true
+    }
+    case 'draw-undo':
+      return sendManualDmDrawUndo(key, op.ids)
+    case 'draw-clear':
+      return sendManualDmDrawClear(key)
+    case 'draw-req':
+    case 'draw-log':
+      return false
+  }
+}
+
+/**
+ * Issue #300 (task 3) — the manual board's undo seam (R1/R4): drops the
+ * LOCAL user's own strokes from the channel's board and sends `draw-undo`
+ * through the live engine (the peer drops only strokes authored by this
+ * side's canonical fp).
+ */
+export function sendManualDmDrawUndo(key: string, ids: string[]): boolean {
+  const author = ownManualAuthorId()
+  if (author === null) return false
+  const validated = parseDrawUndo({ ids })
+  if (validated === null) return false
+  applyManualBoardOp(key, { kind: 'draw-undo', ids: validated }, author)
+  connectedEngines.get(key)?.sendDrawOp({ kind: 'draw-undo', ids: validated })
+  return true
+}
+
+/**
+ * Issue #300 (task 3) — the manual board's clear seam (R1/R4): wipes the
+ * LOCAL user's own strokes from the channel's board and sends `draw-clear`
+ * through the live engine — author-scoped everywhere.
+ */
+export function sendManualDmDrawClear(key: string): boolean {
+  const author = ownManualAuthorId()
+  if (author === null) return false
+  applyManualBoardOp(key, { kind: 'draw-clear' }, author)
+  connectedEngines.get(key)?.sendDrawOp({ kind: 'draw-clear' })
+  return true
+}
+
+/**
+ * Issue #300 (task 3) — the manual board's catch-up ask (the swarms'
+ * `requestBoardSync` mold): one `draw` frame `{kind: 'draw-req'}` through
+ * the live engine; the peer answers from its board with ≤ 6 `draw-log`
+ * frames (≤ 24 strokes ≤ 48 KiB each — a batch IS a frame here, single
+ * DataChannel messages). The same politeness budget (one ask per channel
+ * per rolling minute, the DRAW_REQ_RATE_CAP figure both sides agree on),
+ * consumed when the ask is ACCEPTED; refused without consuming while no
+ * live engine exists (a disconnected manual channel has no transport to
+ * carry the ask). Returns whether the ask was accepted. Never throws.
+ */
+export function requestManualDmBoardSync(key: string): boolean {
+  const engine = connectedEngines.get(key)
+  if (engine === undefined) return false
+  if (
+    !applyManualAskBudget(key)
+  ) {
+    return false
+  }
+  return engine.sendDrawRequest()
+}
+
+/** The ask-side rolling budget (the consumeRollingBudget mold, local). */
+function applyManualAskBudget(key: string): boolean {
+  const now = Date.now()
+  const windowStart = now - DRAW_REQ_RATE_WINDOW_MS
+  const recent = (manualBoardAskTimes.get(key) ?? []).filter((ts) => ts > windowStart)
+  if (recent.length >= DRAW_REQ_RATE_CAP) {
+    manualBoardAskTimes.set(key, recent)
+    return false
+  }
+  recent.push(now)
+  manualBoardAskTimes.set(key, recent)
+  return true
+}
+
 /**
  * Tears down every manual transport: pending flow first (cancelManualDm),
  * then every connected engine. `markDisconnected` flips the surviving store
  * channels to the RF-04 disconnected state — the regeneration path keeps
  * the dead channels listed (history in memory); the panic path relies on
- * the caller's store reset instead.
+ * the caller's store reset instead. Issue #300 (task 3, R2) — the boards
+ * die in the same pass (memory-only: the RF-08 panic wipe and the RF-07
+ * regeneration both come through here; a link drop does NOT — the
+ * «desconectado» channel keeps its board in memory like its history).
  */
 function disposeManualTransports(markDisconnected: boolean): void {
   cancelManualDm()
@@ -419,6 +647,9 @@ function disposeManualTransports(markDisconnected: boolean): void {
     connectedEngines.delete(key)
     if (markDisconnected) useAppStore.getState().setManualDmAvailable(key, false)
   }
+  manualBoards.clear()
+  manualBoardChangeListeners.clear()
+  manualBoardAskTimes.clear()
   if (typingTimer !== null) {
     clearInterval(typingTimer)
     typingTimer = null

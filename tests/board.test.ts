@@ -25,6 +25,7 @@ import {
   isDrawControlPayload,
   isValidBoardCoord,
   parseDrawBatch,
+  parseDrawOp,
   parseDrawUndo,
   parseStroke,
   takeLogBatches,
@@ -643,5 +644,43 @@ describe('takeLogBatches (issue #300: ≤ 24 strokes, ≤ 48 KiB measured, ≤ 6
     const batches = takeLogBatches(board)
     expect(batches).toHaveLength(1)
     expect(batches[0]!.map((s) => s.id)).toEqual(['normal'])
+  })
+})
+
+describe('parseDrawOp (issue #300 task 3: the manual draw frame validator)', () => {
+  it('validates every discriminant with the SAME room parsers', () => {
+    const s = stroke()
+    expect(parseDrawOp({ kind: 'draw', stroke: s })).toEqual({ kind: 'draw', stroke: s })
+    expect(parseDrawOp({ kind: 'draw-req' })).toEqual({ kind: 'draw-req' })
+    expect(parseDrawOp({ kind: 'draw-clear' })).toEqual({ kind: 'draw-clear' })
+    expect(parseDrawOp({ kind: 'draw-log', batch: [s] })).toEqual({ kind: 'draw-log', batch: [s] })
+    expect(parseDrawOp({ kind: 'draw-undo', ids: ['a', 'b', 'a'] })).toEqual({
+      kind: 'draw-undo',
+      ids: ['a', 'b'], // dedup'd through parseDrawUndo, first occurrence kept
+    })
+  })
+
+  it('drops whole on any violation (§7.3) — never a partial member', () => {
+    const junk: unknown[] = [
+      null,
+      42,
+      'draw',
+      [],
+      {},
+      { kind: 'other' }, // unknown discriminant
+      { kind: 'draw' }, // missing stroke
+      { kind: 'draw', stroke: { id: '' } }, // invalid stroke
+      { kind: 'draw-log' }, // missing batch
+      { kind: 'draw-log', batch: [] }, // empty batch
+      { kind: 'draw-log', batch: [stroke(), stroke({ pts: [1.5, 2] })] }, // one bad member → WHOLE batch drops
+      { kind: 'draw-undo' }, // missing ids
+      { kind: 'draw-undo', ids: [] }, // empty ids
+    ]
+    for (const raw of junk) {
+      expect(parseDrawOp(raw)).toBeNull()
+    }
+    // The §7.3 additive convention holds: unknown extra fields are ignored,
+    // so a draw-clear carrying junk alongside passes.
+    expect(parseDrawOp({ kind: 'draw-clear', extra: 'field' })).toEqual({ kind: 'draw-clear' })
   })
 })

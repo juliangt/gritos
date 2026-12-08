@@ -8,6 +8,23 @@ import {
   type Envelope,
 } from './protocol'
 import {
+  DRAW_CLEAR_RATE_CAP,
+  DRAW_CLEAR_RATE_WINDOW_MS,
+  DRAW_LOG_RATE_CAP,
+  DRAW_LOG_RATE_WINDOW_MS,
+  DRAW_RATE_CAP,
+  DRAW_RATE_WINDOW_MS,
+  DRAW_REQ_RATE_CAP,
+  DRAW_REQ_RATE_WINDOW_MS,
+  DRAW_UNDO_RATE_CAP,
+  DRAW_UNDO_RATE_WINDOW_MS,
+  parseDrawOp,
+  parseDrawUndo,
+  parseStroke,
+  type DrawOp,
+  type Stroke,
+} from './board'
+import {
   base64ToBytes,
   bytesToBase64,
   canonicalFingerprint,
@@ -120,6 +137,40 @@ export const RAW_PUBLIC_KEY_LENGTH = 65
 
 /** Data channel label; carries JSON text frames only (§12.2). */
 const DATA_CHANNEL_LABEL = 'gritos-dm'
+
+/**
+ * Issue #300 (task 3) — the fixed budget key of the draw frames' rolling
+ * caps: the channel is 1:1 (one peer per engine), so one key is the whole
+ * key space; the map shape keeps roomManager's `consumeRollingBudget`
+ * rolling semantics without importing it (the CONNECT_GUARD_MS
+ * deliberately-not-imported reasoning).
+ */
+const MANUAL_DRAW_BUDGET_KEY = 'remote-peer'
+
+/**
+ * The rolling-budget discipline of every receive-path cap (the roomManager
+ * `consumeRollingBudget` mold, deliberately local — importing roomManager
+ * would drag Trystero and the stores into this module's graph): `cap`
+ * timestamps per key inside the rolling `windowMs`, sliding; true when a
+ * slot was consumed.
+ */
+function consumeRollingBudgetLocal(
+  times: Map<string, number[]>,
+  key: string,
+  cap: number,
+  windowMs: number,
+): boolean {
+  const now = Date.now()
+  const windowStart = now - windowMs
+  const recent = (times.get(key) ?? []).filter((ts) => ts > windowStart)
+  if (recent.length >= cap) {
+    times.set(key, recent)
+    return false
+  }
+  recent.push(now)
+  times.set(key, recent)
+  return true
+}
 
 // ---------------------------------------------------------------------------
 // Typed errors
@@ -481,6 +532,13 @@ export interface ManualPeerCallbacks {
   onTyping?: (on: boolean) => void
   /** The peer's ✓✓ receipt batch (§7.1 validated `ids`). */
   onReceipt?: (ids: string[]) => void
+  /**
+   * Issue #300 (task 3) — one validated board op from the peer's `draw`
+   * frame (post-parser, post-cap; the manager folds it into the keyed
+   * board). Includes `draw-req` — the manager answers it from its board
+   * through `sendDrawLogBatches`.
+   */
+  onDrawOp?: (op: DrawOp) => void
 }
 
 export interface ManualPeerEngineOptions {
@@ -504,7 +562,16 @@ export interface ManualPeerEngineOptions {
 /**
  * One manual DM exchange. Owns exactly one RTCPeerConnection and one data
  * channel; speaks the §12.2 wire framing — JSON text frames, one message
- * per frame: `{"action": "dm"|"typing"|"receipt", "payload": …}`.
+ * per frame: `{"action": "dm"|"typing"|"receipt"|"draw", "payload": …}`.
+ * Issue #300 (task 3, spec §12.7) adds the ONE additive `'draw'` frame: its
+ * payload is the board module's `DrawOp` union itself (the `kind`
+ * discriminant rides the payload — the substitute for the Trystero action
+ * names the swarms use), validated by `parseDrawOp` — the SAME pure parsers
+ * as every other transport, drop-whole on any violation, never disturbing
+ * the `dm`/`typing`/`receipt` routing around it. There is no mute gate on
+ * this path (documented limitation: manual peers are explicit blob
+ * accepts — no mute list exists for them), so the rolling receive caps and
+ * the 1:1 authenticated channel are the whole reception policy.
  *
  * Addressing without a Trystero peerId: envelope `from`/`to` carry the
  * canonical identity fingerprints (the channel is keyed by fingerprint per
@@ -527,6 +594,18 @@ export class ManualPeerEngine {
   private keyPromise: Promise<CryptoKey> | null = null
   /** §7.3 dedup window of the manual path — same cap as the room routes. */
   private readonly seenIds = new BoundedSeenIds()
+  /**
+   * Issue #300 (task 3) — the draw frames' rolling receive budgets (one per
+   * action, the SAME figures as the room/signal engines; the channel is 1:1
+   * so one peer is the whole key space — the map-plus-constant-key shape
+   * keeps the roomManager discipline's exact rolling semantics without
+   * importing it, the CONNECT_GUARD_MS not-imported reasoning).
+   */
+  private readonly drawTimes = new Map<string, number[]>()
+  private readonly drawReqTimes = new Map<string, number[]>()
+  private readonly drawLogTimes = new Map<string, number[]>()
+  private readonly drawUndoTimes = new Map<string, number[]>()
+  private readonly drawClearTimes = new Map<string, number[]>()
   private pendingReceipts: string[] = []
   private receiptTimer: ReturnType<typeof setTimeout> | null = null
   private gatherTimer: ReturnType<typeof setTimeout> | null = null
@@ -738,6 +817,107 @@ export class ManualPeerEngine {
   sendTyping(on: boolean): void {
     if (this.state !== 'connected') return
     this.sendFrame('typing', { on, dm: true })
+  }
+
+  // -- Board surface (issue #300, task 3, spec §12.7) ------------------------
+
+  /**
+   * Sends one LOCAL board op as the additive `draw` frame (payload = the
+   * `DrawOp` union with its `kind` discriminant). The stroke/ids pass the
+   * SAME pure parsers as the receive path (one validation gate both
+   * directions — an invalid op is refused, false); `draw-req`/`draw-log`
+   * are protocol-internal and refuse (the catch-up has its own methods).
+   * False before `connected` — a single-use manual channel has no §10.3
+   * queue to hide behind (the sendDm deviation, applied verbatim). The
+   * caller folds the op into its own board state; the engine is
+   * transport-only (stateless board).
+   */
+  sendDrawOp(op: DrawOp): boolean {
+    switch (op.kind) {
+      case 'draw': {
+        const stroke = parseStroke(op.stroke)
+        if (stroke === null) return false
+        return this.sendDrawFrame({ kind: 'draw', stroke })
+      }
+      case 'draw-undo': {
+        const ids = parseDrawUndo({ ids: op.ids })
+        if (ids === null) return false
+        return this.sendDrawFrame({ kind: 'draw-undo', ids })
+      }
+      case 'draw-clear':
+        return this.sendDrawFrame({ kind: 'draw-clear' })
+      case 'draw-req':
+      case 'draw-log':
+        return false
+    }
+  }
+
+  /**
+   * Sends the catch-up ask `{kind: 'draw-req'}` (the board-open ask; the
+   * RECEIVE side is capped at DRAW_REQ_RATE_CAP/min, so honest callers
+   * pace their asks by the same figure). False before `connected`.
+   */
+  sendDrawRequest(): boolean {
+    return this.sendDrawFrame({ kind: 'draw-req' })
+  }
+
+  /**
+   * Sends pre-cut `draw-log` batches (the caller packs them with
+   * `takeLogBatches` — ≤ 24 strokes and ≤ 48 KiB measured each, ≤ 6 per
+   * answer), one `draw` frame per batch: single DataChannel messages, so a
+   * batch IS a frame and the answer is ≤ 6 frames. Returns how many frames
+   * went out (0 before `connected`).
+   */
+  sendDrawLogBatches(batches: readonly Stroke[][]): number {
+    let sent = 0
+    for (const batch of batches) {
+      if (this.sendDrawFrame({ kind: 'draw-log', batch })) sent += 1
+    }
+    return sent
+  }
+
+  /** One `draw` frame dispatch; false before `connected` or on a dead channel. */
+  private sendDrawFrame(payload: DrawOp): boolean {
+    if (this.state !== 'connected') return false
+    const channel = this.channel
+    if (channel === null || channel.readyState !== 'open') return false
+    try {
+      channel.send(JSON.stringify({ action: 'draw', payload }))
+      return true
+    } catch {
+      // Channel closed mid-flight (peer dropped): best-effort send policy.
+      return false
+    }
+  }
+
+  /**
+   * Receive path of the `draw` frame (issue #300): the per-action rolling
+   * cap first (the flood cannot even pay the parse), then `parseDrawOp`
+   * (the SAME pure parsers, drop-whole — an invalid frame is silently
+   * discarded and the `dm`/`typing`/`receipt` routing around it is
+   * untouched), then the validated op reaches the manager through
+   * `onDrawOp`. No mute gate exists on this path (documented: manual peers
+   * are explicit accepts — the caps and the 1:1 authenticated channel are
+   * the whole policy).
+   */
+  private handleDrawFrame(payload: unknown): void {
+    const kind = (payload as { kind?: unknown } | null)?.kind
+    const budget =
+      kind === 'draw-req'
+        ? { map: this.drawReqTimes, cap: DRAW_REQ_RATE_CAP, windowMs: DRAW_REQ_RATE_WINDOW_MS }
+        : kind === 'draw-log'
+          ? { map: this.drawLogTimes, cap: DRAW_LOG_RATE_CAP, windowMs: DRAW_LOG_RATE_WINDOW_MS }
+          : kind === 'draw-undo'
+            ? { map: this.drawUndoTimes, cap: DRAW_UNDO_RATE_CAP, windowMs: DRAW_UNDO_RATE_WINDOW_MS }
+            : kind === 'draw-clear'
+              ? { map: this.drawClearTimes, cap: DRAW_CLEAR_RATE_CAP, windowMs: DRAW_CLEAR_RATE_WINDOW_MS }
+              : { map: this.drawTimes, cap: DRAW_RATE_CAP, windowMs: DRAW_RATE_WINDOW_MS }
+    if (!consumeRollingBudgetLocal(budget.map, MANUAL_DRAW_BUDGET_KEY, budget.cap, budget.windowMs)) {
+      return
+    }
+    const op = parseDrawOp(payload)
+    if (op === null) return
+    this.callbacks.onDrawOp?.(op)
   }
 
   // -- Teardown ---------------------------------------------------------------
@@ -978,7 +1158,7 @@ export class ManualPeerEngine {
     return key
   }
 
-  private sendFrame(action: 'dm' | 'typing' | 'receipt', payload: unknown): void {
+  private sendFrame(action: 'dm' | 'typing' | 'receipt' | 'draw', payload: unknown): void {
     const channel = this.channel
     if (channel === null || channel.readyState !== 'open') return
     try {
@@ -1002,6 +1182,10 @@ export class ManualPeerEngine {
     if (frame.action === 'dm') this.handleDmFrame(frame.payload)
     else if (frame.action === 'typing') this.handleTypingFrame(frame.payload)
     else if (frame.action === 'receipt') this.handleReceiptFrame(frame.payload)
+    // Issue #300 (task 3) — the ONE additive board frame, validated by the
+    // SAME pure parsers (parseDrawOp), drop-whole; an invalid draw frame
+    // never disturbs the dm/typing/receipt routing around it.
+    else if (frame.action === 'draw') this.handleDrawFrame(frame.payload)
   }
 
   /** Room-path parity: parse → self filter → freshness+dedup → decrypt. */
