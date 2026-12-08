@@ -108,6 +108,45 @@ export const DRAW_LOG_MAX_BATCHES = 6
 /** §12.7 — minimum spacing between one peer's `draw-req` asks (the `hist-req` mold: 1/min). */
 export const DRAW_REQ_MIN_INTERVAL_MS = 60_000
 
+/**
+ * §12.7 — the RECEIVE-side `draw-req` cap, per peer per rolling window (the
+ * `HISTORY_REQ_RATE_CAP` mold). The SAME numbers bound the local ask side
+ * (`requestBoardSync`'s per-room politeness budget — one catch-up ask per
+ * room per minute), so asker and receiver agree on the figure.
+ */
+export const DRAW_REQ_RATE_CAP = 1
+
+/** Rolling window over which DRAW_REQ_RATE_CAP applies. */
+export const DRAW_REQ_RATE_WINDOW_MS = 60_000
+
+/**
+ * §12.7 — the RECEIVE-side `draw-log` cap: at most this many batches per peer
+ * per rolling window (the `HISTORY_RATE_CAP` mold — with the batch count cap
+ * this bounds catch-up ingestion at 6 × 24 = 144 strokes/min/peer).
+ */
+export const DRAW_LOG_RATE_CAP = 6
+
+/** Rolling window over which DRAW_LOG_RATE_CAP applies. */
+export const DRAW_LOG_RATE_WINDOW_MS = 60_000
+
+/**
+ * §12.7 — the RECEIVE-side `draw-undo` cap, per peer per rolling window (the
+ * REACT_RATE_CAP figure: undo bursts are human-scale, a flooder is not).
+ */
+export const DRAW_UNDO_RATE_CAP = 30
+
+/** Rolling window over which DRAW_UNDO_RATE_CAP applies. */
+export const DRAW_UNDO_RATE_WINDOW_MS = 60_000
+
+/**
+ * §12.7 — the RECEIVE-side `draw-clear` cap, per peer per rolling window
+ * (the REACT_RATE_CAP figure, same reasoning as DRAW_UNDO_RATE_CAP).
+ */
+export const DRAW_CLEAR_RATE_CAP = 30
+
+/** Rolling window over which DRAW_CLEAR_RATE_CAP applies. */
+export const DRAW_CLEAR_RATE_WINDOW_MS = 60_000
+
 /** §12.7 — at most this many stroke ids per `draw-undo`. */
 export const DRAW_UNDO_MAX_IDS = 20
 
