@@ -1,5 +1,6 @@
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { RefreshIcon } from '../common/icons'
 import { NICKNAME_MAX_LENGTH } from '../../lib/nickname'
 import { useT } from '../../i18n/index'
 
@@ -65,10 +66,10 @@ export function NicknameInput(props: {
             disabled={disabled}
             aria-label={t('onboarding.surpriseButton')}
             title={t('onboarding.surpriseButton')}
-            className={buttonStyle('ghost', 'px-1.5 text-lg leading-none text-muted hover:text-text') + ` ${HIT_AREA}`}
+            className={buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`}
           >
             {/* Decoration only — the accessible name states the action. */}
-            <span aria-hidden="true">🎲</span>
+            <RefreshIcon size={16} />
           </button>
         )}
       </div>

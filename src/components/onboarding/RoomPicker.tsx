@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { SegmentedControl } from '../common/SegmentedControl'
-import { EyeIcon, EyeOffIcon } from '../common/icons'
+import { EyeIcon, EyeOffIcon, RefreshIcon } from '../common/icons'
 import { isDefaultRoomDraft } from '../../lib/roomNames'
 import { useT } from '../../i18n/index'
 import { useSettingsStore } from '../../stores/useSettingsStore'
@@ -242,12 +242,11 @@ export function RoomPicker({
               aria-label={t('onboarding.roomSurpriseAria')}
               title={t('onboarding.roomSurpriseAria')}
               className={
-                buttonStyle('ghost', 'px-1.5 text-lg leading-none text-muted hover:text-text') +
-                ` ${HIT_AREA}`
+                buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`
               }
             >
               {/* Decoration only — the accessible name states the action. */}
-              <span aria-hidden="true">🎲</span>
+              <RefreshIcon size={16} />
             </button>
           </div>
           {/* The join popover's live normalization preview, verbatim: the
