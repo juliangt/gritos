@@ -6,6 +6,7 @@ import { useAppStore } from '../src/stores/useAppStore'
 import { clearDmKeyCache, deriveDmKeyV3 } from '../src/lib/crypto/dm'
 import { computeFingerprint } from '../src/lib/crypto/identity'
 import { openChunk, sealChunk } from '../src/lib/crypto/chunkCipher'
+import { sha256Hex } from '../src/lib/crypto/hashes'
 import {
   fakePeerJoins,
   installFakeTrystero,
@@ -209,6 +210,7 @@ async function deliverFileFromA(options: DeliverOptions): Promise<{
     mime: options.mime ?? 'text/plain',
     chunks,
     enc: sealKey !== null,
+    hash: await sha256Hex(bytes),
   }
   const transferKey = files.transferKeyOf(A.id, id)
   const offered = new Promise<FileMeta>((resolve) => {
@@ -267,6 +269,10 @@ async function deliverFileFromA(options: DeliverOptions): Promise<{
     const doneRecord = files.getFileTransferRecord(transferKey)
     expect(doneRecord?.state).toBe('done')
     expect(doneRecord?.transferred).toBe(chunks)
+    // Issue #299 — the announced hash was verified against the assembled
+    // plaintext and the record says so (every offer this helper builds
+    // carries the true hash, so completion here is always a match).
+    expect(doneRecord?.hashVerified).toBe(true)
     const blob = blobRegistry.get(url as string)
     expect(blob).toBeDefined()
     const assembled = new Uint8Array(await (blob as Blob).arrayBuffer())
@@ -304,6 +310,9 @@ async function driveManagerSender(
   expect(meta.size).toBe(bytes.length)
   expect(meta.chunks).toBe(Math.ceil(bytes.length / files.FILE_CHUNK_PAYLOAD_BYTES))
   expect(meta.enc).toBe(aSideKey !== null)
+  // Issue #299 — the sender digests the exact plaintext it is about to
+  // slice: the announced hash is the SHA-256 of the wire content.
+  expect(meta.hash).toBe(await sha256Hex(bytes))
   expect(files.getFileTransferRecord(outcome.key)?.state).toBe('offer')
 
   // Peer A accepts: the first ack IS the acceptance (§12.4).
@@ -350,6 +359,9 @@ async function driveManagerSender(
   expect(record?.state).toBe('done')
   expect(record?.transferred).toBe(chunks)
   expect(record?.url).toBeNull() // senders mint no URL
+  // Issue #299 — verification is receiver-only: a sender's record never
+  // claims it, whatever its announced hash.
+  expect(record?.hashVerified).toBe(false)
   return outcome
 }
 
@@ -436,6 +448,33 @@ describe('parseFileMeta (§12.4 contract)', () => {
     expect(files.parseFileMeta({ ...base, name: 'a', chunks: 2, enc: 'yes' })).toBeNull()
   })
 
+  it('accepts a valid 64-char lowercase hex hash and an absent one (legacy)', () => {
+    // The classic vector: sha256("abc").
+    const good = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    const withHash = files.parseFileMeta({ ...base, name: 'a', chunks: 2, hash: good })
+    expect(withHash).toEqual({ ...base, name: 'a', chunks: 2, hash: good })
+    // Issue #299 mixed builds: a pre-hash sender's meta (no hash at all)
+    // stays valid.
+    const legacy = files.parseFileMeta({ ...base, name: 'a', chunks: 2 })
+    expect(legacy?.hash).toBeUndefined()
+  })
+
+  it('drops the whole meta on a malformed hash (uppercase, length, non-hex, non-string)', () => {
+    const good = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    const withHash = (hash: unknown): Record<string, unknown> => ({
+      ...base,
+      name: 'a',
+      chunks: 2,
+      hash,
+    })
+    expect(files.parseFileMeta(withHash(good.toUpperCase()))).toBeNull()
+    expect(files.parseFileMeta(withHash(good.slice(1)))).toBeNull() // 63 chars
+    expect(files.parseFileMeta(withHash(`${good}a`))).toBeNull() // 65 chars
+    expect(files.parseFileMeta(withHash('g'.repeat(64)))).toBeNull() // non-hex chars
+    expect(files.parseFileMeta(withHash(123))).toBeNull() // non-string
+    expect(files.parseFileMeta(withHash(null))).toBeNull()
+  })
+
   it('rejects non-object payloads and empty ids', () => {
     expect(files.parseFileMeta(null)).toBeNull()
     expect(files.parseFileMeta('meta')).toBeNull()
@@ -465,10 +504,14 @@ describe('sendFileTransfer — local refusals (nothing on the wire)', () => {
   it('refuses files over the 20 MB cap and empty files', async () => {
     const { roomId } = await joinPublicRoomWithA({ openDm: true })
     const big = new File([patternBytes(files.MAX_FILE_BYTES + 1)], 'grande.bin')
+    // Issue #299 (Option A): the cap check fires BEFORE the one read — an
+    // oversized file is never read, so it is never hashed either.
+    const read = vi.spyOn(big, 'arrayBuffer')
     expect(await files.sendFileTransfer(roomId, A.id, big, 'room')).toEqual({
       ok: false,
       reason: 'file-too-big',
     })
+    expect(read).not.toHaveBeenCalled()
     const empty = new File([new Uint8Array(0)], 'vacio.bin')
     expect(await files.sendFileTransfer(roomId, A.id, empty, 'room')).toEqual({
       ok: false,
@@ -773,6 +816,231 @@ describe('happy paths (§12.4, byte-exact end to end)', () => {
     unsubscribe()
     expect(progress[progress.length - 1]).toBe(1)
     expect(onProgress).toHaveBeenLastCalledWith(meta.chunks, meta.chunks)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Content hash (issue #299, §12.4) — the wire digest and its contracts
+// ---------------------------------------------------------------------------
+
+describe('content hash (issue #299, §12.4)', () => {
+  it('announces the SHA-256 of the exact plaintext content (known vector)', async () => {
+    const { roomId, room } = await joinPublicRoomWithA()
+    // The classic vector: sha256("abc").
+    const bytes = new TextEncoder().encode('abc')
+    const file = new File([bytes], 'abc.txt')
+    const outcome = await files.sendFileTransfer(roomId, A.id, file, 'room')
+    if (!outcome.ok) throw new Error('refused')
+    const meta = room.lastSend('file-meta').data as FileMeta
+    expect(meta.hash).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+    // And the bytes that actually travel digest back to the announced value.
+    room.receive('file-ack', { id: meta.id, nextSeq: 1, grant: 8 }, A.id)
+    await vi.waitFor(() => expect(chunkSendsOf(room).length).toBe(1))
+    const frame = chunkSendsOf(room)[0]?.data as Uint8Array
+    expect(await sha256Hex(frame.subarray(12))).toBe(meta.hash)
+  })
+
+  it('keeps the emitted meta inert for old builds picking only known keys', async () => {
+    const { roomId, room } = await joinPublicRoomWithA({ openDm: true })
+    const file = new File([patternBytes(10)], 'a.txt')
+    const outcome = await files.sendFileTransfer(roomId, A.id, file, 'dm')
+    if (!outcome.ok) throw new Error('refused')
+    const meta = room.lastSend('file-meta').data as FileMeta
+    expect(typeof meta.hash).toBe('string')
+    // An old build's known-key read of the emitted JSON yields exactly the
+    // pre-#299 shape — and that projection still validates (the absent-hash
+    // path), so the extra key changes nothing for mixed builds.
+    const legacy = {
+      id: meta.id,
+      name: meta.name,
+      size: meta.size,
+      mime: meta.mime,
+      chunks: meta.chunks,
+      enc: meta.enc,
+    }
+    expect(files.parseFileMeta(legacy)).toEqual(legacy)
+    expect(files.parseFileMeta({ ...legacy, hash: meta.hash })).toEqual({
+      ...legacy,
+      hash: meta.hash,
+    })
+  })
+
+  it('drops an incoming meta with a malformed hash whole and silently', async () => {
+    const { room } = await joinPublicRoomWithA()
+    const offers: unknown[] = []
+    files.onFileOffer((_, __, meta) => offers.push(meta))
+    room.receive(
+      'file-meta',
+      {
+        id: crypto.randomUUID(),
+        name: 'tramposo.bin',
+        size: 10,
+        mime: '',
+        chunks: 1,
+        enc: false,
+        hash: 'ZZ-not-hex',
+      },
+      A.id,
+    )
+    await flushCrypto()
+    expect(offers).toHaveLength(0)
+    expect(Object.keys(files.getFileTransfers())).toHaveLength(0)
+    // Not even a rejection: invalid metas are dropped whole (§7.3).
+    expect(room.action('file-abort').sends).toHaveLength(0)
+  })
+
+  it('receiver verifies the announced hash at completion and marks the record hashVerified', async () => {
+    const { roomId, room } = await joinPasswordRoomWithA()
+    const key = await manager.resolveTransferKey({ kind: 'room', roomId })
+    if (key === null) throw new Error('no room key')
+    // Sealed mode: the digest runs over the DECRYPTED slices (2.5 chunks —
+    // full slices plus the exact tail).
+    const bytes = patternBytes(files.FILE_CHUNK_PAYLOAD_BYTES * 2 + 500)
+    const { url, transferKey } = await deliverFileFromA({ roomId, room, bytes, sealKey: key })
+    const record = files.getFileTransferRecord(transferKey)
+    expect(record?.state).toBe('done')
+    expect(record?.hashVerified).toBe(true)
+    // The verified file keeps its usable object URL.
+    expect(record?.url).toBe(url)
+    expect(blobRegistry.get(url)?.size).toBe(bytes.length)
+    expect(revokedUrls).not.toContain(url)
+  })
+
+  it('fails with checksum-mismatch when the content does not match the announced hash', async () => {
+    const { room } = await joinPublicRoomWithA()
+    const bytes = patternBytes(files.FILE_CHUNK_PAYLOAD_BYTES + 10) // 2 chunks
+    const id = crypto.randomUUID()
+    const meta: FileMeta = {
+      id,
+      name: 'mentiroso.bin',
+      size: bytes.length,
+      mime: '',
+      chunks: 2,
+      enc: false,
+      // A VALID 64-char hex that is not the SHA-256 of the content below:
+      // the metadata lies, and the byte-sum completeness test cannot see it.
+      hash: await sha256Hex(patternBytes(999)),
+    }
+    room.receive('file-meta', meta, A.id)
+    await flushCrypto()
+    const transferKey = files.transferKeyOf(A.id, id)
+    await expect(files.acceptFileTransfer(transferKey)).resolves.toBe(true)
+    const failed: string[] = []
+    files.onFileFailed((_rid, peerId, failedId, reason) => {
+      if (peerId === A.id && failedId === id) failed.push(reason)
+    })
+    const fileId = await fileIdOf(id)
+    for (let seq = 1; seq <= 2; seq += 1) {
+      const plain = bytes.slice(
+        (seq - 1) * files.FILE_CHUNK_PAYLOAD_BYTES,
+        seq * files.FILE_CHUNK_PAYLOAD_BYTES,
+      )
+      room.receive('file-chunk', makeFrame(fileId, seq, plain), A.id)
+      await tick()
+    }
+    // The digest runs inside the async chunk pipeline — wait for it.
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(transferKey)
+      expect(record?.state).toBe('failed')
+      expect(record?.failureReason).toBe('checksum-mismatch')
+      expect(record?.url).toBeNull()
+    })
+    expect(failed).toEqual(['checksum-mismatch'])
+    // Mint-never, not mint-then-revoke: no object URL was ever created, so
+    // there is nothing in the registry and nothing to revoke.
+    expect(blobRegistry.size).toBe(0)
+    expect(revokedUrls).toHaveLength(0)
+    // The grant-0 ack never left: the wire must not read "delivered".
+    const finalAcks = ackSendsOf(room).filter((send) => {
+      const data = send.data as { id: string; grant: number }
+      return data.id === id && data.grant === 0
+    })
+    expect(finalAcks).toHaveLength(0)
+    // The sender is told so it does not stall out.
+    expect(room.action('file-abort').sends).toEqual([
+      { data: { id }, options: { target: A.id } },
+    ])
+  })
+
+  it('fails with checksum-mismatch when a chunk is corrupted in transit (the real catch)', async () => {
+    const { roomId, room } = await joinPublicRoomWithA()
+    // Exactly 2 chunks (2 × slice): the flipped byte must stay INSIDE the
+    // per-seq length discipline so the digest, not size-limit, catches it.
+    const bytes = patternBytes(files.FILE_CHUNK_PAYLOAD_BYTES * 2)
+    // The offer announces the TRUE hash of the content.
+    const { transferKey, fileId } = await deliverFileFromA({
+      roomId,
+      room,
+      bytes,
+      sealKey: null,
+      autoAccept: false,
+    })
+    await expect(files.acceptFileTransfer(transferKey)).resolves.toBe(true)
+    room.receive(
+      'file-chunk',
+      makeFrame(fileId, 1, bytes.slice(0, files.FILE_CHUNK_PAYLOAD_BYTES)),
+      A.id,
+    )
+    await tick()
+    // Chunk 2 flips one cleartext byte on the wire — exactly the corruption
+    // a DTLS-only public room cannot catch on its own.
+    const tampered = Uint8Array.from(bytes.slice(files.FILE_CHUNK_PAYLOAD_BYTES))
+    tampered[0] ^= 0xff
+    room.receive('file-chunk', makeFrame(fileId, 2, tampered), A.id)
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(transferKey)
+      expect(record?.state).toBe('failed')
+      expect(record?.failureReason).toBe('checksum-mismatch')
+      expect(record?.url).toBeNull()
+    })
+    expect(blobRegistry.size).toBe(0)
+  })
+
+  it('a legacy (absent-hash) offer completes silently with no verified flag', async () => {
+    const { room } = await joinPublicRoomWithA()
+    const bytes = patternBytes(files.FILE_CHUNK_PAYLOAD_BYTES + 10)
+    const id = crypto.randomUUID()
+    // No `hash` key at all: a pre-#299 sender. parseFileMeta accepted it
+    // (mixed builds) and completion must proceed EXACTLY as before — no
+    // verification, no flag, no visible difference.
+    const meta: FileMeta = {
+      id,
+      name: 'viejo.bin',
+      size: bytes.length,
+      mime: '',
+      chunks: 2,
+      enc: false,
+    }
+    room.receive('file-meta', meta, A.id)
+    await flushCrypto()
+    const transferKey = files.transferKeyOf(A.id, id)
+    await expect(files.acceptFileTransfer(transferKey)).resolves.toBe(true)
+    const fileId = await fileIdOf(id)
+    for (let seq = 1; seq <= 2; seq += 1) {
+      const plain = bytes.slice(
+        (seq - 1) * files.FILE_CHUNK_PAYLOAD_BYTES,
+        seq * files.FILE_CHUNK_PAYLOAD_BYTES,
+      )
+      room.receive('file-chunk', makeFrame(fileId, seq, plain), A.id)
+      await tick()
+    }
+    await vi.waitFor(() => {
+      const record = files.getFileTransferRecord(transferKey)
+      expect(record?.state).toBe('done')
+      expect(record?.transferred).toBe(2)
+    })
+    const record = files.getFileTransferRecord(transferKey)
+    expect(record?.hashVerified).toBe(false)
+    expect(record?.url).toMatch(/^blob:/)
+    // Completion proceeds exactly as today: the final grant-0 ack leaves and
+    // the assembled blob is the announced content.
+    const finalAcks = ackSendsOf(room).filter((send) => {
+      const data = send.data as { id: string; grant: number }
+      return data.id === id && data.grant === 0
+    })
+    expect(finalAcks).toHaveLength(1)
+    const blob = blobRegistry.get(record?.url as string)
+    expectBytesEqual(new Uint8Array(await (blob as Blob).arrayBuffer()), bytes)
   })
 })
 

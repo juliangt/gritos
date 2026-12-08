@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Modal } from '../common/Modal'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -6,22 +6,27 @@ import { StyledSelect } from '../common/StyledSelect'
 import { formatFileSize } from '../../lib/fileSize'
 import { useT } from '../../i18n/index'
 import { fileRecipientDmText, fileRefusalText } from '../settings/messages'
-import type { SendFileOutcome } from '../../lib/p2p/fileTransfer'
+import { MAX_FILE_BYTES, type SendFileOutcome } from '../../lib/p2p/fileTransfer'
+import { sha256Hex } from '../../lib/crypto/hashes'
+import { FileHashLine } from './FileTransferCards'
 
 /**
  * Issue #103 phase 4 — the pre-send dialog behind the composer's attachment
  * button (room and DM modes, §12.4's explicit consent on the SENDING side
- * too): a styled file picker, then the file's name/size/mime, the
- * encryption notice — room key for a password room, the exact §12.4
- * DTLS-only warning for a public room, DM key in DM mode — and the recipient
- * scope: a native select (the TTL-selector precedent, keyboard-operable by
- * construction) limited to the room's connected peers in room mode, the
- * fixed peer in DM mode. Send delegates to the caller's seam (the real
- * engine through `useFileTransfers`) and closes on success; a local refusal
- * surfaces inline with the engine's own reason wording and the dialog stays
- * open to correct the pick. Cancel, Esc and the backdrop all close without
- * sending anything. Manual (trackerless) DM channels never open this
- * dialog: the file engine rides Trystero rooms only (issue #97 separation).
+ * too): a styled file picker, then the file's name/size/mime, the content
+ * hash (issue #299, task 3 — the same truncated + full-copy disclosure the
+ * receiver's consent card shows, so the sender can read it out or compare
+ * out of band BEFORE sending), the encryption notice — room key for a
+ * password room, the exact §12.4 DTLS-only warning for a public room, DM key
+ * in DM mode — and the recipient scope: a native select (the TTL-selector
+ * precedent, keyboard-operable by construction) limited to the room's
+ * connected peers in room mode, the fixed peer in DM mode. Send delegates to
+ * the caller's seam (the real engine through `useFileTransfers`) and closes
+ * on success; a local refusal surfaces inline with the engine's own reason
+ * wording and the dialog stays open to correct the pick. Cancel, Esc and the
+ * backdrop all close without sending anything. Manual (trackerless) DM
+ * channels never open this dialog: the file engine rides Trystero rooms only
+ * (issue #97 separation).
  */
 export function FileSendDialog(props: {
   open: boolean
@@ -45,6 +50,8 @@ export function FileSendDialog(props: {
   const [refusal, setRefusal] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [peerId, setPeerId] = useState<string | null>(props.peers?.[0]?.id ?? null)
+  // Issue #299 (task 3) — the preview's content hash, null until digested.
+  const [hash, setHash] = useState<string | null>(null)
 
   // Every open is a fresh decision: the previous file, refusal and peer
   // pick never survive a close (memory-only, like the TTL selector). Every
@@ -55,6 +62,7 @@ export function FileSendDialog(props: {
     setFile(null)
     setRefusal(null)
     setSending(false)
+    setHash(null) // issue #299 — the preview hash dies with the dialog
     setPeerId(props.peers?.[0]?.id ?? null)
     props.onClose()
   }
@@ -67,6 +75,32 @@ export function FileSendDialog(props: {
       : t('files.encWarningPublic')
 
   const noPeers = !dmMode && (props.peers === undefined || props.peers.length === 0)
+
+  // Issue #299 (task 3) — the pre-send hash: computed on file selection the
+  // same way the engine computes it at offer time (one read of the chosen
+  // File into a bounded buffer, digested through the §9.1 crypto LEAF
+  // `sha256Hex` — the component never touches `crypto.subtle`, R1). The
+  // reset itself lives in the change/close handlers (no setState inside the
+  // effect); the 20 MB cap gates the read — an oversized file is refused on
+  // send anyway, so its hash is never needed. A failed read leaves the line
+  // honestly absent (the engine ships its own freshly computed hash on send
+  // regardless); the stale flag drops a slow read of a replaced file.
+  useEffect(() => {
+    if (file === null || file.size > MAX_FILE_BYTES) return
+    let stale = false
+    void file
+      .arrayBuffer()
+      .then((buffer) => sha256Hex(new Uint8Array(buffer)))
+      .then((digest) => {
+        if (!stale) setHash(digest)
+      })
+      .catch(() => {
+        // No digest, no line — never a placeholder hash.
+      })
+    return () => {
+      stale = true
+    }
+  }, [file])
 
   const handleSend = async () => {
     const target = dmMode ? props.dmPeer?.peerId : peerId
@@ -108,6 +142,7 @@ export function FileSendDialog(props: {
             if (chosen !== undefined) {
               setFile(chosen)
               setRefusal(null)
+              setHash(null) // issue #299 — a re-pick restarts the digest
             }
             // Picking the same file again must re-fire the change.
             event.target.value = ''
@@ -125,6 +160,16 @@ export function FileSendDialog(props: {
             {file.type !== '' ? file.type : t('files.unknownMime')}
           </span>
         </p>
+      )}
+
+      {/* Issue #299 (task 3) — the hash line appears once digested (after
+          size/mime): the same FileHashLine as the receiver's consent card,
+          so the sender can read the hash out or copy it for out-of-band
+          comparison BEFORE anything is sent. */}
+      {file !== null && hash !== null && (
+        <div className="mt-1">
+          <FileHashLine hash={hash} />
+        </div>
       )}
 
       <p className="mt-2 text-xs text-muted">{encryptionNotice}</p>

@@ -79,8 +79,14 @@ export async function sha256Hex(input: string | Uint8Array): Promise<string> {
   return toHex(new Uint8Array(digest))
 }
 
-/** Concatenates byte chunks and returns hex(SHA-256)[0..ROOM_ID_LENGTH]. */
-async function hashChunksToRoomId(chunks: Uint8Array[]): Promise<string> {
+/**
+ * Concatenates byte chunks and returns hex(SHA-256) of the whole content.
+ * WebCrypto's `digest` is one-shot, so multi-piece inputs (issue #299: the
+ * receiver's assembled plaintext parts at transfer completion) are joined
+ * into one bounded buffer first — the caller owns the bound (the file cap
+ * keeps the receiver's parts ≤ MAX_FILE_BYTES).
+ */
+export async function sha256HexOfChunks(chunks: Uint8Array[]): Promise<string> {
   const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0)
   const input = new Uint8Array(total)
   let offset = 0
@@ -88,7 +94,12 @@ async function hashChunksToRoomId(chunks: Uint8Array[]): Promise<string> {
     input.set(chunk, offset)
     offset += chunk.length
   }
-  return (await sha256Hex(input)).slice(0, ROOM_ID_LENGTH)
+  return sha256Hex(input)
+}
+
+/** Concatenates byte chunks and returns hex(SHA-256)[0..ROOM_ID_LENGTH]. */
+async function hashChunksToRoomId(chunks: Uint8Array[]): Promise<string> {
+  return (await sha256HexOfChunks(chunks)).slice(0, ROOM_ID_LENGTH)
 }
 
 /**

@@ -14,10 +14,16 @@ import {
   MAX_TRANSFERS_PER_PEER,
 } from '../src/lib/p2p/fileTransfer'
 import {
+  FILE_COPY_HASH,
   FILE_ENC_STATE_CLEAR,
   FILE_ENC_WARNING_PUBLIC,
+  FILE_HASH_LABEL,
+  FILE_HASH_VERIFIED_ARIA,
+  FILE_HASH_VERIFIED_TEXT,
+  fileFailureText,
   fileRefusalText,
 } from '../src/components/settings/messages'
+import { es } from '../src/i18n/es'
 
 /**
  * Release guard for issue #103 (P2P file and image transfer over data
@@ -47,7 +53,28 @@ import {
  *     RAM limitation,
  * 10. the §12 roadmap item 1 marked implemented,
  * 11. the features-reference bullet plus its limitations entry, and
- * 12. the manual QA matrix in `docs/qa-checklist.md` (QA-103-1..10).
+ * 12. the manual QA matrix in `docs/qa-checklist.md` (QA-103-1..15).
+ *
+ * Since issue #299 (content hash in `file-meta`) it also pins:
+ *
+ * 13. the §7.1 wire shape with the optional `hash?` field and the §12.4 R3
+ *     validation contract (absent → valid for legacy senders — the extra
+ *     key is inert to old builds' known-key reads; malformed present → the
+ *     WHOLE meta invalid),
+ * 14. the R4 caveat (integrity, NOT authentication — signed meta stays
+ *     future work), and
+ * 15. the pinned Option A sender memory shape (one bounded read + digest at
+ *     offer time, chunks sliced FROM the buffer; the 20 MB cap bounds it),
+ * 16. the task-3 UI copy that renders the hash (issue #299, R7/R10): the
+ *     consent-card/pre-send line's label and copy affordance and the
+ *     done-card verified cue — frozen verbatim in BOTH dictionaries, with
+ *     the R4 honesty guard (integrity/comparison, never safety or
+ *     authenticity), and
+ * 17. the task-4 docs sweep: the §12.4 UI-disclosure note (the hash on the
+ *     consent card before acceptance, the done-card verified cue, the
+ *     checksum-mismatch refusal with no download, the unverified legacy
+ *     completion), the features-reference clause with its R4 honesty line
+ *     and the five QA rows QA-103-11..15 quoting the frozen strings.
  *
  * The markdown is read through vite's `?raw` transform (no `node:fs` — the
  * project deliberately ships no Node types), so the assertions run against
@@ -126,7 +153,7 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
     expect(spec).toContain('| `file-end`')
     expect(spec).toContain('| `file-abort`')
     // Wire shapes.
-    expect(spec).toContain('`{id, name, size, mime, chunks, enc}` (JSON)')
+    expect(spec).toContain('`{id, name, size, mime, chunks, enc, hash?}` (JSON)')
     expect(spec).toContain(
       '`Uint8Array` binary: `[8 B fileId ‖ uint32 BE seq ‖ payload ≤ 16 384 B]`',
     )
@@ -206,8 +233,8 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
 
   it('ships the manual file-transfer matrix in docs/qa-checklist.md', () => {
     expect(qaChecklist).toContain('## Issue #103 — file transfer')
-    expect(qaChecklist.match(/QA-103-\d+/g) ?? []).toHaveLength(10)
-    for (let n = 1; n <= 10; n += 1) {
+    expect(qaChecklist.match(/QA-103-\d+/g) ?? []).toHaveLength(15)
+    for (let n = 1; n <= 15; n += 1) {
       expect(qaChecklist).toContain(`QA-103-${n}`)
     }
     // The consent card and dialog encryption states are pinned to the exact UI strings.
@@ -233,5 +260,92 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
     // background-offer badge behavior.
     expect(qaChecklist).toContain('percent plus transferred/total bytes, audit G6')
     expect(qaChecklist).toContain("raises that conversation's unread badge")
+  })
+
+  it('pins the issue #299 content hash: R3 contract, R4 caveat and the Option A memory shape', () => {
+    // §7.1 + §12.4: optional field, exactly 64 lowercase hex when present,
+    // the plaintext-content digest computed before the offer in BOTH modes.
+    expect(spec).toContain('`{id, name, size, mime, chunks, enc, hash?}` (JSON)')
+    expect(spec).toContain('EXACTLY 64 lowercase hex chars (`FILE_META_HASH_PATTERN`)')
+    expect(spec).toContain("the SHA-256 of the file's PLAINTEXT")
+    expect(spec).toContain('computed by the sender BEFORE the offer, in BOTH `enc` modes')
+    // R3: absent is valid (legacy senders — the extra JSON key is inert to
+    // old builds' known-key reads); malformed present → whole meta invalid.
+    expect(spec).toContain("a pre-#299 sender's meta stays legal — mixed builds")
+    expect(spec).toContain("the extra JSON key is INERT to an old build's `parseFileMeta`")
+    // R4: integrity, never authentication.
+    expect(spec).toContain('`hash` is integrity, NOT authentication (issue #299)')
+    expect(spec).toContain('A lying sender can lie about its hash')
+    // Option A memory shape: one bounded read + digest at offer time, then
+    // buffer slicing; the 20 MB cap keeps bounding it.
+    expect(spec).toContain('reads the file ONCE into a bounded buffer at offer time')
+    expect(spec).toContain('slices every chunk FROM that buffer')
+    // The hash joins the clear-metadata exposure class of §12.4's crypto note.
+    expect(spec).toContain('since issue #299, the content `hash`)')
+  })
+
+  it('pins the issue #299 task-3 UI copy: hash line, copy affordance, verified cue', () => {
+    // The consent-disclosure line (label + copy affordance) and the done
+    // cue, frozen verbatim in BOTH dictionaries — the hash is part of what
+    // the consent discloses, so its copy is frozen like the other files.*
+    // honesty lines (R7/R10: strings and pins land in the same commits).
+    expect(FILE_HASH_LABEL).toBe('Content hash (SHA-256)')
+    expect(es['files.hashLabel']).toBe('Hash del contenido (SHA-256)')
+    expect(FILE_COPY_HASH).toBe('Copy hash')
+    expect(es['files.copyHash']).toBe('Copiar el hash')
+    expect(FILE_HASH_VERIFIED_TEXT).toBe('Hash verified')
+    expect(es['files.hashVerified']).toBe('Hash verificado')
+    expect(FILE_HASH_VERIFIED_ARIA).toBe(
+      'Hash verified: the received content matches the hash announced in the offer.',
+    )
+    expect(es['files.hashVerifiedAria']).toBe(
+      'Hash verificado: el contenido recibido coincide con el hash anunciado en la oferta.',
+    )
+    // R4 honesty guard: the copy states what the hash DOES (integrity,
+    // out-of-band comparison — "verified" names the comparison that ran)
+    // and never claims safety, authenticity or any guarantee — in either
+    // language.
+    for (const wording of [
+      FILE_HASH_LABEL,
+      FILE_COPY_HASH,
+      FILE_HASH_VERIFIED_TEXT,
+      FILE_HASH_VERIFIED_ARIA,
+      es['files.hashLabel'],
+      es['files.copyHash'],
+      es['files.hashVerified'],
+      es['files.hashVerifiedAria'],
+    ]) {
+      expect(wording.toLowerCase()).not.toMatch(
+        /safe|authentic|guarantee|seguro|aut[ée]ntic|garantiz/,
+      )
+    }
+  })
+
+  it('pins the issue #299 task-4 docs sweep: §12.4 UI disclosure, features clause, QA rows', () => {
+    // §12.4's design note names the three UI surfaces the hash rides (the
+    // consent card BEFORE Accept, the done cue, the mismatch refusal with no
+    // download) and the unverified legacy completion.
+    expect(spec).toContain('**UI disclosure (issue #299).**')
+    expect(spec).toContain('a labeled copy affordance that puts the FULL 64 hex chars on the clipboard')
+    expect(spec).toContain('a match adds the "Hash verified" cue to the done card')
+    expect(spec).toContain('fails the transfer as `checksum-mismatch`')
+    expect(spec).toContain('no file ever offered for download')
+    expect(spec).toContain('a legacy sender that omits `hash` completes unverified')
+    // The features reference carries the flow plus the R4 honesty line
+    // (integrity and comparison, never a producer proof).
+    expect(features).toContain('Since issue #299 the offer carries the SHA-256 content hash')
+    expect(features).toContain('the consent card shows it before Accept with a copy affordance')
+    expect(features).toContain('a match adds a "Hash verified" cue to the done card')
+    expect(features).toContain('no file is ever offered for download')
+    expect(features).toContain('a legacy sender without a hash completes unverified')
+    expect(features).toContain('The hash is integrity, not authentication')
+    // The five QA rows quote the frozen strings verbatim.
+    expect(qaChecklist).toContain(FILE_HASH_LABEL)
+    expect(qaChecklist).toContain(FILE_COPY_HASH)
+    expect(qaChecklist).toContain(FILE_HASH_VERIFIED_TEXT)
+    expect(qaChecklist).toContain(FILE_HASH_VERIFIED_ARIA)
+    expect(qaChecklist).toContain(fileFailureText('checksum-mismatch'))
+    // The R4 caveat travels with the flow: the honesty line is part of the
+    // pinned clause set above ("The hash is integrity, not authentication").
   })
 })

@@ -492,6 +492,7 @@ const FILE_FAILURE_KEYS: Record<FileFailureReason, TranslationKey> = {
   crypto: 'files.failureCrypto',
   completeness: 'files.failureCompleteness',
   'identity-regenerated': 'files.failureIdentityRegenerated',
+  'checksum-mismatch': 'files.failureChecksumMismatch',
 }
 
 /**
@@ -516,6 +517,24 @@ export const FILE_DOWNLOAD_BUTTON = t('files.downloadButton')
 /** Dismiss control of a terminal card; revokes the object URL (§12.4).
  * Legacy shim (module-load resolution; see the module docblock). */
 export const FILE_DISMISS_BUTTON = t('files.dismissButton')
+
+/** Issue #299 (task 3) — the content-hash line's label (the receiver's
+ * consent card and the sender's pre-send preview). Legacy shim (module-load
+ * resolution; see the module docblock). */
+export const FILE_HASH_LABEL = t('files.hashLabel')
+
+/** Issue #299 (task 3) — the hash copy button's accessible name/tooltip;
+ * the visible label is the shared `common.copy` verb. Legacy shim
+ * (module-load resolution; see the module docblock). */
+export const FILE_COPY_HASH = t('files.copyHash')
+
+/** Issue #299 (task 3) — the done card's verified cue: the visible short
+ * text and the accessible line behind it (aria-label + title naming exactly
+ * what matched — the received content vs. the announced hash; shape ✓ +
+ * text, never color alone). Legacy shims (module-load resolution; see the
+ * module docblock). */
+export const FILE_HASH_VERIFIED_TEXT = t('files.hashVerified')
+export const FILE_HASH_VERIFIED_ARIA = t('files.hashVerifiedAria')
 
 /** Audit G6 — the done image's enlarge control (the opener's accessible
  * name). Legacy shim (module-load resolution; see the module docblock). */
