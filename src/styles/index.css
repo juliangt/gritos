@@ -194,6 +194,42 @@ html[data-textsize='l'] {
 }
 
 /*
+ * Issue #310 (touch viewports): iOS Safari / WebKit auto-zooms the page
+ * whenever a focused editable control computes to a font-size below 16 px.
+ * Keeping the viewport meta zoom-friendly (no `maximum-scale=1` or
+ * `user-scalable=no`, WCAG 1.4.4) means the fix belongs in CSS: enforce a
+ * >= 16 px floor on editable controls under `(pointer: coarse)`, leaving
+ * desktop (`pointer: fine`) untouched.
+ *
+ * Unlayered on purpose (like `html[data-textsize=*]` above): Tailwind v4
+ * emits `.text-xs` / `.text-sm` / `.text-base` inside `@layer utilities`,
+ * so a rule in `@layer base` would lose to those utilities AND to
+ * `html[data-textsize='s']` (`--text-base: 0.875rem` = 14 px). Unlayered
+ * rules always outrank layered utilities, while the companion `.text-base`
+ * / `.text-base > select` rule (covering StyledSelect's outer wrapper) uses
+ * `max(1rem, 16px, var(--text-base))` so `html[data-textsize='l']`
+ * (`--text-base: 1.125rem` = 18 px) still scales above 16 px.
+ */
+@media (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='range']):not(
+      [type='hidden']
+    ):not([type='button']):not([type='submit']):not([type='reset']),
+  textarea,
+  select {
+    font-size: max(1rem, 16px);
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='range']):not(
+      [type='hidden']
+    ):not([type='button']):not([type='submit']):not([type='reset']).text-base,
+  textarea.text-base,
+  select.text-base,
+  .text-base > select {
+    font-size: max(1rem, 16px, var(--text-base));
+  }
+}
+
+/*
  * Border-radius rule (audit C3): Tailwind's rounded utilities ARE the tokens
  * — no CSS vars needed — and every element picks exactly one by family:
  *   rounded-md    controls: buttons, inputs, selects, textareas, list rows

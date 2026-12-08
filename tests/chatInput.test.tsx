@@ -1233,3 +1233,116 @@ describe('ChatInput board toggle (issue #300)', () => {
     expect(screen.queryByRole('button', { name: en['board.openAria'] })).toBeNull()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #310 — mobile composer resilience: keep the single Send button
+// anchored beside the textarea on narrow screens via a 2-column CSS Grid
+// (preserving desktop Tab order: textarea → toolbar → Send), move secondary
+// tools into a separate wrapping row, and cap textarea auto-grow at 96 px
+// on compact-shell viewports (≤960 px wide or ≤500 px tall) vs 144 px on
+// desktop so the feed and Send stay visible above the virtual keyboard.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput mobile composer resilience (issue #310)', () => {
+  const COMPACT_TEXTAREA_QUERY = '(max-width: 960px), (max-height: 500px)'
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('uses a 2-column grid pairing textarea and Send on row 1 while secondary tools wrap on row 2', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const form = screen.getByRole('form', { name: en['chat.composerLabel'] })
+    expect(form).toHaveClass('grid', 'grid-cols-[minmax(0,1fr)_auto]')
+
+    const input = textarea()
+    expect(input).toHaveClass('col-start-1', 'col-end-2', 'row-start-1', 'sm:col-end-3', 'min-w-0')
+
+    const sendButtons = screen.getAllByRole('button', { name: 'Send' })
+    expect(sendButtons).toHaveLength(1)
+    const sendButton = sendButtons[0]
+    expect(sendButton).toHaveClass(
+      'col-start-2',
+      'col-end-3',
+      'row-start-1',
+      'shrink-0',
+      'self-end',
+      'sm:row-start-2',
+      'sm:self-center',
+      'text-xs',
+      'min-h-10',
+    )
+
+    const toolbar = ttlSelect().closest('div')
+    expect(toolbar).not.toBeNull()
+    expect(toolbar).toHaveClass(
+      'col-start-1',
+      'col-end-3',
+      'row-start-2',
+      'sm:col-end-2',
+      'max-sm:flex-wrap',
+    )
+    // Send sits as a direct grid child of <form>, outside the wrapping toolbar.
+    expect(sendButton.parentElement).toBe(form)
+    expect(toolbar).not.toContainElement(sendButton)
+  })
+
+  it('clamps textarea height to 96px on compact-shell viewports and 144px on desktop', () => {
+    const realMatchMedia = window.matchMedia.bind(window)
+    const queries: string[] = []
+    let compactMatches = true
+
+    vi.stubGlobal('matchMedia', (query: string) => {
+      queries.push(query)
+      const base = realMatchMedia(query)
+      if (query !== COMPACT_TEXTAREA_QUERY) return base
+      return { ...base, get matches() { return compactMatches } }
+    })
+
+    const compactView = render(<ChatInput room={makeRoom()} />)
+    // The JS twin subscribes to EXACTLY the compact-shell query (in sync
+    // with the textarea's `compact-shell:max-h-24` variant).
+    expect(queries).toContain(COMPACT_TEXTAREA_QUERY)
+
+    const compactInput = textarea()
+    expect(compactInput).toHaveClass('max-h-36', 'compact-shell:max-h-24')
+    // An empty mount writes no inline height.
+    expect(compactInput.style.height).toBe('')
+
+    Object.defineProperty(compactInput, 'scrollHeight', { value: 220, configurable: true })
+    fireEvent.change(compactInput, { target: { value: 'line 1\nline 2\nline 3\nline 4\nline 5' } })
+    expect(compactInput.style.height).toBe('96px')
+
+    // Crossing the compact-shell boundary (e.g. rotation out of the compact
+    // shell) re-clamps the active multi-line draft to the desktop cap.
+    compactMatches = false
+    compactView.rerender(<ChatInput room={makeRoom()} />)
+    expect(compactInput.style.height).toBe('144px')
+    compactView.unmount()
+
+    // Desktop mount (matches: false) clamps directly to 144px.
+    render(<ChatInput room={makeRoom()} />)
+    const desktopInput = textarea()
+    Object.defineProperty(desktopInput, 'scrollHeight', { value: 220, configurable: true })
+    fireEvent.change(desktopInput, { target: { value: 'line 1\nline 2\nline 3\nline 4\nline 5' } })
+    expect(desktopInput.style.height).toBe('144px')
+  })
+
+  it('gives slash error hints a full-width phone row and bounds TTL select and armed chip widths', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    // TTL select sizing wrapper carries max-w-full.
+    expect(ttlSelect().parentElement).toHaveClass('max-w-full')
+
+    // Armed TTL chip carries max-w-full.
+    pickTtl('300')
+    const chipLabel = screen.getByText(`Expiry: ${TTL_5M_LABEL}`)
+    expect(chipLabel.parentElement).toHaveClass('max-w-full')
+
+    // Slash error hint wraps full-width at the end of the mobile toolbar.
+    fireEvent.change(textarea(), { target: { value: '/unknowncmd' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(screen.getByRole('status')).toHaveClass('max-sm:order-last', 'max-sm:basis-full')
+  })
+})
