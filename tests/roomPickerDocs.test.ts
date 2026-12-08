@@ -95,7 +95,7 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     expect(specRaw).toContain('arrives written with the shared `lobby` default')
     expect(specRaw).toContain('choosing a room OTHER than the lobby default')
     expect(specRaw).toContain(
-      'the field\'s inline "Generate another room name" die draws a random four-word name',
+      'the field\'s inline "Generate another room name" refresh control draws a random four-word name',
     )
     expect(specRaw).toContain('Private being the existing §9.3/§9.4 password room')
     // Issue #294 task 8 — the sealed segment in the RF-01 bullet: the
