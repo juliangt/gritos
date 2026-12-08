@@ -6,6 +6,7 @@ import { useAppStore } from '../src/stores/useAppStore'
 import { clearDmKeyCache, deriveDmKeyV3 } from '../src/lib/crypto/dm'
 import { computeFingerprint } from '../src/lib/crypto/identity'
 import { openChunk, sealChunk } from '../src/lib/crypto/chunkCipher'
+import { sha256Hex } from '../src/lib/crypto/hashes'
 import {
   fakePeerJoins,
   installFakeTrystero,
@@ -209,6 +210,7 @@ async function deliverFileFromA(options: DeliverOptions): Promise<{
     mime: options.mime ?? 'text/plain',
     chunks,
     enc: sealKey !== null,
+    hash: await sha256Hex(bytes),
   }
   const transferKey = files.transferKeyOf(A.id, id)
   const offered = new Promise<FileMeta>((resolve) => {
@@ -304,6 +306,9 @@ async function driveManagerSender(
   expect(meta.size).toBe(bytes.length)
   expect(meta.chunks).toBe(Math.ceil(bytes.length / files.FILE_CHUNK_PAYLOAD_BYTES))
   expect(meta.enc).toBe(aSideKey !== null)
+  // Issue #299 — the sender digests the exact plaintext it is about to
+  // slice: the announced hash is the SHA-256 of the wire content.
+  expect(meta.hash).toBe(await sha256Hex(bytes))
   expect(files.getFileTransferRecord(outcome.key)?.state).toBe('offer')
 
   // Peer A accepts: the first ack IS the acceptance (§12.4).
@@ -436,6 +441,33 @@ describe('parseFileMeta (§12.4 contract)', () => {
     expect(files.parseFileMeta({ ...base, name: 'a', chunks: 2, enc: 'yes' })).toBeNull()
   })
 
+  it('accepts a valid 64-char lowercase hex hash and an absent one (legacy)', () => {
+    // The classic vector: sha256("abc").
+    const good = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    const withHash = files.parseFileMeta({ ...base, name: 'a', chunks: 2, hash: good })
+    expect(withHash).toEqual({ ...base, name: 'a', chunks: 2, hash: good })
+    // Issue #299 mixed builds: a pre-hash sender's meta (no hash at all)
+    // stays valid.
+    const legacy = files.parseFileMeta({ ...base, name: 'a', chunks: 2 })
+    expect(legacy?.hash).toBeUndefined()
+  })
+
+  it('drops the whole meta on a malformed hash (uppercase, length, non-hex, non-string)', () => {
+    const good = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    const withHash = (hash: unknown): Record<string, unknown> => ({
+      ...base,
+      name: 'a',
+      chunks: 2,
+      hash,
+    })
+    expect(files.parseFileMeta(withHash(good.toUpperCase()))).toBeNull()
+    expect(files.parseFileMeta(withHash(good.slice(1)))).toBeNull() // 63 chars
+    expect(files.parseFileMeta(withHash(`${good}a`))).toBeNull() // 65 chars
+    expect(files.parseFileMeta(withHash('g'.repeat(64)))).toBeNull() // non-hex chars
+    expect(files.parseFileMeta(withHash(123))).toBeNull() // non-string
+    expect(files.parseFileMeta(withHash(null))).toBeNull()
+  })
+
   it('rejects non-object payloads and empty ids', () => {
     expect(files.parseFileMeta(null)).toBeNull()
     expect(files.parseFileMeta('meta')).toBeNull()
@@ -465,10 +497,14 @@ describe('sendFileTransfer — local refusals (nothing on the wire)', () => {
   it('refuses files over the 20 MB cap and empty files', async () => {
     const { roomId } = await joinPublicRoomWithA({ openDm: true })
     const big = new File([patternBytes(files.MAX_FILE_BYTES + 1)], 'grande.bin')
+    // Issue #299 (Option A): the cap check fires BEFORE the one read — an
+    // oversized file is never read, so it is never hashed either.
+    const read = vi.spyOn(big, 'arrayBuffer')
     expect(await files.sendFileTransfer(roomId, A.id, big, 'room')).toEqual({
       ok: false,
       reason: 'file-too-big',
     })
+    expect(read).not.toHaveBeenCalled()
     const empty = new File([new Uint8Array(0)], 'vacio.bin')
     expect(await files.sendFileTransfer(roomId, A.id, empty, 'room')).toEqual({
       ok: false,
@@ -773,6 +809,77 @@ describe('happy paths (§12.4, byte-exact end to end)', () => {
     unsubscribe()
     expect(progress[progress.length - 1]).toBe(1)
     expect(onProgress).toHaveBeenLastCalledWith(meta.chunks, meta.chunks)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Content hash (issue #299, §12.4) — the wire digest and its contracts
+// ---------------------------------------------------------------------------
+
+describe('content hash (issue #299, §12.4)', () => {
+  it('announces the SHA-256 of the exact plaintext content (known vector)', async () => {
+    const { roomId, room } = await joinPublicRoomWithA()
+    // The classic vector: sha256("abc").
+    const bytes = new TextEncoder().encode('abc')
+    const file = new File([bytes], 'abc.txt')
+    const outcome = await files.sendFileTransfer(roomId, A.id, file, 'room')
+    if (!outcome.ok) throw new Error('refused')
+    const meta = room.lastSend('file-meta').data as FileMeta
+    expect(meta.hash).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+    // And the bytes that actually travel digest back to the announced value.
+    room.receive('file-ack', { id: meta.id, nextSeq: 1, grant: 8 }, A.id)
+    await vi.waitFor(() => expect(chunkSendsOf(room).length).toBe(1))
+    const frame = chunkSendsOf(room)[0]?.data as Uint8Array
+    expect(await sha256Hex(frame.subarray(12))).toBe(meta.hash)
+  })
+
+  it('keeps the emitted meta inert for old builds picking only known keys', async () => {
+    const { roomId, room } = await joinPublicRoomWithA({ openDm: true })
+    const file = new File([patternBytes(10)], 'a.txt')
+    const outcome = await files.sendFileTransfer(roomId, A.id, file, 'dm')
+    if (!outcome.ok) throw new Error('refused')
+    const meta = room.lastSend('file-meta').data as FileMeta
+    expect(typeof meta.hash).toBe('string')
+    // An old build's known-key read of the emitted JSON yields exactly the
+    // pre-#299 shape — and that projection still validates (the absent-hash
+    // path), so the extra key changes nothing for mixed builds.
+    const legacy = {
+      id: meta.id,
+      name: meta.name,
+      size: meta.size,
+      mime: meta.mime,
+      chunks: meta.chunks,
+      enc: meta.enc,
+    }
+    expect(files.parseFileMeta(legacy)).toEqual(legacy)
+    expect(files.parseFileMeta({ ...legacy, hash: meta.hash })).toEqual({
+      ...legacy,
+      hash: meta.hash,
+    })
+  })
+
+  it('drops an incoming meta with a malformed hash whole and silently', async () => {
+    const { room } = await joinPublicRoomWithA()
+    const offers: unknown[] = []
+    files.onFileOffer((_, __, meta) => offers.push(meta))
+    room.receive(
+      'file-meta',
+      {
+        id: crypto.randomUUID(),
+        name: 'tramposo.bin',
+        size: 10,
+        mime: '',
+        chunks: 1,
+        enc: false,
+        hash: 'ZZ-not-hex',
+      },
+      A.id,
+    )
+    await flushCrypto()
+    expect(offers).toHaveLength(0)
+    expect(Object.keys(files.getFileTransfers())).toHaveLength(0)
+    // Not even a rejection: invalid metas are dropped whole (§7.3).
+    expect(room.action('file-abort').sends).toHaveLength(0)
   })
 })
 

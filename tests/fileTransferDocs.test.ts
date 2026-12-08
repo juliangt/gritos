@@ -49,6 +49,17 @@ import {
  * 11. the features-reference bullet plus its limitations entry, and
  * 12. the manual QA matrix in `docs/qa-checklist.md` (QA-103-1..10).
  *
+ * Since issue #299 (content hash in `file-meta`) it also pins:
+ *
+ * 13. the §7.1 wire shape with the optional `hash?` field and the §12.4 R3
+ *     validation contract (absent → valid for legacy senders — the extra
+ *     key is inert to old builds' known-key reads; malformed present → the
+ *     WHOLE meta invalid),
+ * 14. the R4 caveat (integrity, NOT authentication — signed meta stays
+ *     future work), and
+ * 15. the pinned Option A sender memory shape (one bounded read + digest at
+ *     offer time, chunks sliced FROM the buffer; the 20 MB cap bounds it).
+ *
  * The markdown is read through vite's `?raw` transform (no `node:fs` — the
  * project deliberately ships no Node types), so the assertions run against
  * the exact bytes on disk.
@@ -126,7 +137,7 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
     expect(spec).toContain('| `file-end`')
     expect(spec).toContain('| `file-abort`')
     // Wire shapes.
-    expect(spec).toContain('`{id, name, size, mime, chunks, enc}` (JSON)')
+    expect(spec).toContain('`{id, name, size, mime, chunks, enc, hash?}` (JSON)')
     expect(spec).toContain(
       '`Uint8Array` binary: `[8 B fileId ‖ uint32 BE seq ‖ payload ≤ 16 384 B]`',
     )
@@ -233,5 +244,27 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
     // background-offer badge behavior.
     expect(qaChecklist).toContain('percent plus transferred/total bytes, audit G6')
     expect(qaChecklist).toContain("raises that conversation's unread badge")
+  })
+
+  it('pins the issue #299 content hash: R3 contract, R4 caveat and the Option A memory shape', () => {
+    // §7.1 + §12.4: optional field, exactly 64 lowercase hex when present,
+    // the plaintext-content digest computed before the offer in BOTH modes.
+    expect(spec).toContain('`{id, name, size, mime, chunks, enc, hash?}` (JSON)')
+    expect(spec).toContain('EXACTLY 64 lowercase hex chars (`FILE_META_HASH_PATTERN`)')
+    expect(spec).toContain("the SHA-256 of the file's PLAINTEXT")
+    expect(spec).toContain('computed by the sender BEFORE the offer, in BOTH `enc` modes')
+    // R3: absent is valid (legacy senders — the extra JSON key is inert to
+    // old builds' known-key reads); malformed present → whole meta invalid.
+    expect(spec).toContain("a pre-#299 sender's meta stays legal — mixed builds")
+    expect(spec).toContain("the extra JSON key is INERT to an old build's `parseFileMeta`")
+    // R4: integrity, never authentication.
+    expect(spec).toContain('`hash` is integrity, NOT authentication (issue #299)')
+    expect(spec).toContain('A lying sender can lie about its hash')
+    // Option A memory shape: one bounded read + digest at offer time, then
+    // buffer slicing; the 20 MB cap keeps bounding it.
+    expect(spec).toContain('reads the file ONCE into a bounded buffer at offer time')
+    expect(spec).toContain('slices every chunk FROM that buffer')
+    // The hash joins the clear-metadata exposure class of §12.4's crypto note.
+    expect(spec).toContain('since issue #299, the content `hash`)')
   })
 })

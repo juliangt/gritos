@@ -1,4 +1,5 @@
 import { sealChunk, openChunk } from '../crypto/chunkCipher'
+import { sha256Hex } from '../crypto/hashes'
 import { REMOTE_NICK_INVISIBLE_PATTERN } from '../nickname'
 import type { TransferKeyContext } from './roomManager'
 
@@ -22,11 +23,13 @@ import type { TransferKeyContext } from './roomManager'
  * - SENDER (`sendFileTransfer`): validates and caps locally, resolves the
  *   conversation key through the roomManager's `resolveTransferKey` (room
  *   transfer: sealed iff a room key exists; DM: always sealed — a null key
- *   REFUSES, never downgrades), sends the clear `file-meta` offer and then
- *   paces `file-chunk`s under the receiver's credit window, slicing the
- *   `File` with `File.slice()` per chunk (the whole file is NEVER loaded).
- *   Terminal states surface through the returned `settled` promise and the
- *   record map.
+ *   REFUSES, never downgrades), reads the file ONCE into a ≤ 20 MiB buffer
+ *   (issue #299's Option A: one `arrayBuffer()` at offer time, digested for
+ *   the meta's `hash`), sends the clear `file-meta` offer and then paces
+ *   `file-chunk`s under the receiver's credit window, slicing the BUFFER per
+ *   chunk — the 20 MB cap bounds the single read, and chunks never touch the
+ *   `File` again. Terminal states surface through the returned `settled`
+ *   promise and the record map.
  * - RECEIVER (the `handleFile*` shims): validates the offer (§12.4's
  *   `parseFileMeta` contract), records it and notifies the `onFileOffer`
  *   seam — NOTHING else flows until `acceptFileTransfer` grants the first
@@ -118,6 +121,13 @@ export const FILE_CHUNK_SEALED_MAX_BYTES = FILE_CHUNK_PAYLOAD_BYTES + 28
 /** §12.4 — total frame cap: header + max sealed payload (≤ 16 396 B). */
 export const FILE_FRAME_MAX_BYTES = FILE_FRAME_HEADER_BYTES + FILE_CHUNK_SEALED_MAX_BYTES
 
+/**
+ * §12.4 (issue #299) — file-meta `hash`, when PRESENT: exactly 64 lowercase
+ * hex chars. Absent is valid (legacy senders); malformed present → the whole
+ * meta is invalid (the hash is part of the consent disclosure).
+ */
+export const FILE_META_HASH_PATTERN = /^[0-9a-f]{64}$/
+
 // ---------------------------------------------------------------------------
 // Wire shapes (§7.1 / §12.4)
 // ---------------------------------------------------------------------------
@@ -145,6 +155,14 @@ export type FileMeta = {
   readonly chunks: number
   /** Required boolean: whether chunks travel GCM-sealed. */
   readonly enc: boolean
+  /**
+   * Optional (issue #299): the lowercase 64-char hex SHA-256 of the file's
+   * PLAINTEXT content, computed by the sender BEFORE the offer — in BOTH
+   * `enc` modes: it is end-to-end content verifiability, not crypto
+   * strength. Absent → valid (legacy senders); malformed → the whole meta
+   * is invalid (parseFileMeta).
+   */
+  readonly hash?: string
 }
 
 /** §7.1 — receiver credit: everything before `nextSeq` arrived contiguously. */
@@ -253,8 +271,10 @@ interface TransferSession {
   /** Receiver: serializes per-chunk processing (decryptions settle out of
    * order — the recoveredChain/sendChain discipline, receive direction). */
   recvChain: Promise<void>
-  /** Sender: the File handle (dropped at terminal states). */
-  file: File | null
+  /** Sender: the file's plaintext buffer, read ONCE at offer time for the
+   * `hash` digest and every chunk slice (issue #299); dropped at terminal
+   * states. */
+  bytes: Uint8Array | null
   /** Sender: sealing key; null when meta.enc is false (public room). */
   sealKey: CryptoKey | null
   /** Sender: highest seq dispatched. */
@@ -423,8 +443,11 @@ export function sanitizeMime(mime: string): string {
  * non-empty (it is the consent card); size an integer 1..MAX_FILE_BYTES;
  * chunks EXACTLY ceil(size / FILE_CHUNK_PAYLOAD_BYTES) — the count is
  * recomputed here, not trusted from the wire; mime ≤ 100 clean chars (''
- * legitimate); enc a REQUIRED boolean with no default. Returns the
- * normalized meta (sanitized name/mime) or null.
+ * legitimate); enc a REQUIRED boolean with no default; hash (issue #299)
+ * OPTIONAL — absent is valid (legacy senders: the extra JSON key is inert
+ * to an old build's known-key reads), present but not exactly 64 lowercase
+ * hex chars invalidates the whole meta. Returns the normalized meta
+ * (sanitized name/mime) or null.
  */
 export function parseFileMeta(raw: unknown): FileMeta | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
@@ -439,9 +462,16 @@ export function parseFileMeta(raw: unknown): FileMeta | null {
   const mime = sanitizeMime(candidate.mime)
   if (mime.length > FILE_MIME_MAX_LENGTH) return null
   if (typeof candidate.enc !== 'boolean') return null
+  let hash: string | undefined
+  if (candidate.hash !== undefined) {
+    if (typeof candidate.hash !== 'string' || !FILE_META_HASH_PATTERN.test(candidate.hash)) {
+      return null
+    }
+    hash = candidate.hash
+  }
   const expectedChunks = Math.ceil(candidate.size / FILE_CHUNK_PAYLOAD_BYTES)
   if (candidate.chunks !== expectedChunks) return null
-  return {
+  const meta: FileMeta = {
     id: candidate.id,
     name,
     size: candidate.size,
@@ -449,6 +479,7 @@ export function parseFileMeta(raw: unknown): FileMeta | null {
     chunks: expectedChunks,
     enc: candidate.enc,
   }
+  return hash === undefined ? meta : { ...meta, hash }
 }
 
 /** Expected plaintext length of one seq (the last chunk carries the tail). */
@@ -512,7 +543,7 @@ function transitionTerminal(
   record.state = state
   record.failureReason = state === 'failed' ? reason : null
   // Release the big buffers immediately — the §12.4 immediate-release rule.
-  session.file = null
+  session.bytes = null
   session.parts = null
   if (options.notifyPeer === true) {
     session.host.send(
@@ -587,8 +618,12 @@ export type SendFileOutcome =
  * acceptance, chunks flow credit-paced, and `settled` resolves at the
  * terminal state (`done` = final ack received; `aborted` = cancel or peer
  * abort; `rejected` = offer refused via file-abort; `failed` = stall or
- * peer drop). The whole file is NEVER loaded: chunks are `File.slice()`d
- * (and GCM-sealed when enc) one at a time.
+ * peer drop). Issue #299's Option A (pinned): the file is read ONCE, right
+ * before the offer — the `MAX_FILE_BYTES` refusal above fires FIRST, so an
+ * oversized file is never read — into a bounded buffer that is digested for
+ * `meta.hash` (SHA-256 of the plaintext, both enc modes) and then sliced for
+ * every chunk of the send (and GCM-sealed when enc). The 20 MB cap keeps the
+ * sender's peak memory at the footprint the receiver already accepts.
  *
  * `kind` selects the conversation whose key seals the chunks — `room` uses
  * the shared room's key (public room → enc=false, the DTLS-only mode that
@@ -642,8 +677,28 @@ export async function sendFileTransfer(
   while (transferRecords.has(transferKeyOf(peerId, id))) {
     id = crypto.randomUUID()
   }
+  // The frame-prefix digest rides along with the read + content digest below.
+  const fileIdPromise = computeFileId(id)
 
-  const meta: FileMeta = { id, name, size: file.size, mime, chunks, enc }
+  // Issue #299 (§12.4, Option A) — the ONE file read of the whole transfer:
+  // digested here for the meta's `hash` and sliced by the pump for every
+  // chunk. No oversized file reaches this point (the cap refused above), so
+  // the buffer stays ≤ MAX_FILE_BYTES.
+  let bytes: Uint8Array
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer())
+  } catch {
+    // An unreadable file is an invalid file (the same refusal the size and
+    // shape checks use — this function never rejects to its caller).
+    return { ok: false, reason: 'invalid-file' }
+  }
+  if (bytes.length !== file.size) return { ok: false, reason: 'invalid-file' }
+  const hash = await sha256Hex(bytes)
+  // Cached before the offer leaves: the pump then dispatches cleartext
+  // chunks with NO awaits of its own (Option A's buffer slicing).
+  const fileId = await fileIdPromise
+
+  const meta: FileMeta = { id, name, size: file.size, mime, chunks, enc, hash }
   const key = transferKeyOf(peerId, id)
   const record: FileTransferRecord = {
     key,
@@ -664,10 +719,10 @@ export async function sendFileTransfer(
     record,
     role: 'sender',
     host,
-    fileIdPromise: computeFileId(id),
-    fileIdBytes: null,
+    fileIdPromise: Promise.resolve(fileId),
+    fileIdBytes: fileId,
     recvChain: Promise.resolve(),
-    file,
+    bytes,
     sealKey,
     lastSent: 0,
     ackedThrough: 0,
@@ -690,10 +745,11 @@ export async function sendFileTransfer(
 
 /**
  * Sender pump — dispatches chunks while the §12.4 invariant holds
- * (`sent − acked ≤ FILE_CREDIT_WINDOW`), slicing, (sealing,) framing and
- * sending one chunk at a time; dispatches `file-end` right after the last
- * chunk (it is the "last chunk DISPATCHED" signal, not an ack barrier).
- * The guard keeps one loop alive even when acks land mid-await.
+ * (`sent − acked ≤ FILE_CREDIT_WINDOW`), slicing the offer-time buffer,
+ * (sealing,) framing and sending one chunk at a time; dispatches `file-end`
+ * right after the last chunk (it is the "last chunk DISPATCHED" signal, not
+ * an ack barrier). The guard keeps one loop alive even when acks land
+ * mid-await.
  */
 function pumpSender(session: TransferSession): void {
   if (session.pumping) return
@@ -705,14 +761,10 @@ function pumpSender(session: TransferSession): void {
         const allowedThrough = session.ackedThrough - 1 + FILE_CREDIT_WINDOW
         if (session.lastSent >= meta.chunks || session.lastSent >= allowedThrough) break
         const seq = session.lastSent + 1
-        const file = session.file
-        if (file === null) break
+        const bytes = session.bytes
+        if (bytes === null) break
         const start = (seq - 1) * FILE_CHUNK_PAYLOAD_BYTES
-        const plain = new Uint8Array(
-          await file
-            .slice(start, Math.min(start + FILE_CHUNK_PAYLOAD_BYTES, meta.size))
-            .arrayBuffer(),
-        )
+        const plain = bytes.subarray(start, Math.min(start + FILE_CHUNK_PAYLOAD_BYTES, meta.size))
         const payload = session.sealKey !== null ? await sealChunk(session.sealKey, plain) : plain
         const fileId = session.fileIdBytes ?? (await session.fileIdPromise)
         session.fileIdBytes = fileId
@@ -728,8 +780,8 @@ function pumpSender(session: TransferSession): void {
         }
       }
     } catch {
-      // Slice/seal failure (not expected for real Files): fail the transfer
-      // instead of leaving the receiver waiting on the stall.
+      // Buffer slice/seal failure (not expected for real files): fail the
+      // transfer instead of leaving the receiver waiting on the stall.
       if (ACTIVE_STATES.has(session.record.state)) {
         transitionTerminal(session, 'failed', 'crypto', { notifyPeer: true })
       }
@@ -1012,7 +1064,7 @@ export function handleFileMeta(host: FileTransferHost, raw: unknown, peerId: str
     fileIdPromise: computeFileId(meta.id),
     fileIdBytes: null,
     recvChain: Promise.resolve(),
-    file: null,
+    bytes: null,
     sealKey: null,
     lastSent: 0,
     ackedThrough: 0,
