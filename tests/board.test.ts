@@ -3,6 +3,7 @@ import {
   BOARD_COLORS,
   BOARD_HEIGHT,
   BOARD_PALETTE_TOKENS,
+  BOARD_PICKER_COLORS,
   BOARD_SEEN_CAP,
   BOARD_SIZES,
   BOARD_WIDTH,
@@ -22,6 +23,7 @@ import {
   decodeBoardPoint,
   emptyBoard,
   encodeBoardPoint,
+  fitBoardSize,
   isDrawControlPayload,
   isValidBoardCoord,
   parseDrawBatch,
@@ -133,6 +135,19 @@ describe('constants (spec §12.7 skeleton, issue #300)', () => {
     expect(boardColorToken(1.5)).toBeNull()
     expect(boardColorToken('3' as unknown as number)).toBeNull()
   })
+
+  it('pins BOARD_PICKER_COLORS as a curated 6-color subset of BOARD_PALETTE_TOKENS (issue #318)', () => {
+    expect(BOARD_PICKER_COLORS).toEqual([0, 1, 4, 7, 9, 11])
+    expect(BOARD_PICKER_COLORS).toHaveLength(BOARD_COLORS / 2)
+    expect(new Set(BOARD_PICKER_COLORS).size).toBe(BOARD_PICKER_COLORS.length)
+    for (let i = 0; i < BOARD_PICKER_COLORS.length; i += 1) {
+      const color = BOARD_PICKER_COLORS[i]!
+      expect(Number.isInteger(color)).toBe(true)
+      if (i > 0) expect(color).toBeGreaterThan(BOARD_PICKER_COLORS[i - 1]!)
+      expect(boardColorToken(color)).toBe(`var(--gritos-author-${color})`)
+      expect(parseStroke(stroke({ color }))).not.toBeNull()
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -234,6 +249,18 @@ describe('parseStroke (issue #300: strict stroke validation)', () => {
     // the size cap too (the caps interact; the count cap is not the only one).
     expect(parseStroke(stroke({ pts: Array.from({ length: 1024 }, () => 10000) }))).toBeNull()
   })
+
+  it('accepts every wire color 0..11 including indices omitted from BOARD_PICKER_COLORS (mixed-build R6)', () => {
+    const pickerSet = new Set<number>(BOARD_PICKER_COLORS)
+    const nonPickerColors: number[] = []
+    for (let color = 0; color < BOARD_COLORS; color += 1) {
+      const parsed = parseStroke(stroke({ color }))
+      expect(parsed?.color).toBe(color)
+      expect(boardColorToken(color)).toBe(`var(--gritos-author-${color})`)
+      if (!pickerSet.has(color)) nonPickerColors.push(color)
+    }
+    expect(nonPickerColors).toEqual([2, 3, 5, 6, 8, 10])
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -301,6 +328,56 @@ describe('fixed-point codec (issue #300: the 10000 × 7000 logical space)', () =
       expect(local!.y).toBeGreaterThanOrEqual(y - 1)
       expect(local!.y).toBeLessThanOrEqual(y + 1)
     }
+  })
+})
+
+describe('fitBoardSize (issue #318: 10:7 aspect-preserving canvas fit)', () => {
+  it.each<{ name: string; availW: number; availH: number; expected: { width: number; height: number } }>([
+    { name: 'portrait mobile', availW: 350, availH: 520, expected: { width: 350, height: 245 } },
+    { name: 'landscape mobile', availW: 800, availH: 300, expected: { width: 429, height: 300 } },
+    { name: 'wide desktop strip', availW: 1100, availH: 320, expected: { width: 457, height: 320 } },
+    { name: 'exact 10:7', availW: 700, availH: 490, expected: { width: 700, height: 490 } },
+    {
+      name: 'fractional width-constrained',
+      availW: 375.9,
+      availH: 600.8,
+      expected: { width: 375, height: 263 },
+    },
+    {
+      name: 'fractional height-constrained',
+      availW: 800.9,
+      availH: 300.7,
+      expected: { width: 429, height: 300 },
+    },
+    { name: 'small 1×1', availW: 1, availH: 1, expected: { width: 1, height: 1 } },
+    { name: 'small 2×1', availW: 2, availH: 1, expected: { width: 1, height: 1 } },
+    { name: 'small 1×2', availW: 1, availH: 2, expected: { width: 1, height: 1 } },
+  ])('fits $name ($availW × $availH) inside floored bounds', ({ availW, availH, expected }) => {
+    const fitted = fitBoardSize(availW, availH)
+    expect(fitted).toEqual(expected)
+    expect(Number.isInteger(fitted.width)).toBe(true)
+    expect(Number.isInteger(fitted.height)).toBe(true)
+    expect(fitted.width).toBeGreaterThanOrEqual(1)
+    expect(fitted.height).toBeGreaterThanOrEqual(1)
+    expect(fitted.width).toBeLessThanOrEqual(Math.floor(availW))
+    expect(fitted.height).toBeLessThanOrEqual(Math.floor(availH))
+  })
+
+  it.each<{ name: string; availW: number; availH: number }>([
+    { name: 'zero width', availW: 0, availH: 500 },
+    { name: 'zero height', availW: 500, availH: 0 },
+    { name: 'both zero', availW: 0, availH: 0 },
+    { name: 'negative width', availW: -10, availH: 500 },
+    { name: 'negative height', availW: 500, availH: -10 },
+    { name: 'sub-pixel width flooring below 1', availW: 0.9, availH: 500 },
+    { name: 'sub-pixel height flooring below 1', availW: 500, availH: 0.5 },
+    { name: 'NaN width', availW: Number.NaN, availH: 500 },
+    { name: 'NaN height', availW: 500, availH: Number.NaN },
+    { name: 'Infinity width', availW: Number.POSITIVE_INFINITY, availH: 500 },
+    { name: 'Infinity height', availW: 500, availH: Number.POSITIVE_INFINITY },
+    { name: '-Infinity width', availW: Number.NEGATIVE_INFINITY, availH: 500 },
+  ])('collapses $name ($availW × $availH) to 1×1', ({ availW, availH }) => {
+    expect(fitBoardSize(availW, availH)).toEqual({ width: 1, height: 1 })
   })
 })
 
