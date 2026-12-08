@@ -13,12 +13,17 @@ import {
   MAX_PLAINTEXT_LENGTH,
   MAX_RECEIPT_BATCH,
   BoundedSeenIds,
+  DM_PROTOCOL_VERSION,
+  buildPresenceCaps,
+  derivePeerCompat,
   filterDmForSelf,
   isOversized,
   parseEnvelope,
+  parsePresenceCaps,
   shouldProcess,
   validateReceipt,
   type Envelope,
+  type PeerCaps,
   type ReceiptPayload,
   type TypingPayload,
 } from './protocol'
@@ -55,7 +60,8 @@ import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFinge
  * global"): an isolated, well-known Trystero swarm where opt-in peers can be
  * knocked BY IDENTITY FINGERPRINT; an accepted knock opens an E2EE DM backed
  * by that same swarm. The channel is dumb by contract — it carries whoami
- * (nick + fingerprint presence), knocks, acks and the keys/ephkeys announces
+ * (nick + fingerprint presence, plus issue #298's coarse `caps` capability
+ * announce), knocks, acks and the keys/ephkeys announces
  * (so the DM v3 derivation works over signal-backed channels exactly as §9.2
  * defines it) — never conversation content: DMs only flow AFTER consent,
  * inside the signal-backed DmChannel both sides open on accept.
@@ -250,6 +256,14 @@ interface SignalSwarm {
   readonly peerEphKeys: Map<string, Uint8Array>
   readonly peerEphFps: Map<string, string>
   /**
+   * Issue #298 (spec §7.1/§12.1) — the `PeerCaps` each transport peer
+   * ANNOUNCED via the `whoami` `caps` field (the §7.1 `presence` mold; LATEST
+   * announce wins). Feeds the per-peer `PeerChannelCompat` recompute for the
+   * fp-keyed channels — a UX hint only, it gates no envelope (§7.3). Dies
+   * with the peer (leave) and the swarm teardown.
+   */
+  readonly peerCaps: Map<string, PeerCaps>
+  /**
    * Keys-derived canonical fp → presence entry; LRU capped at
    * MAX_SIGNAL_PRESENCE. Issue #150 — keyed by the fp derived from the
    * announced identity key, never by a self-declared value: an entry under
@@ -341,6 +355,24 @@ function safeSend<T>(action: SwarmAction<T>, data: T, options?: { target: string
 
 function globalDmEnabled(): boolean {
   return useSettingsStore.getState().settings.globalDm
+}
+
+/**
+ * Issue #298 (spec §7.1/§12.1) — the whoami payload this build announces:
+ * the §12.5 shape (nick + our own honest fp, kept for older builds) plus the
+ * coarse `caps` capability announce of §7.1's `presence` mold. Strictly
+ * ADDITIVE: pre-#298 receivers ignore the unknown field via their validator,
+ * so their behavior is byte-identical. (The intersection annotation is what
+ * lets the extra field past the WhoamiPayload action type without touching
+ * the payload contract in signalChannelConstants.ts.)
+ */
+function whoamiAnnounce(nick: string, fp: string): WhoamiPayload {
+  const payload: WhoamiPayload & { caps: PeerCaps } = {
+    nick,
+    fp,
+    caps: buildPresenceCaps(),
+  }
+  return payload
 }
 
 /** The canonical identity fingerprint of THIS peer, when the identity exists. */
@@ -452,7 +484,38 @@ function reconcileExistingSignalChannel(channelKey: string, liveFp: string): voi
 // Receive paths
 // ---------------------------------------------------------------------------
 
+/**
+ * Issue #298 (spec §12.1) — recomputes the `PeerChannelCompat` of the
+ * fp-keyed channel backed by transport peer `peerId`, from its two live
+ * signals: the last announced `whoami` caps (if any) and the session-
+ * ephemeral announce. The exact `derivePeerCompat` verdict the room swarm's
+ * `refreshDmAvailability` computes, over this swarm's maps. No-op while the
+ * peer's keys-derived fp has not landed (issue #150: no channel can exist
+ * for it) — every caller is an async tail that may run after a leave.
+ */
+function refreshSignalDmCompat(swarm: SignalSwarm, peerId: string): void {
+  const channelKey = channelKeyOf(swarm, peerId)
+  if (channelKey === null) return
+  useAppStore
+    .getState()
+    .setDmCompat(
+      channelKey,
+      derivePeerCompat(
+        swarm.peerCaps.get(peerId),
+        swarm.peerEphKeys.has(peerId),
+        DM_PROTOCOL_VERSION,
+      ),
+    )
+}
+
 function handleWhoami(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  // Issue #298 (spec §7.1/§7.3) — the optional `caps` announce rides the
+  // presence mold under the SAME drop-whole discipline as every payload
+  // field: a caps that fails the strict parse voids the ENTIRE whoami (a
+  // capability announcement is never partially honored) — no presence row,
+  // no buffered nick, no budget spent.
+  const caps = parsePresenceCaps(data)
+  if (caps === null) return
   const payload = parseWhoami(data)
   if (payload === null) return
   // Issue #150 — per-transport-peer rate cap (WHOAMI_RATE_CAP 30/min,
@@ -465,6 +528,12 @@ function handleWhoami(swarm: SignalSwarm, data: unknown, peerId: string): void {
   if (!consumeRollingBudget(swarm.whoamiTimes, peerId, WHOAMI_RATE_CAP, WHOAMI_RATE_WINDOW_MS)) {
     return
   }
+  // Issue #298 — the per-peer capability state tracks the LATEST announce
+  // (a build either always announces or never does), and the channel compat
+  // recompute runs at the tail — the announce may be the first signal that
+  // a channel's peer is format-incompatible.
+  if (caps === undefined) swarm.peerCaps.delete(peerId)
+  else swarm.peerCaps.set(peerId, caps)
   // The DECLARED payload.fp is IGNORED on receive (issue #150): the nick is
   // the only content a whoami still carries — display-only, sanitized by
   // parseWhoami, the same trust level as a room presence nick. Presence is
@@ -472,6 +541,7 @@ function handleWhoami(swarm: SignalSwarm, data: unknown, peerId: string): void {
   const derivedFp = swarm.peerKeyFps.get(peerId)
   if (derivedFp !== undefined) {
     writePresence(swarm, peerId, derivedFp, payload.nick)
+    refreshSignalDmCompat(swarm, peerId)
     return
   }
   // The keys announce has not landed (or its async hash is still settling):
@@ -535,6 +605,11 @@ function handleKeys(swarm: SignalSwarm, data: unknown, peerId: string): void {
     // `handleSignalPeerJoin`, evaluated at the moment the fp that keys the
     // channel is actually known (issue #150: before that, nothing routes).
     useAppStore.getState().setDmAvailable(canonicalFp, true)
+    // Issue #298 — the channel just became addressable: recompute its compat
+    // state from the signals landed so far (the `ephkeys` announce may still
+    // be milliseconds away, and a peer that never sends one stays `legacy`,
+    // exactly the room swarm's join-time evaluation).
+    refreshSignalDmCompat(swarm, peerId)
   })
 }
 
@@ -551,12 +626,12 @@ function handleEphKeys(swarm: SignalSwarm, data: unknown, peerId: string): void 
     if (swarmRef !== swarm || !swarm.peerEphKeys.has(peerId)) return
     // Canonical, matching peerKeyFps — crypto-trust only, never pinned.
     swarm.peerEphFps.set(peerId, canonicalFingerprint(fingerprint))
-    // From this moment the peer is dm-capable: clear a legacy flag on its
-    // channel (if any), exactly in the room path's async-tail style. The
+    // Issue #298 — from this moment the peer has the reactive DM-capable
+    // signal: recompute its channel's compat state (an announce-less peer
+    // leaves `legacy`, exactly in the room path's async-tail style). The
     // channel key is the keys-derived fp (issue #150) — null until the
     // identity `keys` landed, in which case there is no channel to touch.
-    const channelKey = channelKeyOf(swarm, peerId)
-    if (channelKey !== null) useAppStore.getState().setDmLegacyPeer(channelKey, false)
+    refreshSignalDmCompat(swarm, peerId)
   })
 }
 
@@ -834,9 +909,11 @@ function handleSignalPeerJoin(swarm: SignalSwarm, peerId: string): void {
   // by it; post-#150 peers ignore it and resolve our keys-derived fp.
   const identity = getSessionIdentity()
   if (identity !== null) {
+    // Issue #298 — the whoami burst carries the `caps` announce like every
+    // presence send (additive; pre-#298 joiners ignore the unknown field).
     safeSend(
       swarm.actions.whoami,
-      { nick: identity.identity.nickname, fp: identity.identity.fingerprint },
+      whoamiAnnounce(identity.identity.nickname, identity.identity.fingerprint),
       { target: peerId },
     )
     safeSend(swarm.actions.keys, identity.rawPublicKey, { target: peerId })
@@ -865,6 +942,8 @@ function handleSignalPeerLeave(swarm: SignalSwarm, peerId: string): void {
   swarm.peerKeyFps.delete(peerId)
   swarm.peerEphKeys.delete(peerId)
   swarm.peerEphFps.delete(peerId)
+  // Issue #298 — the announced caps die with the peer too.
+  swarm.peerCaps.delete(peerId)
   // Knock state dies with the peer: their ack could never land, and an
   // inbound consent card for a departed peer is stale.
   for (const [fp, knock] of [...swarm.inboundKnocks]) {
@@ -874,10 +953,14 @@ function handleSignalPeerLeave(swarm: SignalSwarm, peerId: string): void {
     if (pendingPeerId === peerId) swarm.pendingKnocks.delete(fp)
   }
   // The channel passes to the RF-04 disconnected state — history stays.
+  // Issue #298 — the compat state clears with the peer's signals gone (the
+  // room recompute's unavailable ⇒ `compatible` semantics): a rejoin
+  // re-derives it from the fresh join burst.
   if (channelKey !== null) {
     const state = useAppStore.getState()
     state.setDmAvailable(channelKey, false)
     state.setDmTyping(channelKey, null)
+    state.setDmCompat(channelKey, 'compatible')
   }
 }
 
@@ -926,6 +1009,7 @@ async function joinSignalSwarm(): Promise<void> {
       peerKeyFps: new Map(),
       peerEphKeys: new Map(),
       peerEphFps: new Map(),
+      peerCaps: new Map(),
       presence: new Map(),
       pendingWhoamiNicks: new Map(),
       knockTimes: new Map(),
@@ -1024,10 +1108,8 @@ useAppStore.subscribe((state, prev) => {
   if (swarm === null) return
   if (state.identity === null || prev.identity === null) return
   if (state.identity.nickname === prev.identity.nickname) return
-  safeSend(swarm.actions.whoami, {
-    nick: state.identity.nickname,
-    fp: state.identity.fingerprint,
-  })
+  // Issue #298 — the re-announce carries the `caps` field like every send.
+  safeSend(swarm.actions.whoami, whoamiAnnounce(state.identity.nickname, state.identity.fingerprint))
 })
 
 // Identity regeneration: re-announce the FINAL new material (identity keys +
@@ -1039,10 +1121,8 @@ useAppStore.subscribe((state, prev) => {
 onIdentityMaterialRebroadcast((session, ephemeral) => {
   const swarm = swarmRef
   if (swarm === null) return
-  safeSend(swarm.actions.whoami, {
-    nick: session.identity.nickname,
-    fp: session.identity.fingerprint,
-  })
+  // Issue #298 — the rebroadcast whoami carries the `caps` field too.
+  safeSend(swarm.actions.whoami, whoamiAnnounce(session.identity.nickname, session.identity.fingerprint))
   for (const peerId of swarm.peerKeys.keys()) {
     safeSend(swarm.actions.keys, session.rawPublicKey, { target: peerId })
     safeSend(swarm.actions.ephkeys, ephemeral.rawPublicKey, { target: peerId })
@@ -1178,6 +1258,12 @@ function openSignalChannel(swarm: SignalSwarm, channelKey: string, peerNick: str
   if (liveFp !== null) pinTofuFingerprint(channelKey, liveFp)
   reconcileSignalChannel(channelKey, peerNick, liveFp)
   useAppStore.getState().setDmAvailable(channelKey, true)
+  // Issue #298 — the room swarm recomputes the per-peer compat state when a
+  // channel OPENS (openDmChannel → refreshDmAvailability); this is the
+  // fp-keyed mirror, so a channel accepted from a peer whose signals say
+  // `legacy`/`formatIncompatible` opens with the honest state, not the
+  // store default.
+  if (peerId !== null) refreshSignalDmCompat(swarm, peerId)
 }
 
 /**

@@ -71,6 +71,12 @@ afterEach(() => {
 
 const textarea = () => screen.getByLabelText('Write a message') as HTMLTextAreaElement
 
+/**
+ * Issue #298 task 4 — the `formatIncompatible` composer hint (en snapshot;
+ * no feed shim exists — the only consumer resolves the key live via `t`).
+ */
+const DM_INCOMPATIBLE_PEER_TEXT = en['dm.incompatiblePeer']
+
 describe('ChatInput (RF-03)', () => {
   it('sends on Enter and clears the field', () => {
     render(<ChatInput room={makeRoom()} />)
@@ -189,12 +195,14 @@ describe('ChatInput (RF-03)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// DM composer states (RF-04 + issue #93, spec §12.1): the same mechanism
-// that hard-blocks a disconnected peer blocks a legacy one (a v1 build
-// without a session-ephemeral `ephkeys` announce) with its own hint.
+// DM composer states (RF-04 + issues #93/#298, spec §12.1): the same
+// mechanism that hard-blocks a disconnected peer blocks BOTH incompatible
+// compat states — `legacy` (a v1 build without a session-ephemeral
+// `ephkeys` announce) and `formatIncompatible` (an app whose announced DM
+// format differs from ours) — each with its OWN hint line, never both.
 // ---------------------------------------------------------------------------
 
-describe('ChatInput DM composer (RF-04, issue #93)', () => {
+describe('ChatInput DM composer (RF-04, issues #93/#298)', () => {
   it('sends a DM through the manager bridge when the peer is available', () => {
     render(<ChatInput dm={{ peerId: 'peer-9', available: true }} />)
     fireEvent.change(textarea(), { target: { value: 'hola dm' } })
@@ -202,16 +210,39 @@ describe('ChatInput DM composer (RF-04, issue #93)', () => {
     fireEvent.keyDown(textarea(), { key: 'Enter' })
     expect(sendDm).toHaveBeenCalledWith('peer-9', 'hola dm')
     expect(textarea()).toBeEnabled()
+    // `compatible` + connected: NEITHER compat hint renders (and no
+    // disconnected status either).
     expect(screen.queryByText(DM_DISCONNECTED_TEXT)).not.toBeInTheDocument()
     expect(screen.queryByText(DM_LEGACY_PEER_TEXT)).not.toBeInTheDocument()
+    expect(screen.queryByText(DM_INCOMPATIBLE_PEER_TEXT)).not.toBeInTheDocument()
   })
 
   it('blocks the composer with the legacy-peer hint (issue #93)', () => {
-    render(<ChatInput dm={{ peerId: 'peer-9', available: true, legacyPeer: true }} />)
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, compat: 'legacy' }} />)
 
     expect(textarea()).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
     expect(screen.getByText(DM_LEGACY_PEER_TEXT)).toBeInTheDocument()
+    // Exactly one hint: the incompatible line must not appear too.
+    expect(screen.queryByText(DM_INCOMPATIBLE_PEER_TEXT)).not.toBeInTheDocument()
+    // The peer IS connected: the disconnected text must not appear too.
+    expect(screen.queryByText(DM_DISCONNECTED_TEXT)).not.toBeInTheDocument()
+
+    // Even a submit attempt (Enter) never reaches the manager.
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(sendDm).not.toHaveBeenCalled()
+  })
+
+  it('blocks the composer with the outdated-app hint (issue #298, formatIncompatible)', () => {
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, compat: 'formatIncompatible' }} />)
+
+    expect(textarea()).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    // The actionable, honest outdated-build guidance — their app cannot
+    // open our DMs, reload or update is the way out — NOT the legacy
+    // wording, and never a crypto error.
+    expect(screen.getByText(DM_INCOMPATIBLE_PEER_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(DM_LEGACY_PEER_TEXT)).not.toBeInTheDocument()
     // The peer IS connected: the disconnected text must not appear too.
     expect(screen.queryByText(DM_DISCONNECTED_TEXT)).not.toBeInTheDocument()
 
@@ -321,7 +352,7 @@ describe('ChatInput TTL selector (issue #96)', () => {
     expect(ttlSelect()).toHaveValue('3600')
     roomView.unmount()
 
-    render(<ChatInput dm={{ peerId: 'peer-9', available: true, legacyPeer: true }} />)
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, compat: 'legacy' }} />)
     expect(ttlSelect()).toBeDisabled()
   })
 })
@@ -1139,9 +1170,18 @@ describe('ChatInput DM status spans on phones (audit I5)', () => {
   })
 
   it('the legacy-peer notice takes the same full-width phone row', () => {
-    render(<ChatInput dm={{ peerId: 'peer-9', available: true, legacyPeer: true }} />)
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, compat: 'legacy' }} />)
 
     expect(screen.getByText(DM_LEGACY_PEER_TEXT)).toHaveClass(
+      'max-sm:order-last',
+      'max-sm:basis-full',
+    )
+  })
+
+  it('the outdated-app notice takes the same full-width phone row (issue #298)', () => {
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, compat: 'formatIncompatible' }} />)
+
+    expect(screen.getByText(DM_INCOMPATIBLE_PEER_TEXT)).toHaveClass(
       'max-sm:order-last',
       'max-sm:basis-full',
     )

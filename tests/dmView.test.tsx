@@ -267,7 +267,7 @@ describe('DM view (RF-04)', () => {
   // session-ephemeral announce) gets its own honest composer state — the
   // history stays readable, sending is hard-blocked with a hint.
   it('blocks the composer with the legacy hint when the peer is a legacy build', () => {
-    useAppStore.getState().setDmLegacyPeer('peer-9', true)
+    useAppStore.getState().setDmCompat('peer-9', 'legacy')
     render(<ChatLayout />)
 
     // The peer is still connected: header shows the normal peer count and
@@ -276,19 +276,56 @@ describe('DM view (RF-04)', () => {
     expect(screen.queryByText('The peer has disconnected')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('peer disconnected')).not.toBeInTheDocument()
 
-    // The composer is hard-blocked with the exact legacy hint.
+    // The composer is hard-blocked with the exact legacy hint — and ONLY
+    // that one (issue #298 task 4: the states never share a line).
     expect(
       screen.getByText('This peer runs an older version without per-session encrypted DMs'),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        'This peer runs an outdated app that cannot open our DMs — ask them to reload or update.',
+      ),
+    ).not.toBeInTheDocument()
     expect(screen.getByLabelText('Write a message')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   })
 
-  it('keeps the composer enabled for a v2-capable peer (legacyPeer false)', () => {
-    // Default channel state from beforeEach: legacyPeer is false.
+  // Issue #298 task 4 (spec §12.1): the OTHER blocked state — a peer whose
+  // announced DM format version differs from ours — blocks the composer
+  // with its own actionable outdated-build copy, never the legacy line.
+  it('blocks the composer with the outdated-app hint when the peer is formatIncompatible', () => {
+    useAppStore.getState().setDmCompat('peer-9', 'formatIncompatible')
+    render(<ChatLayout />)
+
+    // Still connected: no disconnected chrome anywhere.
+    expect(screen.getByText('1 peer')).toBeInTheDocument()
+    expect(screen.queryByText('The peer has disconnected')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('peer disconnected')).not.toBeInTheDocument()
+
+    // The actionable, honest outdated-app guidance renders — the reload or
+    // update way out — and the legacy line stays off.
+    expect(
+      screen.getByText(
+        'This peer runs an outdated app that cannot open our DMs — ask them to reload or update.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('This peer runs an older version without per-session encrypted DMs'),
+    ).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Write a message')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  })
+
+  it('keeps the composer enabled for a v2-capable peer (compat compatible)', () => {
+    // Default channel state from beforeEach: compat is 'compatible'.
     render(<ChatLayout />)
     expect(
       screen.queryByText('This peer runs an older version without per-session encrypted DMs'),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        'This peer runs an outdated app that cannot open our DMs — ask them to reload or update.',
+      ),
     ).not.toBeInTheDocument()
     const textarea = screen.getByLabelText('Write a message')
     expect(textarea).toBeEnabled()

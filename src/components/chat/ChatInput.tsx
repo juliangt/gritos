@@ -8,7 +8,12 @@ import {
   type FormEvent,
 } from 'react'
 import { CHAR_COUNTER_FROM, TYPING_IDLE_STOP_MS, TYPING_SIGNAL_THROTTLE_MS } from '../../lib/feed'
-import { MAX_MESSAGE_TTL_S, MAX_PLAINTEXT_LENGTH, MIN_MESSAGE_TTL_S } from '../../lib/p2p/protocol'
+import {
+  MAX_MESSAGE_TTL_S,
+  MAX_PLAINTEXT_LENGTH,
+  MIN_MESSAGE_TTL_S,
+  type PeerChannelCompat,
+} from '../../lib/p2p/protocol'
 import { t, useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
@@ -106,11 +111,16 @@ export interface DmComposerContext {
   /** False once the peer shares no active room: sending is blocked. */
   available: boolean
   /**
-   * Issue #93 (spec §12.1): true while the connected peer runs a legacy
-   * build without a session-ephemeral `ephkeys` announce — sending is
-   * blocked with an explicit hint (it could never open a v2 dm).
+   * Issue #93 (spec §12.1), generalized by issue #298 (spec §12.1): the
+   * connected peer's channel compatibility state — `legacy` for a build with
+   * no capability signal at all (no session-ephemeral `ephkeys` announce), or
+   * `formatIncompatible` for one whose announced DM format version differs
+   * from ours. Either state blocks sending (it could never open our dms) and
+   * renders its own hint line (issue #298 task 4): `dm.legacyPeer` for the
+   * legacy build, `dm.incompatiblePeer` (outdated app — reload or update)
+   * for the format mismatch; `compatible` renders neither.
    */
-  legacyPeer?: boolean
+  compat?: PeerChannelCompat
   /**
    * Issue #97 (spec §12.2): true for trackerless manual channels (key
    * `manual:<fp>`) — sends route through the manualDmManager instead of the
@@ -146,8 +156,10 @@ export interface DmComposerContext {
  * and in the per-row queued markers); a disconnected DM is hard-blocked
  * with the actionable disconnected guidance (audit G2: both paths out — a
  * shared room again or a manual DM — plus the wired contact-flow opener;
- * manual channels keep the bare RF-04 text) and a legacy (v1-build) peer
- * with the issue #93 hint.
+ * manual channels keep the bare RF-04 text) and a compat-blocked peer with
+ * the state's own hint (issue #93/#298): `dm.legacyPeer` for a `legacy`
+ * (pre-#93 v1-build) peer, `dm.incompatiblePeer` — the outdated-app,
+ * reload-or-update guidance — for a `formatIncompatible` one.
  * A memory-only TTL selector (issue
  * #96) rides every send in both modes: it defaults to 'No expiry' and stays
  * on the picked value across consecutive sends until changed — never
@@ -279,11 +291,26 @@ export function ChatInput(props: {
   const onOpenContact = props.onOpenContact
   // Room: not ready → the manager queues the send locally (§10.3). Audit
   // D12 — no composer note for it: the state lives in the header status
-  // line and in the per-row queued markers. DM: not available or a legacy
-  // peer (issue #93) → blocked.
+  // line and in the per-row queued markers. DM: not available or an
+  // incompatible peer (issue #93/#298 — `legacy` or `formatIncompatible`,
+  // blocked the same at this stage) → blocked.
   const disconnected = dm !== undefined && !dm.available
-  const legacyPeer = dm?.legacyPeer ?? false
-  const blocked = disconnected || legacyPeer
+  const compat = dm?.compat ?? 'compatible'
+  const blocked = disconnected || compat !== 'compatible'
+  // Issue #298 task 4 (spec §12.1) — each blocked compat state renders its
+  // OWN honest hint in the one status slot below: `dm.legacyPeer` for a
+  // `legacy` peer (pre-#93 build, issue #93's frozen wording), and for a
+  // `formatIncompatible` peer the new actionable copy (`dm.incompatiblePeer`)
+  // — their app is outdated, reload or update is the way out — never a
+  // crypto error. The single key guarantees exactly one line, never both;
+  // `compatible` renders none. Manual channels carry no compat state (their
+  // manager never recomputes it), so they always land on 'compatible' here.
+  const compatHintKey: 'dm.legacyPeer' | 'dm.incompatiblePeer' | null =
+    compat === 'legacy'
+      ? 'dm.legacyPeer'
+      : compat === 'formatIncompatible'
+        ? 'dm.incompatiblePeer'
+        : null
   const overLimit = value.length > MAX_PLAINTEXT_LENGTH
   const canSend = !blocked && value.trim() !== '' && !overLimit
   const showCounter = value.length >= CHAR_COUNTER_FROM
@@ -755,7 +782,8 @@ export function ChatInput(props: {
         {/* Audit I5 — on phones the bar may wrap: the DM status spans below
             take their own full-width last row (`max-sm:order-last
             max-sm:basis-full`, the B1/B2 idiom) because their Spanish copy
-            (the ~150-char disconnected hint, the 62-char legacy notice)
+            (the ~150-char disconnected hint, the compat-blocked notices —
+            #93's 62-char legacy line and #298's ~100-char outdated-app one)
             squeezed into a ~140 px column between Attach and Send, clipping
             the TTL select down to its bare chevron. At ≥640 px the bar is
             the untouched single row. */}
@@ -774,9 +802,10 @@ export function ChatInput(props: {
           </span>
           {/* Issue #96 — native select (keyboard-operable by construction);
             hard-blocked together with the composer on a disconnected or
-            legacy DM peer, still usable while a room is queueing. Audit
-            D16 — the themed StyledSelect chrome (native semantics kept,
-            OS artwork stripped); the text size stays this bar's `text-xs`. */}
+            compat-blocked DM peer, still usable while a room is queueing.
+            Audit D16 — the themed StyledSelect chrome (native semantics
+            kept, OS artwork stripped); the text size stays this bar's
+            `text-xs`. */}
           <StyledSelect
             aria-label={t('common.ttlSelectLabel')}
             value={ttlDraft}
@@ -820,8 +849,8 @@ export function ChatInput(props: {
           {/* Issue #103 phase 4 — the attachment entry: opens the pre-send
             dialog with the file picker, the encryption notice and the
             recipient scope. Blocked with the composer on a disconnected or
-            legacy DM peer (a refused transfer teaches nothing new) and
-            hidden on manual channels, whose engine has no file host. */}
+            compat-blocked DM peer (a refused transfer teaches nothing new)
+            and hidden on manual channels, whose engine has no file host. */}
           {(room !== undefined || dm?.manual !== true) && (
             <button
               type="button"
@@ -864,9 +893,13 @@ export function ChatInput(props: {
                 )}
               </span>
             ))}
-          {legacyPeer && (
+          {/* Issue #93/#298 task 4 — the compat-blocked peer's hint: the
+              state-appropriate line (legacy build vs outdated app), exactly
+              one, same slot and role="status" rendering as the disconnected
+              states above. */}
+          {compatHintKey !== null && (
             <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
-              {t('dm.legacyPeer')}
+              {t(compatHintKey)}
             </span>
           )}
           {/* Audit D12 (P2) — the room queue note ('Queued until connected…')
@@ -881,7 +914,7 @@ export function ChatInput(props: {
               actually queues the D9 per-row 'Queued — not sent yet' marker
               says so at the point of relevance. Sends still queue locally —
               only the note is gone. The DM states above keep the accent: a
-              disconnected/legacy peer IS a problem. */}
+              disconnected or compat-blocked peer IS a problem. */}
           {/* Issue #99 — the rejected-submit hint (unknown verb, parse-level
             error): same static role="status" region pattern as the DM
             states above; transient by content, cleared on edit/send/Esc.

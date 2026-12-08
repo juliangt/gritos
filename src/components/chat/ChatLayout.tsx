@@ -882,7 +882,7 @@ export function ChatLayout() {
               dm={{
                 peerId: activeDm.peerId,
                 available: activeDm.available,
-                legacyPeer: activeDm.legacyPeer,
+                compat: activeDm.compat,
                 // Issue #97 — trackerless manual channels route the composer
                 // through the manualDmManager, not the room DM paths.
                 manual: activeDm.manual === true,

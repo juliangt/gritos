@@ -15,6 +15,7 @@ import {
   DM_PROTOCOL_VERSION,
   MAX_CLOCK_SKEW_MS,
   MAX_ENVELOPE_AGE_MS,
+  PROTOCOL_VERSION,
   parseEnvelope,
   type Envelope,
 } from '../src/lib/p2p/protocol'
@@ -267,7 +268,7 @@ describe('incoming DM (RF-04, §9.2 v3)', () => {
     // The sender is in a shared room: the channel is available.
     expect(channel.available).toBe(true)
     // A announced `ephkeys`: a dm-capable peer, never flagged legacy.
-    expect(channel.legacyPeer).toBe(false)
+    expect(channel.compat).toBe('compatible')
     expect(channel.peerNick).toBe('zorro-bravo')
     // The channel fingerprint is the keys-derived (identity) one.
     expect(channel.peerFingerprint).toBe(A.fingerprint)
@@ -579,7 +580,7 @@ describe('outgoing DM (RF-04, §9.2 v3)', () => {
 // ---------------------------------------------------------------------------
 
 describe('legacy peers and version gates (issue #93, spec §12.1)', () => {
-  it('a legacy peer (keys but no ephkeys): sendDm refuses, legacyPeer flags true, a late announce unlocks the channel', async () => {
+  it('a legacy peer (keys but no ephkeys): sendDm refuses, compat flags legacy, a late announce unlocks the channel', async () => {
     await manager.ensureSessionIdentity()
     await manager.joinRoom('lobby')
     const room = fake.rooms[fake.rooms.length - 1]
@@ -592,14 +593,14 @@ describe('legacy peers and version gates (issue #93, spec §12.1)', () => {
     // the honest legacy state instead of losing the message silently.
     expect(await manager.sendDm(A.id, 'hola')).toBeNull()
     expect(dmChannel(A.id).available).toBe(true)
-    expect(dmChannel(A.id).legacyPeer).toBe(true)
+    expect(dmChannel(A.id).compat).toBe('legacy')
     expect(room.action('dm').sends).toHaveLength(0)
 
-    // A announces `ephkeys` late → the flag flips false and the DM goes
-    // through as a v3 envelope.
+    // A announces `ephkeys` late → the state clears to compatible and the
+    // DM goes through as a v3 envelope.
     room.receive('ephkeys', A.ephRawKey, A.id)
     await flushMicrotasks()
-    expect(dmChannel(A.id).legacyPeer).toBe(false)
+    expect(dmChannel(A.id).compat).toBe('compatible')
 
     const envelope = await manager.sendDm(A.id, 'hello again')
     expect(envelope).not.toBeNull()
@@ -638,6 +639,167 @@ describe('legacy peers and version gates (issue #93, spec §12.1)', () => {
     expect(useAppStore.getState().dms[A.id]).toBeUndefined()
     await waitForReceiptDebounce()
     expect(room.action('receipt').sends).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #298 (spec §7.1/§12.1) — the `presence` capability announce: the
+// manager announces its own caps on every send, tracks each peer's announced
+// caps, and the binary legacy flag generalizes into the three-state
+// `PeerChannelCompat` recompute (`derivePeerCompat`). The announce is a UX
+// hint only — it gates no envelope here.
+// ---------------------------------------------------------------------------
+
+describe('capability announce and per-peer compat (issue #298, spec §12.1)', () => {
+  /** Joins the manager into a room and introduces peer A announcing exactly
+   * `presence` (the tests drive the raw payload, caps included or not). */
+  async function joinAndAnnounce(
+    presence: Record<string, unknown>,
+    options: { announceEphemeral?: boolean } = {},
+  ): Promise<{ roomId: string; room: FakeTrysteroRoom }> {
+    const connection = await manager.joinRoom('lobby')
+    const room = fake.rooms[fake.rooms.length - 1]
+    room.peerJoin(A.id)
+    room.receive('presence', presence, A.id)
+    room.receive('keys', A.rawPublicKey, A.id)
+    if (options.announceEphemeral !== false) {
+      room.receive('ephkeys', A.ephRawKey, A.id)
+    }
+    await flushMicrotasks()
+    return { roomId: connection.roomId, room }
+  }
+
+  it('the manager announces its own caps on every presence send (broadcast + directed join burst)', async () => {
+    await manager.ensureSessionIdentity()
+    await manager.joinRoom('lobby')
+    const room = fake.rooms[fake.rooms.length - 1]
+    await flushMicrotasks()
+    for (const send of room.action('presence').sends) {
+      expect(send.data).toMatchObject({ caps: { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION } })
+    }
+    // The directed burst a joiner receives carries the same announce.
+    room.peerJoin(A.id)
+    await flushMicrotasks()
+    const directed = room.lastSend('presence')
+    expect(directed.options).toEqual({ target: A.id })
+    expect(directed.data).toMatchObject({ caps: { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION } })
+  })
+
+  it('a peer announcing caps {pv:1, dmPv:3} is marked formatIncompatible', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: 3 },
+    })
+    manager.openDmChannel(A.id)
+    const channel = dmChannel(A.id)
+    expect(channel.available).toBe(true)
+    expect(channel.compat).toBe('formatIncompatible')
+
+    // A later announce (a rename) recomputes live: dmPv matching ours
+    // clears the state without any join/leave in between.
+    room.receive('presence', {
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION },
+    }, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).compat).toBe('compatible')
+  })
+
+  it('a peer announcing caps {pv:1, dmPv:4} is compatible; a pv mismatch alone never blocks', async () => {
+    await manager.ensureSessionIdentity()
+    // Foreign pv, matching dmPv: the generation is informational (§12.1) —
+    // only dmPv drives the state.
+    await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 2, dmPv: DM_PROTOCOL_VERSION },
+    })
+    manager.openDmChannel(A.id)
+    expect(dmChannel(A.id).compat).toBe('compatible')
+  })
+
+  it('a peer announcing malformed caps loses its WHOLE presence: no nick, no join line, no state', async () => {
+    await manager.ensureSessionIdentity()
+    const { roomId, room } = await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      // Exactly-two-keys violation (spec §7.3 drop-whole): an extra key.
+      caps: { pv: 1, dmPv: 3, extra: 1 },
+    })
+    // The nick never lands (the peerId-prefix default stays) and the join
+    // line never fires — the payload was never accepted.
+    expect(storedRoom(roomId).peers.find((peer) => peer.id === A.id)?.nickname).toBe(
+      A.id.slice(0, 8),
+    )
+    // The announcement was never tracked: the channel derives from the
+    // reactive signals only (ephkeys present → compatible), NOT the foreign
+    // dmPv the malformed announce claimed.
+    manager.openDmChannel(A.id)
+    expect(dmChannel(A.id).compat).toBe('compatible')
+    // The dropped announce did not latch the join-line state either: a VALID
+    // announce afterwards surfaces the line.
+    room.receive('presence', { nick: 'zorro-bravo', fp: A.fingerprint, caps: { pv: 1, dmPv: 4 } }, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).compat).toBe('compatible')
+    expect(storedRoom(roomId).peers.find((peer) => peer.id === A.id)?.nickname).toBe('zorro-bravo')
+  })
+
+  it('a caps-less peer with ephkeys stays compatible; without them stays legacy', async () => {
+    await manager.ensureSessionIdentity()
+    await manager.joinRoom('lobby')
+    // The fakePeerJoins shape: presence carries {nick, fp} only — a pre-#298
+    // build. With the ephemeral announce: compatible (today's behavior).
+    await fakePeerJoins(fake.rooms[fake.rooms.length - 1] as FakeTrysteroRoom, A, {
+      nick: 'zorro-bravo',
+    })
+    await flushMicrotasks()
+    manager.openDmChannel(A.id)
+    expect(dmChannel(A.id).compat).toBe('compatible')
+
+    // Without the ephemeral announce: the pre-#93 legacy state, unchanged.
+    manager.resetManagerForTests()
+    fake = installFakeTrystero()
+    await manager.ensureSessionIdentity()
+    await manager.joinRoom('lobby')
+    const room = fake.rooms[fake.rooms.length - 1]
+    await fakePeerJoins(room, A, { nick: 'zorro-bravo', announceEphemeral: false })
+    await flushMicrotasks()
+    manager.openDmChannel(A.id)
+    expect(dmChannel(A.id).compat).toBe('legacy')
+  })
+
+  it('the compat state clears when the peer leaves and re-derives when it rejoins', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: 3 },
+    })
+    manager.openDmChannel(A.id)
+    expect(dmChannel(A.id).compat).toBe('formatIncompatible')
+
+    room.peerLeave(A.id)
+    await flushMicrotasks()
+    // The RF-04 disconnected state owns the warning now: the derived state
+    // clears with the peer's signals gone.
+    expect(dmChannel(A.id).available).toBe(false)
+    expect(dmChannel(A.id).compat).toBe('compatible')
+
+    // Rejoining re-derives from the fresh announce burst.
+    room.peerJoin(A.id)
+    room.receive('presence', {
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: 3 },
+    }, A.id)
+    room.receive('keys', A.rawPublicKey, A.id)
+    room.receive('ephkeys', A.ephRawKey, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).available).toBe(true)
+    expect(dmChannel(A.id).compat).toBe('formatIncompatible')
   })
 })
 

@@ -170,8 +170,46 @@ export type Envelope = {
   ttl?: number
 }
 
-/** §7.1 — announce nickname + fingerprint. */
-export type PresencePayload = { nick: string; fp: string }
+/**
+ * Issue #298 (spec §7.1/§12.1) — the coarse capability announcement carried
+ * in the optional `presence` field `caps`: this protocol's generation and
+ * the DM envelope version this build sends, straight from the two constants
+ * above. Coarse by contract (§12.1): exactly these two integers — never the
+ * app semver, a build hash or any platform/UA string.
+ */
+export type PeerCaps = { pv: number; dmPv: number }
+
+/**
+ * Issue #298 (spec §7.3) — inclusive bounds of every `PeerCaps` integer on
+ * the wire. 1..99: two digits leave room for many protocol generations
+ * while the hard range keeps a lying or buggy peer from turning the
+ * announcement into an unbounded integer channel.
+ */
+export const MIN_CAP_VALUE = 1
+export const MAX_CAP_VALUE = 99
+
+/**
+ * Issue #298 (spec §7.1/§12.1) — the sender side of the capability
+ * announcement: the exact PROTOCOL_VERSION/DM_PROTOCOL_VERSION pair this
+ * build runs, for the `presence` payload's optional `caps` field. A fresh
+ * object per call, so no shared reference can be mutated through it.
+ * Announce, don't negotiate (§12.1): the pair is a UX hint ONLY, never a
+ * crypto input — receivers keep gating every envelope by its own `v`
+ * (§7.3).
+ */
+export function buildPresenceCaps(): PeerCaps {
+  return { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION }
+}
+
+/**
+ * §7.1 — announce nickname + fingerprint. Issue #298 — the optional
+ * capability announcement `caps` (PeerCaps) rides along. Strictly ADDITIVE
+ * in both directions: an older build neither sends nor reads the field (its
+ * announces stay byte-identical; the unknown field is ignored on receive),
+ * and on receive it is a UX hint ONLY — validated strictly by
+ * parsePresenceCaps with the drop-whole discipline (§7.3).
+ */
+export type PresencePayload = { nick: string; fp: string; caps?: PeerCaps }
 
 /**
  * §7.1 — typing indicator. M3 additive optional field `dm` (§7.3: unknown
@@ -600,6 +638,86 @@ export function parseHistBatch(raw: unknown): Envelope[] | null {
     envelopes.push(envelope)
   }
   return envelopes
+}
+
+/**
+ * Issue #298 (spec §7.1/§7.3) — strict validation of the OPTIONAL `caps`
+ * field of a received `presence` payload. Takes the WHOLE raw payload (the
+ * same loose shape the receive handler already guards `nick`/`fp` against)
+ * and decides the `caps` field alone — the nick/fp checks stay at the
+ * handler, so this plugs into it as one extra gate.
+ *
+ * Tri-state return, extending the file's drop-whole convention (§7.3):
+ * - `undefined` — `caps` ABSENT: a pre-#298 (legacy) sender; valid, the
+ *   payload proceeds exactly as before (the additive case of §12.1's
+ *   mixed-build matrix).
+ * - `null` — `caps` PRESENT but invalid in any way (not a plain object,
+ *   not exactly the two keys `pv`/`dmPv`, a non-integer, NaN, or outside
+ *   1..99): the WHOLE presence payload is invalid and must be silently
+ *   discarded — a capability announcement is never partially honored.
+ * - a normalized `PeerCaps` — present and valid.
+ *
+ * UX hint only (§12.1): the verdict never gates an envelope — every message
+ * keeps being judged by its own `v` through parseEnvelope.
+ */
+export function parsePresenceCaps(raw: unknown): PeerCaps | null | undefined {
+  if (!isPlainObject(raw)) return undefined
+  const caps = raw.caps
+  if (caps === undefined) return undefined
+  if (!isPlainObject(caps)) return null
+  // EXACTLY the two keys: a missing member and an extra one both void the
+  // announcement (a half-stated pair would misstate the one thing it
+  // exists to state). `in` matches a key holding undefined — JSON cannot
+  // produce that shape, but the value check below still rejects it.
+  if (!('pv' in caps) || !('dmPv' in caps) || Object.keys(caps).length !== 2) return null
+  const isCapInt = (value: unknown): value is number =>
+    typeof value === 'number' &&
+    Number.isInteger(value) && // NaN and ±Infinity are not integers
+    value >= MIN_CAP_VALUE &&
+    value <= MAX_CAP_VALUE
+  if (!isCapInt(caps.pv) || !isCapInt(caps.dmPv)) return null
+  return { pv: caps.pv, dmPv: caps.dmPv }
+}
+
+/**
+ * Issue #298 (spec §12.1) — the three per-peer, per-channel compatibility
+ * states a DM channel's counterpart resolves to, generalizing the binary
+ * `legacyPeer` flag of issue #93:
+ * - `compatible` — DMs can flow: either a `caps` announce whose `dmPv` matches
+ *   ours, or (a pre-#298 build, announce absent) a peer that announced
+ *   `ephkeys`, whose DM format version is unknown but which every build since
+ *   #93 could open — today's behavior preserved verbatim.
+ * - `legacy` — no announce at all AND no `ephkeys`: a pre-#93 build that can
+ *   neither open our DMs nor send one (the issue #93 state, unchanged).
+ * - `formatIncompatible` — an announce whose `dmPv` differs from ours: the
+ *   peer's app is outdated (or ahead); every DM would die at the §7.3 `v`
+ *   gate in both directions. `pv` mismatches NEVER reach this state — the
+ *   protocol generation is informational, per-envelope `v` stays the only
+ *   format truth.
+ */
+export type PeerChannelCompat = 'compatible' | 'legacy' | 'formatIncompatible'
+
+/**
+ * Issue #298 (spec §12.1) — the ONE pure derivation behind both DM paths
+ * (room swarm and signal swarm): folds a peer's announced capabilities (the
+ * `parsePresenceCaps` verdict) and the reactive `ephkeys` signal into its
+ * channel state. An announce PRESENT and valid decides alone — `dmPv` vs
+ * `ownDmPv`; the announce is the newer, more specific signal and a peer that
+ * announces can be judged by what it states. Absent (or null — a dropped
+ * announce leaves no state; folded into absent defensively) falls back to the
+ * reactive signal: `ephkeys` present means a post-#93 build whose DM format
+ * version predates the announce field — compatible, exactly the pre-#298
+ * reading of that peer; nothing known at all means pre-#93 — legacy.
+ */
+export function derivePeerCompat(
+  announced: PeerCaps | null | undefined,
+  hasEphkeys: boolean,
+  ownDmPv: number,
+): PeerChannelCompat {
+  if (announced != null) {
+    return announced.dmPv === ownDmPv ? 'compatible' : 'formatIncompatible'
+  }
+  return hasEphkeys ? 'compatible' : 'legacy'
 }
 
 /**

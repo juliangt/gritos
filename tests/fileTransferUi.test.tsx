@@ -758,7 +758,7 @@ describe('DM file dialog (issue #103 phase 4)', () => {
           typing: {},
           keyChanged: false,
           verified: false,
-          legacyPeer: false,
+          compat: 'compatible',
           manual: true,
         },
       },

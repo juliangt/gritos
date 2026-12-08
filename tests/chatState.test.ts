@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as manager from '../src/lib/p2p/roomManager'
 import {
+  DM_RECEIPT_WINDOW_MS,
   INITIAL_APP_STATE,
   MAX_REACTIONS_PER_EMOJI,
   MESSAGE_CAP,
@@ -10,6 +11,7 @@ import {
   connectionStatusText,
   latencyMarkKind,
   partitionExpired,
+  promoteUnconfirmedReceipts,
   toggleMessageReaction,
   useAppStore,
   type Message,
@@ -287,6 +289,160 @@ describe('TTL expiry sweep (issue #96)', () => {
     const { kept, expired } = partitionExpired(messages, T0 + 5)
     expect(kept.map((message) => message.id)).toEqual(['a', 'c'])
     expect(expired.map((message) => message.id)).toEqual(['b', 'd'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #298 (spec RF-04) — sender-side honesty for DMs stuck at `sent`
+// (finding F3): one guarded sweep pass marks own DM rows still 'sent' past
+// DM_RECEIPT_WINDOW_MS with the memory-only `receiptUnconfirmed` flag (the
+// renderer's "not confirmed" cue). The two-state status machine is
+// untouched, rooms are structurally out of reach, and a receipt arriving
+// after surfacing still flips the row to 'delivered' — the cue can never
+// latch. The flag rides the session's single expiry tick (see
+// tests/useExpirySweep.test.ts); these tests drive the store pass directly.
+// ---------------------------------------------------------------------------
+
+describe('DM receipt-window sweep (issue #298)', () => {
+  const T0 = 1_760_000_000_000
+  const MANUAL_KEY = 'manual:A31F09BC77D24E5A51C0FFEE12345678'
+
+  function ownDm(overrides: Partial<Message> = {}): Message {
+    return {
+      id: 'dm-own',
+      roomId: 'dm:peer-1',
+      authorId: 'self',
+      authorNick: 'yo-propio',
+      text: 'hola',
+      ts: T0,
+      encrypted: false,
+      status: 'sent',
+      kind: 'user',
+      ...overrides,
+    }
+  }
+
+  beforeEach(() => {
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+  })
+
+  it('leaves a DM inside the window untouched and surfaces it once the window elapses', () => {
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-1', 'luna-cauta', null)
+    store.appendDmMessage('peer-1', ownDm())
+
+    store.sweepUnconfirmedDmReceipts(T0 + DM_RECEIPT_WINDOW_MS - 1)
+    let row = useAppStore.getState().dms['peer-1']?.messages[0]
+    expect(row?.receiptUnconfirmed).toBeUndefined()
+    expect(row?.status).toBe('sent')
+
+    store.sweepUnconfirmedDmReceipts(T0 + DM_RECEIPT_WINDOW_MS)
+    row = useAppStore.getState().dms['peer-1']?.messages[0]
+    expect(row?.receiptUnconfirmed).toBe(true)
+    // Surfacing is additive: the status itself stays 'sent'.
+    expect(row?.status).toBe('sent')
+  })
+
+  it('a receipt inside the window marks the row delivered and it never surfaces', () => {
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-1', 'luna-cauta', null)
+    store.appendDmMessage('peer-1', ownDm())
+    useAppStore.getState().markDmMessagesDelivered('peer-1', ['dm-own'])
+
+    // Way past the window: a delivered row is never eligible.
+    useAppStore.getState().sweepUnconfirmedDmReceipts(T0 + DM_RECEIPT_WINDOW_MS * 5)
+    const row = useAppStore.getState().dms['peer-1']?.messages[0]
+    expect(row?.status).toBe('delivered')
+    expect(row?.receiptUnconfirmed).toBeUndefined()
+  })
+
+  it('a receipt arriving AFTER surfacing still flips the row to delivered (never latches)', () => {
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-1', 'luna-cauta', null)
+    store.appendDmMessage('peer-1', ownDm())
+    store.sweepUnconfirmedDmReceipts(T0 + DM_RECEIPT_WINDOW_MS)
+    expect(useAppStore.getState().dms['peer-1']?.messages[0]?.receiptUnconfirmed).toBe(true)
+
+    // The ordinary (late) receipt write — untouched by this feature.
+    useAppStore.getState().markDmMessagesDelivered('peer-1', ['dm-own'])
+    const row = useAppStore.getState().dms['peer-1']?.messages[0]
+    expect(row?.status).toBe('delivered')
+
+    // Later sweeps never resurrect or demote a delivered row; the stale
+    // flag may remain memory-only on the row but the renderer ignores it
+    // (delivered wins over the flag — the `queued` discipline).
+    useAppStore.getState().sweepUnconfirmedDmReceipts(T0 + DM_RECEIPT_WINDOW_MS * 10)
+    const after = useAppStore.getState().dms['peer-1']?.messages[0]
+    expect(after?.status).toBe('delivered')
+    expect(after?.receiptUnconfirmed).toBe(true)
+  })
+
+  it('room-chat messages never surface, even far past any window', () => {
+    const store = useAppStore.getState()
+    store.upsertRoom(makeRoom())
+    store.appendMessage('room-1', ownDm({ id: 'room-own', roomId: 'room-1' }))
+    const before = useAppStore.getState().rooms['room-1']
+
+    useAppStore.getState().sweepUnconfirmedDmReceipts(T0 + DM_RECEIPT_WINDOW_MS * 10)
+    const state = useAppStore.getState()
+    expect(state.rooms['room-1']?.messages[0]?.receiptUnconfirmed).toBeUndefined()
+    // The rooms slice is not even rewritten by the pass.
+    expect(state.rooms['room-1']).toBe(before)
+  })
+
+  it('the manual DM flavor surfaces through the same pass', () => {
+    const store = useAppStore.getState()
+    store.ensureManualDmChannel(MANUAL_KEY, 'zorro-bravo', null)
+    store.appendManualDmMessage(MANUAL_KEY, ownDm({ roomId: `dm:${MANUAL_KEY}` }))
+
+    useAppStore.getState().sweepUnconfirmedDmReceipts(T0 + DM_RECEIPT_WINDOW_MS)
+    expect(
+      useAppStore.getState().manualDms[MANUAL_KEY]?.messages[0]?.receiptUnconfirmed,
+    ).toBe(true)
+  })
+
+  it('the signal global DM flavor surfaces too (same dms slice, fingerprint key)', () => {
+    const store = useAppStore.getState()
+    const key = 'A31F 09BC 77D2 4E5A'
+    store.ensureGlobalDmChannel(key, 'luna-cauta', null)
+    store.appendDmMessage(key, ownDm({ roomId: `dm:${key}` }))
+
+    useAppStore.getState().sweepUnconfirmedDmReceipts(T0 + DM_RECEIPT_WINDOW_MS)
+    expect(useAppStore.getState().dms[key]?.messages[0]?.receiptUnconfirmed).toBe(true)
+  })
+
+  it('is a guarded write: a sweep with nothing eligible leaves the channels untouched', () => {
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-1', 'luna-cauta', null)
+    store.ensureManualDmChannel(MANUAL_KEY, 'zorro-bravo', null)
+    store.appendDmMessage('peer-1', ownDm())
+    const beforeDm = useAppStore.getState().dms['peer-1']
+    const beforeManual = useAppStore.getState().manualDms[MANUAL_KEY]
+
+    useAppStore.getState().sweepUnconfirmedDmReceipts(T0)
+    expect(useAppStore.getState().dms['peer-1']).toBe(beforeDm)
+    expect(useAppStore.getState().manualDms[MANUAL_KEY]).toBe(beforeManual)
+  })
+
+  it('promoteUnconfirmedReceipts (pure) surfaces only eligible own sent rows', () => {
+    const messages = [
+      ownDm({ id: 'a', ts: T0 - DM_RECEIPT_WINDOW_MS }), // elapsed == window: eligible
+      ownDm({ id: 'b', ts: T0 - DM_RECEIPT_WINDOW_MS + 1 }), // still inside the window
+      ownDm({ id: 'c', status: 'delivered' }), // receipted
+      ownDm({ id: 'd', authorId: 'peer-1' }), // the peer's row
+      ownDm({ id: 'e', receiptUnconfirmed: true }), // already surfaced
+    ]
+    const next = promoteUnconfirmedReceipts(messages, T0)
+    expect(next.map((message) => message.receiptUnconfirmed)).toEqual([
+      true,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    ])
+    // Same reference when nothing changed (the guarded write's no-op).
+    const recent = [ownDm({ id: 'r1', ts: T0 - 1 }), ownDm({ id: 'r2', status: 'delivered' })]
+    expect(promoteUnconfirmedReceipts(recent, T0)).toBe(recent)
   })
 })
 

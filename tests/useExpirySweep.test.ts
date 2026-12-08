@@ -7,7 +7,13 @@ import {
   createExpirySweepEngine,
   useExpirySweep,
 } from '../src/hooks/useExpirySweep'
-import { INITIAL_APP_STATE, useAppStore, type Message, type Room } from '../src/stores/useAppStore'
+import {
+  DM_RECEIPT_WINDOW_MS,
+  INITIAL_APP_STATE,
+  useAppStore,
+  type Message,
+  type Room,
+} from '../src/stores/useAppStore'
 
 /**
  * Issue #96 — the expiry sweep timer. The engine is a plain object with an
@@ -101,6 +107,66 @@ describe('expiry sweep engine (issue #96)', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// Issue #298 — the DM receipt-window pass rides the SAME single tick: an
+// own DM still 'sent' past DM_RECEIPT_WINDOW_MS gains the receiptUnconfirmed
+// flag (the renderer's "not confirmed" cue) while room rows are never
+// touched. One timer, two passes (the repo's one-timer discipline).
+// ---------------------------------------------------------------------------
+
+describe('expiry sweep engine — DM receipt window (issue #298)', () => {
+  beforeEach(() => {
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+  })
+
+  it('the same tick surfaces an own DM past the window and never a room row', () => {
+    const store = useAppStore.getState()
+    store.upsertRoom(makeRoom())
+    store.ensureDmChannel('peer-1', 'luna-cauta', null)
+    store.appendMessage(
+      'room-1',
+      userMessage({
+        id: 'room-own',
+        authorId: 'self',
+        status: 'sent',
+        ts: T0 - 60_000,
+      }),
+    )
+    store.appendDmMessage(
+      'peer-1',
+      userMessage({
+        id: 'dm-own',
+        roomId: 'dm:peer-1',
+        authorId: 'self',
+        status: 'sent',
+        ts: T0 - DM_RECEIPT_WINDOW_MS,
+      }),
+    )
+
+    createExpirySweepEngine({ now: () => T0 }).tick()
+    expect(useAppStore.getState().dms['peer-1']?.messages[0]?.receiptUnconfirmed).toBe(true)
+    expect(useAppStore.getState().rooms['room-1']?.messages[0]?.receiptUnconfirmed).toBeUndefined()
+  })
+
+  it('an own DM inside the window keeps the bare sent row', () => {
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-1', 'luna-cauta', null)
+    store.appendDmMessage(
+      'peer-1',
+      userMessage({
+        id: 'dm-own',
+        roomId: 'dm:peer-1',
+        authorId: 'self',
+        status: 'sent',
+        ts: T0 - (DM_RECEIPT_WINDOW_MS - 1),
+      }),
+    )
+
+    createExpirySweepEngine({ now: () => T0 }).tick()
+    expect(useAppStore.getState().dms['peer-1']?.messages[0]?.receiptUnconfirmed).toBeUndefined()
+  })
+})
+
 describe('useExpirySweep hook (issue #96)', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -131,5 +197,26 @@ describe('useExpirySweep hook (issue #96)', () => {
       .appendMessage('room-1', userMessage({ id: 'late', expiresAt: Date.now() }))
     await vi.advanceTimersByTimeAsync(EXPIRY_SWEEP_INTERVAL_MS * 5)
     expect(feedIds().room).toEqual(['late'])
+  })
+
+  it(`the same interval surfaces an own DM past the receipt window (issue #298)`, async () => {
+    vi.setSystemTime(T0)
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-1', 'luna-cauta', null)
+    store.appendDmMessage(
+      'peer-1',
+      userMessage({
+        id: 'dm-own',
+        roomId: 'dm:peer-1',
+        authorId: 'self',
+        status: 'sent',
+        ts: T0 - DM_RECEIPT_WINDOW_MS,
+      }),
+    )
+    const { unmount } = renderHook(() => useExpirySweep())
+
+    await vi.advanceTimersByTimeAsync(EXPIRY_SWEEP_INTERVAL_MS)
+    expect(useAppStore.getState().dms['peer-1']?.messages[0]?.receiptUnconfirmed).toBe(true)
+    unmount()
   })
 })

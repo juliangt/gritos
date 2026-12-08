@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { pruneExpiredMessages } from '../lib/p2p/roomManager'
+import { useAppStore } from '../stores/useAppStore'
 
 /**
  * Issue #96 — TTL expiry sweep. A single session-wide 1 s tick removes every
@@ -10,6 +11,12 @@ import { pruneExpiredMessages } from '../lib/p2p/roomManager'
  * cadence reuses the useLatency pattern: a plain engine object (injectable
  * clock) driven by one interval, so tests fake the clock; the React hook
  * only wires it to the manager and cleans up on unmount.
+ *
+ * Issue #298 — the same single tick now also runs the DM receipt-window
+ * pass (`sweepUnconfirmedDmReceipts`): own DMs still `'sent'` past
+ * `DM_RECEIPT_WINDOW_MS` stop looking in-flight (the muted "not confirmed"
+ * cue). One timer for both passes — the repo's one-timer discipline — with
+ * the 1 s cadence bounding the cue's lag past the window to a second.
  */
 
 /** Sweep cadence: 1 s — cheap under the FIFO cap, worst-case 1 s of lag. */
@@ -28,7 +35,10 @@ export function createExpirySweepEngine(deps: ExpirySweepEngineDeps = {}): Expir
   const now = deps.now ?? Date.now
   return {
     tick() {
-      pruneExpiredMessages(now())
+      const ts = now()
+      pruneExpiredMessages(ts)
+      // Issue #298 — the DM receipt-window pass, same clock, same tick.
+      useAppStore.getState().sweepUnconfirmedDmReceipts(ts)
     },
   }
 }

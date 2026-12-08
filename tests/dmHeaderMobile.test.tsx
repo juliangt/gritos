@@ -56,7 +56,7 @@ function channel(overrides: Partial<DmChannel> = {}): DmChannel {
     typing: {},
     keyChanged: false,
     verified: false,
-    legacyPeer: false,
+    compat: 'compatible',
     ...overrides,
   }
 }

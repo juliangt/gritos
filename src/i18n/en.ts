@@ -806,6 +806,20 @@ export const en = {
   'chat.receiptDelivered': 'delivered',
   'chat.receiptPending': 'sent, pending receipt',
 
+  /**
+   * Issue #298 (spec RF-04) — the muted receipt-window marker of an own DM
+   * still `'sent'` past `DM_RECEIPT_WINDOW_MS`: the ✓ glyph stays (the
+   * message WAS handed to the transport) and `receiptUnconfirmed` is the
+   * visible lowercase fragment beside it (copy-style rule 4, the receipts
+   * "delivered" family), while `receiptUnconfirmedAria` is the span's
+   * aria-label and title — "sent but never confirmed", neither an error nor
+   * a loss claim. Non-latching: a late receipt still flips the row to ✓✓
+   * (the cue renders only while the status is 'sent', the `queued`
+   * discipline).
+   */
+  'chat.receiptUnconfirmed': 'not confirmed',
+  'chat.receiptUnconfirmedAria': 'Sent — not confirmed yet',
+
   // -------------------------------------------------------------------------
   // feed — system lines, separators and empty states (RF-03/RF-06, §10.4).
   // Local-only lines (mute, separators) are never sent over the wire.
@@ -955,7 +969,7 @@ export const en = {
   'feed.encryptedPlaceholder': '🔒 encrypted message',
 
   // -------------------------------------------------------------------------
-  // dm — direct-message surfaces (RF-04, TOFU/issue #22, legacy-peer #93).
+  // dm — direct-message surfaces (RF-04, TOFU/issue #22, compat gates #93/#298).
   // -------------------------------------------------------------------------
 
   /** RF-04 — header state when the peer shares no active room anymore. Also
@@ -966,9 +980,23 @@ export const en = {
    * Issue #93 (spec §12.1) — composer hint when the connected peer runs a
    * legacy build (no session-ephemeral `ephkeys` announce): DMs are
    * impossible until it updates, and the honest state replaces the silent
-   * message loss of the mixed-version degradation.
+   * message loss of the mixed-version degradation. FROZEN WORDING: quoted
+   * verbatim in docs/spec.md (§9.2 migration note and §12.1 deviation 2).
    */
   'dm.legacyPeer': 'This peer runs an older version without per-session encrypted DMs',
+
+  /**
+   * Issue #298 task 4 (spec §12.1) — composer hint for the OTHER blocked
+   * compat state: the peer's app is outdated in a way the legacy state
+   * cannot describe — it announces a DM format version foreign to ours
+   * (e.g. a #138-era v3 build against our v4), so every DM would die
+   * silently at the §7.3 `v` gate in both directions. Actionable and
+   * honest: their app is the thing to fix, the way out is theirs (reload
+   * or update) — never a crypto error. Distinct from `dm.legacyPeer`;
+   * exactly one of the two renders in the composer bar.
+   */
+  'dm.incompatiblePeer':
+    'This peer runs an outdated app that cannot open our DMs — ask them to reload or update.',
 
   /** RF-04 — TOFU verification notice shown under the peer's fingerprint. */
   'dm.verifyNotice': 'Compare it with your contact to verify their identity',

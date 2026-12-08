@@ -97,6 +97,23 @@ async function seedActiveSession(): Promise<void> {
   fake.rooms[0]?.peerJoin('peer-1')
   // Issue #22 — a fingerprint pinned in a previous encounter (TOFU).
   pinTofuFingerprint('peer-1', 'A31F 09BC 77D2 4E5A')
+  // Issue #298 — a DM channel holding an own row already surfaced as
+  // unconfirmed (the receipt-window cue's pending state): the wipe resets
+  // the whole app store below, so the flagged row dies with its channel —
+  // asserted via `dms: {}` / `manualDms: {}` after panicWipe.
+  useAppStore.getState().ensureDmChannel('peer-1', 'luna-cauta', null)
+  useAppStore.getState().appendDmMessage('peer-1', {
+    id: 'dm-own',
+    roomId: 'dm:peer-1',
+    authorId: 'self',
+    authorNick: 'zorro-bravo',
+    text: 'hola',
+    ts: Date.now(),
+    encrypted: false,
+    status: 'sent',
+    kind: 'user',
+    receiptUnconfirmed: true,
+  })
   // Issue #97 (spec §12.2) — a manual peer pin rides the SAME flat
   // gritos:tofu map under the reserved `manual:` prefix; no sixth key.
   pinTofuFingerprint('manual:A31F09BC77D24E5A51C0FFEE12345678', 'A31F 09BC 77D2 4E5A')
