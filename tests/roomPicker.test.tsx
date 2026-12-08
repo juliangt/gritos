@@ -103,22 +103,34 @@ describe('RoomPicker live preview (issue #292, RF-02)', () => {
   it('shows the normalized preview while typing (#my-room) and the em-dash when the rule refuses (no!!!)', () => {
     render(<Harness />)
 
-    // Empty field: no preview at all (the popover's gate).
+    // Empty field: no preview at all (the popover's gate) — but the live
+    // N/32 counter (issue #313, task 5) is always on, like NicknameInput's.
     expect(screen.queryByText('#my-room')).toBeNull()
+    expect(screen.getByText('0/32')).toBeInTheDocument()
+    // The browser cap is the RF-02 ceiling itself (the G1 precedent).
+    expect(nameInput()).toHaveAttribute('maxlength', '32')
 
     fireEvent.change(nameInput(), { target: { value: 'my-room' } })
     expect(screen.getByText('#my-room')).toBeInTheDocument()
     expect(screen.getByText(en['sidebar.joinPreview'])).toBeInTheDocument()
+    expect(screen.getByText('7/32')).toBeInTheDocument()
 
     // The popover's normalization recipe: lowercase + whitespace runs → '-'.
     fireEvent.change(nameInput(), { target: { value: 'My  Room' } })
     expect(nameInput()).toHaveValue('My  Room')
     expect(screen.getByText('#my-room')).toBeInTheDocument()
+    // The counter counts the RAW draft (8 chars), not the normalized one
+    // (7) — exactly the whitespace-collapse the preview demonstrates.
+    expect(screen.getByText('8/32')).toBeInTheDocument()
 
     // Invalid: the '#' keeps its place, the name gives way to the dash.
     fireEvent.change(nameInput(), { target: { value: 'no!!!' } })
     expect(screen.getByText('#—')).toBeInTheDocument()
     expect(screen.queryByText('#my-room')).toBeNull()
+
+    // Cleared: the counter returns to its 0/32 floor.
+    fireEvent.change(nameInput(), { target: { value: '' } })
+    expect(screen.getByText('0/32')).toBeInTheDocument()
   })
 
   it('is controlled: every keystroke reaches onNameChange and the re-render keeps the value', () => {
@@ -198,6 +210,8 @@ describe('RoomPicker Surprise (issue #292, injected draw)', () => {
     fireEvent.click(surpriseButton())
     expect(nameInput()).toHaveValue('fox-bold')
     expect(screen.getByText('#fox-bold')).toBeInTheDocument()
+    // The counter follows the applied draw too (issue #313, task 5).
+    expect(screen.getByText('8/32')).toBeInTheDocument()
   })
 })
 

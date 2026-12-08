@@ -249,13 +249,23 @@ export function RoomPicker({
           </div>
           {/* The join popover's live normalization preview, verbatim: the
               recipe '#' + normalized while typing, '—' when the rule
-              refuses (its own inline of the same check feeds it). */}
-          {showNameFeedback && (
-            <p className="text-xs text-muted">
-              {t('sidebar.joinPreview')}{' '}
-              <span className="font-mono text-text">#{validName ? normalized : '—'}</span>
-            </p>
-          )}
+              refuses (its own inline of the same check feeds it). Issue
+              #313, task 5 — the row gains the NicknameInput counter idiom:
+              the live N/32 of the raw draft (the field's own maxLength
+              ceiling), the same muted tabular-nums typography and
+              aria-hidden decoration, anchored to the row's right whether
+              or not the preview stands. */}
+          <div className="flex items-baseline justify-between gap-2">
+            {showNameFeedback && (
+              <p className="text-xs text-muted">
+                {t('sidebar.joinPreview')}{' '}
+                <span className="font-mono text-text">#{validName ? normalized : '—'}</span>
+              </p>
+            )}
+            <span className="ml-auto text-xs text-muted tabular-nums" aria-hidden="true">
+              {name.length}/{NAME_MAX_LENGTH}
+            </span>
+          </div>
         </div>
 
         {/* The visibility pick: the shared SegmentedControl (audit D16 —

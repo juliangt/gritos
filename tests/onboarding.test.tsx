@@ -509,6 +509,9 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
     // lobby itself — today's destination, visible from the first paint.
     expect(roomInput().value).toBe('lobby')
     expect(screen.getByText('#lobby')).toBeInTheDocument()
+    // Issue #313, task 5 — the live N/32 counter rides the room field too:
+    // the field arrives written with `lobby` (5 raw chars).
+    expect(screen.getByText('5/32')).toBeInTheDocument()
     // The untouched default IS the lobby path, so both promises stand:
     // the section's skip hint and the action-row lobby note.
     expect(screen.getByText(en['onboarding.roomSkipHint'])).toBeInTheDocument()
@@ -524,6 +527,9 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
     // setting; the notes must not promise what Enter no longer does).
     fireEvent.click(roomSurpriseButton())
     expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/)
+    // The counter survives the draw, tracking the drawn length (issue #313,
+    // task 5).
+    expect(screen.getByText(`${roomInput().value.length}/32`)).toBeInTheDocument()
     expect(screen.queryByText(en['onboarding.roomSkipHint'])).toBeNull()
     expect(screen.queryByText(en['onboarding.lobbyHint'])).toBeNull()
   })
