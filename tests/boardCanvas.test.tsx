@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { BoardPanel } from '../src/components/board/BoardCanvas'
 import * as manager from '../src/lib/p2p/roomManager'
 import { getBoardSnapshot } from '../src/lib/p2p/roomManager'
+import { BOARD_PICKER_COLORS } from '../src/lib/p2p/board'
 import { installFakeTrystero, type FakeTrysteroRoom } from './fakeTrystero'
 import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
 
@@ -16,8 +17,15 @@ import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
  * pointer pipeline producing real wire upserts through the engine (the
  * panel never touches a transport seam directly — R1), the undo/clear
  * buttons riding the author-scoped seams, and the closed panel mounting
- * nothing. jsdom: a recording canvas context, a stubbed canvas rect and a
- * ResizeObserver no-op.
+ * nothing. Issue #318 (task 2) adds the 10:7 fit regressions: the sheet
+ * `fitBoardSize`d inside wide/tall wrappers (CSS box + DPR backing store +
+ * clearRect) and the fixed-space round trip through the real sheet geometry.
+ * Issue #318 (task 4) pins the compact picker: the 6-color subset labeled by
+ * picker position (clicks emit the underlying palette index), 40×40 px
+ * swatches in an overflow-safe radiogroup, and the compact undo/clear
+ * visible labels behind their full accessible names.
+ * jsdom: a recording canvas context, a stubbed canvas rect and a recording
+ * ResizeObserver.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -32,6 +40,7 @@ afterEach(() => {
   manager.setJoinRoomFactory(null)
   useAppStore.setState({ ...INITIAL_APP_STATE })
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 /** jsdom has neither a canvas implementation nor a layout box. */
@@ -78,6 +87,46 @@ function stubRect(element: Element, width = 800, height = 560): void {
     }),
     configurable: true,
   })
+}
+
+/** jsdom lays out nothing: pin the wrapper's flex-space box (clientWidth/
+ * clientHeight) so the fitBoardSize containment can be asserted (issue #318). */
+function stubClientSize(element: Element, width: number, height: number): void {
+  Object.defineProperty(element, 'clientWidth', { value: width, configurable: true })
+  Object.defineProperty(element, 'clientHeight', { value: height, configurable: true })
+}
+
+/** Overrides `window.devicePixelRatio` for DPR backing-store assertions
+ * (configurable own property; `restoreDevicePixelRatio` drops it again). */
+function stubDevicePixelRatio(value: number): void {
+  Object.defineProperty(window, 'devicePixelRatio', { value, configurable: true })
+}
+
+function restoreDevicePixelRatio(): void {
+  delete (window as { devicePixelRatio?: number }).devicePixelRatio
+}
+
+/** Installs a recording ResizeObserver (jsdom has none — the panel's guard
+ * would skip observing) and returns a helper firing every captured callback,
+ * so a test can drive the resize repaint on demand. */
+function installRecordingResizeObserver(): { fireAll: () => void } {
+  const captured: (() => void)[] = []
+  class RecordingResizeObserver {
+    private readonly callback: ResizeObserverCallback
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback
+      captured.push(() => this.callback([], this as unknown as ResizeObserver))
+    }
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  vi.stubGlobal('ResizeObserver', RecordingResizeObserver)
+  return {
+    fireAll: () => {
+      for (const fire of captured) fire()
+    },
+  }
 }
 
 async function joinRoomWithCanvas(): Promise<{ roomId: string; room: FakeTrysteroRoom }> {
@@ -204,5 +253,266 @@ describe('board canvas UI (issue #300, task 4)', () => {
     expect(getBoardSnapshot(roomId)?.strokes).toHaveLength(0)
     expect(room.action('draw-clear').sends).toHaveLength(1)
     expect(screen.getByRole('status')).toHaveTextContent('0 strokes')
+  })
+})
+
+describe('board canvas 10:7 fit (issue #318, task 2)', () => {
+  it('fits a wide wrapper to the centered 10:7 sheet: CSS box, DPR backing store and clearRect', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    const { fireAll } = installRecordingResizeObserver()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+    const canvas = screen.getByRole('img', { name: 'Shared board' }) as HTMLCanvasElement
+    // A wide desktop wrapper, far from 10:7 (1000 × 280).
+    stubClientSize(canvas.parentElement as HTMLElement, 1000, 280)
+
+    // dpr 1: fitBoardSize(1000, 280) = 400 × 280 — the sheet never fills the
+    // wrapper, and the backing store matches the CSS box 1:1.
+    stubDevicePixelRatio(1)
+    fireAll()
+    expect(canvas.style.width).toBe('400px')
+    expect(canvas.style.height).toBe('280px')
+    expect(canvas.width).toBe(400)
+    expect(canvas.height).toBe(280)
+    const ctx = canvas.__ctx as unknown as { clearRect: Mock }
+    expect(ctx.clearRect).toHaveBeenLastCalledWith(0, 0, 400, 280)
+
+    // dpr 2: the backing store doubles (800 × 560) while the CSS box — and
+    // the clearRect's CSS-space rect — stay 400 × 280.
+    stubDevicePixelRatio(2)
+    fireAll()
+    expect(canvas.width).toBe(800)
+    expect(canvas.height).toBe(560)
+    expect(canvas.style.width).toBe('400px')
+    expect(canvas.style.height).toBe('280px')
+    expect(ctx.clearRect).toHaveBeenLastCalledWith(0, 0, 400, 280)
+    restoreDevicePixelRatio()
+  })
+
+  it('fits a tall portrait wrapper without stretching; the sheet center round-trips at a uniform stroke width', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    const { fireAll } = installRecordingResizeObserver()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+    const canvas = screen.getByRole('img', { name: 'Shared board' }) as HTMLCanvasElement
+    // A tall portrait phone wrapper (350 × 520) — nowhere near 10:7.
+    stubClientSize(canvas.parentElement as HTMLElement, 350, 520)
+    // The rendered sheet IS the pointer rect: 350 × 245, centered.
+    stubRect(canvas, 350, 245)
+    fireAll()
+    // 10:7 containment: 350 × 245, never stretched to the wrapper's 350 × 520.
+    expect(canvas.style.width).toBe('350px')
+    expect(canvas.style.height).toBe('245px')
+
+    // A tap at the sheet's CSS center encodes to the fixed-space center…
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, clientX: 175, clientY: 122.5 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, isPrimary: true, clientX: 175, clientY: 122.5 })
+    await Promise.resolve()
+    const stroke = getBoardSnapshot(roomId)?.strokes[0]
+    expect(stroke?.pts).toEqual([5000, 3500, 5000, 3500])
+
+    // …and renders back at the canvas center, with the stroke WIDTH scaled
+    // uniformly on the 10:7 sheet (4 × 350/1000, floored at 1).
+    fireAll()
+    const ctx = canvas.__ctx as unknown as { moveTo: Mock; lineTo: Mock; lineWidth: number }
+    expect(ctx.moveTo).toHaveBeenCalledWith(175, 122.5)
+    expect(ctx.lineTo).toHaveBeenCalledWith(175, 122.5)
+    expect(ctx.lineWidth).toBe(1.4)
+  })
+})
+
+describe('board canvas responsive layout and Escape handling (issue #318, task 3)', () => {
+  it('uses clamped desktop strip classes with no inline height and full-viewport compact-shell overlay classes', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+
+    const panel = screen.getByRole('region', { name: 'Shared board' })
+    expect(panel.tagName).toBe('SECTION')
+    expect(panel.style.height).toBe('')
+    expect(panel.getAttribute('style')).toBeNull()
+
+    // Clamped desktop strip between MessageFeed and ChatInput.
+    expect(panel).toHaveClass('shrink-0', 'h-[45dvh]', 'min-h-[340px]', 'max-h-[540px]')
+
+    // Full-viewport overlay under compact-shell with safe-area insets.
+    expect(panel).toHaveClass(
+      'compact-shell:fixed',
+      'compact-shell:inset-0',
+      'compact-shell:z-30',
+      'compact-shell:h-dvh',
+      'compact-shell:min-h-0',
+      'compact-shell:max-h-none',
+      'compact-shell:w-full',
+      'compact-shell:rounded-none',
+      'compact-shell:border-0',
+      'compact-shell:overscroll-none',
+      'compact-shell:p-0',
+      'compact-shell:pt-safe-2',
+      'compact-shell:pb-safe-2',
+      'compact-shell:pl-safe',
+      'compact-shell:pr-safe',
+    )
+
+    // Inner wrapper provides compact-shell horizontal breathing room inside safe-area insets.
+    expect(panel.firstElementChild).toHaveClass('compact-shell:px-2')
+
+    const canvas = screen.getByRole('img', { name: 'Shared board' })
+    expect(canvas).toHaveClass('touch-none')
+  })
+
+  it('closes on Escape when open, unless a modal dialog is open or Escape comes from an outside editable field', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    const onClose = vi.fn()
+    const { rerender } = render(
+      <div>
+        <textarea aria-label="Outside composer" />
+        <BoardPanel
+          conversation={{ kind: 'room', id: roomId }}
+          ariaLabel="Shared board"
+          open={true}
+          onClose={onClose}
+        />
+      </div>,
+    )
+
+    // Pressing Escape inside an editable field outside the panel does not close the board.
+    const textarea = screen.getByLabelText('Outside composer')
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Pressing Escape while a modal dialog is mounted above the board does not close the board.
+    rerender(
+      <div>
+        <textarea aria-label="Outside composer" />
+        <div role="dialog" aria-modal="true" aria-label="Settings" />
+        <BoardPanel
+          conversation={{ kind: 'room', id: roomId }}
+          ariaLabel="Shared board"
+          open={true}
+          onClose={onClose}
+        />
+      </div>,
+    )
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Once no modal is mounted and focus is not in an outside field, Escape closes the board.
+    rerender(
+      <div>
+        <textarea aria-label="Outside composer" />
+        <BoardPanel
+          conversation={{ kind: 'room', id: roomId }}
+          ariaLabel="Shared board"
+          open={true}
+          onClose={onClose}
+        />
+      </div>,
+    )
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('board tools compact picker and labels (issue #318, task 4)', () => {
+  it('renders exactly the 6-color picker subset with 40×40 swatches inside an overflow-safe radiogroup', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+
+    const colorGroup = screen.getByRole('radiogroup', { name: 'Stroke color' })
+    // Exactly six swatches, named by picker position 1..6 — never the
+    // underlying 12-entry palette (BOARD_PICKER_COLORS is the UI subset).
+    expect(within(colorGroup).getAllByRole('radio')).toHaveLength(6)
+    const swatches = ['Color 1', 'Color 2', 'Color 3', 'Color 4', 'Color 5', 'Color 6'].map(
+      (name) => within(colorGroup).getByRole('radio', { name }),
+    )
+    expect(swatches).toHaveLength(6)
+    // The default color is the subset's first entry (palette index 0).
+    expect(swatches[0]).toBeChecked()
+    expect(swatches[5]).not.toBeChecked()
+    // Every swatch meets the 40×40 px hit-area floor…
+    for (const swatch of swatches) {
+      expect(swatch.className).toContain('min-h-10')
+      expect(swatch.className).toContain('min-w-10')
+    }
+    // …and the radiogroup degrades to horizontal scrolling inside its
+    // min-w-0 wrapper instead of clipping a 320–430 px shell.
+    expect(colorGroup.className).toContain('overflow-x-auto')
+    expect(colorGroup.parentElement).toHaveClass('min-w-0', 'max-w-full')
+  })
+
+  it('maps picker position to the underlying palette index: Color 4 paints strokes with color 7', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+    const canvas = screen.getByRole('img', { name: 'Shared board' })
+    stubRect(canvas)
+
+    // BOARD_PICKER_COLORS[3] === 7: the 4th swatch emits the wire palette
+    // index, not its picker position.
+    expect(BOARD_PICKER_COLORS[3]).toBe(7)
+    fireEvent.click(screen.getByRole('radio', { name: 'Color 4' }))
+    expect(screen.getByRole('radio', { name: 'Color 4' })).toBeChecked()
+
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, clientX: 100, clientY: 80 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, isPrimary: true, clientX: 160, clientY: 120 })
+    await Promise.resolve()
+
+    expect(getBoardSnapshot(roomId)?.strokes[0]?.color).toBe(7)
+  })
+
+  it('renders compact undo/clear visible labels while keeping the full accessible names', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+
+    // The phone-sized toolbar shows the short copy; the full descriptive
+    // sentences stay on aria-label (which also wins the accessible name).
+    const undo = screen.getByRole('button', { name: 'Undo my last stroke' })
+    expect(undo).toHaveAttribute('aria-label', 'Undo my last stroke')
+    expect(undo).toHaveTextContent('Undo')
+    expect(undo.textContent).not.toContain('my last stroke')
+
+    const clear = screen.getByRole('button', { name: 'Clear my strokes' })
+    expect(clear).toHaveAttribute('aria-label', 'Clear my strokes')
+    expect(clear).toHaveTextContent('Clear')
+    expect(clear.textContent).not.toContain('my strokes')
   })
 })

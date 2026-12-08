@@ -1,17 +1,24 @@
-import { BOARD_COLORS, BOARD_PALETTE_TOKENS, BOARD_SIZES, type Tool } from '../../lib/p2p/board'
+import { BOARD_PALETTE_TOKENS, BOARD_PICKER_COLORS, BOARD_SIZES, type Tool } from '../../lib/p2p/board'
 import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { useT } from '../../i18n/index'
 
 /**
- * Issue #300 (task 4) — the board tools row: the 12-color author palette
- * (the §10.4 token names, resolved by CSS custom property — the shade stays
- * in the stylesheet), the four stroke sizes, the pen/eraser segmented
- * control, the author-scoped undo/clear (R4 — only your own strokes) and
- * the honesty hint ("N strokes · memory-only"). Every control meets the
- * hit-area floor (ACTION_AREA) and carries its own accessible name; color
- * and size selection are radio groups (keyboard-accessible, state visible
- * as aria-checked — never color alone: the selected swatch also carries the
+ * Issue #300 (task 4) — the board tools row: the color picker, the four
+ * stroke sizes, the pen/eraser segmented control, the author-scoped
+ * undo/clear (R4 — only your own strokes) and the honesty hint ("N strokes
+ * · memory-only"). Issue #318 (task 4) narrows the picker to the curated
+ * 6-color subset (BOARD_PICKER_COLORS — picker positions 1..6 label the
+ * swatches, clicks emit the underlying 0..11 BOARD_PALETTE_TOKENS index on
+ * the wire) and hardens the row for phones: the swatches meet the 40×40 px
+ * hit-area floor (min-h-10 min-w-10), the color radiogroup degrades to
+ * horizontal scrolling (overflow-x-auto inside a min-w-0 wrapper — never
+ * clipping the shell), and Undo/Clear render compact visible labels
+ * (board.undoShort / board.clearShort) while keeping their full
+ * descriptive accessible names. Every control meets the hit-area floor
+ * (ACTION_AREA) and carries its own accessible name; color and size
+ * selection are radio groups (keyboard-accessible, state visible as
+ * aria-checked — never color alone: the selected swatch also carries the
  * ✓ glyph).
  */
 
@@ -65,32 +72,37 @@ export function BoardTools({
         ))}
       </div>
 
-      <div
-        role="radiogroup"
-        aria-label={t('board.colorLabel')}
-        className="flex items-center gap-1"
-      >
-        {Array.from({ length: BOARD_COLORS }, (_, index) => (
-          <button
-            key={index}
-            type="button"
-            role="radio"
-            aria-checked={color === index}
-            title={t('board.colorName', { n: index + 1 })}
-            aria-label={t('board.colorName', { n: index + 1 })}
-            onClick={() => onColorChange(index)}
-            className={`relative inline-flex h-8 w-8 items-center justify-center rounded-md border ${
-              color === index ? 'border-accent' : 'border-border'
-            }`}
-            style={{ backgroundColor: `var(${BOARD_PALETTE_TOKENS[index] ?? '--gritos-author-0'})` }}
-          >
-            {color === index ? (
-              <span aria-hidden="true" className="text-xs font-bold text-bg drop-shadow">
-                ✓
-              </span>
-            ) : null}
-          </button>
-        ))}
+      {/* Issue #318 — the 6-color picker subset: positions label the
+          swatches (Color 1..6), clicks emit the underlying palette index.
+          min-w-0 + overflow-x-auto keep the row inside 320–430 px shells. */}
+      <div className="min-w-0 max-w-full">
+        <div
+          role="radiogroup"
+          aria-label={t('board.colorLabel')}
+          className="flex max-w-full items-center gap-1 overflow-x-auto"
+        >
+          {BOARD_PICKER_COLORS.map((paletteIndex, position) => (
+            <button
+              key={paletteIndex}
+              type="button"
+              role="radio"
+              aria-checked={color === paletteIndex}
+              title={t('board.colorName', { n: position + 1 })}
+              aria-label={t('board.colorName', { n: position + 1 })}
+              onClick={() => onColorChange(paletteIndex)}
+              className={`inline-flex h-10 w-10 min-h-10 min-w-10 items-center justify-center rounded-md border ${
+                color === paletteIndex ? 'border-accent' : 'border-border'
+              }`}
+              style={{ backgroundColor: `var(${BOARD_PALETTE_TOKENS[paletteIndex] ?? '--gritos-author-0'})` }}
+            >
+              {color === paletteIndex ? (
+                <span aria-hidden="true" className="text-xs font-bold text-bg drop-shadow">
+                  ✓
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div
@@ -112,6 +124,8 @@ export function BoardTools({
         ))}
       </div>
 
+      {/* Issue #318 — compact visible labels for phones; the full descriptive
+          copy stays on aria-label/title so the accessible names never shrink. */}
       <button
         type="button"
         onClick={onUndo}
@@ -120,7 +134,7 @@ export function BoardTools({
         title={t('board.undo')}
         className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
       >
-        ↩ {t('board.undo')}
+        ↩ {t('board.undoShort')}
       </button>
       <button
         type="button"
@@ -130,7 +144,7 @@ export function BoardTools({
         title={t('board.clear')}
         className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
       >
-        {t('board.clear')}
+        {t('board.clearShort')}
       </button>
 
       <span className="ml-auto text-xs text-muted" role="status">

@@ -1963,6 +1963,8 @@ export const en = {
 
   // Issue #300 (§12.7) — the shared drawing board. es tuteo; the hint and
   // labels speak the memory-only honesty (the board dies with the tab).
+  // Issue #318 — the *Short keys are the compact phone visible labels; the
+  // full sentences stay on aria-label/title.
   'board.toolLabel': 'Drawing tool',
   'board.tool.pen': 'Pen',
   'board.tool.eraser': 'Eraser',
@@ -1971,6 +1973,8 @@ export const en = {
   'board.sizeLabel': 'Stroke size',
   'board.undo': 'Undo my last stroke',
   'board.clear': 'Clear my strokes',
+  'board.undoShort': 'Undo',
+  'board.clearShort': 'Clear',
   'board.close': 'Close the board',
   'board.hint': '{n} strokes · memory-only — lost when the tab closes',
   'board.open': 'Drawing board',

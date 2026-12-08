@@ -200,6 +200,15 @@ export const BOARD_PALETTE_TOKENS = [
   '--gritos-author-11',
 ] as const
 
+/**
+ * Issue #318 — the curated 6-color UI picker subset (half of BOARD_COLORS = 12),
+ * spanning the hue wheel (red, orange, green, blue, purple, pink). Every entry
+ * is a valid index into BOARD_PALETTE_TOKENS (`--gritos-author-*`); the wire
+ * contract and `parseStroke` continue to accept all 0..11 so strokes from
+ * mixed-build peers render unchanged (R6) and chat author colors stay untouched.
+ */
+export const BOARD_PICKER_COLORS = [0, 1, 4, 7, 9, 11] as const
+
 // ---------------------------------------------------------------------------
 // Wire shapes (§12.7 skeleton — the §7.1 rows land with task 2)
 // ---------------------------------------------------------------------------
@@ -389,6 +398,42 @@ export function decodeBoardPoint(
     return null
   }
   return { x: (x / BOARD_WIDTH) * width, y: (y / BOARD_HEIGHT) * height }
+}
+
+/**
+ * Issue #318 — computes the largest integer CSS pixel box fitting inside
+ * `(availWidth, availHeight)` while preserving the exact `BOARD_WIDTH /
+ * BOARD_HEIGHT` (10:7) logical aspect ratio. Non-finite inputs or bounds that
+ * floor below 1 collapse to `{ width: 1, height: 1 }`; otherwise both bounds
+ * floor to integers and the non-constraining axis rounds to the nearest pixel,
+ * clamped to `1..avail` so the result always fits inside `(availW, availH)`
+ * and stays strictly positive.
+ */
+export function fitBoardSize(
+  availWidth: number,
+  availHeight: number,
+): { width: number; height: number } {
+  if (
+    !Number.isFinite(availWidth) ||
+    !Number.isFinite(availHeight) ||
+    availWidth <= 0 ||
+    availHeight <= 0
+  ) {
+    return { width: 1, height: 1 }
+  }
+  const availW = Math.floor(availWidth)
+  const availH = Math.floor(availHeight)
+  if (availW < 1 || availH < 1) {
+    return { width: 1, height: 1 }
+  }
+  if (availW * BOARD_HEIGHT <= availH * BOARD_WIDTH) {
+    const width = availW
+    const height = Math.max(1, Math.min(availH, Math.round((width * BOARD_HEIGHT) / BOARD_WIDTH)))
+    return { width, height }
+  }
+  const height = availH
+  const width = Math.max(1, Math.min(availW, Math.round((height * BOARD_WIDTH) / BOARD_HEIGHT)))
+  return { width, height }
 }
 
 // ---------------------------------------------------------------------------

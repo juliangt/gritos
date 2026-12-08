@@ -201,4 +201,38 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     fireEvent.change(textarea, { target: { value: 'one\ntwo\nthree\nfour\nfive' } })
     expect(textarea.style.height).toBe('96px')
   })
+
+  it('opens the drawing board as a full-viewport compact-shell overlay over the feed and closes on Escape (issue #318)', async () => {
+    const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    try {
+      await renderMobileApp()
+
+      const feed = screen.getByRole('log')
+      expect(feed).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Open the shared drawing board' }))
+
+      const board = screen.getByRole('region', { name: /Drawing board/ })
+      expect(board.tagName).toBe('SECTION')
+      expect(board).toHaveClass(
+        'compact-shell:fixed',
+        'compact-shell:inset-0',
+        'compact-shell:z-30',
+        'compact-shell:h-dvh',
+        'compact-shell:overscroll-none',
+        'compact-shell:pt-safe-2',
+        'compact-shell:pb-safe-2',
+        'compact-shell:pl-safe',
+        'compact-shell:pr-safe',
+      )
+      // MessageFeed stays mounted underneath so chat scroll position survives closing.
+      expect(feed).toBeInTheDocument()
+
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.queryByRole('region', { name: /Drawing board/ })).not.toBeInTheDocument()
+      expect(feed).toBeInTheDocument()
+    } finally {
+      getContextSpy.mockRestore()
+    }
+  })
 })
