@@ -190,6 +190,21 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * stale flag. Room-only by construction: DM echoes append only after a
  * successful directed send, so DM rows never carry the flag.
  *
+ * Issue #298 (spec RF-04) — an own DM whose receipt window
+ * (`DM_RECEIPT_WINDOW_MS` since its `ts`) elapsed without any receipt used
+ * to sit as an in-flight-looking ✓ forever (F3): a version-gated drop never
+ * produces a receipt, and nothing distinguished it from "still traveling".
+ * Own `dm:` rows whose `receiptUnconfirmed` flag the store's sweep set now
+ * render a third receipt-slot state: the ✓ glyph STAYS (the message was
+ * genuinely handed to the transport) plus a muted "not confirmed" fragment,
+ * and the span speaks "Sent — not confirmed yet" instead of the receipt
+ * labels — honest, subtle (no error chrome), and deliberately NOT a loss
+ * claim. Non-latching like `queued`: the cue renders only while the status
+ * is still 'sent', so a late receipt flips the row to ✓✓ and the cue is
+ * gone. Rooms never surface it — the renderer requires the `dm:` roomId on
+ * top of the flag, and the sweep only walks the DM slices (room-chat
+ * receipt aggregation would make the cue lie in both directions).
+ *
  * Audit A11 (P3) — the bare HH:MM timestamp is ambiguous across days: the
  * `<time>` element now carries a `title` with the full local date-time
  * (`lib/feed.ts` `formatFullDateTime`, deterministic digit arithmetic —
@@ -432,6 +447,15 @@ export const MessageItem = memo(function MessageItem(props: {
   // and the ordinary ✓/✓✓ receipt returns. A delivered status always wins
   // over a stale flag: a peer can only receipt a message it received.
   const queuedReceipt = props.message.queued === true && props.message.status !== 'delivered'
+  // Issue #298 (F3) — the receipt-window cue of an own DM: same
+  // "delivered always wins over a stale flag" reading as `queued` above
+  // (a late receipt must still flip the row to ✓✓), plus the `dm:` roomId
+  // requirement that keeps room rows out even if a flag ever leaked onto
+  // one (the sweep structurally never sets it there).
+  const unconfirmedReceipt =
+    props.message.receiptUnconfirmed === true &&
+    props.message.status !== 'delivered' &&
+    props.message.roomId.startsWith('dm:')
   const touchTrigger = (
     /* Audit D1 — the coarse-pointer path: a small muted ⋯ trigger next
         to the timestamp (subtle but discoverable), shown ONLY on coarse
@@ -665,6 +689,23 @@ export const MessageItem = memo(function MessageItem(props: {
               >
                 <TimerIcon size={12} />
                 {t('feed.queuedLabel')}
+              </span>
+            ) : unconfirmedReceipt ? (
+              /* Issue #298 (F3) — the receipt-window cue rides the exact
+                  receipt slot of the D4 cluster: the ✓ glyph STAYS (the
+                  message was sent — the honest claim is about the missing
+                  confirmation, never about a failed send) next to the muted
+                  "not confirmed" fragment; the span's aria-label speaks the
+                  sent-but-unconfirmed state, distinct from both receipt
+                  labels. Subtle by design (muted text, no error chrome) and
+                  non-latching: delivered flips it away. */
+              <span
+                className="text-xs text-muted"
+                aria-label={t('chat.receiptUnconfirmedAria')}
+                title={t('chat.receiptUnconfirmedAria')}
+              >
+                <CheckIcon size={12} />
+                {t('chat.receiptUnconfirmed')}
               </span>
             ) : (
               <span

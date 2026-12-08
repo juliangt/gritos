@@ -593,6 +593,15 @@ export const es: Translations = {
   'chat.receiptDelivered': 'entregado',
   'chat.receiptPending': 'enviado, pendiente de acuse',
 
+  // Issue #298 (RF-04) — el marcador apagado de un DM propio cuya ventana de
+  // acuse venció sin recibirlo: el ✓ sigue (el mensaje SÍ salió) y
+  // `receiptUnconfirmed` es el fragmento en minúsculas junto a él;
+  // `receiptUnconfirmedAria` es el aria-label y title del span: enviado pero
+  // nunca confirmado, ni error ni pérdida. Sin cerrojo: un acuse tardío
+  // sigue cambiando la fila a ✓✓ (el acuse gana a la marca, como «En cola»).
+  'chat.receiptUnconfirmed': 'sin confirmar',
+  'chat.receiptUnconfirmedAria': 'Enviado — aún sin confirmar',
+
   // -------------------------------------------------------------------------
   // feed — system lines, separators and empty states (RF-03/RF-06, §10.4).
   // Local-only lines (mute, separators) never travel over the wire. System

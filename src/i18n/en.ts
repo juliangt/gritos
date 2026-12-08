@@ -806,6 +806,20 @@ export const en = {
   'chat.receiptDelivered': 'delivered',
   'chat.receiptPending': 'sent, pending receipt',
 
+  /**
+   * Issue #298 (spec RF-04) — the muted receipt-window marker of an own DM
+   * still `'sent'` past `DM_RECEIPT_WINDOW_MS`: the ✓ glyph stays (the
+   * message WAS handed to the transport) and `receiptUnconfirmed` is the
+   * visible lowercase fragment beside it (copy-style rule 4, the receipts
+   * "delivered" family), while `receiptUnconfirmedAria` is the span's
+   * aria-label and title — "sent but never confirmed", neither an error nor
+   * a loss claim. Non-latching: a late receipt still flips the row to ✓✓
+   * (the cue renders only while the status is 'sent', the `queued`
+   * discipline).
+   */
+  'chat.receiptUnconfirmed': 'not confirmed',
+  'chat.receiptUnconfirmedAria': 'Sent — not confirmed yet',
+
   // -------------------------------------------------------------------------
   // feed — system lines, separators and empty states (RF-03/RF-06, §10.4).
   // Local-only lines (mute, separators) are never sent over the wire.

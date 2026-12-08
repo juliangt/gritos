@@ -239,6 +239,28 @@ export interface Message {
    * receipt a message it actually received).
    */
   queued?: boolean
+  /**
+   * Issue #298 (spec RF-04) — sender-side honesty for DMs stuck at `sent`:
+   * true once the receipt window (`DM_RECEIPT_WINDOW_MS` since the row's own
+   * `ts`) elapsed without any peer receipt, set by the store's
+   * `sweepUnconfirmedDmReceipts` pass (joined to the session's single expiry
+   * tick — no per-message timers). The row then renders the muted "not
+   * confirmed" marker in the receipt slot instead of the bare in-flight ✓:
+   * the message WAS sent, it just never got confirmed — never an error,
+   * never a loss claim. DM-ONLY by construction (the sweep walks the `dms`
+   * and `manualDms` slices; rooms are structurally out of reach, and the
+   * renderer additionally requires a `dm:` roomId). NON-LATCHING by
+   * construction: the flag is never consulted once `status` is 'delivered'
+   * (the exact "delivered always wins over a stale flag" reading of
+   * `queued`), so a late receipt still flips the row to ✓✓ through the
+   * ordinary mark*Delivered writes — nothing is cleared, nothing blocks.
+   * Memory-only presentation state like every feed field: it lives and dies
+   * with its row — the panic wipe (RF-08) resets the whole store in one pass
+   * and identity regeneration (RF-07) keeps history in memory by design
+   * (the RF-04 disconnected state), so no extra clearing pass exists or is
+   * needed.
+   */
+  receiptUnconfirmed?: boolean
 }
 
 export type RoomStatus = 'searching' | 'connected' | 'error'
@@ -525,6 +547,21 @@ export const MESSAGE_CAP = 500
 export const ARRIVAL_ORDER_WINDOW_MS = 2_000
 
 /**
+ * Issue #298 (spec RF-04) — how long an own DM waits for the peer's receipt
+ * before the row stops looking in-flight: past this window the store's
+ * `sweepUnconfirmedDmReceipts` pass marks it `receiptUnconfirmed` and the
+ * receipt slot renders the muted "not confirmed" marker instead of the bare
+ * ✓. DM receipt granularity is the peer's live connection (one recipient,
+ * RF-03's any-one-peer aggregation does not apply), so 20 s — the same
+ * scale as the manager's error heuristic (15 s) and the file-transfer stall
+ * timeout (30 s) — is patient with slow relays yet honest about a DM that
+ * will never be receipted (a version-gated drop never produces one). Room
+ * chat never uses it: receipt aggregation there would make the cue lie in
+ * both directions, so rooms are out of scope by design.
+ */
+export const DM_RECEIPT_WINDOW_MS = 20_000
+
+/**
  * Pure FIFO-cap append used by the store action (testable in isolation).
  * Implements the §7.3 order rule: plain append for own/system messages,
  * ts-ordered insertion inside ARRIVAL_ORDER_WINDOW_MS for received ones.
@@ -586,6 +623,35 @@ export function partitionExpired(
     else kept.push(message)
   }
   return { kept, expired }
+}
+
+/**
+ * Issue #298 — pure receipt-window promotion of one DM feed (testable in
+ * isolation, like `partitionExpired`): own messages still `'sent'` whose
+ * `DM_RECEIPT_WINDOW_MS` elapsed since their `ts` gain the memory-only
+ * `receiptUnconfirmed` flag. Everything else — peers' rows, delivered rows,
+ * already-surfaced rows — passes through untouched, and the SAME array
+ * reference returns when nothing became eligible (the guarded store write
+ * needs that to stay a no-op).
+ */
+export function promoteUnconfirmedReceipts(
+  messages: readonly Message[],
+  now: number,
+): Message[] {
+  let changed = false
+  const next = messages.map((message) => {
+    if (
+      message.authorId === 'self' &&
+      message.status === 'sent' &&
+      message.receiptUnconfirmed !== true &&
+      now - message.ts >= DM_RECEIPT_WINDOW_MS
+    ) {
+      changed = true
+      return { ...message, receiptUnconfirmed: true }
+    }
+    return message
+  })
+  return changed ? next : (messages as Message[])
 }
 
 /**
@@ -868,6 +934,21 @@ export interface AppActions {
    * expired.
    */
   sweepExpiredMessages: (now: number) => string[]
+  /**
+   * Issue #298 (spec RF-04) — one guarded pass over EVERY DM channel
+   * (`dms` and `manualDms`; rooms are structurally out of reach — receipt
+   * aggregation there would make the cue lie) marking each own message
+   * still `'sent'` whose `DM_RECEIPT_WINDOW_MS` has elapsed since its `ts`
+   * as `receiptUnconfirmed` (the renderer's cue for "sent, never
+   * confirmed"). Deliberately NOT a status: the 'sent'→'delivered' machine
+   * stays two-state and the receipt writes are untouched — a receipt
+   * arriving after surfacing still flips the row to 'delivered' (the cue
+   * renders only while the status is 'sent', so it can never latch).
+   * Returns void and leaves the state identity untouched when nothing
+   * became eligible. Driven by the session's single expiry tick (the
+   * useExpirySweep interval) — no per-message timers.
+   */
+  sweepUnconfirmedDmReceipts: (now: number) => void
   /** ts = null clears the peer's typing entry. */
   setTyping: (roomId: string, peerId: string, ts: number | null) => void
   /**
@@ -1289,6 +1370,34 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
     })
     return removed
   },
+
+  // Issue #298 — the receipt-window pass rides the session's single expiry
+  // tick (useExpirySweep): one guarded sweep over the two DM slices — the
+  // `rooms` slice is deliberately never read. Surfacing is additive only
+  // (the receiptUnconfirmed flag); nothing is ever cleared here: a receipt
+  // arriving later flips the status through the ordinary mark*Delivered
+  // writes and the cue hides itself (delivered wins over the flag), so the
+  // surfacing can never latch the row away from ✓✓.
+  sweepUnconfirmedDmReceipts: (now) =>
+    set((state) => {
+      let dms: Record<string, DmChannel> | null = null
+      for (const [peerId, channel] of Object.entries(state.dms)) {
+        const messages = promoteUnconfirmedReceipts(channel.messages, now)
+        if (messages === channel.messages) continue
+        dms = { ...(dms ?? state.dms), [peerId]: { ...channel, messages } }
+      }
+      let manualDms: Record<string, DmChannel> | null = null
+      for (const [key, channel] of Object.entries(state.manualDms)) {
+        const messages = promoteUnconfirmedReceipts(channel.messages, now)
+        if (messages === channel.messages) continue
+        manualDms = { ...(manualDms ?? state.manualDms), [key]: { ...channel, messages } }
+      }
+      if (dms === null && manualDms === null) return state
+      const patch: Partial<AppState> = {}
+      if (dms !== null) patch.dms = dms
+      if (manualDms !== null) patch.manualDms = manualDms
+      return patch
+    }),
 
   setTyping: (roomId, peerId, ts) =>
     set((state) => {

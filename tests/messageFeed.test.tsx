@@ -904,6 +904,136 @@ describe('MessageItem queued state (audit D9)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Issue #298 (spec RF-04) — sender-side honesty for DMs stuck at `sent`
+// (finding F3): an own DM whose receipt window (DM_RECEIPT_WINDOW_MS since
+// its ts) elapsed without any receipt carries the store's memory-only
+// `receiptUnconfirmed` flag and renders a third receipt-slot state — the ✓
+// glyph STAYS (the message was sent) next to a muted "not confirmed"
+// fragment, with a "Sent — not confirmed yet" aria-label instead of either
+// receipt label. Subtle by design (no error chrome) and NON-LATCHING: the
+// cue renders only while the status is 'sent', so a late receipt still
+// flips the row to ✓✓. Rooms never surface it even if a flag leaked onto
+// one — the renderer additionally requires the `dm:` roomId (and the sweep
+// structurally never sets it there).
+// ---------------------------------------------------------------------------
+
+describe('MessageItem DM receipt-window cue (issue #298)', () => {
+  function feedProps() {
+    return {
+      peers: [] as Peer[],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  function ownDmRow(overrides: Partial<Message> = {}): Message {
+    return {
+      ...makeMessages(1)[0]!,
+      roomId: 'dm:peer-1',
+      authorId: 'self',
+      status: 'sent',
+      ...overrides,
+    }
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    useAppStore.setState({
+      identity: { nickname: 'yo-propio', fingerprint: 'A31F 09BC', createdAt: 0 },
+    })
+  })
+
+  afterEach(cleanup)
+
+  it('a surfaced DM renders the not-confirmed cue instead of the bare ✓', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[ownDmRow({ receiptUnconfirmed: true })]}
+      />,
+    )
+
+    const marker = screen.getByLabelText('Sent — not confirmed yet')
+    expect(marker).toHaveAttribute('title', 'Sent — not confirmed yet')
+    // The ✓ glyph stays (the message WAS sent) — the shared aria-hidden
+    // CheckIcon — with the muted lowercase fragment beside it.
+    expect(marker.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(marker).toHaveTextContent('not confirmed')
+    // Neither receipt label anywhere on the row.
+    expect(screen.queryByLabelText('sent, pending receipt')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('delivered')).not.toBeInTheDocument()
+  })
+
+  it('the cue rides the receipt slot of the D4 meta cluster', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[ownDmRow({ receiptUnconfirmed: true })]}
+      />,
+    )
+
+    const marker = screen.getByLabelText('Sent — not confirmed yet')
+    const meta = marker.parentElement as HTMLElement
+    expect(meta).toHaveClass('inline-flex', 'whitespace-nowrap')
+    expect(meta.querySelector('time')!.nextElementSibling).toBe(marker)
+  })
+
+  it('a receipt arriving AFTER surfacing flips the row to ✓✓ (never latches)', () => {
+    const { rerender } = render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[ownDmRow({ receiptUnconfirmed: true })]}
+      />,
+    )
+    expect(screen.getByLabelText('Sent — not confirmed yet')).toBeInTheDocument()
+
+    // The late receipt lands (markDmMessagesDelivered flipped the status):
+    // the flag may still sit on the row, but the cue is gone and ✓✓ shows.
+    rerender(
+      <MessageFeed
+        {...feedProps()}
+        messages={[ownDmRow({ receiptUnconfirmed: true, status: 'delivered' })]}
+      />,
+    )
+    expect(screen.queryByLabelText('Sent — not confirmed yet')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('delivered').querySelector('svg')).not.toBeNull()
+  })
+
+  it('room-chat rows never surface, even with the flag and still sent', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[ownDmRow({ roomId: 'room-1', receiptUnconfirmed: true })]}
+      />,
+    )
+    expect(screen.queryByLabelText('Sent — not confirmed yet')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('sent, pending receipt')).toBeInTheDocument()
+  })
+
+  it('the manual DM flavor surfaces through the same cue', () => {
+    render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          ownDmRow({ roomId: 'dm:manual:A31F09BC77D24E5A51C0FFEE12345678', receiptUnconfirmed: true }),
+        ]}
+      />,
+    )
+    expect(screen.getByLabelText('Sent — not confirmed yet')).toBeInTheDocument()
+    expect(screen.getByText('not confirmed')).toBeInTheDocument()
+  })
+
+  it('DM rows inside the window keep the ordinary pending ✓', () => {
+    render(<MessageFeed {...feedProps()} messages={[ownDmRow()]} />)
+    expect(screen.queryByLabelText('Sent — not confirmed yet')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('sent, pending receipt')).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Audit D5 (P2) — consecutive messages of the same author group: MessageFeed
 // computes lib/feed's belongsToGroup (same authorId within five minutes,
 // same local day, no system line in between) per row and passes `grouped`
