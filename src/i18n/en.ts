@@ -211,8 +211,7 @@ export const en = {
    * (settings/messages.ts); `{max}` is MAX_RELAYS (validateSettings) — a
    * param, never typed into the copy.
    */
-  'settings.relayErrorNotAllowed':
-    "Relay URLs can't include a #fragment or a user:password part.",
+  'settings.relayErrorNotAllowed': "Relay URLs can't include a #fragment or a user:password part.",
   'settings.relayErrorLegacyTracker':
     "That address isn't a Nostr relay: it belongs to the old BitTorrent network.",
   'settings.relayErrorDuplicate': 'That relay is already in your list.',
@@ -229,8 +228,7 @@ export const en = {
    * the Privacy-tab at-rest note; the memory variant shows while
    * «Remember TURN credentials» is off.
    */
-  'settings.turnCredentialStorageHint':
-    'TURN credentials are stored unencrypted in this browser.',
+  'settings.turnCredentialStorageHint': 'TURN credentials are stored unencrypted in this browser.',
   'settings.turnCredentialMemoryHint':
     'TURN credentials are kept in memory only and are lost when the tab closes.',
   /**
@@ -283,7 +281,7 @@ export const en = {
    * keys have not been received cannot be muted. */
   'settings.mutedPeersHeading': 'Muted peers',
   'settings.mutedPeersHint':
-    'These peers cannot send you room messages or direct messages. An entry is only ever added from a peer\'s verified fingerprint — the one derived from their announced keys — never from a self-declared one, so a peer whose keys have not been received cannot be muted. The nickname is only shown if you muted them in this session.',
+    "These peers cannot send you room messages or direct messages. An entry is only ever added from a peer's verified fingerprint — the one derived from their announced keys — never from a self-declared one, so a peer whose keys have not been received cannot be muted. The nickname is only shown if you muted them in this session.",
   /** Privacy tab — empty state when no fingerprint is muted. */
   'settings.emptyMutedPeers': 'You have not muted any peer.',
   /** Accessible name of a mute-list row's unmute button; the identifier is
@@ -332,8 +330,9 @@ export const en = {
   'settings.emptyRoomPassword': 'Write a password for the encrypted room',
 
   /**
-   * Phase 3 — the inline literals of the modal itself and its three tabs.
-   * The modal label/heading render the shared `common.settings` wording.
+   * Phase 3 — the inline literals of the modal itself and its four tabs
+   * (issue #289 added the fourth, About). The modal label/heading render
+   * the shared `common.settings` wording.
    */
 
   /** Modal chrome: the ✕ control and the tabs. The nickname editor moved
@@ -347,6 +346,7 @@ export const en = {
   'settings.tabNetwork': 'Network',
   'settings.tabPrivacy': 'Privacy',
   'settings.tabAppearance': 'Appearance',
+  'settings.tabAbout': 'About',
   /** Audit F2 — the Appearance-tab «Profile» section heading over the
    * nickname editor that moved here from the above-tabs strip. */
   'settings.profileHeading': 'Profile',
@@ -407,7 +407,8 @@ export const en = {
    */
   'settings.identityPlaintextNotice':
     'Right now your private key is stored UNENCRYPTED in this browser: encrypted storage (IndexedDB) was unavailable the last time it was saved, so a full compromise of this origin could read it. The app will encrypt it again automatically the next time it starts with working browser storage.',
-  'settings.regenerateHint': 'Generate a new ECDH key pair: your fingerprint will change for all your peers.',
+  'settings.regenerateHint':
+    'Generate a new ECDH key pair: your fingerprint will change for all your peers.',
   'settings.regenerateIdentity': 'Regenerate identity',
   'settings.regenerateDialogBody':
     'A new key pair will be generated: your fingerprint will change and the DM channels with your peers will stop matching. Continue?',
@@ -552,6 +553,110 @@ export const en = {
    * when the event never fires. */
   'settings.installApp': 'Install app',
   'settings.installAppHint': 'It opens in its own window with its own icon, like a native app.',
+
+  // -------------------------------------------------------------------------
+  // about — the About tab of the settings modal (issue #289, task 3): the
+  // philosophy, the honest limits, the library catalogue rendered from
+  // components/about/aboutCatalog.ts and the license notice. The
+  // `about.lib*Role` keys are named by the catalogue's plain `roleKey`
+  // strings — they must match it exactly; tests/aboutCatalog.test.ts pins
+  // the namespace and tests/aboutTab.test.tsx pins that every key resolves.
+  // -------------------------------------------------------------------------
+
+  /** Philosophy — six claim-sized rows (bold lead over its one-line claim);
+   * the wording never claims more than the README does. */
+  'about.philosophyHeading': 'What gritos is',
+  'about.principleNoServerTitle': 'No server',
+  'about.principleNoServer':
+    'The static bundle is the whole app — no operator sits between the people who talk.',
+  'about.principleNoAccountsTitle': 'No accounts',
+  'about.principleNoAccounts': 'Identity is a keypair generated in your browser plus a nickname.',
+  'about.principleEphemeralTitle': 'Ephemeral',
+  'about.principleEphemeral': 'Messages live in memory and disappear when the tabs close.',
+  'about.principleEncryptedTitle': 'Encrypted',
+  'about.principleEncrypted':
+    'Encrypted browser-to-browser transport, plus end-to-end encryption for password rooms and direct messages.',
+  'about.principleOpenWebTitle': 'Open web',
+  'about.principleOpenWeb':
+    'Built on WebRTC, Web Crypto and service workers: installable, no app store.',
+  'about.principleOpenSourceTitle': 'Open source',
+  'about.principleOpenSource': 'MIT licensed, standing on libraries maintained by other people.',
+
+  /** Honest limits — each trade-off stated plainly (one line of
+   * docs/limitations.md and docs/security.md each), with its own document
+   * link beside it. */
+  'about.limitsHeading': 'Honest limits',
+  'about.limitRelays':
+    'Peers are introduced through third-party public Nostr relays: they never carry message content, but relay operators see your IP address and join timing.',
+  'about.limitMeshSize':
+    'A room is comfortable up to about 15 peers — every extra person multiplies the full mesh.',
+  'about.limitNoOffline':
+    'No offline delivery: a closed tab is a closed conversation, and nothing is stored for later.',
+  'about.limitNotPostQuantum':
+    'Direct messages are not post-quantum yet: a future quantum computer could decrypt sessions recorded today.',
+  'about.limitLinkSecurity': 'Read the security model',
+  'about.limitLinkLimits': 'Read the known limitations',
+
+  /** Libraries — two real tables over the catalogue scopes (shipped vs
+   * build tooling): column headers, the not-shipped intro and the one-line
+   * roles. The 26 `about.lib*Role` lines follow the catalogue's order. */
+  'about.librariesHeading': 'Libraries',
+  'about.librariesRuntimeHeading': 'In the app',
+  'about.librariesBuildHeading': 'Build and development',
+  'about.librariesBuildIntro':
+    'These build and verify the bundle — they never run in your browser.',
+  'about.libColumnLibrary': 'Library',
+  'about.libColumnVersion': 'Version',
+  'about.libColumnRole': 'What it does here',
+  'about.libColumnCopyright': 'License and copyright',
+  'about.libColumnLicense': 'License',
+
+  /** The shipped libraries' roles (runtime scope, catalogue order). */
+  'about.libReactRole': 'Renders the interface.',
+  'about.libReactDomRole': 'Connects React to the browser DOM.',
+  'about.libSchedulerRole': 'Schedules the rendering work React hands it.',
+  'about.libZustandRole': 'Keeps the app state in small separate stores.',
+  'about.libTrysteroRole':
+    'Introduces peers over public Nostr relays and carries the WebRTC rooms.',
+  'about.libTrysteroCoreRole': 'The peer-to-peer engine under the Nostr strategy.',
+  'about.libNobleSecp256k1Role': 'Signs Nostr events (Schnorr signatures over secp256k1).',
+  'about.libQrcodeGeneratorRole': 'Produces the invite QR matrices.',
+
+  /** The build and development tooling's roles (build scope, catalogue
+   * order; the About tab does not render these — but every key still
+   * resolves, so a catalogue rename cannot point at dead copy). */
+  'about.libViteRole': 'Builds the production bundle.',
+  'about.libVitePluginReactRole': 'Teaches the bundler the React fast refresh.',
+  'about.libTypescriptRole': 'Typechecks the sources.',
+  'about.libTailwindcssRole': 'Generates the utility styles.',
+  'about.libTailwindcssViteRole': 'Wires Tailwind into the build.',
+  'about.libEsbuildRole': 'Transpiles and minifies code during the build.',
+  'about.libVitestRole': 'Runs the test suite.',
+  'about.libTestingLibraryReactRole': 'Renders the components under test.',
+  'about.libTestingLibraryJestDomRole': 'Provides the DOM matchers the tests assert with.',
+  'about.libJsdomRole': 'Simulates a browser for the tests.',
+  'about.libEslintRole': 'Lints the sources.',
+  'about.libTypescriptEslintRole': 'Brings TypeScript rules to the linter.',
+  'about.libEslintPluginReactHooksRole': 'Enforces the rules of React hooks.',
+  'about.libEslintPluginReactRefreshRole': 'Validates the fast-refresh boundaries.',
+  'about.libGlobalsRole': 'Supplies the environment globals the linter checks against.',
+  'about.libPrettierRole': 'Formats the code.',
+  'about.libTypesReactRole': 'Type definitions for React.',
+  'about.libTypesReactDomRole': 'Type definitions for react-dom.',
+
+  /** License notice — the shared permission text renders verbatim from the
+   * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
+   * translate. */
+  'about.licenseHeading': 'License',
+  'about.licenseIntro': 'Every library above ships under the MIT license.',
+  'about.licenseOwnLine':
+    'gritos itself is licensed under the MIT License — Copyright (c) 2026 Julián Garcia Tuñón.',
+
+  /** Project links — the three base URLs, each with a discernible name. */
+  'about.linksHeading': 'Project links',
+  'about.linksRepository': 'Source repository',
+  'about.linksSecurity': 'Security policy',
+  'about.linksLicense': 'License',
 
   // -------------------------------------------------------------------------
   // chat — the chat header/composer: the §10.3 connection-status templates,
@@ -1457,7 +1562,8 @@ export const en = {
    * wording for the room QR, keeping the same-install disclosure. Audit I4 —
    * the disclosure clause says "app" instead of "installation" (pinned in
    * spec §10.8 / QA-100-7, updated in the same commit). */
-  'qr.scanNote': 'Point another phone\'s camera at this code to open the room. It only works within this same app.',
+  'qr.scanNote':
+    "Point another phone's camera at this code to open the room. It only works within this same app.",
 
   // -------------------------------------------------------------------------
   // setupQr — Settings → Network setup-link & QR generator (issue #279).
@@ -1492,8 +1598,7 @@ export const en = {
    * Pinned verbatim in tests/i18nSpanish.test.ts.
    */
   'setupQr.noPasswordNote': 'Passwords are never included in links or QR codes.',
-  'setupQr.emptyHint':
-    'Select at least one setting or enter a room name to generate a setup QR.',
+  'setupQr.emptyHint': 'Select at least one setting or enter a room name to generate a setup QR.',
   'setupQr.canvasAria': 'Setup QR code',
   'setupQr.sizeInfo': '{chars} characters · QR version {version}',
   'setupQr.denseWarning':
@@ -1541,8 +1646,7 @@ export const en = {
    * Audit I2 — sentence case, the '+ Join' sibling pattern (rule 3). */
   'wizard.inviteEntry': '+ Invite',
   /** Tooltip of the sidebar entry button. */
-  'wizard.inviteEntryTitle':
-    'Start a direct conversation without relays by exchanging invitations',
+  'wizard.inviteEntryTitle': 'Start a direct conversation without relays by exchanging invitations',
   /** Relay-error banner shortcut (visible text and accessible name).
    * Audit I2 — it renders as its own button (not inline in a sentence), so
    * it is capitalized (docs/copy-style.md rule 4). */
@@ -1606,7 +1710,8 @@ export const en = {
   'wizard.answerPasteStep1': 'Paste the invitation you received below.',
   'wizard.answerPasteStep2': 'Press “Generate answer”: you will get an answer to send back.',
   'wizard.answerReadyStep1': 'Copy this answer and send it back to your contact.',
-  'wizard.answerReadyStep2': 'Keep this window open: the channel establishes when your contact connects.',
+  'wizard.answerReadyStep2':
+    'Keep this window open: the channel establishes when your contact connects.',
 
   /** Field placeholders are short format hints; the visible labels carry the
    * full text (audit G3: labels visible, placeholders stay hints). */
@@ -1635,7 +1740,8 @@ export const en = {
 
   /** Inline errors for engine rejections beyond the blob parse. */
   'wizard.peerErrorBadBlob': 'The pasted text is not a valid answer for this invitation.',
-  'wizard.peerErrorFingerprintMismatch': 'The answer’s fingerprint does not match the expected one.',
+  'wizard.peerErrorFingerprintMismatch':
+    'The answer’s fingerprint does not match the expected one.',
   'wizard.peerErrorConnectTimeout': 'The connection was not established in time. Try again.',
   'wizard.peerErrorIllegalTransition': 'The wizard is no longer in the expected state. Start over.',
   'wizard.peerErrorNotConnected': 'The channel is not connected.',
@@ -1839,8 +1945,7 @@ export const en = {
    * Private counterpart (`onboarding.roomPrivateHint`) is gone: the
    * single-sourced `settings.encryptedRoomHint` under the password row is
    * the whole Private contract now. */
-  'onboarding.roomPublicHint':
-    'Anyone who knows or guesses this name can join the room.',
+  'onboarding.roomPublicHint': 'Anyone who knows or guesses this name can join the room.',
 
   /**
    * Issue #288 — the relay picker on the onboarding screen: the disclosure

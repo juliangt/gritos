@@ -4,14 +4,16 @@ import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { CloseIcon } from '../common/icons'
 import { useT, type TranslationKey } from '../../i18n/index'
+import { AboutTab } from '../about/AboutTab'
 import { AppearanceTab } from './AppearanceTab'
 import { NetworkTab } from './NetworkTab'
 import { PrivacyTab } from './PrivacyTab'
 
 /**
- * Settings modal (RF-07, RNF-05): three tabs — Network / Privacy /
- * Appearance — inside a focus-trapped modal that closes with Esc, the ✕
- * button or a backdrop click, and restores focus to the opener. Every
+ * Settings modal (RF-07, RNF-05): four tabs — Network / Privacy /
+ * Appearance / About (issue #289) — inside a focus-trapped modal that closes
+ * with Esc, the ✕ button or a backdrop click, and restores focus to the
+ * opener. Every
  * change persists to its store instantly (spec: "All changes are
  * saved to localStorage instantly"). The nickname editor is NOT modal
  * chrome (audit F2): it lives in the Appearance tab's «Profile» section,
@@ -31,11 +33,11 @@ import { PrivacyTab } from './PrivacyTab'
  * preference is traded for trap stability here.
  */
 
-type SettingsTab = 'network' | 'privacy' | 'appearance'
+type SettingsTab = 'network' | 'privacy' | 'appearance' | 'about'
 
 export type { SettingsTab }
 
-/** Stable DOM ids wiring the tabs pattern together (audit A6): all three
+/** Stable DOM ids wiring the tabs pattern together (audit A6): all four
  * tabs control the ONE panel, whose content swaps with the selection. */
 const TAB_PANEL_ID = 'settings-tabpanel'
 
@@ -47,6 +49,7 @@ const TABS: { id: SettingsTab; labelKey: TranslationKey }[] = [
   { id: 'network', labelKey: 'settings.tabNetwork' },
   { id: 'privacy', labelKey: 'settings.tabPrivacy' },
   { id: 'appearance', labelKey: 'settings.tabAppearance' },
+  { id: 'about', labelKey: 'settings.tabAbout' },
 ]
 
 export function SettingsModal(props: {
@@ -124,7 +127,9 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
           type="button"
           aria-label={t('settings.closeAria')}
           onClick={props.onClose}
-          className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
+          className={
+            buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`
+          }
         >
           <CloseIcon size={16} />
         </button>
@@ -181,6 +186,7 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
         {activeTab === 'network' && <NetworkTab />}
         {activeTab === 'privacy' && <PrivacyTab />}
         {activeTab === 'appearance' && <AppearanceTab />}
+        {activeTab === 'about' && <AboutTab />}
       </div>
     </>
   )
