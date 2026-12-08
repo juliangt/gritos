@@ -789,7 +789,7 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 })
 
 describe('OnboardingScreen room section — the sealed segment (issue #294, task 8)', () => {
-  it('picking Sealed shows the honest Task-3 disclosures and the reused passphrase row — never the password-room promise', () => {
+  it('picking Sealed shows only the single sealed hint and the reused passphrase row — never the metadata note or the password-room promise', () => {
     render(<OnboardingScreen />)
     openRoomConfig()
 
@@ -800,14 +800,16 @@ describe('OnboardingScreen room section — the sealed segment (issue #294, task
     fireEvent.click(sealedRadio())
 
     expect(sealedRadio()).toBeChecked()
+    // Issue #313, task 10 — only the single concise sealed hint renders in
+    // RoomPicker; `sidebar.sealedMetadataNote` stays on JoinRoomPopover.
     expect(screen.getByText(en['sidebar.sealedRoomHint'])).toBeInTheDocument()
-    expect(screen.getByText(en['sidebar.sealedMetadataNote'])).toBeInTheDocument()
+    expect(screen.queryByText(en['sidebar.sealedMetadataNote'])).toBeNull()
     expect(roomPasswordInput()).toBeInTheDocument()
     // The popover's exact omission, mirrored: the encrypted-room hint is
     // the password room's promise and is false in a sealed room.
     expect(screen.queryByText(en['settings.encryptedRoomHint'])).toBeNull()
-    // The die still redraws under Sealed (name guessability = findability,
-    // disclosed by the metadata note; R3 unchanged).
+    // The die still redraws under Sealed (name guessability = findability;
+    // R3 unchanged).
     fireEvent.click(roomSurpriseButton())
     expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/)
     expect(roomInput().value).not.toBe('lobby')

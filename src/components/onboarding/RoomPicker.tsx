@@ -12,11 +12,11 @@ import { useT } from '../../i18n/index'
  * the visibility pick whose Private side reuses the popover's password
  * row (the eye toggle, the encrypted-room hint) verbatim. Issue #294,
  * task 8 — the pick gains the popover's THIRD segment, Sealed: the same
- * `sidebar.sealedRoomLabel` label and, at pick time, the same honest
- * Task-3 pair the popover shows (`sidebar.sealedRoomHint` and the
- * load-bearing `sidebar.sealedMetadataNote`, the #292 presentation
- * pattern — disclosures visible while the mode is picked) plus the SAME
- * reused passphrase row. The password-room promise
+ * `sidebar.sealedRoomLabel` label and, at pick time, the popover's concise
+ * `sidebar.sealedRoomHint` (issue #313, task 10 removed the second
+ * metadata paragraph from this onboarding picker — only `sidebar.sealedRoomHint`
+ * renders here, while `JoinRoomPopover` keeps the second paragraph) plus
+ * the SAME reused passphrase row. The password-room promise
  * (`settings.encryptedRoomHint`) is deliberately withheld on the sealed
  * side — its first clause (whoever lacks the password cannot find the
  * room) is false in this mode — exactly like the popover withholds it.
@@ -113,8 +113,8 @@ export type RoomMode = 'public' | 'private' | 'sealed'
  * (issue #294, task 8 — the reused sidebar.roomPassword* keys verbatim)
  * with `showEncryptedRoomHint` false: that hint's first clause (whoever
  * lacks the password cannot find the room) is the password room's promise
- * and is false in a sealed room, whose honest disclosures render above
- * instead — the popover's exact omission, mirrored. The eye's visibility
+ * and is false in a sealed room, whose concise `sidebar.sealedRoomHint`
+ * renders above instead — the popover's exact omission, mirrored. The eye's visibility
  * flag is this row's OWN local state, so the reset-on-mode-flip contract
  * falls out of the MOUNT: the row exists only while a secret mode is
  * picked (the parent renders it conditionally), meaning every re-entry
@@ -131,8 +131,9 @@ function PasswordRow({
   password: string
   onPasswordChange: (password: string) => void
   disabled: boolean
-  /** Private keeps the popover's encrypted-room hint; Sealed renders its
-   * own honest pair above the row instead (never both promises). */
+  /** Private keeps the popover's encrypted-room hint; Sealed renders only
+   * its concise `sidebar.sealedRoomHint` above the row instead (never both
+   * promises). */
   showEncryptedRoomHint: boolean
 }) {
   const t = useT()
@@ -342,21 +343,18 @@ export function RoomPicker({
             />
 
             {/* R7 — the honest-privacy contract of the CURRENT pick, in plain
-                language (a public room's name IS its address; Sealed the #294
-                pair — what the mode does, then the load-bearing sealed ≠
-                hidden disclosure, at pick time exactly like the popover
-                renders them under its own control). Issue #313, task 7 —
-                Private has no dedicated paragraph: its whole contract is the
+                language (a public room's name IS its address; Sealed renders
+                only the single concise `sidebar.sealedRoomHint` at pick time —
+                issue #313, task 10 removed the second metadata paragraph here
+                while `JoinRoomPopover` keeps it). Issue #313, task 7 — Private
+                has no dedicated paragraph: its whole contract is the
                 single-sourced `settings.encryptedRoomHint` rendered by
                 PasswordRow under the password row. */}
             {mode === 'public' && (
               <p className="text-xs text-muted">{t('onboarding.roomPublicHint')}</p>
             )}
             {mode === 'sealed' && (
-              <>
-                <p className="text-xs text-muted">{t('sidebar.sealedRoomHint')}</p>
-                <p className="text-xs text-muted">{t('sidebar.sealedMetadataNote')}</p>
-              </>
+              <p className="text-xs text-muted">{t('sidebar.sealedRoomHint')}</p>
             )}
 
             {/* The secret-mode row (Private AND Sealed — the same reused keys);

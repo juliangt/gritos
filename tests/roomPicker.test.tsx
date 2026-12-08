@@ -288,17 +288,18 @@ describe('RoomPicker sealed segment (issue #294, task 8)', () => {
     expect(modeRadio('sealed')).not.toBeChecked()
   })
 
-  it('picking Sealed shows BOTH honest disclosures and the reused password row — without the password-room promise', () => {
+  it('picking Sealed shows only the single sealed hint and the reused password row — without the metadata note or the password-room promise', () => {
     render(<Harness />)
     openConfig()
 
     fireEvent.click(modeRadio('sealed'))
 
-    // The Task-3 pair at pick time (the #292 disclosure presentation):
-    // what the mode does, then the load-bearing sealed ≠ hidden note.
+    // Issue #313, task 10 — RoomPicker renders only the single concise
+    // sealed hint (`sidebar.sealedRoomHint`); the second metadata paragraph
+    // (`sidebar.sealedMetadataNote`) stays on the in-chat JoinRoomPopover.
     expect(screen.getByText(en['sidebar.sealedRoomHint'])).toBeInTheDocument()
-    expect(screen.getByText(en['sidebar.sealedMetadataNote'])).toBeInTheDocument()
-    // Neither plain-mode hint stands next to them.
+    expect(screen.queryByText(en['sidebar.sealedMetadataNote'])).toBeNull()
+    // Neither plain-mode hint stands next to it.
     expect(screen.queryByText(en['onboarding.roomPublicHint'])).toBeNull()
     // The reused row (sidebar.roomPassword* keys verbatim), and the
     // popover's exact omission: settings.encryptedRoomHint is the password
@@ -307,7 +308,7 @@ describe('RoomPicker sealed segment (issue #294, task 8)', () => {
     expect(passwordInput()).toBeInTheDocument()
     expect(screen.queryByText(en['settings.encryptedRoomHint'])).toBeNull()
 
-    // Private keeps its own hint; the sealed pair yields.
+    // Private keeps its own hint; the sealed hint yields.
     fireEvent.click(modeRadio('private'))
     expect(screen.getByText(en['settings.encryptedRoomHint'])).toBeInTheDocument()
     expect(screen.queryByText(en['sidebar.sealedRoomHint'])).toBeNull()
