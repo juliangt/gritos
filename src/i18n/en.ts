@@ -321,11 +321,14 @@ export const en = {
 
   /** Join form (RF-02/RF-05): inline validation, the encrypted-room hint
    * (issue #31: a password room's name is never saved in this browser) and
-   * the empty-password error. */
+   * the empty-password error. Issue #313, task 7 — this hint is the ONE
+   * Private statement: the join popover and the onboarding RoomPicker render
+   * the same key (single-sourced, zero drift), and the picker's dedicated
+   * `onboarding.roomPrivateHint` is gone with this upgrade. */
   'settings.invalidRoomName':
     'Only lowercase letters, numbers, hyphens and underscores (1–32 characters)',
   'settings.encryptedRoomHint':
-    'Whoever lacks the password will not find this room. Its name is never saved in this browser.',
+    'Only people with the password can find this room; messages travel encrypted, and its name is never saved in this browser.',
   'settings.emptyRoomPassword': 'Write a password for the encrypted room',
 
   /**
@@ -1180,14 +1183,14 @@ export const en = {
    * reuses the password-room keys above (sidebar.roomPassword*,
    * sidebar.show/hidePasswordAria) — the row reads the same in both modes.
    * `settings.encryptedRoomHint` deliberately does NOT carry over: its
-   * first clause (whoever lacks the password cannot find the room) is the
+   * first clause (only people with the password can find the room) is the
    * password room's promise and is false in this mode.
    */
-  'sidebar.sealedRoomLabel': 'Sealed room',
+  'sidebar.sealedRoomLabel': 'Sealed',
   'sidebar.sealedRoomHint':
-    'The link finds the room; the messages travel sealed under a password that never travels. Whoever has the link can see who is in the room, but only the password opens the messages.',
+    'The link or the name finds the room; the messages stay sealed under a password that never travels.',
   'sidebar.sealedMetadataNote':
-    'A sealed room is not hidden: anyone with the link (or anyone who guesses the room name) can see that you are there — your nickname, when you join or leave, when you type and your IP address. Only the messages, files and recovered history stay sealed under the password.',
+    'A sealed room is not hidden: whoever has the link (or guesses the name) sees your nickname, when you join or leave, when you type and your IP address — only messages, files and recovered history stay sealed.',
   'sidebar.sealedShareCaveat':
     'The link contains no password: whoever opens it will be asked for the room password to read the messages.',
 
@@ -1763,24 +1766,18 @@ export const en = {
     'This action is definitive: every connection will be closed and the app will reload to start from scratch.',
 
   // -------------------------------------------------------------------------
-  // onboarding — first-visit onboarding (RF-01, spec §10.2): the tagline, the
-  // nickname form and its hints. Phase 3 namespace. The placeholder's
+  // onboarding — first-visit onboarding (RF-01, spec §10.2): the nickname
+  // form and its hints. Phase 3 namespace. The placeholder's
   // 'zorro-bravo' example is DATA (an English-wordlist pair, like anything
   // `generateNickname` may produce) — only the surrounding label translates.
   // -------------------------------------------------------------------------
 
-  /** The pitch under the typographic logo. */
-  'onboarding.tagline':
-    'No server, no accounts: your messages travel directly between browsers and disappear on reload.',
   /** The form's accessible name. Audit I2 — a real label, not the old
    * lowercase 'enter' (docs/copy-style.md rules 1–2). */
   'onboarding.formAria': 'Enter the room',
   /** The nickname field: label (shared `common.yourNickname` for the visible
    * label) and the example placeholder. */
   'onboarding.nicknamePlaceholder': 'e.g. zorro-bravo',
-  /** Audit G1 — the helper under the field: an empty submit generates a
-   * random nickname (RF-01 acceptance), so the field may stay empty. */
-  'onboarding.randomNicknameHint': 'Leave empty for a random nickname',
   /** The two actions: the random generator and the submit. Audit G1 — the
    * generator label reads as a sentence ("Surprise me"), no longer all
    * lowercase. */
@@ -1790,10 +1787,8 @@ export const en = {
    * (keypair + fingerprint), shown disabled until the chat shell takes
    * over. */
   'onboarding.enteringButton': 'Entering…',
-  /** Join hints: the #lobby auto-join note and the '#room' deep-link note
-   * (prefix/suffix around the mono-styled '#{name}' token). */
-  'onboarding.lobbyHint':
-    'You will join #lobby automatically; from the sidebar you can join other rooms.',
+  /** Deep-link join hint: '#room' note (prefix/suffix around the mono-styled
+   * '#{name}' token). Issue #313, task 12 removed `onboarding.lobbyHint`. */
   'onboarding.linkedRoomPrefix': 'You will join the room',
   'onboarding.linkedRoomSuffix': 'from the shared link.',
   /** Web Crypto unavailable (non-secure context): the honest inline error. */
@@ -1811,8 +1806,11 @@ export const en = {
    * of load-bearing privacy strings.
    */
 
-  /** The section's group legend, the onboarding.relaysLegend sibling. */
-  'onboarding.roomLegend': 'Your room',
+  /** Issue #313, task 6 — the collapsed disclosure's heading button: the
+   * whole room configuration folds behind it by default (the relay
+   * picker's APG pattern), so this toggle IS the section's visible title.
+   * Sentence case per docs/copy-style.md rule 1. */
+  'onboarding.roomConfigToggle': 'Room configuration',
   /** The visible label; the accessible name (roomNameAria) carries the
    * destination context instead, so the field cannot be confused with the
    * sidebar join form's room-name input. */
@@ -1837,51 +1835,67 @@ export const en = {
   /** R7 — the honest-privacy contract in plain language, pinned verbatim in
    * tests/i18nSpanish.test.ts: a public room is a namespace (its name IS the
    * address; the random prefill only makes an accidental meeting unlikely,
-   * never impossible), Private the real isolation. */
+   * never impossible). Issue #313, task 7 — the minimal one-liner; the
+   * Private counterpart (`onboarding.roomPrivateHint`) is gone: the
+   * single-sourced `settings.encryptedRoomHint` under the password row is
+   * the whole Private contract now. */
   'onboarding.roomPublicHint':
-    'A public room is open to anyone who knows or guesses its name. For a room only your people can find, choose Private and share the password with them.',
-  /** R7 — §9.4 in plain language: the discovery address derives from name
-   * and password TOGETHER, and §9.3 seals the messages with it. Pinned
-   * verbatim in tests/i18nSpanish.test.ts. */
-  'onboarding.roomPrivateHint':
-    'With a password, the name is combined with it: only people you give BOTH to can join, and messages travel encrypted.',
-  /** Shown while the draft IS the untouched default — the lobby name the
-   * field arrives written with, or an emptied field — under the same
-   * `autoJoinLobby` condition as onboarding.lobbyHint: Enter then behaves
-   * exactly as today, and the hint must not promise the lobby when the
-   * setting forbids it. */
-  'onboarding.roomSkipHint':
-    'This is the shared #lobby: leave it as is (or empty) and you will join it as usual.',
+    'Anyone who knows or guesses this name can join the room.',
 
   /**
-   * Issue #288 — the relay picker on the onboarding screen: the chosen-count
-   * summary (`…One`/`…Other` tPlural pair beside the defaults line), the
-   * group legend and the default/custom mode labels, the two honest hints,
-   * the privacy note, and the custom-list chrome (both group legends, the
-   * empty state, the add form, the per-row remove control and the cap
-   * hint). `{count}`, `{max}` and `{url}` are params ({max} is MAX_RELAYS
+   * Issue #288 — the relay picker on the onboarding screen: the disclosure
+   * toggle, the group legend and the default/custom mode labels, the two
+   * honest hints, the privacy note, and the custom-list chrome (both group
+   * legends, the empty state, the add form, the per-row remove control and
+   * the cap hint). `{max}` and `{url}` are params (`{max}` is `MAX_RELAYS`
    * from validateSettings) — never typed into the copy.
+   *
+   * Issue #313, task 8 — the streamlined pass: the mode pick reads
+   * Default/Custom, the catalog legend and the add button shorten to
+   * "Public relays" / "Add", and the two hints tighten to one sentence each
+   * (the empty hint follows).
+   *
+   * Issue #313, task 11 — the disclosure toggle is renamed to
+   * "Relay configuration" (`onboarding.relayConfigToggle`), matching
+   * "Room configuration" (`onboarding.roomConfigToggle`); the old
+   * `onboarding.relaysSummaryDefault` / `One` / `Other` keys are removed.
    */
-  'onboarding.relaysSummaryDefault': "Relays: the app's defaults",
-  'onboarding.relaysSummaryOne': 'Relays: {count} chosen',
-  'onboarding.relaysSummaryOther': 'Relays: {count} chosen',
+  'onboarding.relayConfigToggle': 'Relay configuration',
   'onboarding.relaysLegend': 'Relays used to find people',
   'onboarding.relaysModeDefault': 'Default',
-  'onboarding.relaysModeCustom': 'Choose relays',
+  'onboarding.relaysModeCustom': 'Custom',
   'onboarding.relaysDefaultHint':
-    'The app uses the public relays it ships with, so you can meet anyone. Messages never pass through relays: they only help peers find each other.',
+    'The bundled public relays are used; they only help peers find each other and never carry your messages.',
   'onboarding.relaysCustomHint':
-    "Only the relays you choose are contacted. People using other relays won't find you here, so agree on a relay with the people you want to meet.",
+    'Only the relays you choose are contacted: agree on one with the people you want to meet.',
   'onboarding.relaysPrivacyNote':
     'Relay operators see your IP address and when you connect, never the content of your messages.',
   'onboarding.relaysYoursLegend': 'Your relays',
-  'onboarding.relaysCatalogLegend': 'Public relays included in the app',
-  'onboarding.relaysEmptyHint': "No relay chosen yet: until you add one, the app's defaults are used.",
+  'onboarding.relaysCatalogLegend': 'Public relays',
+  'onboarding.relaysEmptyHint': "No relay added yet: the app's defaults are used.",
   'onboarding.relaysAddLabel': 'Relay URL',
   'onboarding.relaysAddPlaceholder': 'wss://relay.example',
-  'onboarding.relaysAddButton': 'Add relay',
+  'onboarding.relaysAddButton': 'Add',
   'onboarding.relaysRemoveButton': 'Remove {url}',
   'onboarding.relaysCapHint': 'You can choose up to {max} relays.',
+
+  /**
+   * Issue #313, task 14 — minimalist live configuration summary panel
+   * (`OnboardingSummary`) positioned beside the onboarding form on desktop
+   * (stacked below on narrow mobile viewports). Shows the active nickname,
+   * room, mode, relays and (when configured) custom ICE servers — never
+   * passwords or passphrases (R8).
+   */
+  'onboarding.summaryHeading': 'Summary',
+  'onboarding.summaryNickname': 'Nickname',
+  'onboarding.summaryRoom': 'Room',
+  'onboarding.summaryMode': 'Mode',
+  'onboarding.summaryRelays': 'Relays',
+  'onboarding.summaryIce': 'ICE',
+  'onboarding.summaryRandom': 'Random',
+  'onboarding.summaryNone': 'None',
+  'onboarding.summaryCustomCountOne': '{count} custom',
+  'onboarding.summaryCustomCountOther': '{count} custom',
 
   // -------------------------------------------------------------------------
   // notifications — desktop notifications (spec §10.5/RF-09): the exact

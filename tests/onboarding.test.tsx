@@ -2,9 +2,10 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { OnboardingScreen } from '../src/components/onboarding/OnboardingScreen'
 import { en } from '../src/i18n/en'
+import { es } from '../src/i18n/es'
 import { getLocale, setLocale } from '../src/i18n/index'
 import {
   DEFAULT_RELAY_URLS,
@@ -46,7 +47,8 @@ const submitForm = () => fireEvent.submit(screen.getByRole('form', { name: 'Ente
 
 // Issue #288 — the relay picker's controls, addressed the way the
 // RelayPicker suite addresses them (the en dictionary pins the strings).
-const summaryButton = () => screen.getByRole('button', { name: /^Relays:/ })
+const summaryButton = () =>
+  screen.getByRole('button', { name: en['onboarding.relayConfigToggle'] })
 const openPicker = () => fireEvent.click(summaryButton())
 const customRadio = () => screen.getByRole('radio', { name: en['onboarding.relaysModeCustom'] })
 const relayAddInput = () =>
@@ -71,6 +73,12 @@ const sealedRadio = () =>
   screen.getByRole('radio', { name: en['sidebar.sealedRoomLabel'] })
 const roomPasswordInput = () =>
   screen.getByLabelText(en['sidebar.roomPasswordAria']) as HTMLInputElement
+/** Issue #313, task 6 — the room section folds behind a default-collapsed
+ * disclosure; every test that touches the room controls opens it first
+ * (the toggle is the section's visible title, the RelayPicker's APG
+ * pattern). */
+const openRoomConfig = () =>
+  fireEvent.click(screen.getByRole('button', { name: en['onboarding.roomConfigToggle'] }))
 /** The raw `gritos:settings` JSON (the persist middleware writes it
  * synchronously — the settingsPersistence suite's seam). */
 const persistedSettings = () =>
@@ -82,11 +90,8 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'gritos' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Surprise me' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enter →' })).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        'No server, no accounts: your messages travel directly between browsers and disappear on reload.',
-      ),
-    ).toBeInTheDocument()
+    // Issue #313 — the tagline under the logo is gone.
+    expect(screen.queryByText(/No server, no accounts/)).not.toBeInTheDocument()
   })
 
   it('shows the app mark: the favicon artwork inlined at 48px, decorative (audit G1)', () => {
@@ -163,36 +168,56 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     expect(screen.getByRole('main')).toHaveClass('pt-safe-12')
   })
 
-  it('discloses the P2P IP exposure to room peers as an info callout (issue #35, audit G1)', () => {
+  it('omits the P2P IP disclosure callout and the #lobby auto-join hint on onboarding (issue #313, task 12)', () => {
     render(<OnboardingScreen />)
-    // Issue #119 phase 3 — the screen renders the live t() value now; pin
-    // the same string via the dictionary key (the shim was deleted). Audit
-    // G1 — the string stays byte-identical (contract-pinned); only the
-    // presentation changed: the shared info-callout look (FeedbackToast's
-    // info kind — surface + accent left border, muted text-xs message).
-    const callout = screen.getByText(en['settings.p2pDisclosure'])
-    expect(callout).toBeInTheDocument()
-    expect(callout).toHaveClass('border-l-4', 'border-l-accent', 'bg-surface', 'text-xs')
+    // Issue #313, task 12 — both the onboarding P2P IP callout and the
+    // form-level #lobby auto-join hint were removed to keep the first-run
+    // screen minimal (Settings → Privacy still renders the full P2P IP
+    // exposure note `settings.p2pIpExposureNote`).
+    expect(screen.queryByText(en['settings.p2pDisclosure'])).not.toBeInTheDocument()
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
   })
 
-  it('shows the random-nickname helper and a live length counter capped at 24 (audit G1)', () => {
+  it('preloads a random nickname on mount and keeps the live length counter capped at 24 (issue #313, audit G1)', () => {
     render(<OnboardingScreen />)
-    expect(screen.getByText(en['onboarding.randomNicknameHint'])).toBeInTheDocument()
+    // Issue #313 — the field arrives written with a drawn wordlist pair
+    // (one draw per mount); the 'leave empty' hint is gone with it.
+    const initial = input().value
+    expect(initial).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
+    expect(screen.getByText(`${initial.length}/24`)).toBeInTheDocument()
+    // The preloaded draw is state, not a per-render redraw: a re-render
+    // (the corner theme flip) must not replace it with a fresh draw.
+    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), {
+      target: { value: 'dark' },
+    })
+    expect(input().value).toBe(initial)
     // The RF-01 limit enforced by the browser itself (was MAX+16 = 40).
     expect(input()).toHaveAttribute('maxlength', '24')
-    expect(screen.getByText('0/24')).toBeInTheDocument()
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     expect(screen.getByText('11/24')).toBeInTheDocument()
     fireEvent.change(input(), { target: { value: '' } })
     expect(screen.getByText('0/24')).toBeInTheDocument()
   })
 
-  it('Surprise me fills a valid generated nickname', () => {
+  it('Surprise me redraws over the preloaded nickname: the new value is valid and different (issue #313)', () => {
     render(<OnboardingScreen />)
-    expect(input().value).toBe('')
+    const preloaded = input().value
     fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }))
-    // The field must hold a generator-valid nickname (sustantivo-adjetivo).
+    // The field must hold a generator-valid nickname (sustantivo-adjetivo)
+    // and a FRESH draw, not the mount-time one (the generator never repeats
+    // its immediately previous draw, so the difference is deterministic).
     expect(input().value).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
+    expect(input().value).not.toBe(preloaded)
+  })
+
+  it('Surprise me keeps yielding distinct valid nicknames across repeated clicks (issue #313)', () => {
+    render(<OnboardingScreen />)
+    fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }))
+    const first = input().value
+    expect(first).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
+    fireEvent.click(screen.getByRole('button', { name: 'Surprise me' }))
+    expect(input().value).toMatch(/^[a-záéíóúñü]+-[a-záéíóúñü]+$/)
+    expect(input().value).not.toBe(first)
   })
 
   it('shows a disabled "Entering…" submit with the shared spinner while the identity generates, refusing double-submits (audits G1 + H5)', async () => {
@@ -252,6 +277,9 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
 
   it('empty field + Entrar generates a random valid nickname and enters', async () => {
     render(<OnboardingScreen />)
+    // Issue #313 — the field arrives preloaded; emptying it first keeps
+    // this the RF-01 fallback test (the parent's enter-time generate).
+    fireEvent.change(input(), { target: { value: '' } })
     submitForm()
 
     await waitFor(() => {
@@ -263,7 +291,9 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
   it('Entrar persists the identity profile and auto-joins #lobby', async () => {
     render(<OnboardingScreen />)
     // Issue #292 — the room field arrives prefilled; the EMPTY choice is
-    // this test's subject (R4), so it is cleared first.
+    // this test's subject (R4), so it is cleared first. Issue #313 — the
+    // collapsed disclosure opens first.
+    openRoomConfig()
     clearRoomField()
     fireEvent.change(input(), { target: { value: '  zorro   bravo ' } })
     submitForm()
@@ -295,6 +325,7 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     useSettingsStore.getState().setSettings({ autoJoinLobby: false })
     render(<OnboardingScreen />)
     // Issue #292 — the empty choice (R4): today's no-join behavior.
+    openRoomConfig()
     clearRoomField()
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     submitForm()
@@ -313,6 +344,7 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
     render(<OnboardingScreen />)
     // Issue #292 — the lobby auto-join is the subject; clear the prefilled
     // room so the empty choice (R4) keeps today's sequence.
+    openRoomConfig()
     clearRoomField()
     submitForm()
 
@@ -378,6 +410,7 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: DEFAULT_RELAY_URLS[0] as string }))
 
     // Issue #292 — the empty room choice (R4): nothing may join at all.
+    openRoomConfig()
     clearRoomField()
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     submitForm()
@@ -464,51 +497,61 @@ describe('OnboardingScreen relay picker (issue #288)', () => {
     }
   })
 
-  it('shows the chosen-count summary after unmount + remount (the choice persists)', () => {
+  it('persists the chosen relay after unmount + remount (opens into custom mode with it checked)', () => {
     const first = DEFAULT_RELAY_URLS[0] as string
     const { unmount } = render(<OnboardingScreen />)
     openPicker()
     fireEvent.click(customRadio())
     fireEvent.click(screen.getByRole('checkbox', { name: first }))
-    expect(screen.getByRole('button', { name: 'Relays: 1 chosen' })).toBeInTheDocument()
+    expect(useSettingsStore.getState().settings.trackers).toEqual([first])
 
     unmount()
     render(<OnboardingScreen />)
-    // The summary derives from storage alone (R4): the collapsed picker
-    // announces the persisted count on the fresh mount.
-    expect(screen.getByRole('button', { name: 'Relays: 1 chosen' })).toBeInTheDocument()
+    // The mode derives from storage alone (R4): expanding the collapsed
+    // disclosure on a fresh mount opens straight into custom mode with the
+    // chosen relay listed and checked.
+    expect(summaryButton()).toHaveAttribute('aria-expanded', 'false')
+    openPicker()
+    expect(customRadio()).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: first })).toBeChecked()
+    expect(screen.getByRole('button', { name: `Remove ${first}` })).toBeInTheDocument()
   })
 })
 
 describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
-  it('arrives written with the lobby default: hints promise it, only the die redraws (R3), choices stand the promises down', () => {
+  it('arrives written with the lobby default: no #lobby auto-join hint renders, only the die redraws (R3)', () => {
     render(<OnboardingScreen />)
+    // Issue #313, task 6 — the collapsed disclosure opens first.
+    openRoomConfig()
     // The review's default: the field arrives written with the shared
     // lobby itself — today's destination, visible from the first paint.
     expect(roomInput().value).toBe('lobby')
-    expect(screen.getByText('#lobby')).toBeInTheDocument()
-    // The untouched default IS the lobby path, so both promises stand:
-    // the section's skip hint and the action-row lobby note.
-    expect(screen.getByText(en['onboarding.roomSkipHint'])).toBeInTheDocument()
-    expect(screen.getByText(en['onboarding.lobbyHint'])).toBeInTheDocument()
+    const roomBody = document.getElementById('onboarding-room-body') as HTMLElement
+    expect(within(roomBody).getByText('#lobby')).toBeInTheDocument()
+    // Issue #313, task 5 — the live N/32 counter rides the room field too:
+    // the field arrives written with `lobby` (5 raw chars).
+    expect(screen.getByText('5/32')).toBeInTheDocument()
+    // Issue #313, task 12 — the form-level #lobby auto-join hint is gone.
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
     // R3 — a re-render (the mode flip) must not redraw the default: only
     // the die rotates it.
     fireEvent.click(privateRadio())
     expect(roomInput().value).toBe('lobby')
     fireEvent.click(screen.getByRole('radio', { name: en['onboarding.roomModePublic'] }))
     expect(roomInput().value).toBe('lobby')
-    // A die press replaces the default with a real drawn name — and the
-    // lobby promises stand down (Enter would join THAT room, flipping the
-    // setting; the notes must not promise what Enter no longer does).
+    // A die press replaces the default with a real drawn name.
     fireEvent.click(roomSurpriseButton())
     expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/)
-    expect(screen.queryByText(en['onboarding.roomSkipHint'])).toBeNull()
-    expect(screen.queryByText(en['onboarding.lobbyHint'])).toBeNull()
+    // The counter survives the draw, tracking the drawn length (issue #313,
+    // task 5).
+    expect(screen.getByText(`${roomInput().value.length}/32`)).toBeInTheDocument()
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
   })
 
   it('Enter on the untouched lobby default keeps today’s behavior: #lobby joins, nothing flipped', async () => {
     render(<OnboardingScreen />)
     expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
+    openRoomConfig()
     expect(roomInput().value).toBe('lobby')
 
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
@@ -532,6 +575,7 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 
   it('joins the drawn room INSTEAD of #lobby and flips autoJoinLobby off (decision 1b)', async () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
     fireEvent.click(roomSurpriseButton())
     const drawn = roomInput().value
     expect(drawn).not.toBe('lobby')
@@ -564,6 +608,7 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 
   it('joins the Private room WITH the password: the §9.4 id derives from name+password and Recents stay clean', async () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
     // A typed name — the untouched lobby default would take the default
     // path, not the private join.
     const drawn = 'cueva-secreta'
@@ -596,6 +641,7 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 
   it('refuses Enter on a Private room with an empty password: the reused alert, no identity, no join', () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
     // A drawn name — the untouched lobby default would take the default
     // path and skip the Private checks entirely.
     fireEvent.click(roomSurpriseButton())
@@ -616,6 +662,7 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 
   it('Surprise rotates: the LAST drawn name is the room that gets joined', async () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
     const initial = roomInput().value
     fireEvent.click(roomSurpriseButton())
     const afterOne = roomInput().value
@@ -641,6 +688,7 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 
   it('blocks Enter on an invalid room name: the reused alert, no identity, no join', () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
     fireEvent.change(roomInput(), { target: { value: 'no!!!' } })
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     submitForm()
@@ -660,6 +708,7 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 
   it('keeps the disabled "Entering…" busy state while the private join is pending', async () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
     // A typed name — the untouched lobby default would take the default
     // path, not the private join under test.
     fireEvent.change(roomInput(), { target: { value: 'sala-lenta' } })
@@ -710,9 +759,16 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
     // The section does not render; the linked-room hint stands alone.
     expect(screen.queryByLabelText(en['onboarding.roomNameAria'])).toBeNull()
     expect(screen.queryByRole('button', { name: en['onboarding.roomSurpriseAria'] })).toBeNull()
-    expect(screen.getByText('#enlace')).toBeInTheDocument()
-    // Today's layout: the lobby note still stands (R1 runs it untouched).
-    expect(screen.getByText(en['onboarding.lobbyHint'])).toBeInTheDocument()
+    // Issue #313, task 6 — the disclosure toggle (the section's visible
+    // title) is gone with the section.
+    expect(
+      screen.queryByRole('button', { name: en['onboarding.roomConfigToggle'] }),
+    ).toBeNull()
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(within(enterForm).getByText('#enlace')).toBeInTheDocument()
+    // Issue #313, task 12 — the #lobby auto-join hint is gone on deep-link
+    // screens too; the linked-room hint stands alone.
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
 
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
     submitForm()
@@ -737,24 +793,25 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
 })
 
 describe('OnboardingScreen room section — the sealed segment (issue #294, task 8)', () => {
-  it('picking Sealed shows the honest Task-3 disclosures and the reused passphrase row — never the password-room promise', () => {
+  it('picking Sealed shows only the single sealed hint and the reused passphrase row — never the metadata note or the password-room promise', () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
 
-    // The untouched default still holds: the skip hint promises the lobby
-    // even under Sealed (the default path ignores the mode, R4 — same as
-    // Private), and only the die replaces it.
-    expect(screen.getByText(en['onboarding.roomSkipHint'])).toBeInTheDocument()
+    // Issue #313, task 12 — no #lobby auto-join hint renders on onboarding.
+    expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
     fireEvent.click(sealedRadio())
 
     expect(sealedRadio()).toBeChecked()
+    // Issue #313, task 10 — only the single concise sealed hint renders in
+    // RoomPicker; `sidebar.sealedMetadataNote` stays on JoinRoomPopover.
     expect(screen.getByText(en['sidebar.sealedRoomHint'])).toBeInTheDocument()
-    expect(screen.getByText(en['sidebar.sealedMetadataNote'])).toBeInTheDocument()
+    expect(screen.queryByText(en['sidebar.sealedMetadataNote'])).toBeNull()
     expect(roomPasswordInput()).toBeInTheDocument()
     // The popover's exact omission, mirrored: the encrypted-room hint is
     // the password room's promise and is false in a sealed room.
     expect(screen.queryByText(en['settings.encryptedRoomHint'])).toBeNull()
-    // The die still redraws under Sealed (name guessability = findability,
-    // disclosed by the metadata note; R3 unchanged).
+    // The die still redraws under Sealed (name guessability = findability;
+    // R3 unchanged).
     fireEvent.click(roomSurpriseButton())
     expect(roomInput().value).toMatch(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/)
     expect(roomInput().value).not.toBe('lobby')
@@ -762,6 +819,7 @@ describe('OnboardingScreen room section — the sealed segment (issue #294, task
 
   it('refuses Enter on a sealed room with an empty passphrase: the reused alert, no identity, no join', () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
     // A drawn name — the untouched lobby default would take the default
     // path and skip the sealed checks entirely.
     fireEvent.click(roomSurpriseButton())
@@ -781,6 +839,7 @@ describe('OnboardingScreen room section — the sealed segment (issue #294, task
 
   it('joins the sealed room via the options object: the sealed-prefix swarm, the store flagged, Recents clean, nothing persisted', async () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
     const drawn = 'bodega-sellada'
     fireEvent.change(roomInput(), { target: { value: drawn } })
     fireEvent.click(sealedRadio())
@@ -824,6 +883,7 @@ describe('OnboardingScreen room section — the sealed segment (issue #294, task
 
   it('the random generator works on sealed: the drawn name is the room that gets joined (sealed derivation)', async () => {
     render(<OnboardingScreen />)
+    openRoomConfig()
     // Sealed FIRST, then the die — the draw must survive the mode.
     fireEvent.click(sealedRadio())
     fireEvent.click(roomSurpriseButton())
@@ -854,7 +914,12 @@ describe('OnboardingScreen room section — the sealed segment (issue #294, task
     // selection cannot fight the prompt flow (Task 5 owns the join).
     expect(screen.queryByLabelText(en['onboarding.roomNameAria'])).toBeNull()
     expect(screen.queryByRole('radio', { name: en['sidebar.sealedRoomLabel'] })).toBeNull()
-    expect(screen.getByText('#enlace')).toBeInTheDocument()
+    // Issue #313, task 6 — the disclosure toggle is gone with the section.
+    expect(
+      screen.queryByRole('button', { name: en['onboarding.roomConfigToggle'] }),
+    ).toBeNull()
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(within(enterForm).getByText('#enlace')).toBeInTheDocument()
     expect(screen.getByText(en['chat.sealedDeepLinkPrompt'])).toBeInTheDocument()
 
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
@@ -886,5 +951,353 @@ describe('OnboardingScreen room section — the sealed segment (issue #294, task
     expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
     expect(persistedSettings().autoJoinLobby).toBe(true)
     expect(window.location.hash).toBe('')
+  })
+})
+
+describe('OnboardingScreen room section — the collapsed disclosure (issue #313, task 6)', () => {
+  it('the room configuration arrives collapsed: the toggle carries the APG wiring and the body is absent on mount', () => {
+    render(<OnboardingScreen />)
+
+    const toggle = screen.getByRole('button', { name: en['onboarding.roomConfigToggle'] })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveAttribute('aria-controls', 'onboarding-room-body')
+    // type="button": the section rides inside the enter form, and the
+    // toggle must never submit it.
+    expect(toggle).toHaveAttribute('type', 'button')
+    // Nothing of the body leaks while collapsed (scoped to the enter form,
+    // since the side OnboardingSummary always previews the active room).
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    expect(document.getElementById('onboarding-room-body')).toBeNull()
+    expect(screen.queryByLabelText(en['onboarding.roomNameAria'])).toBeNull()
+    expect(screen.queryByText('5/32')).toBeNull()
+    expect(within(enterForm).queryByText('#lobby')).toBeNull()
+  })
+
+  it('expanding reveals the prefilled lobby draft: the #lobby preview and the live 5/32 counter', () => {
+    render(<OnboardingScreen />)
+    openRoomConfig()
+
+    const roomBody = document.getElementById('onboarding-room-body') as HTMLElement
+    expect(screen.getByLabelText(en['onboarding.roomNameAria'])).toHaveValue('lobby')
+    expect(within(roomBody).getByText('#lobby')).toBeInTheDocument()
+    expect(within(roomBody).getByText('5/32')).toBeInTheDocument()
+  })
+
+  it('a refused enter re-opens the collapsed disclosure: the empty-password alert AND the password row are visible', () => {
+    render(<OnboardingScreen />)
+    openRoomConfig()
+    // Draw a name (a real choice) and pick Private, then collapse again:
+    // the empty password is a latent enter-time refusal behind the toggle.
+    fireEvent.click(roomSurpriseButton())
+    fireEvent.click(privateRadio())
+    openRoomConfig() // collapse
+    expect(screen.queryByLabelText(en['sidebar.roomPasswordAria'])).toBeNull()
+
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    // The parent's enter-time refusal renders — and `hasError` forces the
+    // disclosure back open, so the cause (the empty password row) is
+    // reachable without a click.
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.emptyRoomPassword'])
+    expect(screen.getByLabelText(en['sidebar.roomPasswordAria'])).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: en['onboarding.roomConfigToggle'] })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+    // The no-half-entered discipline: identity untouched, nothing joined.
+    expect(useAppStore.getState().identity).toBeNull()
+    expect(localStorage.getItem(IDENTITY_STORAGE_KEY)).toBeNull()
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+  })
+
+  it('the disclosure toggle disables while "Entering…" (the enter sequence busy flag)', async () => {
+    render(<OnboardingScreen />)
+
+    // The busy test's gate: hold the FIRST keypair generation open so the
+    // entering window is observable.
+    const subtle = crypto.subtle
+    const realGenerateKey = subtle.generateKey.bind(subtle)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const spy = vi
+      .spyOn(subtle, 'generateKey')
+      .mockImplementation(
+        (...args: Parameters<typeof realGenerateKey>) =>
+          realGenerateKey(...args).then((keypair) => gate.then(() => keypair)),
+      )
+
+    try {
+      fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+      submitForm()
+
+      expect(screen.getByRole('button', { name: 'Entering…' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: en['onboarding.roomConfigToggle'] })).toBeDisabled()
+
+      release()
+      await waitFor(() => {
+        expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
+describe('OnboardingScreen column order and form-associated Enter button (issue #313, task 13)', () => {
+  it('stacks Room configuration directly above Relay configuration with Enter → at the very bottom', () => {
+    render(<OnboardingScreen />)
+
+    const nicknameField = input()
+    const roomToggle = screen.getByRole('button', { name: en['onboarding.roomConfigToggle'] })
+    const relayToggle = summaryButton()
+    const enterButton = screen.getByRole('button', { name: en['onboarding.enterButton'] })
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+
+    // Document order: Nickname → Room configuration → Relay configuration → Enter →.
+    expect(nicknameField.compareDocumentPosition(roomToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    expect(roomToggle.compareDocumentPosition(relayToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    expect(relayToggle.compareDocumentPosition(enterButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+
+    // RelayPicker stays outside the enter form (no nested-form hazard), while
+    // the bottom Enter button targets the enter form via HTML5 `form="..."`.
+    expect(enterForm.contains(relayToggle)).toBe(false)
+    expect(enterForm.contains(enterButton)).toBe(false)
+    expect(enterForm).toHaveAttribute('id', 'onboarding-enter-form')
+    expect(enterButton).toHaveAttribute('type', 'submit')
+    expect(enterButton).toHaveAttribute('form', 'onboarding-enter-form')
+    expect((enterButton as HTMLButtonElement).form).toBe(enterForm)
+  })
+
+  it('clicking the bottom Enter → button submits the form via form="onboarding-enter-form", creating the identity and joining #lobby', async () => {
+    render(<OnboardingScreen />)
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+
+    fireEvent.click(screen.getByRole('button', { name: en['onboarding.enterButton'] }))
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    const lobbyRoomId = await deriveRoomId('lobby')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: lobbyRoomId })
+    })
+    expect(useAppStore.getState().rooms[lobbyRoomId]?.name).toBe('lobby')
+  })
+
+  it('submitting a manual relay inside RelayPicker never submits onboarding or joins a room', () => {
+    render(<OnboardingScreen />)
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    openPicker()
+    fireEvent.click(customRadio())
+
+    const relayForm = relayAddInput().form
+    expect(relayForm).not.toBeNull()
+    expect(relayForm).not.toBe(enterForm)
+    expect(enterForm.contains(relayForm)).toBe(false)
+
+    // Submitting via the manual-entry Add button must not submit onboarding.
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://relay.example' } })
+    fireEvent.click(relayAddButton())
+
+    // Submitting RelayPicker's manual-entry form directly (e.g. pressing Enter
+    // inside the relay URL input) must also never submit onboarding.
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://second.example' } })
+    fireEvent.submit(relayForm as HTMLFormElement)
+
+    expect(useSettingsStore.getState().settings.trackers).toEqual([
+      'wss://relay.example',
+      'wss://second.example',
+    ])
+    expect(useAppStore.getState().identity).toBeNull()
+    expect(localStorage.getItem(IDENTITY_STORAGE_KEY)).toBeNull()
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: en['onboarding.enterButton'] })).toBeEnabled()
+  })
+})
+
+describe('OnboardingScreen configuration summary (issue #313, task 14)', () => {
+  const summaryAside = (heading: string = en['onboarding.summaryHeading']) =>
+    screen.getByRole('complementary', { name: heading })
+
+  it('renders <aside aria-label="Summary"> with initial preloaded nickname, #lobby, Public, and Default relays', () => {
+    render(<OnboardingScreen />)
+    const initialNick = input().value
+    const aside = summaryAside()
+    const summary = within(aside)
+
+    expect(summary.getByRole('heading', { level: 2, name: en['onboarding.summaryHeading'] })).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.summaryNickname'])).toBeInTheDocument()
+    expect(summary.getByText(initialNick)).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.summaryRoom'])).toBeInTheDocument()
+    expect(summary.getByText('#lobby')).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.summaryMode'])).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.roomModePublic'])).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.summaryRelays'])).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.relaysModeDefault'])).toBeInTheDocument()
+    expect(summary.queryByText(en['onboarding.summaryIce'])).not.toBeInTheDocument()
+    expect(summary.queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it('clearing nickname shows Random in the summary and typing updates it normalized', () => {
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    fireEvent.change(input(), { target: { value: '' } })
+    expect(summary.getByText(en['onboarding.summaryRandom'])).toBeInTheDocument()
+
+    fireEvent.change(input(), { target: { value: '   ' } })
+    expect(summary.getByText(en['onboarding.summaryRandom'])).toBeInTheDocument()
+
+    fireEvent.change(input(), { target: { value: '  zorro   bravo ' } })
+    expect(summary.getByText('zorro bravo')).toBeInTheDocument()
+    expect(summary.queryByText(en['onboarding.summaryRandom'])).not.toBeInTheDocument()
+  })
+
+  it('updates Room and Mode live for Private/Sealed rooms and never renders passwords or passphrases (R8)', () => {
+    render(<OnboardingScreen />)
+    const aside = summaryAside()
+    const summary = within(aside)
+
+    openRoomConfig()
+    // Untouched lobby default always takes the default #lobby path, so Mode
+    // stays Public until the room name leaves the lobby default.
+    fireEvent.click(privateRadio())
+    expect(summary.getByText('#lobby')).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.roomModePublic'])).toBeInTheDocument()
+
+    // Editing room name + Private updates Room (normalized) and Mode live.
+    fireEvent.change(roomInput(), { target: { value: ' My Secret Room ' } })
+    fireEvent.change(roomPasswordInput(), { target: { value: 'super-secret-pass' } })
+    expect(summary.getByText('#my-secret-room')).toBeInTheDocument()
+    expect(summary.getByText(en['onboarding.roomModePrivate'])).toBeInTheDocument()
+    expect(aside.textContent).not.toContain('super-secret-pass')
+
+    // Switching to Sealed updates Mode live and never leaks the passphrase.
+    fireEvent.click(sealedRadio())
+    fireEvent.change(roomPasswordInput(), { target: { value: 'sealed-passphrase-99' } })
+    expect(summary.getByText('#my-secret-room')).toBeInTheDocument()
+    expect(summary.getByText(en['sidebar.sealedRoomLabel'])).toBeInTheDocument()
+    expect(aside.textContent).not.toContain('sealed-passphrase-99')
+  })
+
+  it('renders an em dash (—) in the summary when the room name draft is invalid', () => {
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    openRoomConfig()
+    fireEvent.change(roomInput(), { target: { value: 'no!!!' } })
+    expect(summary.getByText('—')).toBeInTheDocument()
+  })
+
+  it('with autoJoinLobby off and the default room draft, shows None for Room and omits Mode', () => {
+    useSettingsStore.getState().setSettings({ autoJoinLobby: false })
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    expect(summary.getByText(en['onboarding.summaryNone'])).toBeInTheDocument()
+    expect(summary.queryByText('#lobby')).not.toBeInTheDocument()
+    expect(summary.queryByText(en['onboarding.summaryMode'])).not.toBeInTheDocument()
+  })
+
+  it('updates Relays live as custom relays are added and restores Default when switching back', () => {
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    openPicker()
+    fireEvent.click(customRadio())
+
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://relay-one.example' } })
+    fireEvent.click(relayAddButton())
+    expect(summary.getByText('1 custom')).toBeInTheDocument()
+    expect(summary.getByText('relay-one.example')).toBeInTheDocument()
+
+    fireEvent.change(relayAddInput(), { target: { value: 'wss://relay-two.example:8443/nostr' } })
+    fireEvent.click(relayAddButton())
+    expect(summary.getByText('2 custom')).toBeInTheDocument()
+    expect(summary.getByText('relay-one.example')).toBeInTheDocument()
+    expect(summary.getByText('relay-two.example:8443')).toBeInTheDocument()
+
+    // Returning to Default clears the custom list and restores "Default".
+    fireEvent.click(screen.getByRole('radio', { name: en['onboarding.relaysModeDefault'] }))
+    expect(summary.getByText(en['onboarding.relaysModeDefault'])).toBeInTheDocument()
+    expect(summary.queryByText('relay-one.example')).not.toBeInTheDocument()
+    expect(summary.queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it('reflects #room=enlace (Public) and #room=enlace&s=1 (Sealed) deep links', () => {
+    window.history.pushState({}, '', '/#room=enlace')
+    const { unmount } = render(<OnboardingScreen />)
+    const publicSummary = within(summaryAside())
+    expect(publicSummary.getByText('#enlace')).toBeInTheDocument()
+    expect(publicSummary.getByText(en['onboarding.roomModePublic'])).toBeInTheDocument()
+    unmount()
+
+    window.history.pushState({}, '', '/#room=enlace&s=1')
+    render(<OnboardingScreen />)
+    const sealedSummary = within(summaryAside())
+    expect(sealedSummary.getByText('#enlace')).toBeInTheDocument()
+    expect(sealedSummary.getByText(en['sidebar.sealedRoomLabel'])).toBeInTheDocument()
+  })
+
+  it('surfaces the ICE row when custom iceServers are configured in settings', () => {
+    useSettingsStore.getState().setSettings({
+      iceServers: [{ urls: 'stun:stun.custom.example:3478' }],
+    })
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    expect(summary.getByText(en['onboarding.summaryIce'])).toBeInTheDocument()
+    expect(summary.getByText('1 custom')).toBeInTheDocument()
+  })
+
+  it('translates the summary heading, labels, and values live when switching locale to es', () => {
+    useSettingsStore.getState().setSettings({
+      trackers: ['wss://relay-one.example', 'wss://relay-two.example'],
+      iceServers: [{ urls: 'stun:stun.custom.example:3478' }],
+    })
+    render(<OnboardingScreen />)
+    fireEvent.change(input(), { target: { value: '' } })
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Language' }), {
+      target: { value: 'es' },
+    })
+
+    const summary = within(summaryAside(es['onboarding.summaryHeading']))
+    expect(
+      summary.getByRole('heading', { level: 2, name: es['onboarding.summaryHeading'] }),
+    ).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryNickname'])).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryRandom'])).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryRoom'])).toBeInTheDocument()
+    expect(summary.getByText('#lobby')).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryMode'])).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.roomModePublic'])).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryRelays'])).toBeInTheDocument()
+    expect(summary.getByText('2 personalizados')).toBeInTheDocument()
+    expect(summary.getByText(es['onboarding.summaryIce'])).toBeInTheDocument()
+    expect(summary.getByText('1 personalizado')).toBeInTheDocument()
+  })
+
+  it('renders a 32-character room name in full inside the summary without truncation (issue #313, task 16)', () => {
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    openRoomConfig()
+    const maxLenRoom = 'abcdefghijklmnopqrstuvwxyz012345'
+    fireEvent.change(roomInput(), { target: { value: maxLenRoom } })
+
+    const roomValue = summary.getByText(`#${maxLenRoom}`)
+    expect(roomValue).toBeInTheDocument()
+    expect(roomValue).toHaveClass('break-all')
+    expect(roomValue).not.toHaveClass('truncate')
   })
 })

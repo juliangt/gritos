@@ -215,8 +215,10 @@ export const es: Translations = {
 
   'settings.invalidRoomName':
     'Solo letras minúsculas, números, guiones y guiones bajos (1–32 caracteres)',
+  // Issue #313, task 7 — the ONE Private statement, single-sourced: the join
+  // popover and the onboarding RoomPicker render this same key.
   'settings.encryptedRoomHint':
-    'Quien no tenga la contraseña no encontrará esta sala. Su nombre nunca se guarda en este navegador.',
+    'Solo las personas con la contraseña encuentran esta sala; los mensajes viajan cifrados y su nombre nunca se guarda en este navegador.',
   'settings.emptyRoomPassword': 'Escribe una contraseña para la sala cifrada',
 
   // Phase 3 — the inline literals of the modal itself and its three tabs. The
@@ -826,22 +828,22 @@ export const es: Translations = {
 
   // Issue #294 — the sealed room (the third join kind: the link finds the
   // room, the messages travel sealed under a password that never travels):
-  // the mode label (open decision 3: «sala sellada»), the honest picker
-  // hint (the link finds the sala; the content is sealed; the metadata
-  // trade-off echoed) and THE load-bearing disclosure — sealed ≠ hidden:
-  // presence, nickname, join/leave, typing and IP stay visible to anyone
-  // in the swarm, only message content, files and recovered history are
-  // sealed (pinned verbatim in tests/i18nSpanish.test.ts, like the #292
+  // the mode label (open decision 3: «Sellada»), the honest picker
+  // hint (the link or the name finds the sala; the content is sealed; the
+  // metadata trade-off echoed) and THE load-bearing disclosure — sealed ≠
+  // hidden: presence, nickname, join/leave, typing and IP stay visible to
+  // anyone in the swarm, only message content, files and recovered history
+  // are sealed (pinned verbatim in tests/i18nSpanish.test.ts, like the #292
   // room hints). The share/QR caveat nuance (Task 6): the link carries no
   // password, whoever opens it is asked for the room password to read. The
   // passphrase row reuses the password-room keys above without re-wording
   // (settings.encryptedRoomHint does NOT carry over: its first clause is
   // the password room's promise and is false in this mode).
-  'sidebar.sealedRoomLabel': 'Sala sellada',
+  'sidebar.sealedRoomLabel': 'Sellada',
   'sidebar.sealedRoomHint':
-    'El enlace encuentra la sala; los mensajes viajan sellados bajo una contraseña que nunca viaja. Quien tenga el enlace puede ver quién está en la sala, pero solo la contraseña abre los mensajes.',
+    'El enlace o el nombre encuentra la sala; los mensajes quedan sellados bajo una contraseña que nunca viaja.',
   'sidebar.sealedMetadataNote':
-    'Una sala sellada no es oculta: cualquiera con el enlace (o que adivine el nombre de la sala) puede ver que estás ahí — tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP. Solo los mensajes, los archivos y el historial recuperado quedan sellados bajo la contraseña.',
+    'Una sala sellada no es oculta: quien tenga el enlace (o adivine el nombre) ve tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP — solo los mensajes, los archivos y el historial recuperado quedan sellados.',
   'sidebar.sealedShareCaveat':
     'El enlace no contiene ninguna contraseña: quien lo abra tendrá que escribir la contraseña de la sala para leer los mensajes.',
 
@@ -1261,23 +1263,16 @@ export const es: Translations = {
   // translates.
   // -------------------------------------------------------------------------
 
-  'onboarding.tagline':
-    'Sin servidores ni cuentas: tus mensajes viajan directamente entre navegadores y desaparecen al recargar.',
   // Auditoría I2 — nombre accesible real, no el antiguo «entrar» en
   // minúsculas (docs/copy-style.md, reglas 1–2).
   'onboarding.formAria': 'Entrar en la sala',
   'onboarding.nicknamePlaceholder': 'p. ej. zorro-bravo',
-  // Auditoría G1 — la ayuda bajo el campo: un envío vacío genera un apodo
-  // aleatorio (aceptación RF-01).
-  'onboarding.randomNicknameHint': 'Déjalo vacío para un apodo aleatorio',
   // Auditoría G1 — el generador se lee como frase («Sorpréndeme»).
   'onboarding.surpriseButton': 'Sorpréndeme',
   'onboarding.enterButton': 'Entrar →',
   // Auditoría G1 — etiqueta de «ocupado» del envío mientras se genera la
   // identidad, deshabilitado hasta que la interfaz de chat toma el control.
   'onboarding.enteringButton': 'Entrando…',
-  'onboarding.lobbyHint':
-    'Te unirás a #lobby automáticamente; desde la barra lateral puedes unirte a otras salas.',
   'onboarding.linkedRoomPrefix': 'Te unirás a la sala',
   'onboarding.linkedRoomSuffix': 'del enlace compartido.',
   'onboarding.insecureContextError': 'No se pudo crear la identidad local (contexto no seguro).',
@@ -1290,54 +1285,71 @@ export const es: Translations = {
   // Privada password row REUSES the join popover's keys
   // (sidebar.roomPassword*, sidebar.show/hidePasswordAria,
   // settings.emptyRoomPassword, settings.encryptedRoomHint) — no re-wording
-  // of load-bearing privacy strings. The two hints are the honest-privacy
-  // contract (R7): a public room's name IS its address, Privada the real
-  // isolation — pinned verbatim in tests/i18nSpanish.test.ts. The example in
+  // of load-bearing privacy strings. The public hint is the honest-privacy
+  // contract (R7): a public room's name IS its address — pinned verbatim in
+  // tests/i18nSpanish.test.ts; issue #313, task 7 — the Private contract
+  // rides the single-sourced `settings.encryptedRoomHint` instead. The example in
   // the placeholder is DATA (a real `fog`+`still`+`fox`+`bold` draw of
   // lib/nickname's wordlists), identical in both locales like 'zorro-bravo'.
-  'onboarding.roomLegend': 'Tu sala',
+  // Issue #313, task 6 — the collapsed disclosure's heading button: the
+  // whole room configuration folds behind it by default (the relay
+  // picker's APG pattern), so this toggle IS the section's visible title.
+  // «Sala» per the es glossary.
+  'onboarding.roomConfigToggle': 'Configuración de sala',
   'onboarding.roomLabel': 'Nombre de la sala',
   'onboarding.roomPlaceholder': 'p. ej. fog-still-fox-bold',
   'onboarding.roomNameAria': 'Sala en la que entrarás al iniciar',
   'onboarding.roomSurpriseAria': 'Generar otro nombre de sala',
   'onboarding.roomModePublic': 'Pública',
   'onboarding.roomModePrivate': 'Privada',
+  // Issue #313, task 7 — the public hint is the minimal honest one-liner (the
+  // name IS the address); the Private counterpart (`roomPrivateHint`) is
+  // gone: the single-sourced `settings.encryptedRoomHint` under the password
+  // row carries the whole Private contract now.
   'onboarding.roomPublicHint':
-    'Una sala pública está abierta a cualquiera que conozca o adivine su nombre. Para una sala que solo pueda encontrar tu gente, elige Privada y comparte la contraseña solo con tu gente.',
-  'onboarding.roomPrivateHint':
-    'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
-  'onboarding.roomSkipHint':
-    'Este es el #lobby compartido: déjalo tal cual (o vacío) y entrarás en él como siempre.',
+    'Cualquier persona que conozca o adivine este nombre puede entrar en la sala.',
 
-  // Issue #288 — el selector de relays de la pantalla de acceso: el resumen
-  // de elegidos (par de plural …One/…Other junto a la línea de
-  // predeterminados), la leyenda del grupo y las etiquetas de modo, las dos
-  // ayudas honestas, la nota de privacidad y el cuerpo de la lista
-  // personalizada (las dos leyendas, el estado vacío, el formulario de
-  // alta, el control quitar por fila y el aviso de tope). `{count}`,
-  // `{max}` y `{url}` son parámetros ({max} es MAX_RELAYS de
-  // validateSettings) — nunca texto fijo.
-  'onboarding.relaysSummaryDefault': 'Relays: los predeterminados de la app',
-  'onboarding.relaysSummaryOne': 'Relays: {count} elegido',
-  'onboarding.relaysSummaryOther': 'Relays: {count} elegidos',
+  // Issue #288 — onboarding relay picker: the disclosure toggle (issue #313,
+  // task 11 — renamed to "Configuración de relays" to match "Configuración de
+  // sala"; the old relaysSummary* keys are removed), the group legend and
+  // mode labels, the two honest hints, the privacy note, and the custom-list
+  // chrome (both legends, the empty state, the add form, the per-row remove
+  // control and the cap hint). `{max}` and `{url}` are params (`{max}` is
+  // MAX_RELAYS from validateSettings) — never hard-coded text.
+  'onboarding.relayConfigToggle': 'Configuración de relays',
   'onboarding.relaysLegend': 'Relays usados para buscar personas',
   'onboarding.relaysModeDefault': 'Predeterminados',
-  'onboarding.relaysModeCustom': 'Elegir relays',
+  'onboarding.relaysModeCustom': 'Personalizados',
   'onboarding.relaysDefaultHint':
-    'La app usa los relays públicos que trae incorporados, así puedes encontrar a cualquiera. Los mensajes nunca pasan por los relays: solo sirven para que los pares se encuentren.',
+    'Se usan los relays públicos incluidos en la app; solo sirven para que los pares se encuentren y nunca transportan tus mensajes.',
   'onboarding.relaysCustomHint':
-    'Solo se contacta con los relays que elijas. Las personas que usen otros relays no te encontrarán aquí, así que queda con ellas en un relay común.',
+    'Solo se contacta con los relays que elijas: queda con la gente que quieres encontrar en un relay común.',
   'onboarding.relaysPrivacyNote':
     'Quien opera un relay ve tu dirección IP y cuándo te conectas, nunca el contenido de tus mensajes.',
   'onboarding.relaysYoursLegend': 'Tus relays',
-  'onboarding.relaysCatalogLegend': 'Relays públicos incluidos en la app',
+  'onboarding.relaysCatalogLegend': 'Relays públicos',
   'onboarding.relaysEmptyHint':
-    'Todavía no has elegido ningún relay: hasta que añadas uno, se usarán los predeterminados de la app.',
+    'Todavía no hay ningún relay: se usan los predeterminados de la app.',
   'onboarding.relaysAddLabel': 'URL del relay',
   'onboarding.relaysAddPlaceholder': 'wss://relay.example',
-  'onboarding.relaysAddButton': 'Añadir relay',
+  'onboarding.relaysAddButton': 'Añadir',
   'onboarding.relaysRemoveButton': 'Quitar {url}',
   'onboarding.relaysCapHint': 'Puedes elegir hasta {max} relays.',
+
+  // Issue #313, task 14 — minimalist live configuration summary panel
+  // (`OnboardingSummary`) positioned beside the onboarding form on desktop
+  // (stacked below on narrow mobile viewports). Glossary: room → sala,
+  // relay → relay(s), nickname → apodo, ICE stays all-caps.
+  'onboarding.summaryHeading': 'Resumen',
+  'onboarding.summaryNickname': 'Apodo',
+  'onboarding.summaryRoom': 'Sala',
+  'onboarding.summaryMode': 'Modo',
+  'onboarding.summaryRelays': 'Relays',
+  'onboarding.summaryIce': 'ICE',
+  'onboarding.summaryRandom': 'Aleatorio',
+  'onboarding.summaryNone': 'Ninguna',
+  'onboarding.summaryCustomCountOne': '{count} personalizado',
+  'onboarding.summaryCustomCountOther': '{count} personalizados',
 
   // -------------------------------------------------------------------------
   // notifications — desktop notifications (§10.5/RF-09). The 'gritos — '

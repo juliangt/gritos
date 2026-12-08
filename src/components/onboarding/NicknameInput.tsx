@@ -1,5 +1,6 @@
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
+import { RefreshIcon } from '../common/icons'
 import { NICKNAME_MAX_LENGTH } from '../../lib/nickname'
 import { useT } from '../../i18n/index'
 
@@ -14,9 +15,12 @@ import { useT } from '../../i18n/index'
  * Audit G1 — the input's `maxLength` is the RF-01 limit itself (was
  * MAX+16, which let 40 raw characters in before validation complained):
  * the browser now stops typing at 24, aligning the field with
- * `normalizeNickname`'s cap. Under it, the random-nickname helper ('leave
- * empty' IS an accepted path — the submit generates) and a live
- * length counter aligned right (`tabular-nums` keeps it from wobbling).
+ * `normalizeNickname`'s cap. Under it, a live length counter aligned
+ * right (`tabular-nums` keeps it from wobbling). Issue #313 — the old
+ * 'leave empty for a random nickname' hint is gone: the field arrives
+ * preloaded with a drawn nickname, and the 'leave empty' path itself
+ * lives in the parent's enter fallback (an empty submit still generates
+ * there), so the hint was dead copy.
  *
  * Issue #292 review — the generator control moved INTO the field row (it
  * used to be a text button in the action row, visually detached from the
@@ -62,15 +66,14 @@ export function NicknameInput(props: {
             disabled={disabled}
             aria-label={t('onboarding.surpriseButton')}
             title={t('onboarding.surpriseButton')}
-            className={buttonStyle('ghost', 'px-1.5 text-lg leading-none text-muted hover:text-text') + ` ${HIT_AREA}`}
+            className={buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`}
           >
             {/* Decoration only — the accessible name states the action. */}
-            <span aria-hidden="true">🎲</span>
+            <RefreshIcon size={16} />
           </button>
         )}
       </div>
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="text-xs text-muted">{t('onboarding.randomNicknameHint')}</p>
+      <div className="flex items-baseline justify-end">
         <span className="text-xs text-muted tabular-nums" aria-hidden="true">
           {props.value.length}/{NICKNAME_MAX_LENGTH}
         </span>

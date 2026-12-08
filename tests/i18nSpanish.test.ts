@@ -122,36 +122,38 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
 
   it('pins the onboarding relay disclosures (#288)', () => {
     // The relay picker's privacy note (what a relay operator can and cannot
-    // see) and the discovery cost of a custom list (who will and will not
-    // find you) — both load-bearing, so verbatim pins.
+    // see) and the discovery cost of a custom list (agree on a common relay
+    // with the people you want to meet) — both load-bearing, so verbatim
+    // pins. Issue #313, task 8 — the custom hint tightened to one sentence.
     expect(es['onboarding.relaysPrivacyNote']).toBe(
       'Quien opera un relay ve tu dirección IP y cuándo te conectas, nunca el contenido de tus mensajes.',
     )
     expect(es['onboarding.relaysCustomHint']).toBe(
-      'Solo se contacta con los relays que elijas. Las personas que usen otros relays no te encontrarán aquí, así que queda con ellas en un relay común.',
+      'Solo se contacta con los relays que elijas: queda con la gente que quieres encontrar en un relay común.',
     )
   })
 
   it('pins the onboarding room visibility disclosures (#292, R7)', () => {
     // The room section's honest-privacy contract: a public room's name IS
-    // its address (knowing OR guessing it suffices to join) and Privada is
-    // the real isolation (name+password both required to find it, messages
-    // sealed) — both load-bearing, so verbatim pins.
+    // its address (knowing OR guessing it suffices to join) — load-bearing,
+    // so a verbatim pin. Issue #313, task 7 — the Private counterpart is
+    // gone: the ONE Private statement is the shared encrypted-room hint,
+    // single-sourced across the join popover and the picker, pinned here too.
     expect(es['onboarding.roomPublicHint']).toBe(
-      'Una sala pública está abierta a cualquiera que conozca o adivine su nombre. Para una sala que solo pueda encontrar tu gente, elige Privada y comparte la contraseña solo con tu gente.',
+      'Cualquier persona que conozca o adivine este nombre puede entrar en la sala.',
     )
-    expect(es['onboarding.roomPrivateHint']).toBe(
-      'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
+    expect(es['settings.encryptedRoomHint']).toBe(
+      'Solo las personas con la contraseña encuentran esta sala; los mensajes viajan cifrados y su nombre nunca se guarda en este navegador.',
     )
   })
 
   it('pins the sealed-room metadata disclosure (#294)', () => {
-    // The sealed room's load-bearing honest line — sealed ≠ hidden: anyone
-    // with the link (or a name guess) sees presence, nickname, join/leave,
-    // typing and IP; only the messages, files and recovered history are
-    // sealed. Verbatim like the other honest-state disclosures.
+    // The sealed room's load-bearing honest line — sealed ≠ hidden: whoever
+    // has the link (or a name guess) sees nickname, join/leave, typing and
+    // IP; only the messages, files and recovered history stay sealed.
+    // Verbatim like the other honest-state disclosures.
     expect(es['sidebar.sealedMetadataNote']).toBe(
-      'Una sala sellada no es oculta: cualquiera con el enlace (o que adivine el nombre de la sala) puede ver que estás ahí — tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP. Solo los mensajes, los archivos y el historial recuperado quedan sellados bajo la contraseña.',
+      'Una sala sellada no es oculta: quien tenga el enlace (o adivine el nombre) ve tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP — solo los mensajes, los archivos y el historial recuperado quedan sellados.',
     )
   })
 
@@ -237,16 +239,20 @@ describe('relay picker copy (issue #288)', () => {
     expect(es['settings.relayErrorFull']).toBe('Puedes añadir hasta {max} relays.')
   })
 
-  it('pins the chosen-relays summary plural pair in both es forms', () => {
-    expect(es['onboarding.relaysSummaryOne']).toBe('Relays: {count} elegido')
-    expect(es['onboarding.relaysSummaryOther']).toBe('Relays: {count} elegidos')
+  it('pins the relay configuration disclosure toggle in both locales', () => {
+    // Issue #313, task 11 — matches "Room configuration" / "Configuración de sala"
+    // (`relay(s)` and `configuración` per the es glossary).
+    expect(en['onboarding.relayConfigToggle']).toBe('Relay configuration')
+    expect(es['onboarding.relayConfigToggle']).toBe('Configuración de relays')
   })
 })
 
 describe('onboarding room section copy (issue #292)', () => {
-  it('pins the ten room keys verbatim in both dictionaries', () => {
-    expect(en['onboarding.roomLegend']).toBe('Your room')
-    expect(es['onboarding.roomLegend']).toBe('Tu sala')
+  it('pins the seven room keys verbatim in both dictionaries', () => {
+    // Issue #313, task 6 — the collapsed disclosure's heading button (the
+    // section's visible title); «sala» per the es glossary.
+    expect(en['onboarding.roomConfigToggle']).toBe('Room configuration')
+    expect(es['onboarding.roomConfigToggle']).toBe('Configuración de sala')
     expect(en['onboarding.roomLabel']).toBe('Room name')
     expect(es['onboarding.roomLabel']).toBe('Nombre de la sala')
     expect(en['onboarding.roomNameAria']).toBe('Room name for your first chat')
@@ -258,22 +264,10 @@ describe('onboarding room section copy (issue #292)', () => {
     expect(en['onboarding.roomModePrivate']).toBe('Private')
     expect(es['onboarding.roomModePrivate']).toBe('Privada')
     expect(en['onboarding.roomPublicHint']).toBe(
-      'A public room is open to anyone who knows or guesses its name. For a room only your people can find, choose Private and share the password with them.',
+      'Anyone who knows or guesses this name can join the room.',
     )
     expect(es['onboarding.roomPublicHint']).toBe(
-      'Una sala pública está abierta a cualquiera que conozca o adivine su nombre. Para una sala que solo pueda encontrar tu gente, elige Privada y comparte la contraseña solo con tu gente.',
-    )
-    expect(en['onboarding.roomPrivateHint']).toBe(
-      'With a password, the name is combined with it: only people you give BOTH to can join, and messages travel encrypted.',
-    )
-    expect(es['onboarding.roomPrivateHint']).toBe(
-      'Con contraseña, el nombre se combina con ella: solo podrán entrar las personas a las que des ambos datos, y los mensajes viajan cifrados.',
-    )
-    expect(en['onboarding.roomSkipHint']).toBe(
-      'This is the shared #lobby: leave it as is (or empty) and you will join it as usual.',
-    )
-    expect(es['onboarding.roomSkipHint']).toBe(
-      'Este es el #lobby compartido: déjalo tal cual (o vacío) y entrarás en él como siempre.',
+      'Cualquier persona que conozca o adivine este nombre puede entrar en la sala.',
     )
   })
 
@@ -290,6 +284,31 @@ describe('onboarding room section copy (issue #292)', () => {
     expect(NICKNAME_ADJECTIVES).toContain('still')
     expect(NICKNAME_NOUNS).toContain('fox')
     expect(NICKNAME_ADJECTIVES).toContain('bold')
+  })
+})
+
+describe('onboarding configuration summary copy (issue #313, task 14)', () => {
+  it('pins the ten summary keys verbatim in both dictionaries', () => {
+    expect(en['onboarding.summaryHeading']).toBe('Summary')
+    expect(es['onboarding.summaryHeading']).toBe('Resumen')
+    expect(en['onboarding.summaryNickname']).toBe('Nickname')
+    expect(es['onboarding.summaryNickname']).toBe('Apodo')
+    expect(en['onboarding.summaryRoom']).toBe('Room')
+    expect(es['onboarding.summaryRoom']).toBe('Sala')
+    expect(en['onboarding.summaryMode']).toBe('Mode')
+    expect(es['onboarding.summaryMode']).toBe('Modo')
+    expect(en['onboarding.summaryRelays']).toBe('Relays')
+    expect(es['onboarding.summaryRelays']).toBe('Relays')
+    expect(en['onboarding.summaryIce']).toBe('ICE')
+    expect(es['onboarding.summaryIce']).toBe('ICE')
+    expect(en['onboarding.summaryRandom']).toBe('Random')
+    expect(es['onboarding.summaryRandom']).toBe('Aleatorio')
+    expect(en['onboarding.summaryNone']).toBe('None')
+    expect(es['onboarding.summaryNone']).toBe('Ninguna')
+    expect(en['onboarding.summaryCustomCountOne']).toBe('{count} custom')
+    expect(es['onboarding.summaryCustomCountOne']).toBe('{count} personalizado')
+    expect(en['onboarding.summaryCustomCountOther']).toBe('{count} custom')
+    expect(es['onboarding.summaryCustomCountOther']).toBe('{count} personalizados')
   })
 })
 
@@ -388,10 +407,10 @@ describe('network diagnostics copy (issue #295)', () => {
 
 describe('sealed-room copy (issue #294)', () => {
   it('pins the six sealed-room keys verbatim in both dictionaries', () => {
-    // The mode label (open decision 3: "Sealed room"/«sala sellada»), the
-    // honest picker hint (the link finds the room; the messages travel
-    // sealed under a password that never travels; the metadata trade-off
-    // echoed), the load-bearing metadata disclosure (pinned again in the
+    // The mode label (open decision 3, made minimal by issue #313, task 7:
+    // "Sealed"/«Sellada»), the honest picker hint (the link OR the name
+    // finds the room; the messages stay sealed under a password that never
+    // travels), the load-bearing metadata disclosure (pinned again in the
     // privacy-disclosures describe above), the flagged-deep-link prompt
     // (asks for the password BEFORE any connection) and the calm
     // wrong-password hint (the join succeeds — the swarm is public by
@@ -400,19 +419,19 @@ describe('sealed-room copy (issue #294)', () => {
     // asked for it to read. Tasks 5–6 render these keys, so the exact copy
     // travels pinned through both dictionaries. No chip key: this feature
     // has none.
-    expect(en['sidebar.sealedRoomLabel']).toBe('Sealed room')
-    expect(es['sidebar.sealedRoomLabel']).toBe('Sala sellada')
+    expect(en['sidebar.sealedRoomLabel']).toBe('Sealed')
+    expect(es['sidebar.sealedRoomLabel']).toBe('Sellada')
     expect(en['sidebar.sealedRoomHint']).toBe(
-      'The link finds the room; the messages travel sealed under a password that never travels. Whoever has the link can see who is in the room, but only the password opens the messages.',
+      'The link or the name finds the room; the messages stay sealed under a password that never travels.',
     )
     expect(es['sidebar.sealedRoomHint']).toBe(
-      'El enlace encuentra la sala; los mensajes viajan sellados bajo una contraseña que nunca viaja. Quien tenga el enlace puede ver quién está en la sala, pero solo la contraseña abre los mensajes.',
+      'El enlace o el nombre encuentra la sala; los mensajes quedan sellados bajo una contraseña que nunca viaja.',
     )
     expect(en['sidebar.sealedMetadataNote']).toBe(
-      'A sealed room is not hidden: anyone with the link (or anyone who guesses the room name) can see that you are there — your nickname, when you join or leave, when you type and your IP address. Only the messages, files and recovered history stay sealed under the password.',
+      'A sealed room is not hidden: whoever has the link (or guesses the name) sees your nickname, when you join or leave, when you type and your IP address — only messages, files and recovered history stay sealed.',
     )
     expect(es['sidebar.sealedMetadataNote']).toBe(
-      'Una sala sellada no es oculta: cualquiera con el enlace (o que adivine el nombre de la sala) puede ver que estás ahí — tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP. Solo los mensajes, los archivos y el historial recuperado quedan sellados bajo la contraseña.',
+      'Una sala sellada no es oculta: quien tenga el enlace (o adivine el nombre) ve tu apodo, cuándo entras o sales, cuándo escribes y tu dirección IP — solo los mensajes, los archivos y el historial recuperado quedan sellados.',
     )
     expect(en['sidebar.sealedShareCaveat']).toBe(
       'The link contains no password: whoever opens it will be asked for the room password to read the messages.',

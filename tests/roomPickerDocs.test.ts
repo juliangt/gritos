@@ -25,8 +25,10 @@ import { es } from '../src/i18n/es'
  *     imports nothing from the transport modules (`lib/p2p/`) or the
  *     shared hooks — its R1 boundary, restated in the docs as "renders and
  *     validates but never joins"; issue #294 task 8 extends the reuse list
- *     with the sealed trio (the popover's own keys) and the docs with the
- *     third segment;
+ *     with the popover's sealed keys and the docs with the third segment
+ *     (issue #313 task 10 trims the onboarding picker to only the single
+ *     concise `sidebar.sealedRoomHint`, leaving `sidebar.sealedMetadataNote`
+ *     on the in-chat join popover);
  *  3. decision 2's one-curated-source rule: `generateRoomName` exists and
  *     its ONLY import is `./nickname`;
  *  4. the §10.2-quoted strings are built from the en dictionary (never
@@ -52,9 +54,13 @@ const referencedKeys = [...roomPickerRaw.matchAll(/\bt\('([a-z][a-zA-Z0-9.]*)'\)
   (match) => match[1],
 )
 
-/** The onboarding section's own keys — the drift-prone new copy. */
+/** The onboarding section's own keys — the drift-prone new copy. Issue
+ * #313, task 6 — the collapsed disclosure's heading button is the
+ * section's visible title (the skip hint is deduped away). Issue #313,
+ * task 7 — the Private hint key is gone too: the Private contract is the
+ * reused `settings.encryptedRoomHint` (in REUSED_KEYS below). */
 const SECTION_KEYS = [
-  'onboarding.roomLegend',
+  'onboarding.roomConfigToggle',
   'onboarding.roomLabel',
   'onboarding.roomNameAria',
   'onboarding.roomPlaceholder',
@@ -62,23 +68,20 @@ const SECTION_KEYS = [
   'onboarding.roomModePublic',
   'onboarding.roomModePrivate',
   'onboarding.roomPublicHint',
-  'onboarding.roomPrivateHint',
-  'onboarding.roomSkipHint',
 ] as const
 
 /** The popover keys the section reuses verbatim (the copy contract).
- * Issue #294 task 8 — the sealed trio rides the popover's own keys too:
- * the third segment's label and its two honest disclosures are THE popover
- * strings, never a re-worded home-picker copy. */
+ * Issue #294 task 8 — the sealed label and hint ride the popover's own keys
+ * verbatim, never a re-worded home-picker copy (issue #313 task 10 removed
+ * `sidebar.sealedMetadataNote` from `RoomPicker`, leaving it on the in-chat
+ * join popover). */
 const REUSED_KEYS = [
   'sidebar.roomPasswordAria',
   'sidebar.roomPasswordPlaceholder',
   'sidebar.showPasswordAria',
   'sidebar.hidePasswordAria',
-  'sidebar.joinPreview',
   'sidebar.sealedRoomLabel',
   'sidebar.sealedRoomHint',
-  'sidebar.sealedMetadataNote',
   'settings.encryptedRoomHint',
   'settings.invalidRoomName',
 ] as const
@@ -93,21 +96,24 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     expect(specRaw).toContain('arrives written with the shared `lobby` default')
     expect(specRaw).toContain('choosing a room OTHER than the lobby default')
     expect(specRaw).toContain(
-      'the field\'s inline "Generate another room name" die draws a random four-word name',
+      'the field\'s inline "Generate another room name" refresh control draws a random four-word name',
     )
     expect(specRaw).toContain('Private being the existing §9.3/§9.4 password room')
-    // Issue #294 task 8 — the sealed segment in the RF-01 bullet: the
-    // popover's third segment, the required passphrase and the honest
+    // Issue #294 task 8 + issue #313 task 10 — the sealed segment in the
+    // RF-01 bullet: the popover's third segment with only its single concise
+    // sealed hint at pick time, the required passphrase and the honest
     // random-name rationale ride the home picker.
     expect(specRaw).toContain('Sealed the §9.7 passphrase room (issue #294, task 8')
+    expect(specRaw).toContain('only its single concise sealed hint at pick time')
     expect(specRaw).toContain('the same empty-passphrase refusal blocking "Enter"')
-    expect(specRaw).toContain('name guessability = swarm findability, disclosed by the metadata note')
+    expect(specRaw).toContain('name guessability = swarm findability')
     expect(specRaw).toContain('a flagged link\'s passphrase prompt owns the join')
     expect(specRaw).toContain('a `#room=` deep link keeps precedence over the choice')
     expect(specRaw).toContain('turns `autoJoinLobby` off once at enter (decision 1b)')
     expect(specRaw).toContain('no visit auto-joins `#lobby` afterward')
-    // §10.2 — the layout listing, in wireframe order, between the nickname
-    // field and the action row.
+    // §10.2 — the layout listing, in wireframe order: nickname field, then
+    // "Room configuration" stacked directly above "Relay configuration", with
+    // the "Enter →" action row at the very bottom (issue #313, task 13).
     expect(specRaw).toContain('the room picker — directly below the nickname field (issue #292)')
     expect(specRaw).toContain('arriving written with the shared `lobby` default')
     expect(specRaw).toContain(
@@ -116,9 +122,23 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // The review's icon-only dice: both generator controls are glyphs
     // riding their own field rows, named for screen readers.
     expect(specRaw).toContain('an icon-only glyph control riding the field row')
-    expect(specRaw).toContain('The action row carries only the primary "Enter →" button')
+    expect(specRaw).toContain('the action row carries only the primary "Enter →" button')
+    // Issue #313, task 13 — §10.2 wireframe order matches the live column:
+    // "Room configuration" → "Relay configuration" → "Enter →".
+    const onboardingSection = specRaw.slice(
+      specRaw.indexOf('### 10.2 Onboarding'),
+      specRaw.indexOf('### 10.3 Connection states'),
+    )
+    const roomIdx = onboardingSection.indexOf(`"${en['onboarding.roomConfigToggle']}"`)
+    const relayIdx = onboardingSection.indexOf(`"${en['onboarding.relayConfigToggle']}"`)
+    const enterIdx = onboardingSection.indexOf(`"${en['onboarding.enterButton']}"`)
+    expect(roomIdx).toBeGreaterThan(-1)
+    expect(relayIdx).toBeGreaterThan(roomIdx)
+    expect(enterIdx).toBeGreaterThan(relayIdx)
     expect(specRaw).toContain('live `#normalized` preview')
-    expect(specRaw).toContain('rendered only while `autoJoinLobby` is on')
+    expect(specRaw).toContain(
+      'removed the form-level `#lobby` auto-join hint from the onboarding screen',
+    )
     // The R1 boundary, restated: the docs must never claim the picker joins
     // anything — the enter path runs the choice.
     expect(specRaw).toContain('the section renders and validates but never joins')
@@ -130,14 +150,17 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // quotes (the relay recipe's import-from-the-dictionary move): rewording
     // either side — copy or doc — breaks the pair loudly. Issue #294 task 8
     // — the pick's three segments, the third named by the popover's key.
-    expect(specRaw).toContain(`"${en['onboarding.roomLegend']}"`)
     expect(specRaw).toContain(`"${en['onboarding.roomSurpriseAria']}"`)
+    // Issue #313, task 6 — the collapsed disclosure's heading button, the
+    // section's visible title in the wireframe.
+    expect(specRaw).toContain(`"${en['onboarding.roomConfigToggle']}"`)
     expect(specRaw).toContain(
       `"${en['onboarding.roomModePublic']}" | "${en['onboarding.roomModePrivate']}" | "${en['sidebar.sealedRoomLabel']}"`,
     )
-    // The §10.2 wireframe names the segment's disclosures and the row's
-    // deliberate omission (the password-room promise is false in sealed).
-    expect(specRaw).toContain('the "link finds the room" hint and the load-bearing sealed ≠ hidden metadata note')
+    // The §10.2 wireframe names the segment's single concise sealed hint
+    // (issue #313, task 10) and the row's deliberate omission (the
+    // password-room promise is false in sealed).
+    expect(specRaw).toContain('only the single concise sealed hint at pick time — `sidebar.sealedRoomHint`')
     expect(specRaw).toContain('a password row copied verbatim from the join popover serving BOTH secret modes')
     expect(specRaw).toContain('Sealed withholds it — that hint\'s promise is false in a sealed room')
   })
@@ -160,6 +183,7 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     expect(qaChecklistRaw).toContain('the messages are readable on both sides')
     expect(qaChecklistRaw).toContain('NOT `#lobby`')
     expect(qaChecklistRaw).toContain('gone from Recents')
+    expect(qaChecklistRaw).toContain('Only the single concise sealed hint renders at pick time')
     expect(qaChecklistRaw).toContain('NO encrypted-room hint')
     expect(qaChecklistRaw).toContain('the deep link wins over the picker')
   })
@@ -169,6 +193,7 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     for (const key of [...SECTION_KEYS, ...REUSED_KEYS]) {
       expect(referencedKeys).toContain(key)
     }
+    expect(referencedKeys).not.toContain('sidebar.sealedMetadataNote')
     for (const key of referencedKeys) {
       expect(en[key as keyof typeof en]).toBeTruthy()
       expect(es[key as keyof typeof es]).toBeTruthy()
@@ -193,12 +218,16 @@ describe('room picker documentation and drift guards (issue #292)', () => {
     // The join popover is the original surface for both strings.
     expect(joinPopoverRaw).toContain('settings.emptyRoomPassword')
     expect(joinPopoverRaw).toContain('settings.encryptedRoomHint')
-    // Issue #294 task 8 — the sealed trio's original surface is the
-    // popover too: the home picker reuses it, never re-words it.
-    for (const key of ['sidebar.sealedRoomLabel', 'sidebar.sealedRoomHint', 'sidebar.sealedMetadataNote']) {
+    // Issue #294 task 8 + issue #313 task 10 — the popover owns the sealed
+    // copy: the home picker reuses `sidebar.sealedRoomLabel` and
+    // `sidebar.sealedRoomHint` verbatim, while `sidebar.sealedMetadataNote`
+    // stays on the in-chat join popover only.
+    for (const key of ['sidebar.sealedRoomLabel', 'sidebar.sealedRoomHint']) {
       expect(joinPopoverRaw).toContain(key)
       expect(roomPickerRaw).toContain(key)
     }
+    expect(joinPopoverRaw).toContain('sidebar.sealedMetadataNote')
+    expect(roomPickerRaw).not.toContain('sidebar.sealedMetadataNote')
     // The picker side: the hint rides the copied PasswordRow; the
     // empty-password refusal lives in the parent's enter path (the picker
     // is controlled — the enter-time checks are the parent's).

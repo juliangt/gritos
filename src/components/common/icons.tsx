@@ -305,3 +305,19 @@ export function EyeOffIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Regenerate-draft action (issue #313): the circular refresh/reload glyph
+ * replacing the last emoji UI chrome — the dice-emoji generator controls of the
+ * onboarding nickname and room fields. Decoration only: each button keeps
+ * its own localized accessible name (`onboarding.surpriseButton` /
+ * `onboarding.roomSurpriseAria`).
+ */
+export function RefreshIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M16.25 10a6.25 6.25 0 1 1-1.83-4.42" />
+      <path d="M16.25 3.25v3h-3" />
+    </IconBase>
+  )
+}

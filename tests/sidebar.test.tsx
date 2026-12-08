@@ -175,7 +175,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(screen.getByLabelText('Room password')).toBeEnabled()
     // Issue #31 — the hint also discloses that the name is never saved here.
     expect(screen.getByText(ENCRYPTED_ROOM_HINT)).toHaveTextContent(
-      'Whoever lacks the password will not find this room. Its name is never saved in this browser.',
+      'Only people with the password can find this room; messages travel encrypted, and its name is never saved in this browser.',
     )
 
     // Invalid names get the exact inline error, no network call.

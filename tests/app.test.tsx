@@ -40,12 +40,8 @@ describe('App routing (M2: onboarding | chat shell)', () => {
     expect(screen.getByLabelText('Your nickname')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Surprise me' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enter →' })).toBeInTheDocument()
-    // The spec one-liner, exactly as in §10.2.
-    expect(
-      screen.getByText(
-        'No server, no accounts: your messages travel directly between browsers and disappear on reload.',
-      ),
-    ).toBeInTheDocument()
+    // Issue #313 — the spec one-liner (§10.2 tagline) is gone.
+    expect(screen.queryByText(/No server, no accounts/)).not.toBeInTheDocument()
     // No chat shell yet.
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument()
   })

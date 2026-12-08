@@ -112,11 +112,22 @@ describe('relay picker documentation and drift guards (issue #288)', () => {
   })
 
   it('adds the picker to the spec: RF-01 acceptance, the §10.2 layout and the RF-07 shared rule', () => {
-    // RF-01 — choosing relays is an onboarding acceptance criterion.
-    expect(specRaw).toContain('a collapsed relay-picker disclosure below the P2P callout')
-    // §10.2 — the layout listing names the collapsed/expanded contract.
-    expect(specRaw).toContain('a collapsed disclosure whose button text names what is in effect')
-    expect(specRaw).toContain('"Relays: the app\'s defaults" / "Relays: N chosen"')
+    // RF-01 — choosing relays is an onboarding acceptance criterion, stacked
+    // directly under "Room configuration" and above the bottom "Enter →" row
+    // (issue #313, task 13).
+    expect(specRaw).toContain('a collapsed relay-picker disclosure below the enter form')
+    expect(specRaw).toContain('stacked directly under "Room configuration" and above the bottom "Enter →" action row')
+    // §10.2 — the layout listing names the collapsed/expanded contract and
+    // keeps "Relay configuration" between "Room configuration" and "Enter →".
+    expect(specRaw).toContain('a collapsed "Relay configuration" disclosure')
+    const onboardingSection = specRaw.slice(
+      specRaw.indexOf('### 10.2 Onboarding'),
+      specRaw.indexOf('### 10.3 Connection states'),
+    )
+    const relayIdx = onboardingSection.indexOf('a collapsed "Relay configuration" disclosure')
+    const enterIdx = onboardingSection.indexOf('primary "Enter →" button')
+    expect(relayIdx).toBeGreaterThan(-1)
+    expect(enterIdx).toBeGreaterThan(relayIdx)
     // RF-07 — one gate, one cap, instant saves, a visible fallback.
     expect(specRaw).toContain('BOTH entry surfaces and the stored-list normalizer')
     expect(specRaw).toContain('`MAX_RELAYS` = 5')
@@ -134,7 +145,7 @@ describe('relay picker documentation and drift guards (issue #288)', () => {
   })
 
   it('points first-visit users at the home-screen picker from the relay runbook', () => {
-    expect(runbookRaw).toContain('collapsed "Relays" disclosure directly below the P2P callout')
+    expect(runbookRaw).toContain('carries a collapsed "Relay configuration" disclosure')
   })
 
   it('ships the manual QA matrix (QA-RP-1..10) in docs/qa-checklist.md', () => {
