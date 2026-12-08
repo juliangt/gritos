@@ -46,19 +46,40 @@ const INLINE_HIT_AREA = 'relative before:absolute before:-inset-3 before:content
 
 /**
  * Audit D1 (P1) — the row actions stop being permanent chrome next to the
- * timestamp. On fine pointers they keep their layout space (opacity only —
- * a reveal never shifts the feed; what happens WITH that reserved space is
- * still D3's item) but render transparent until the pointer hovers the row
- * (`group-hover`) or keyboard focus moves into it (`group-focus-within` —
- * tabbing to a transparent button reveals it). The ~150 ms fade rides the
- * C6 reduced-motion guard through the `motion-safe:` variant (Tailwind's
- * default transition duration; under `reduce` the reveal snaps). On coarse
- * pointers hover does not exist, so the always-tappable inline buttons drop
- * out entirely (`pointer-coarse:hidden`, the B7-verified v4 media-query
- * variant) and the per-row ⋯ menu trigger takes over.
+ * timestamp. Issue #311 — since the bubbles, the buttons float in an
+ * absolutely positioned rail beside the bubble's inner edge: out of flow,
+ * so a reveal shifts nothing by construction, and rendered transparent
+ * until the pointer hovers the row (`group-hover`) or keyboard focus moves
+ * into it (`group-focus-within` — tabbing to a transparent button reveals
+ * it). The ~150 ms fade rides the C6 reduced-motion guard through the
+ * `motion-safe:` variant (Tailwind's default transition duration; under
+ * `reduce` the reveal snaps). On coarse pointers hover does not exist, so
+ * the whole rail drops out (`pointer-coarse:hidden`, the B7-verified v4
+ * media-query variant) and the per-row ⋯ menu trigger takes over (it stays
+ * INSIDE the bubble: the author header on others' rows, the D4 meta
+ * cluster on own).
  */
 const HOVER_REVEAL =
   'pointer-coarse:hidden opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 motion-safe:transition-opacity'
+
+/**
+ * Issue #311 — the bubble's corner classes for one row: fully rounded
+ * (`rounded-xl`) on group starts and ends, flattening ONLY the corner that
+ * faces a continuation inside the same group — the top corner when the
+ * previous row continues into this one (`grouped`), the bottom corner when
+ * this row continues into the next (`groupedAfter`), on the right for own
+ * bubbles and mirrored on the left for others'. Pure, so the grouped
+ * rhythm is decidable from the props alone.
+ */
+function bubbleRadiusClass(own: boolean, grouped: boolean, groupedAfter: boolean): string {
+  if (!grouped && !groupedAfter) return 'rounded-xl'
+  if (own) {
+    if (grouped && groupedAfter) return 'rounded-xl rounded-tr-sm rounded-br-sm'
+    return grouped ? 'rounded-xl rounded-tr-sm' : 'rounded-xl rounded-br-sm'
+  }
+  if (grouped && groupedAfter) return 'rounded-xl rounded-tl-sm rounded-bl-sm'
+  return grouped ? 'rounded-xl rounded-tl-sm' : 'rounded-xl rounded-bl-sm'
+}
 
 /**
  * Issue #98 — chips ordered by count (descending), ties broken by the fixed
@@ -92,12 +113,16 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
 }
 
 /**
- * One flat feed bubble (spec §10.4): no per-message boxes; author in a
- * stable hash-indexed color (audit A1: a fixed AA-checked palette entry as
- * a CSS token reference — the own nickname in the accent token), HH:MM from
- * the author's ts, Markdown-subset body with mention highlighting. Own
- * messages align right and carry the dimmed ✓/✓✓ receipt marker. System
- * lines ('— nick joined —', FIFO separator) render centered and muted.
+ * One feed row (spec §10.4). Issue #311 — every user message renders inside
+ * a soft, theme-aware bubble: the row's first element carries `data-bubble`
+ * and the `--gritos-bubble-*` surface + border pair (`bg-bubble-other` /
+ * `bg-bubble-own` plus their border utilities, wired by the Task 1 tokens),
+ * `px-3 py-2` padding and `rounded-xl` ends — author in a stable
+ * hash-indexed color (audit A1: a fixed AA-checked palette entry as a CSS
+ * token reference — the own nickname in the accent token), HH:MM from the
+ * author's ts, Markdown-subset body with mention highlighting. Own messages
+ * align right and carry the dimmed ✓/✓✓ receipt marker. System lines
+ * ('— nick joined —', FIFO separator) render centered and muted, unboxed.
  *
  * Issue #95 — another peer's message row carries a discreet inline mute
  * affordance (accessible name 'Mute @nick') whenever the author is a
@@ -165,9 +190,30 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * rows render EXACTLY the D4 shape (body + trailing meta — there was never
  * a nick to drop), so `grouped` only tightens their spacing. First-of-group
  * rows are untouched, and spacing tightens subtly: a continuation row pulls
- * itself up 2 px against the feed's uniform 4 px gap (`-mt-0.5`) — half the
- * group-start spacing, no cramming. Reactions, mute, TTL, receipts stay
- * per-message and are untouched by grouping.
+ * itself up 2 px against the feed's uniform 6 px gap (issue #311's
+ * `gap-1.5`, `-mt-0.5`) — a tighter group rhythm, no cramming. Reactions,
+ * mute, TTL, receipts stay per-message and are untouched by grouping.
+ *
+ * Issue #311 — bubble geometry and the hover rail. The bubble is the row's
+ * FIRST element (`data-bubble`, `max-w-[85%]` with `min-w-0` — a wide code
+ * block scrolls horizontally inside instead of stretching the row) and
+ * deliberately ships NO `overflow-hidden`, so the ⋯ menu dropdown and the
+ * A5 `before:-inset-3` hit areas never clip against the rounded corners.
+ * Corner rhythm: the feed also derives `groupedAfter` (this row continues
+ * into its successor under the same belongsToGroup rule, never across the
+ * unread divider) and `bubbleRadiusClass` flattens only the corner facing a
+ * continuation — `rounded-tr-sm`/`rounded-br-sm` on own bubbles, mirrored
+ * left on others' — so a burst reads as one soft column with crisp outer
+ * corners and every group break (author change, 5-minute gap, system line,
+ * day break, unread divider) resets the shape. The fine-pointer row actions
+ * (🙂 / copy / 🔇) leave the text lines entirely: they float in an
+ * absolutely positioned rail beside the bubble's inner edge (`right-full`
+ * on own rows, `left-full` on others', vertically centered, out of flow —
+ * the D1 reveal shifts nothing). On coarse pointers the rail hides and the
+ * ⋯ trigger keeps its spot inside the bubble (author header on others'
+ * rows, the D4 meta cluster on own). The reaction bar stays anchored to the
+ * row root and the chips row stays directly beneath the bubble — both out
+ * of the bubble's box, so neither can jitter it.
  *
  * Audit D7 (P1) — a self-destructing message (one carrying `expiresAt`) was
  * invisible as such: nothing rendered the TTL, so recipients could not tell
@@ -252,6 +298,13 @@ export const MessageItem = memo(function MessageItem(props: {
   message: Message
   /** Audit D5 — true when this row continues the previous row's group. */
   grouped: boolean
+  /**
+   * Issue #311 — true when this row continues into the NEXT row's group
+   * (the mirror of `grouped`); flattens the bubble's trailing corner.
+   * Optional on purpose: omitted renders as false, so direct MessageItem
+   * mounts (e.g. the /me rendering tests) keep the fully rounded bubble.
+   */
+  groupedAfter?: boolean
   peers: readonly Peer[]
   mentionCandidates: readonly string[]
   ownNickname: string
@@ -411,7 +464,12 @@ export const MessageItem = memo(function MessageItem(props: {
       // so the row must never pass as an ordinary row of the peer it names.
       // The badge rides the separator's provenance labeling.
       <span
-        className="shrink-0 rounded-full border border-border px-1 text-xs text-muted"
+        className={`shrink-0 rounded-full border px-1 text-xs text-muted ${
+          // Issue #311 — the badge border harmonizes with the bubble it
+          // rides: the own-bubble border token on own rows, the generic
+          // hairline on others'.
+          own ? 'border-bubble-own-border' : 'border-border'
+        }`}
         title={t('feed.recoveredRowNote')}
       >
         {t('feed.recoveredRowBadge')}
@@ -596,6 +654,25 @@ export const MessageItem = memo(function MessageItem(props: {
       <CopyIcon size={14} />
     </button>
   )
+  // Issue #311 — the body every bubble renders: the /me convention (issue
+  // #99) skips the Markdown pass; everything else goes through the shared
+  // renderer. Extracted so both row shapes reference one element.
+  const bodyContent =
+    props.message.isAction === true ? (
+      // Issue #99 — /me rendering convention: the italic "*nick action*"
+      // line, no Markdown parsing (a literal '*' inside the action prose
+      // must not flip emphasis). LOCAL ONLY: the wire envelope carries no
+      // marker (parseEnvelope drops unknown fields), so a peer's copy of
+      // the same message renders as a plain row — the documented
+      // asymmetry of the no-protocol-change convention.
+      <em>{`*${displayName} ${props.message.text}*`}</em>
+    ) : (
+      <MarkdownRenderer text={props.message.text} mentions={props.mentionCandidates} />
+    )
+  // Issue #311 — this bubble's corner classes from the grouped rhythm (the
+  // pure helper above); primitive inputs only, so the memo contract stays
+  // untouched.
+  const bubbleRadius = bubbleRadiusClass(own, props.grouped, props.groupedAfter ?? false)
 
   return (
     <div
@@ -622,49 +699,58 @@ export const MessageItem = memo(function MessageItem(props: {
         }
       }}
     >
-      {/* Audit D4 — the author line renders ONLY on other-author rows: an
-          own row is always you, so its nickname slot — and with it the
-          whole line, since the time moved inline into the body below — is
-          not rendered at all (an emptied flex line would still take
-          vertical space). Audit A1 — every other author wears a fixed
-          AA-checked palette entry (a CSS var() reference; the theme flips
-          the token underneath). Audit D5 — a group-continuation row drops
-          the repeated nickname (flex `gap` applies only between existing
-          children, so the line collapses to a clean leading HH:MM) but
-          keeps the visible time, the badge and every D1 affordance in
-          place; the first row of a group renders exactly as before. */}
-      {!own && (
-        <div className="flex items-baseline gap-2 text-xs">
-          {!props.grouped && (
-            <span className="font-semibold" style={{ color: authorColor(props.message.authorId) }}>
-              {displayName}
-            </span>
-          )}
-          {timeEl}
-          {ttlBadge}
-          {recoveredBadge}
-          {touchTrigger}
-          {reactionOpener}
-          {copyButton}
-          {muteButton}
-        </div>
-      )}
-      <div className="max-w-[85%] break-words text-sm leading-relaxed">
-        {props.message.isAction === true ? (
-          // Issue #99 — /me rendering convention: the italic "*nick action*"
-          // line, no Markdown parsing (a literal '*' inside the action prose
-          // must not flip emphasis). LOCAL ONLY: the wire envelope carries no
-          // marker (parseEnvelope drops unknown fields), so a peer's copy of
-          // the same message renders as a plain row — the documented
-          // asymmetry of the no-protocol-change convention.
-          <em>{`*${displayName} ${props.message.text}*`}</em>
-        ) : (
-          <MarkdownRenderer text={props.message.text} mentions={props.mentionCandidates} />
+      {/* Issue #311 — the row's ONE bubble container: the author header
+          (others' rows), the body and the trailing meta cluster (own rows)
+          all live inside it, and the bubble is the row's first element.
+          Deliberately NO `overflow-hidden` — the ⋯ menu dropdown and the A5
+          hit areas must never clip against the rounded corners — and
+          `min-w-0` lets a wide code block scroll horizontally instead of
+          stretching the bubble past its 85 % cap. The surface/border pair
+          rides the theme-aware bubble tokens (issue #311 Task 1) and the
+          corners follow the grouped rhythm (bubbleRadiusClass). */}
+      <div
+        data-bubble={own ? 'own' : 'other'}
+        className={`relative max-w-[85%] min-w-0 break-words border px-3 py-2 text-sm leading-relaxed ${
+          own
+            ? 'border-bubble-own-border bg-bubble-own'
+            : 'border-bubble-other-border bg-bubble-other'
+        } ${bubbleRadius}`}
+      >
+        {/* Audit D4 — the author header renders ONLY on other-author rows,
+            now INSIDE the bubble: an own row is always you, so its nickname
+            slot is not rendered at all (an emptied flex line would still
+            take vertical space). Audit A1 — every other author wears a
+            fixed AA-checked palette entry (a CSS var() reference; the
+            theme flips the token underneath). Audit D5 — a
+            group-continuation row drops the repeated nickname (flex `gap`
+            applies only between existing children, so the line collapses
+            to a clean leading HH:MM) but keeps the visible time, the badge
+            and the ⋯ trigger in place; the first row of a group renders
+            the nick exactly as before. The D1 🙂/copy/🔇 buttons no longer
+            ride this line — issue #311 moved them to the rail floating
+            beside the bubble (rendered after the meta cluster below). */}
+        {!own && (
+          <div className="mb-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+            {!props.grouped && (
+              <span
+                className="font-semibold"
+                style={{ color: authorColor(props.message.authorId) }}
+              >
+                {displayName}
+              </span>
+            )}
+            {timeEl}
+            {ttlBadge}
+            {recoveredBadge}
+            {touchTrigger}
+          </div>
         )}
+        {bodyContent}
         {own && (
           /* Audit D4 — the own row's trailing meta: HH:MM + the ✓/✓✓
-             receipt (plus the D1 chrome, the D7 TTL badge and the
-             provenance badge) as ONE atomic cluster riding the body's
+             receipt (plus the ⋯ trigger, the D7 TTL badge and the
+             provenance badge; issue #311 moved the 🙂/copy buttons to the
+             beside-bubble rail) as ONE atomic cluster riding the body's
              inline flow. A short own
              message renders body text → time → receipt on a single visual
              line; a wrapped body flows the cluster naturally after the
@@ -728,10 +814,24 @@ export const MessageItem = memo(function MessageItem(props: {
             )}
             {recoveredBadge}
             {touchTrigger}
-            {reactionOpener}
-            {copyButton}
           </span>
         )}
+        {/* Issue #311 — the fine-pointer action rail: the 🙂/copy/🔇 buttons
+            float OUTSIDE the bubble's inner edge (own rows grow leftward,
+            others' rightward), vertically centered and OUT of flow, so the
+            D1 hover/focus reveal shifts nothing. Coarse pointers hide the
+            rail entirely — the ⋯ triggers above carry the same actions
+            inside the bubble. Each button keeps its D1 reveal classes and
+            A5 hit area; the row root stays the `.group` hover scope. */}
+        <span
+          className={`pointer-coarse:hidden absolute top-1/2 flex -translate-y-1/2 items-center gap-1 ${
+            own ? 'right-full pr-1.5' : 'left-full pl-1.5'
+          }`}
+        >
+          {reactionOpener}
+          {copyButton}
+          {muteButton}
+        </span>
       </div>
       {barVisible && (
         /* Audit D3 (P1) — the bar used to render in flow under the bubble:
@@ -783,10 +883,13 @@ export const MessageItem = memo(function MessageItem(props: {
         </div>
       )}
       {chips.length > 0 && (
+        /* Issue #311 — the chips row stays OUTSIDE the bubble, directly
+           beneath it (a sibling of the row's bubble element), so reactions
+           never change the bubble's own geometry. */
         <div
           role="group"
           aria-label={t('common.reactionsRow')}
-          className="mt-0.5 flex flex-wrap gap-1"
+          className="mt-1 flex flex-wrap gap-1"
         >
           {chips.map(({ emo, peerIds }) => {
             const mine = peerIds.includes(selfId)

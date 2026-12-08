@@ -662,11 +662,15 @@ describe('MessageItem own-row structure (audit D4)', () => {
     expect(meta.parentElement).toBe(body)
   })
 
-  it('other-author rows keep the author line and carry no receipt', () => {
+  it('other-author rows keep the author header inside the bubble and carry no receipt', () => {
     render(<MessageFeed {...feedProps()} messages={makeMessages(1)} />)
 
     const row = screen.getByText('hola 0').closest('.group') as HTMLElement
-    const authorLine = row.firstElementChild as HTMLElement
+    // Issue #311 — the bubble is the row's first element; the author header
+    // lives INSIDE it, above the body.
+    const bubble = row.firstElementChild as HTMLElement
+    expect(bubble).toHaveAttribute('data-bubble', 'other')
+    const authorLine = bubble.firstElementChild as HTMLElement
     // Nickname + time stay put above the body (D5 grouping is a later item).
     expect(within(authorLine).getByText('luna-cauta')).toBeInTheDocument()
     expect(authorLine.querySelector('time')).not.toBeNull()
@@ -1512,5 +1516,340 @@ describe('store capture of the unread boundary (audit D6)', () => {
     const channel = useAppStore.getState().dms['peer-9']!
     expect(channel.unread).toBe(0)
     expect(channel.lastReadCount).toBe(3)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #311 — every user message renders inside a soft, theme-aware
+// bubble: one `[data-bubble]` element per row carrying the Task 1 token
+// utilities (`bg-bubble-other`/`bg-bubble-own` + their border pairs),
+// `px-3 py-2` padding and a grouped corner rhythm — the corner facing a
+// continuation inside one author's burst softens (`rounded-*-sm`), every
+// group break resets the shape, and non-message lines (system, day
+// separator, unread divider) stay unboxed.
+// ---------------------------------------------------------------------------
+
+describe('MessageItem soft bubbles & grouped corner rhythm (issue #311)', () => {
+  const BASE_TS = 1_760_000_000_000
+
+  function feedProps() {
+    return {
+      peers: [] as Peer[],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  function row(overrides: Partial<Message> = {}): Message {
+    return { ...makeMessages(1)[0]!, ...overrides }
+  }
+
+  /** The user-message bubbles in feed order (separators never carry one). */
+  function bubbles(container: HTMLElement): HTMLElement[] {
+    return [...container.querySelectorAll('[data-bubble]')] as HTMLElement[]
+  }
+
+  /** No corner of `bubble` may soften — the fully rounded group-break shape. */
+  function expectNoSoftCorners(bubble: HTMLElement): void {
+    for (const corner of ['rounded-tl-sm', 'rounded-tr-sm', 'rounded-bl-sm', 'rounded-br-sm']) {
+      expect(bubble, corner).not.toHaveClass(corner)
+    }
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    useSettingsStore.getState().resetSettings()
+    useAppStore.setState({
+      identity: { nickname: 'yo-propio', fingerprint: 'A31F 09BC', createdAt: 0 },
+    })
+  })
+
+  afterEach(cleanup)
+
+  it('wraps an other-author row in a single bubble carrying nickname, time and body', () => {
+    const { container } = render(<MessageFeed {...feedProps()} messages={[row()]} />)
+
+    const bubble = container.querySelector('[data-bubble="other"]') as HTMLElement
+    expect(bubble).toBeInTheDocument()
+    // Exactly ONE bubble per row — the author line moved inside it, it is
+    // no longer a sibling above the body.
+    expect(bubbles(container)).toHaveLength(1)
+    // The audited bubble vocabulary: token surface + border, soft padding,
+    // fully rounded ends — and the row's first element position.
+    expect(bubble).toHaveClass(
+      'bg-bubble-other',
+      'border-bubble-other-border',
+      'border',
+      'px-3',
+      'py-2',
+      'rounded-xl',
+    )
+    const rowEl = bubble.closest('.group') as HTMLElement
+    expect(rowEl.firstElementChild).toBe(bubble)
+    // The bubble wraps nickname, time and body.
+    expect(within(bubble).getByText('luna-cauta')).toBeInTheDocument()
+    expect(bubble.querySelector('time')).not.toBeNull()
+    expect(within(bubble).getByText('hola 0')).toBeInTheDocument()
+  })
+
+  it('wraps an own row in a single bubble carrying body, time and receipt', () => {
+    const { container } = render(
+      <MessageFeed {...feedProps()} messages={[row({ authorId: 'self' })]} />,
+    )
+
+    const bubble = container.querySelector('[data-bubble="own"]') as HTMLElement
+    expect(bubble).toBeInTheDocument()
+    expect(bubbles(container)).toHaveLength(1)
+    expect(bubble).toHaveClass(
+      'bg-bubble-own',
+      'border-bubble-own-border',
+      'border',
+      'px-3',
+      'py-2',
+      'rounded-xl',
+    )
+    expect(within(bubble).getByText('hola 0')).toBeInTheDocument()
+    expect(bubble.querySelector('time')).not.toBeNull()
+    expect(within(bubble).getByLabelText('delivered')).toBeInTheDocument()
+  })
+
+  it('leaves system lines, day separators and the unread divider unboxed', () => {
+    const yesterday = Date.now() - 24 * 60 * 60 * 1000
+    const { container } = render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ts: yesterday }),
+          row({ id: 'm2', text: 'hola 1', ts: Date.now() }),
+          {
+            ...row({ id: 'sys', ts: Date.now() + 1_000, text: '— luna-cauta joined —' }),
+            kind: 'system',
+            authorId: 'system',
+            authorNick: '',
+          },
+        ]}
+        unreadAtOpen={2}
+      />,
+    )
+
+    // The two user rows are bubble-wrapped; the three non-message lines
+    // (unread divider, day separator, system line) ride no bubble at all.
+    expect(bubbles(container)).toHaveLength(2)
+    expect(screen.getByText('— luna-cauta joined —').closest('[data-bubble]')).toBeNull()
+    expect(screen.getByRole('separator', { name: 'Today' }).closest('[data-bubble]')).toBeNull()
+    expect(
+      screen.getByRole('separator', { name: 'New messages' }).closest('[data-bubble]'),
+    ).toBeNull()
+  })
+
+  it('shapes a three-message other-author burst: only the shared corners soften', () => {
+    const alice = { authorId: 'peer-a', authorNick: 'alice' }
+    const { container } = render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ...alice, id: 'm1', text: 'uno', ts: BASE_TS }),
+          row({ ...alice, id: 'm2', text: 'dos', ts: BASE_TS + 60_000 }),
+          row({ ...alice, id: 'm3', text: 'tres', ts: BASE_TS + 120_000 }),
+        ]}
+      />,
+    )
+
+    const [first, middle, last] = bubbles(container)
+    // Burst start: soft bottom-left toward the continuation, crisp top.
+    expect(first).toHaveClass('rounded-xl', 'rounded-bl-sm')
+    expect(first).not.toHaveClass('rounded-tl-sm')
+    // Middle: the whole left side melts into the column.
+    expect(middle).toHaveClass('rounded-xl', 'rounded-tl-sm', 'rounded-bl-sm')
+    expect(middle).not.toHaveClass('rounded-tr-sm')
+    expect(middle).not.toHaveClass('rounded-br-sm')
+    // Burst end: soft top-left only, crisp bottom edge.
+    expect(last).toHaveClass('rounded-xl', 'rounded-tl-sm')
+    expect(last).not.toHaveClass('rounded-bl-sm')
+  })
+
+  it('shapes a three-message own burst on the mirrored (right) corners', () => {
+    const { container } = render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ authorId: 'self', id: 'm1', text: 'uno', ts: BASE_TS }),
+          row({ authorId: 'self', id: 'm2', text: 'dos', ts: BASE_TS + 60_000 }),
+          row({ authorId: 'self', id: 'm3', text: 'tres', ts: BASE_TS + 120_000 }),
+        ]}
+      />,
+    )
+
+    const [first, middle, last] = bubbles(container)
+    expect(first).toHaveClass('rounded-xl', 'rounded-br-sm')
+    expect(first).not.toHaveClass('rounded-tr-sm')
+    expect(middle).toHaveClass('rounded-xl', 'rounded-tr-sm', 'rounded-br-sm')
+    expect(middle).not.toHaveClass('rounded-tl-sm')
+    expect(middle).not.toHaveClass('rounded-bl-sm')
+    expect(last).toHaveClass('rounded-xl', 'rounded-tr-sm')
+    expect(last).not.toHaveClass('rounded-br-sm')
+  })
+
+  it('resets the corner rhythm when a different author breaks the group', () => {
+    const { container } = render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ authorId: 'peer-a', authorNick: 'alice', ts: BASE_TS }),
+          row({ authorId: 'peer-a', authorNick: 'alice', id: 'm2', text: 'dos', ts: BASE_TS + 60_000 }),
+          row({
+            authorId: 'peer-b',
+            authorNick: 'bob',
+            id: 'm3',
+            text: 'tres',
+            ts: BASE_TS + 120_000,
+          }),
+        ]}
+      />,
+    )
+
+    const [first, second, third] = bubbles(container)
+    // The burst's start keeps its soft bottom corner...
+    expect(first).toHaveClass('rounded-bl-sm')
+    // ...its last row before the break is a top-only continuation — the
+    // soft bottom corner is gone...
+    expect(second).toHaveClass('rounded-xl', 'rounded-tl-sm')
+    expect(second).not.toHaveClass('rounded-bl-sm')
+    // ...and the new author's row starts fully rounded.
+    expect(third).toHaveClass('rounded-xl')
+    expectNoSoftCorners(third)
+  })
+
+  it('resets the corner rhythm across a five-minute gap', () => {
+    const { container } = render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ts: BASE_TS }),
+          row({ id: 'm2', text: 'hola 1', ts: BASE_TS + 6 * 60 * 1000 }),
+        ]}
+      />,
+    )
+
+    const [first, second] = bubbles(container)
+    for (const bubble of [first, second]) {
+      expect(bubble).toHaveClass('rounded-xl')
+      expectNoSoftCorners(bubble)
+    }
+  })
+
+  it('resets the corner rhythm across a system line', () => {
+    const { container } = render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ts: BASE_TS }),
+          {
+            ...row({ id: 'sys', ts: BASE_TS + 1_000 }),
+            kind: 'system',
+            authorId: 'system',
+            authorNick: '',
+          },
+          row({ id: 'm2', text: 'hola 1', ts: BASE_TS + 2_000 }),
+        ]}
+      />,
+    )
+
+    const [first, second] = bubbles(container)
+    for (const bubble of [first, second]) {
+      expect(bubble).toHaveClass('rounded-xl')
+      expectNoSoftCorners(bubble)
+    }
+  })
+
+  it('resets the corner rhythm across a day separator', () => {
+    // Same author one minute across local midnight — inside the D5 window,
+    // but the day break refuses the group (and the feed draws the line).
+    const beforeMidnight = new Date(2026, 5, 15, 23, 59, 0).getTime()
+    const afterMidnight = new Date(2026, 5, 16, 0, 0, 0).getTime()
+    const { container } = render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          row({ ts: beforeMidnight }),
+          row({ id: 'm2', text: 'hola 1', ts: afterMidnight }),
+        ]}
+      />,
+    )
+
+    expect(screen.getAllByRole('separator')).toHaveLength(1)
+    const [first, second] = bubbles(container)
+    for (const bubble of [first, second]) {
+      expect(bubble).toHaveClass('rounded-xl')
+      expectNoSoftCorners(bubble)
+    }
+  })
+
+  it('resets the corner rhythm across the unread divider, on both sides of it', () => {
+    // Four same-author rows inside the window, the last two unread: the
+    // divider lands before index 2 and must cut the rhythm in both
+    // directions — the row above keeps a crisp bottom corner and the row
+    // below starts a fresh shape.
+    const messages = makeMessages(4).map((message, index) => ({
+      ...message,
+      ts: BASE_TS + index * 30_000,
+    }))
+    const { container } = render(
+      <MessageFeed {...feedProps()} messages={messages} unreadAtOpen={2} />,
+    )
+
+    expect(screen.getByRole('separator', { name: 'New messages' })).toBeInTheDocument()
+    const [first, above, below, last] = bubbles(container)
+    expect(first).toHaveClass('rounded-bl-sm')
+    // The row right before the divider: it continues the burst above (soft
+    // top corner) but `!nextIsUnreadBoundary` keeps its bottom corner crisp.
+    expect(above).toHaveClass('rounded-xl', 'rounded-tl-sm')
+    expect(above).not.toHaveClass('rounded-bl-sm')
+    // The row right after the divider: a group start that flows on — soft
+    // bottom only.
+    expect(below).toHaveClass('rounded-xl', 'rounded-bl-sm')
+    expect(below).not.toHaveClass('rounded-tl-sm')
+    expect(last).toHaveClass('rounded-xl', 'rounded-tl-sm')
+    expect(last).not.toHaveClass('rounded-bl-sm')
+    expect(last).not.toHaveClass('rounded-br-sm')
+  })
+
+  it('keeps /me rows bubble-wrapped', () => {
+    const { container } = render(
+      <MessageFeed {...feedProps()} messages={[row({ isAction: true, text: 'asiente' })]} />,
+    )
+
+    const bubble = container.querySelector('[data-bubble]') as HTMLElement
+    expect(bubble).toBeInTheDocument()
+    expect(within(bubble).getByText('*luna-cauta asiente*').tagName).toBe('EM')
+  })
+
+  it('keeps recovered rows bubble-wrapped with the dimming and the harmonized badge border', () => {
+    const recovered = { ...row(), id: 'rec', recovered: true }
+    const { container, rerender } = render(
+      <MessageFeed {...feedProps()} messages={[recovered]} recoveredCount={1} />,
+    )
+
+    // The recovered dimming stays on the row root; the bubble rides inside.
+    const rowEl = container.querySelector('.group') as HTMLElement
+    expect(rowEl.className).toContain('opacity-70')
+    const bubble = rowEl.querySelector('[data-bubble]') as HTMLElement
+    expect(bubble).toBeInTheDocument()
+    // The provenance badge rides inside the bubble. The issue #311
+    // harmonization: others' rows keep the generic hairline, own rows take
+    // the own-bubble border token.
+    expect(within(bubble).getByText('recovered')).toHaveClass('border-border')
+
+    // Own recovered rows take the own-bubble border token instead.
+    rerender(
+      <MessageFeed
+        {...feedProps()}
+        messages={[{ ...row(), id: 'rec-own', recovered: true, authorId: 'self' }]}
+        recoveredCount={1}
+      />,
+    )
+    expect(screen.getByText('recovered')).toHaveClass('border-bubble-own-border')
   })
 })
