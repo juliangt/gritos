@@ -1700,6 +1700,11 @@ export const es: Translations = {
   'call.aria.videoCall': 'Hacer una videollamada a {nick}',
   'call.aria.mic': 'Alternar el micrófono',
   'call.aria.camera': 'Alternar la cámara',
+  /** El nombre accesible del chip de volver a la llamada (número 327;
+   * {nick} es el nombre del par — el recurso «desconocido» se muestra
+   * cuando ninguna vía resuelve uno, nunca un nombre inventado). */
+  'call.aria.returnToCall': 'Volver a la llamada con {nick}',
+  'call.aria.returnToCallUnknown': 'Volver a la llamada activa',
   /** Rechazos tipados que se muestran en los puntos de entrada (nunca en
    * silencio). */
   'call.error.peerUnavailable': 'El par no está disponible ahora mismo',

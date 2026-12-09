@@ -2252,6 +2252,11 @@ export const en = {
   'call.aria.videoCall': 'Start video call with {nick}',
   'call.aria.mic': 'Toggle microphone',
   'call.aria.camera': 'Toggle camera',
+  /** The return-to-call chip's accessible name (issue #327; {nick} is the
+   * peer's display name — the Unknown fallback renders when no seam
+   * resolves one, never an invented name). */
+  'call.aria.returnToCall': 'Return to the call with {nick}',
+  'call.aria.returnToCallUnknown': 'Return to the active call',
   /** Typed refusals surfaced at the entry points (never silently swallowed). */
   'call.error.peerUnavailable': 'Peer unavailable right now',
   'call.error.mediaUnavailable': 'Microphone or camera unavailable — the call was not started',
