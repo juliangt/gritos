@@ -1536,4 +1536,78 @@ export const es: Translations = {
   'board.hint': '{n} trazos · solo en memoria — se pierde al cerrar la pestaña',
   'board.open': 'Pizarra de dibujo',
   'board.openAria': 'Abrir la pizarra de dibujo compartida',
+
+  // -------------------------------------------------------------------------
+  // stats — el panel flotante de estadísticas (issue #321, spec §12.9): el
+  // remarcado del widget y las etiquetas de sus filas. Solo recuentos y
+  // tamaños — este espacio nunca nombra un mensaje, un archivo o un par más
+  // allá de las etiquetas que la app ya muestra (los apodos de los pares).
+  // Vocabulario reutilizado, nunca duplicado: la ruta de transporte usa
+  // `chat.linkDirect`/`chat.linkRelay` («unknown» no se muestra), los pares
+  // usan el par `common.peerCount`, los fallos de handshake usan el par
+  // `settings.handshakeFailuresCount` y las filas de relays reutilizan
+  // `settings.relayRowOpen`/`relayRowClosed` + `settings.emptyTrackersHint`.
+  // El tiempo de sesión se muestra con unidades literales `d/h/m/s` (el
+  // precedente HH:MM del feed — formato numérico, no prosa).
+  // -------------------------------------------------------------------------
+
+  /** La pastilla plegada: texto visible y base de su nombre accesible. */
+  'stats.chipTitle': 'Estadísticas',
+  /** Nombre accesible y tooltip del botón de la pastilla, plegado /
+   * desplegado (aria-expanded lleva el estado; estas claves nombran la
+   * ACCIÓN). Tuteo. */
+  'stats.expandTitle': 'Mostrar las estadísticas de la sesión',
+  'stats.collapseTitle': 'Ocultar las estadísticas de la sesión',
+  /** Fragmento de latencia agregada de la pastilla (la media de los pares
+   * con RTT medido; solo se muestra cuando se conoce alguno). */
+  'stats.chipLatency': 'media {ms} ms',
+  /** Nombre accesible del panel desplegado (etiqueta de la región). */
+  'stats.panelLabel': 'Estadísticas de la sesión',
+  /** El estado honesto de netWatch (snapshot.online === false): una nota
+   * visible, en lugar de fingir que los números siguen en vivo. */
+  'stats.offlineNote': 'Sin conexión — los recuentos se pausan hasta que vuelva la conexión.',
+  /** Título de la sección de relays; las filas reutilizan el vocabulario
+   * del estado en vivo. */
+  'stats.relaysHeading': 'Relays',
+  /** Filas del resumen de sesión ({count} es un parámetro vía tPlural). */
+  'stats.roomsCountOne': '{count} sala unida',
+  'stats.roomsCountOther': '{count} salas unidas',
+  'stats.dmsCountOne': '{count} DM abierta',
+  'stats.dmsCountOther': '{count} DMs abiertas',
+  'stats.uptimeLabel': 'Tiempo de sesión',
+  /** Contadores de mensajes (decisión abierta 2 — totales + división de
+   * DMs; las filas de DM son un SUBCONJUNTO de los totales, el control es
+   * su propio par). */
+  'stats.messagesInLabel': 'Mensajes recibidos',
+  'stats.messagesOutLabel': 'Mensajes enviados',
+  'stats.dmInLabel': 'DMs recibidas',
+  'stats.dmOutLabel': 'DMs enviadas',
+  'stats.controlInLabel': 'Control recibido',
+  'stats.controlOutLabel': 'Control enviado',
+  /** Contadores de archivos: transferencias completadas con sus bytes de
+   * APLICACIÓN (vía `formatByteCount`); abortadas/fallidas solo cuentan y
+   * se muestran por encima de cero (diagnóstico, no alarma). */
+  'stats.filesSentLabel': 'Archivos enviados',
+  'stats.filesReceivedLabel': 'Archivos recibidos',
+  'stats.filesAbortedLabel': 'Transferencias abortadas',
+  'stats.filesFailedLabel': 'Transferencias fallidas',
+  /** La sección de bytes de cable (totales a nivel ICE, con su sobrecoste
+   * incluido a la honesta); la sección entera no se muestra cuando no hay
+   * lectura determinable, y la nota de reinicio aparece cuando la última
+   * lectura de cualquier par es post-reinicio — la reconexión se muestra,
+   * nunca se disimula (R3). */
+  'stats.wireInLabel': 'Bytes recibidos',
+  'stats.wireOutLabel': 'Bytes enviados',
+  'stats.wireResetNote': 'reiniciado al reconectar',
+  /** Fragmentos del detalle por par: los totales de cable de un par
+   * ({bytes} son valores de `formatByteCount`), dentro de su fila
+   * desplegable. */
+  'stats.wireInFragment': '{bytes} recibidos',
+  'stats.wireOutFragment': '{bytes} enviados',
+  /** Título de la sección por pares y tooltips del desplegable de cada par
+   * (la etiqueta visible de la fila es el apodo; el detalle plegado es la
+   * decisión abierta 5). */
+  'stats.peersHeading': 'Pares',
+  'stats.peerExpandTitle': 'Mostrar las estadísticas del par',
+  'stats.peerCollapseTitle': 'Ocultar las estadísticas del par',
 }
