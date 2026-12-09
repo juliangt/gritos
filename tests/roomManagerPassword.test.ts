@@ -540,12 +540,18 @@ describe('keyed-room receive hardening (issue #294)', () => {
         )
       }
       for (const envelope of flood) room.receive('chat', envelope, 'peer-a')
-      await flushCrypto()
 
       // Exactly PLACEHOLDER_RATE_CAP placeholder rows landed; the flood
-      // could not stuff the feed further (no readable rows either).
+      // could not stuff the feed further (no readable rows either). The
+      // appends ride 25 independent crypto tails, so never a fixed sleep:
+      // on a loaded runner they can outlast any constant (the flake this
+      // wait replaces). The budget bounds the count at the cap, so polling
+      // for the exact total can never overshoot while it settles.
+      await vi.waitFor(
+        () => expect(storedRoom(roomId).messages).toHaveLength(manager.PLACEHOLDER_RATE_CAP),
+        { timeout: 10_000 },
+      )
       const messages = storedRoom(roomId).messages
-      expect(messages).toHaveLength(manager.PLACEHOLDER_RATE_CAP)
       expect(
         messages.every(
           (message) => message.encrypted && message.text === ENCRYPTED_MESSAGE_PLACEHOLDER,
@@ -577,8 +583,11 @@ describe('keyed-room receive hardening (issue #294)', () => {
         }),
         'peer-a',
       )
-      await flushCrypto()
-      expect(storedRoom(roomId).messages).toHaveLength(manager.PLACEHOLDER_RATE_CAP + 1)
+      await vi.waitFor(
+        () =>
+          expect(storedRoom(roomId).messages).toHaveLength(manager.PLACEHOLDER_RATE_CAP + 1),
+        { timeout: 5_000 },
+      )
     } finally {
       vi.useRealTimers()
     }
