@@ -4,7 +4,11 @@ import type { ReactElement, ReactNode } from 'react'
 
 /**
  * Shared anchored-floating-surface machinery (audit G8, extracted from the
- * E8 peer menu so the join popover rides the exact same contract):
+ * E8 peer menu; the peer menu left the contract in issue #335 — it became
+ * an inline collapsible rendered in flow under its row, with no portal, no
+ * fixed anchor and no close-on-scroll — leaving the join popover as the
+ * consumer, which keeps the full contract: portal, fixed anchor,
+ * Esc/outside/scroll/resize dismissals, focus hands):
  *
  * - The open surface renders through `renderInPortal` into document.body,
  *   floated by a `position: fixed` wrapper anchored to the trigger's
@@ -13,11 +17,11 @@ import type { ReactElement, ReactNode } from 'react'
  *   wrapper) and can never push content down.
  * - While open, dismissal is the E8/A7 contract: Esc closes AND hands the
  *   focus back to the trigger (`returnFocusRef`); a pointer-down beyond the
- *   surface and its `insideRefs` (the trigger, the owner section) closes
- *   without stealing focus; any scroll (capture phase, so the lists'
- *   internal scrollers are caught too) or viewport resize closes it — the
- *   fixed anchor is stale by then (close-on-scroll chosen over
- *   repositioning, see PeerList's E8 note). Scrolls scoped to the surface
+ *   surface and its `insideRefs` (the trigger) closes without stealing
+ *   focus; any scroll (capture phase, so the lists' internal scrollers are
+ *   caught too) or viewport resize closes it — the fixed anchor is stale by
+ *   then (close-on-scroll chosen over repositioning). Scrolls scoped to the
+ *   surface
  *   ITSELF (the join popover's internally scrolling E7 offer list) move no
  *   anchor and are ignored.
  * - A modal dialog riding ON TOP of the open surface (the E7 swap consent
@@ -37,7 +41,7 @@ import type { ReactElement, ReactNode } from 'react'
  */
 
 /** First-focusable lookup for `focusOnOpen`, DOM order wins (the join form's
- * name input leads; the peer menu's keyChanged alert is not a tab stop). */
+ * name input leads). */
 const FIRST_FOCUSABLE_SELECTOR = 'input, select, textarea, button, [href], [tabindex]'
 
 export interface AnchoredPopover {
@@ -64,9 +68,9 @@ export function useAnchoredPopover(args: {
   const [pos, setPos] = useState({ top: 0, left: 0 })
 
   // The E8 anchor: the trigger's viewport rect (+2 px gap below, +8 px inset
-  // from the left edge — the peer-menu offsets, reused so both floating
-  // surfaces read the same). A bail-out on equal coordinates keeps render-
-  // driven re-anchors (the executor-opened popover) from looping.
+  // from the left edge — the join popover's own anchor offsets). A bail-out
+  // on equal coordinates keeps render-driven re-anchors (the executor-opened
+  // popover) from looping.
   const openAt = useCallback((anchor: HTMLElement) => {
     const rect = anchor.getBoundingClientRect()
     const top = rect.bottom + 2
@@ -123,9 +127,9 @@ export function useAnchoredPopover(args: {
     // contract re-arms, no surface state lives in the listeners.
   }, [open, onClose, insideRefs, returnFocusRef])
 
-  // Opening — or re-anchoring to another trigger (the peer menu's row switch)
-  // — lands the focus on the surface's first focusable element. Keyed on the
-  // anchor position, NOT on every render (see the module docblock).
+  // Opening — or re-anchoring to another trigger — lands the focus on the
+  // surface's first focusable element. Keyed on the anchor position, NOT on
+  // every render (see the module docblock).
   useEffect(() => {
     if (!open || focusOnOpen !== true) return
     popoverRef.current
