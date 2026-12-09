@@ -93,6 +93,44 @@ import {
   type Stroke,
 } from './board'
 import {
+  CALL_INVITE_RATE_CAP,
+  CALL_Q_RATE_CAP,
+  CALL_TIERS,
+  RATE_WINDOW_MS,
+  RING_TIMEOUT_MS,
+  TIER_ORDER,
+  decideInboundInvite,
+  decidePlaceCall,
+  effectiveTier,
+  initialLadderState,
+  judgeCallSample,
+  noteDecline,
+  parseCallAccept,
+  parseCallCancel,
+  parseCallDecline,
+  parseCallHangup,
+  parseCallInvite,
+  parseCallQuality,
+  parseCallStatsReport,
+  reduceCallSession,
+  stepCallLadder,
+  type CallAcceptPayload,
+  type CallCancelPayload,
+  type CallDeclinePayload,
+  type CallDeclineReason,
+  type CallHangupPayload,
+  type CallInvitePayload,
+  type CallLadderState,
+  type CallMedia,
+  type CallPhase,
+  type CallQualityPayload,
+  type CallQualityPref,
+  type CallSession,
+  type CallStatsSample,
+  type CallTier,
+  type SampleVerdict,
+} from './call'
+import {
   ensureEphemeralSession,
   setEphemeralSession,
   type EphemeralSession,
@@ -658,6 +696,25 @@ interface RoomActions {
   'draw-undo': MessageAction<DrawUndoPayload>
   /** The author-scoped clear `{}` — receivers drop only the SENDER's strokes. */
   'draw-clear': MessageAction<DrawEmptyPayload>
+  /**
+   * Issue #320 (spec §12.8) — the six peer-call actions, in §12.8's reading
+   * order (invite, accept, decline, cancel, hangup, quality). All DIRECTED
+   * at the call's counterpart (`target`); the wire payloads are the pure
+   * module's shapes (`lib/p2p/call.ts`) and its parsers are the single
+   * validation gate.
+   */
+  /** The ask `{callId, media}` — the callee's consent card, media never rides it. */
+  'call-invite': MessageAction<CallInvitePayload>
+  /** The consent `{callId, media}` — echoes what was ACTUALLY granted. */
+  'call-accept': MessageAction<CallAcceptPayload>
+  /** The refusal `{callId, reason}` — declined | busy | unsupported. */
+  'call-decline': MessageAction<CallDeclinePayload>
+  /** The caller's abort-before-accept `{callId}`. */
+  'call-cancel': MessageAction<CallCancelPayload>
+  /** The terminator, either direction `{callId}` — the idempotent end. */
+  'call-hangup': MessageAction<CallHangupPayload>
+  /** The receiver's quality nudge `{callId, tier}` — a sending-tier ceiling. */
+  'call-q': MessageAction<CallQualityPayload>
   ping: MessageAction<PingPayload>
   pong: MessageAction<PongPayload>
 }
@@ -790,6 +847,15 @@ interface RoomInternals extends RoomConnection {
   readonly drawClearTimes: Map<string, number[]>
   readonly boardAskTimes: Map<string, number[]>
   /**
+   * Issue #320 (spec §12.8) — the rolling receive-path budgets of the two
+   * capped call actions: `call-invite` at `CALL_INVITE_RATE_CAP` (4/min/peer)
+   * and `call-q` at `CALL_Q_RATE_CAP` (30/min/peer), the `reactTimes`
+   * discipline verbatim (kept across peer leaves — clearing on leave would
+   * let rejoin churn reset the cap — and freed with the connection).
+   */
+  readonly callInviteTimes: Map<string, number[]>
+  readonly callQTimes: Map<string, number[]>
+  /**
    * Issue #300 — the conversation's SHARED BOARD, memory-only engine state
    * (the `transferRecords` precedent: never in `AppState`, R1/R2). Populated
    * lazily on the first EFFECTIVE op (null until then — `getBoardSnapshot`
@@ -871,6 +937,12 @@ interface RoomInternals extends RoomConnection {
    * the typed-error wiring (a torn-down room must deliver no diagnostics).
    */
   unsubscribeError: () => void
+  /**
+   * Issue #320 (task 2) — the room's inbound-stream subscription handle
+   * (call media arrives through the same peer connections); detached in
+   * `teardownConnection` like every 0.27 subscription.
+   */
+  unsubscribePeerStream: () => void
 }
 
 // ---------------------------------------------------------------------------
@@ -4355,6 +4427,24 @@ function createConnection(init: {
     'draw-log': shim('draw-log', trysteroRoom.makeAction<DrawLogPayload>('draw-log')),
     'draw-undo': shim('draw-undo', trysteroRoom.makeAction<DrawUndoPayload>('draw-undo')),
     'draw-clear': shim('draw-clear', trysteroRoom.makeAction<DrawEmptyPayload>('draw-clear')),
+    // Issue #320 (spec §12.8) — the six peer-call actions, registered together
+    // after the board block and before `ping`/`pong` (the reading order:
+    // invite, accept, decline, cancel, hangup, quality — the order is NOT
+    // load-bearing: actions route by name). Same mixed-build tolerance as
+    // `react`/`hist`/`file-*`/`draw-*`: an old build parks these payloads
+    // without firing a handler (silent §12.8 degradation with mixed builds).
+    // And the media half is SAFE with mixed builds, not just silent, through
+    // the engine's capability gate (R6): no `addStream` ever leaves this
+    // build before a `call-accept` from the peer, so a peer that never
+    // registered the call actions never receives a stream — its invites
+    // simply never arrive, and the caller's own 30 s ring timeout ends the
+    // attempt honestly (the `call-cancel` it parks is harmless).
+    'call-invite': shim('call-invite', trysteroRoom.makeAction<CallInvitePayload>('call-invite')),
+    'call-accept': shim('call-accept', trysteroRoom.makeAction<CallAcceptPayload>('call-accept')),
+    'call-decline': shim('call-decline', trysteroRoom.makeAction<CallDeclinePayload>('call-decline')),
+    'call-cancel': shim('call-cancel', trysteroRoom.makeAction<CallCancelPayload>('call-cancel')),
+    'call-hangup': shim('call-hangup', trysteroRoom.makeAction<CallHangupPayload>('call-hangup')),
+    'call-q': shim('call-q', trysteroRoom.makeAction<CallQualityPayload>('call-q')),
     ping: shim('ping', trysteroRoom.makeAction<PingPayload>('ping')),
     pong: shim('pong', trysteroRoom.makeAction<PongPayload>('pong')),
   }
@@ -4391,6 +4481,8 @@ function createConnection(init: {
     drawUndoTimes: new Map<string, number[]>(),
     drawClearTimes: new Map<string, number[]>(),
     boardAskTimes: new Map<string, number[]>(),
+    callInviteTimes: new Map<string, number[]>(),
+    callQTimes: new Map<string, number[]>(),
     board: null,
     pendingDrawReq: false,
     pendingHistReq: null,
@@ -4405,6 +4497,7 @@ function createConnection(init: {
     unsubscribePeerJoin: () => {},
     unsubscribePeerLeave: () => {},
     unsubscribeError: () => {},
+    unsubscribePeerStream: () => {},
   }
 
   // Issue #103 (spec §12.4) — the per-connection context every file
@@ -4667,6 +4760,31 @@ function createConnection(init: {
     if (isMuted(connection, peerId)) return
     handleDrawClearOp(connection, payload, peerId)
   })
+  // Issue #320 (spec §12.8) — the six call actions share ONE pre-parse gate:
+  // a muted sender's call traffic is content and drops before any parsing,
+  // cap or state fold (the same door as chat/dm/file/board, issue #95 — the
+  // gate lives inside each handler, the handleReactPayload mold). Everything
+  // after the gate (the strict payload validators, the rolling caps, the
+  // session state machine, the media lifecycle and the quality ladder) lives
+  // in the call engine handlers below, driven by lib/p2p/call.ts's pure half.
+  actions['call-invite'].onMessage((payload, { peerId }) => {
+    handleCallInvite(connection, payload, peerId)
+  })
+  actions['call-accept'].onMessage((payload, { peerId }) => {
+    handleCallAccept(connection, payload, peerId)
+  })
+  actions['call-decline'].onMessage((payload, { peerId }) => {
+    handleCallDecline(connection, payload, peerId)
+  })
+  actions['call-cancel'].onMessage((payload, { peerId }) => {
+    handleCallCancel(connection, payload, peerId)
+  })
+  actions['call-hangup'].onMessage((payload, { peerId }) => {
+    handleCallHangup(connection, payload, peerId)
+  })
+  actions['call-q'].onMessage((payload, { peerId }) => {
+    handleCallQuality(connection, payload, peerId)
+  })
   actions.ping.onMessage((payload, { peerId }) => {
     if (typeof payload?.t !== 'number' || !Number.isFinite(payload.t)) return
     safeSend(connection.actions.pong, { t: payload.t } satisfies PongPayload, { target: peerId })
@@ -4699,6 +4817,14 @@ function createConnection(init: {
   // drop.
   connection.unsubscribeError = trysteroRoom.onError((error) =>
     handleRoomError(connection, error),
+  )
+  // Issue #320 (task 2) — inbound call media arrives through the same peer
+  // connections chat already holds; the ONE subscription per room feeds the
+  // engine, which validates the stream's call metadata against THIS peer's
+  // live session (R7: a stream that does not match a live call is never
+  // rendered). Detached in teardownConnection like every 0.27 subscription.
+  connection.unsubscribePeerStream = trysteroRoom.onPeerStream((stream, context) =>
+    handleCallPeerStream(connection, stream, context),
   )
 
   armErrorHeuristic(connection)
@@ -4840,6 +4966,13 @@ function handlePeerLeave(connection: RoomInternals, peerId: string): void {
   // Issue #103 (spec §12.4) — a reconnect mid-transfer FAILS the transfer,
   // no resume: offsets and accumulators are per-connection memory.
   onPeerGone(connection.roomId, peerId)
+  // Issue #320 (task 2) — a peer leaving mid-call fails the call honestly:
+  // full local teardown with zero live tracks left and NO packets to the
+  // departed peer (the connection-level sweeps cover the room deaths; this
+  // is the per-peer one).
+  if (callConnections.get(peerId) === connection) {
+    endCallLocally(peerId, 'call-failed')
+  }
   connection.announcedPeers.delete(peerId)
   useAppStore.getState().removePeer(connection.roomId, peerId)
   useAppStore.getState().setTyping(connection.roomId, peerId, null)
@@ -6048,6 +6181,1057 @@ export function pruneExpiredDmTyping(now: number): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Peer voice & video calls (issue #320, spec §12.8) — the room-swarm engine
+// ---------------------------------------------------------------------------
+
+/**
+ * The engine half of peer calls: the six §12.8 `call-*` receive paths, the
+ * media lifecycle (targeted `addStream` on the peer connections chat already
+ * holds — DTLS-SRTP, no TURN assumption) and the adaptive quality ladder,
+ * all driven by lib/p2p/call.ts's PURE half (dependency direction: the engine
+ * imports the module; the module imports nothing). The reducer owns no clock:
+ * this engine folds every event through `reduceCallSession` with its own
+ * `Date.now()` stamps, keeps the timers and applies the receive caps through
+ * the shared `consumeRollingBudget`.
+ *
+ * State (R2 — memory-only, the `transferRecords`/board mold): per-peer
+ * module maps keyed by the TRANSPORT peerId (the `target` address of the
+ * call), read through one plain-data seam (`getCallSnapshot`/`onCallChange` —
+ * the session rows are plain snapshots; NO MediaStream tracks and no RTC
+ * surface escape beyond the stream refs the UI renders via `srcObject`, the
+ * §12.9 R1 parity). A call binds to the room connection it rides
+ * (`callConnections`), so every sweep can reach exactly the calls it kills.
+ *
+ * v1 enforces ONE live call locally: `placeCall` refuses with `'in-call'`
+ * while any live session exists (any peer), and an inbound invite during one
+ * answers `call-decline 'busy'` without prompting (the cross-peer sweep runs
+ * BEFORE task 1's same-peer `decideInboundInvite`).
+ *
+ * Media discipline: capture happens AT THE GESTURE (R8 — the caller's button,
+ * the callee's Accept tap) through the injectable factory seam below (the
+ * only real `getUserMedia` of the app lives here, R1). Media negotiation only
+ * ever starts AFTER an accept (R6): no `addStream` leaves this build before
+ * the peer's `call-accept`, so an old build never receives a stream. The
+ * remote stream validates its callId against the live session (R7: a stream
+ * that matches no live call is never rendered).
+ *
+ * Quality: each side adapts its OWN sending from its own ladder, sampling
+ * through the shared `samplePeerStatsReport` guard (ONE parse path, the
+ * #295/#321 discipline) on a ~2 s interval that dies with the session; the
+ * peer's `call-q` nudge rides on top as a sending-tier CEILING (latest wins,
+ * a higher one lifts). Audio parameters are never touched (R9 — audio never
+ * drops; native Opus adapts on its own).
+ *
+ * A call dies in ALL THREE sweep passes with zero live tracks left:
+ * `teardownConnection` (every call whose sending path was that connection),
+ * `abortAllRooms` (RF-08 panic) and identity regeneration (RF-07, subscribed
+ * at module load below like the file-transfer wiring) — plus per-peer on
+ * `onPeerLeave` ('failed', no packets to a departed peer).
+ */
+
+/** The stats-loop cadence of an active call (pinned in tests). */
+export const CALL_STATS_INTERVAL_MS = 2_000
+
+/** One call's local/remote media handles, engine-held per live session. */
+interface CallMediaHandles {
+  local: MediaStream
+  remote: MediaStream | null
+  /** The video sender of the bound peer connection, resolved once media establishes. */
+  videoSender: RTCRtpSender | null
+}
+
+/** The pure per-call sessions (call.ts), by transport peerId. Ended rows stay. */
+const callSessions = new Map<string, CallSession>()
+/** The `noteDecline` re-invite latches, by peer (expiry instant). */
+const callCooldowns = new Map<string, number>()
+/** The quality ladders, by peer (from the accept fold to the teardown). */
+const callLadders = new Map<string, CallLadderState>()
+/** The delta basis of each peer's next `parseCallStatsReport` sample. */
+const callPrevSamples = new Map<string, CallStatsSample>()
+/** The latest received `call-q` nudge per peer — a sending-tier CEILING. */
+const callNudgeCeilings = new Map<string, CallTier>()
+/** The live media handles, by peer (deleted at every teardown). */
+const callMedia = new Map<string, CallMediaHandles>()
+/** The UI's change listeners (task 5's hook; cheap Set, notified eagerly). */
+const callListeners = new Set<() => void>()
+/** The ring timers (outgoing timeout, incoming expiry) per peer. */
+const callTimers = new Map<string, number>()
+/** The ~2 s stats-loop interval ids per active peer. */
+const callStatsLoops = new Map<string, number>()
+/** The room connection each call's sending path rides, by peer. */
+const callConnections = new Map<string, RoomInternals>()
+/** The tier actually applied to the media per peer (the snapshot's `tier`). */
+const callAppliedTiers = new Map<string, CallTier>()
+/** Each peer's latest sample verdict (the snapshot's `verdict`). */
+const callLastVerdicts = new Map<string, SampleVerdict>()
+/** The honest ring-timeout hints per peer (task 4 renders them). */
+const callHints = new Map<string, 'timeout'>()
+/** The manual quality preference; task 5 wires the Settings store to it. */
+let callQualityPref: CallQualityPref = 'auto'
+
+/**
+ * The injectable media seam (tests inject structural fakes; roomManager
+ * stays the only real-RTC file, R1). The engine touches only the stream's
+ * track lists and track `kind`/`enabled`/`stop()`/`applyConstraints()` —
+ * nothing else — so the fakes stay structural.
+ */
+export type CallMediaStreamFactory = (
+  constraints: { audio: boolean; video: boolean },
+) => Promise<MediaStream>
+
+let callMediaStreamFactory: CallMediaStreamFactory | null = null
+
+/** Installs (or clears) the media factory; tests only — production never calls this. */
+export function setCallMediaStreamFactory(factory: CallMediaStreamFactory | null): void {
+  callMediaStreamFactory = factory
+}
+
+/** The ONLY real capture path of the app (R1), used when no factory is injected. */
+function defaultCallMediaStreamFactory(constraints: {
+  audio: boolean
+  video: boolean
+}): Promise<MediaStream> {
+  if (typeof navigator === 'undefined' || navigator.mediaDevices?.getUserMedia === undefined) {
+    return Promise.reject(new Error('media capture unavailable'))
+  }
+  return navigator.mediaDevices.getUserMedia({ audio: constraints.audio, video: constraints.video })
+}
+
+/** Subscribes to engine change notifications; returns the unsubscribe function. */
+export function onCallChange(listener: () => void): () => void {
+  callListeners.add(listener)
+  return () => {
+    callListeners.delete(listener)
+  }
+}
+
+/** Notifies the call listeners (empty set → free). */
+function notifyCallListeners(): void {
+  for (const listener of callListeners) listener()
+}
+
+/** The phases a live call can still be ended from (everything but idle/ended). */
+function isLiveCallPhase(phase: CallPhase): boolean {
+  return (
+    phase === 'ringing-out' || phase === 'ringing-in' || phase === 'connecting' || phase === 'active'
+  )
+}
+
+/** The ONE live call's peer, when any exists (v1: at most one). */
+function findLiveCallPeer(): string | null {
+  for (const [peerId, session] of callSessions) {
+    if (isLiveCallPhase(session.phase)) return peerId
+  }
+  return null
+}
+
+function clearCallTimer(peerId: string): void {
+  const id = callTimers.get(peerId)
+  if (id !== undefined) {
+    clearTimeout(id)
+    callTimers.delete(peerId)
+  }
+}
+
+function stopCallStatsLoop(peerId: string): void {
+  const id = callStatsLoops.get(peerId)
+  if (id !== undefined) {
+    clearInterval(id)
+    callStatsLoops.delete(peerId)
+  }
+}
+
+/**
+ * Opens the ladder once media is granted (`high` for `'av'`, `audio-only`
+ * for `'audio'` — the granted media's tier; the manual preference clamps at
+ * application time, so the ladder itself always spans the full range).
+ */
+function ensureCallLadder(peerId: string, granted: CallMedia | null): void {
+  if (callLadders.has(peerId)) return
+  callLadders.set(peerId, initialLadderState(granted === 'av' ? 'high' : 'audio-only', Date.now()))
+}
+
+// ---------------------------------------------------------------------------
+// Engine API — the send-side seams the UI (task 5) consumes
+// ---------------------------------------------------------------------------
+
+/** Why a local place-call attempt was refused. */
+export type PlaceCallOutcome =
+  | { ok: true }
+  | { ok: false; reason: 'in-call' | 'cooldown' | 'no-peer' | 'media-unavailable' }
+
+/**
+ * Places a call: the v1 one-live-call guard (any peer), the shared-connection
+ * guard (`'no-peer'` — the peer's keys never landed here), task 1's
+ * `decidePlaceCall` (a live same-peer session → `'in-call'`, a latched
+ * cooldown → `'cooldown'`), then the capture — R8: the caller's button is
+ * the gesture, so `getUserMedia` runs NOW and a refusal here is the typed
+ * `'media-unavailable'` outcome, never a silently spinning card (no session
+ * was folded, nothing was sent). On success the invite rides the wire
+ * targeted, the 30 s ring timer arms, and the honest `'timeout'` hint is
+ * recorded when it fires.
+ */
+export async function placeCall(peerId: string, media: CallMedia): Promise<PlaceCallOutcome> {
+  if (findLiveCallPeer() !== null) return { ok: false, reason: 'in-call' }
+  const connection = findSharedConnection(peerId)
+  if (connection === null) return { ok: false, reason: 'no-peer' }
+  const decision = decidePlaceCall({
+    session: callSessions.get(peerId) ?? null,
+    peerCooldownUntil: callCooldowns.get(peerId) ?? null,
+    now: Date.now(),
+  })
+  if (decision.action === 'block') {
+    return { ok: false, reason: decision.reason === 'cooldown' ? 'cooldown' : 'in-call' }
+  }
+  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
+  let local: MediaStream
+  try {
+    local = await factory({ audio: true, video: media === 'av' })
+  } catch {
+    return { ok: false, reason: 'media-unavailable' }
+  }
+  const now = Date.now()
+  const callId = crypto.randomUUID()
+  const session = reduceCallSession(
+    callSessions.get(peerId) ?? null,
+    { kind: 'invite-placed', callId, peerId, media, at: now },
+    now,
+  )
+  // Unreachable in practice (invite-placed on a live session returns it
+  // unchanged, non-null) — the fold's null is the honest refusal regardless.
+  if (session === null) return { ok: false, reason: 'in-call' }
+  callSessions.set(peerId, session)
+  callConnections.set(peerId, connection)
+  callMedia.set(peerId, { local, remote: null, videoSender: null })
+  callHints.delete(peerId)
+  safeSend(connection.actions['call-invite'], { callId, media } satisfies CallInvitePayload, {
+    target: peerId,
+  })
+  callTimers.set(
+    peerId,
+    setTimeout(() => {
+      fireRingTimeout(peerId, callId)
+    }, RING_TIMEOUT_MS),
+  )
+  notifyCallListeners()
+  return { ok: true }
+}
+
+/** The caller's 30 s ring timeout: fold, `call-cancel` on the wire, hint, teardown. */
+function fireRingTimeout(peerId: string, callId: string): void {
+  callTimers.delete(peerId)
+  const session = callSessions.get(peerId)
+  if (session === undefined || session.callId !== callId || session.phase !== 'ringing-out') return
+  const now = Date.now()
+  const next = reduceCallSession(session, { kind: 'ring-timeout', at: now }, now)
+  if (next !== null && next !== session) callSessions.set(peerId, next)
+  // The stale ring is dismissed honestly: `call-cancel` rides the wire (the
+  // callee's card disappears even on a build without its own ring expiry)
+  // and the hint is recorded for the caller's UI — task 4 renders the
+  // "may be running an older build" line.
+  const connection = callConnections.get(peerId)
+  if (connection !== undefined) {
+    safeSend(connection.actions['call-cancel'], { callId } satisfies CallCancelPayload, {
+      target: peerId,
+    })
+  }
+  callHints.set(peerId, 'timeout')
+  clearCallTimersAndMedia(peerId)
+  notifyCallListeners()
+}
+
+/**
+ * Callee consent: only in ringing-in, capture at THIS moment (R8 — the
+ * Accept tap is the gesture), the granted media is the honest echo (an
+ * `'av'` ask whose returned stream carries no camera track downgrades to
+ * `'audio'`), the accept rides the wire and the local stream attaches
+ * targeted with the call metadata. A capture failure declines `'unsupported'`
+ * (honest: the media cannot be granted), clears the card and latches the
+ * cooldown — a decline-sent is a decline, the anti-ring-spam latch applies.
+ */
+export async function acceptCall(peerId: string): Promise<boolean> {
+  const session = callSessions.get(peerId)
+  if (session === undefined || session.phase !== 'ringing-in') return false
+  const connection = callConnections.get(peerId)
+  if (connection === undefined || connections.get(connection.roomId) !== connection) return false
+  const requested = session.requestedMedia
+  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
+  let local: MediaStream
+  try {
+    local = await factory({ audio: true, video: requested === 'av' })
+  } catch {
+    const now = Date.now()
+    safeSend(
+      connection.actions['call-decline'],
+      { callId: session.callId, reason: 'unsupported' } satisfies CallDeclinePayload,
+      { target: peerId },
+    )
+    callCooldowns.set(peerId, noteDecline(callCooldowns.get(peerId) ?? null, now))
+    clearCallTimersAndMedia(peerId)
+    callSessions.delete(peerId)
+    notifyCallListeners()
+    return false
+  }
+  const granted: CallMedia =
+    requested === 'av' && local.getVideoTracks().length > 0 ? 'av' : 'audio'
+  const now = Date.now()
+  const next = reduceCallSession(
+    session,
+    { kind: 'accept-sent', callId: session.callId, granted, at: now },
+    now,
+  )
+  if (next === null || next === session) return false
+  callSessions.set(peerId, next)
+  callMedia.set(peerId, { local, remote: null, videoSender: null })
+  ensureCallLadder(peerId, granted)
+  clearCallTimer(peerId)
+  safeSend(
+    connection.actions['call-accept'],
+    { callId: session.callId, media: granted } satisfies CallAcceptPayload,
+    { target: peerId },
+  )
+  attachCallLocalStream(connection, peerId, session.callId)
+  notifyCallListeners()
+  return true
+}
+
+/**
+ * Callee refusal (ringing-in only): sends the directed decline, latches the
+ * cooldown for that peer — MY decline-sent latches too, anti-ring-spam is
+ * symmetric — and clears the card (a rejected ring leaves no session).
+ */
+export function declineCall(peerId: string, reason: CallDeclineReason): boolean {
+  const session = callSessions.get(peerId)
+  if (session === undefined || session.phase !== 'ringing-in') return false
+  const connection = callConnections.get(peerId) ?? findSharedConnection(peerId)
+  if (connection === null) return false
+  const now = Date.now()
+  safeSend(
+    connection.actions['call-decline'],
+    { callId: session.callId, reason } satisfies CallDeclinePayload,
+    { target: peerId },
+  )
+  callCooldowns.set(peerId, noteDecline(callCooldowns.get(peerId) ?? null, now))
+  clearCallTimersAndMedia(peerId)
+  callSessions.delete(peerId)
+  notifyCallListeners()
+  return true
+}
+
+/**
+ * The local hang-up: sends `call-hangup` targeted (the idempotent terminator
+ * covers every live phase, the outgoing ring included), folds `local-hangup`
+ * and tears everything down locally. The ended row stays (memory-only) for
+ * the UI's transient "Call ended · duration" line until the next invite to
+ * the peer replaces it.
+ */
+export function hangupCall(peerId: string): boolean {
+  const session = callSessions.get(peerId)
+  if (session === undefined || !isLiveCallPhase(session.phase)) return false
+  const connection = callConnections.get(peerId)
+  if (connection !== undefined) {
+    safeSend(connection.actions['call-hangup'], { callId: session.callId } satisfies CallHangupPayload, {
+      target: peerId,
+    })
+  }
+  endCallLocally(peerId, 'local-hangup')
+  return true
+}
+
+/**
+ * Zero-bandwidth camera toggle: the local video track's `enabled` flip — no
+ * renegotiation, no ladder interaction. False when no live call carries a
+ * camera track.
+ */
+export function toggleCamera(peerId: string): boolean {
+  return toggleCallTrack(peerId, 'video')
+}
+
+/** The microphone twin of `toggleCamera`. */
+export function toggleMicrophone(peerId: string): boolean {
+  return toggleCallTrack(peerId, 'audio')
+}
+
+function toggleCallTrack(peerId: string, kind: 'audio' | 'video'): boolean {
+  const session = callSessions.get(peerId)
+  if (session === undefined || !isLiveCallPhase(session.phase)) return false
+  const media = callMedia.get(peerId)
+  if (media === undefined) return false
+  const track =
+    kind === 'video'
+      ? (media.local.getVideoTracks()[0] ?? null)
+      : (media.local.getAudioTracks()[0] ?? null)
+  if (track === null) return false
+  try {
+    track.enabled = !track.enabled
+  } catch {
+    return false
+  }
+  notifyCallListeners()
+  return true
+}
+
+/**
+ * The manual quality preference (`'auto'` follows the ladder; a named tier
+ * pins the applied tier exactly — the ladder is suspended). Task 5 wires the
+ * Settings store to this setter; a JS caller's garbage falls back to 'auto'.
+ * Re-applies to every live ladder at once.
+ */
+export function setQualityPref(pref: CallQualityPref): void {
+  callQualityPref = pref === 'auto' || TIER_ORDER.includes(pref) ? pref : 'auto'
+  for (const peerId of [...callLadders.keys()]) {
+    applyEffectiveCallTier(peerId)
+  }
+  notifyCallListeners()
+}
+
+// ---------------------------------------------------------------------------
+// Wire receive paths (the gate order tightens cost: mute → parse → cap → fold)
+// ---------------------------------------------------------------------------
+
+/**
+ * `call-invite` receive path: mute first, then the drop-whole validator, the
+ * 4/min/peer rolling cap, the cross-peer busy sweep (a live call with ANY
+ * other peer answers 'busy' without prompting), task 1's same-peer decision
+ * table, and finally the consent card — the ringing-in session IS the card,
+ * with a 30 s local expiry timer (a stale card is dismissed silently,
+ * cancel-equivalent: the caller's own timeout drives its side). A duplicate
+ * invite (same callId, still ringing-in) folds to the unchanged session and
+ * leaves the timer alone.
+ */
+function handleCallInvite(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isMuted(connection, peerId)) return
+  const payload = parseCallInvite(data)
+  if (payload === null) return
+  if (
+    !consumeRollingBudget(connection.callInviteTimes, peerId, CALL_INVITE_RATE_CAP, RATE_WINDOW_MS)
+  ) {
+    return
+  }
+  const livePeer = findLiveCallPeer()
+  if (livePeer !== null && livePeer !== peerId) {
+    safeSend(
+      connection.actions['call-decline'],
+      { callId: payload.callId, reason: 'busy' } satisfies CallDeclinePayload,
+      { target: peerId },
+    )
+    return
+  }
+  // A stale duplicate — the SAME callId while the session is still live — is
+  // ignored silently (the reducer would fold it to the unchanged session
+  // anyway; dropping here keeps a re-delivery from re-arming the ring).
+  const duplicate = callSessions.get(peerId)
+  if (
+    duplicate !== undefined &&
+    isLiveCallPhase(duplicate.phase) &&
+    duplicate.callId === payload.callId
+  ) {
+    return
+  }
+  const now = Date.now()
+  const decision = decideInboundInvite({
+    session: callSessions.get(peerId) ?? null,
+    peerCooldownUntil: callCooldowns.get(peerId) ?? null,
+    now,
+  })
+  if (decision.action === 'drop') return
+  if (decision.action === 'busy') {
+    safeSend(
+      connection.actions['call-decline'],
+      { callId: payload.callId, reason: 'busy' } satisfies CallDeclinePayload,
+      { target: peerId },
+    )
+    return
+  }
+  const current = callSessions.get(peerId) ?? null
+  const next = reduceCallSession(
+    current,
+    { kind: 'invite-received', callId: payload.callId, peerId, media: payload.media, at: now },
+    now,
+  )
+  if (next === null || next === current) return
+  callSessions.set(peerId, next)
+  callConnections.set(peerId, connection)
+  callHints.delete(peerId)
+  clearCallTimer(peerId)
+  callTimers.set(
+    peerId,
+    setTimeout(() => {
+      fireInboundRingExpiry(peerId, payload.callId)
+    }, RING_TIMEOUT_MS),
+  )
+  notifyCallListeners()
+}
+
+/** The callee's 30 s ring expiry: the stale card disappears without a trace. */
+function fireInboundRingExpiry(peerId: string, callId: string): void {
+  callTimers.delete(peerId)
+  const session = callSessions.get(peerId)
+  if (session === undefined || session.callId !== callId || session.phase !== 'ringing-in') return
+  callSessions.delete(peerId)
+  callConnections.delete(peerId)
+  notifyCallListeners()
+}
+
+/**
+ * `call-accept` receive path (the caller side): mute → parse → the fold —
+ * the ring timer dies and the LOCAL stream (captured at placeCall) attaches
+ * targeted with the call metadata. Media negotiation only ever starts AFTER
+ * an accept (R6); the remote one arrives through `onPeerStream`, and the
+ * session goes active when both directions are attached.
+ */
+function handleCallAccept(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isMuted(connection, peerId)) return
+  const payload = parseCallAccept(data)
+  if (payload === null) return
+  const current = callSessions.get(peerId)
+  if (current === undefined) return
+  const now = Date.now()
+  const next = reduceCallSession(
+    current,
+    { kind: 'accept-received', callId: payload.callId, granted: payload.media, at: now },
+    now,
+  )
+  if (next === null || next === current) return
+  callSessions.set(peerId, next)
+  callConnections.set(peerId, connection)
+  clearCallTimer(peerId)
+  ensureCallLadder(peerId, next.grantedMedia)
+  attachCallLocalStream(connection, peerId, payload.callId)
+  tryFoldCallMediaEstablished(peerId)
+  notifyCallListeners()
+}
+
+/**
+ * `call-decline` receive path (the caller side): the refusal ends the
+ * ringing-out session with the payload reason and latches the re-invite
+ * cooldown for that peer (the `noteDecline` latch, memory-only).
+ */
+function handleCallDecline(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isMuted(connection, peerId)) return
+  const payload = parseCallDecline(data)
+  if (payload === null) return
+  const current = callSessions.get(peerId)
+  if (current === undefined) return
+  const now = Date.now()
+  const next = reduceCallSession(
+    current,
+    { kind: 'decline-received', reason: payload.reason, at: now },
+    now,
+  )
+  if (next === null || next === current) return
+  callSessions.set(peerId, next)
+  callCooldowns.set(peerId, noteDecline(callCooldowns.get(peerId) ?? null, now))
+  clearCallTimersAndMedia(peerId)
+  notifyCallListeners()
+}
+
+/**
+ * `call-cancel` receive path (the callee side): the engine matches the
+ * payload's callId BEFORE the fold — the pure `cancel-received` event carries
+ * no id, so a stale cancel from a previous call must never dismiss a NEW
+ * ringing-in card. A matched cancel deletes the card: a cancelled ring leaves
+ * no session behind.
+ */
+function handleCallCancel(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isMuted(connection, peerId)) return
+  const payload = parseCallCancel(data)
+  if (payload === null) return
+  const current = callSessions.get(peerId)
+  if (current === undefined || current.callId !== payload.callId) return
+  const now = Date.now()
+  const next = reduceCallSession(current, { kind: 'cancel-received', at: now }, now)
+  if (next === current) return
+  clearCallTimersAndMedia(peerId)
+  callSessions.delete(peerId)
+  notifyCallListeners()
+}
+
+/**
+ * `call-hangup` receive path (either direction): the idempotent terminator —
+ * the fold ends a live session ('hung-up') and the full local teardown runs
+ * EVEN when the session was already ended locally, so a late hangup after a
+ * timeout still stops every track the fold could not reach.
+ */
+function handleCallHangup(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isMuted(connection, peerId)) return
+  const payload = parseCallHangup(data)
+  if (payload === null) return
+  const current = callSessions.get(peerId)
+  if (current === undefined || current.callId !== payload.callId) return
+  const now = Date.now()
+  const next = reduceCallSession(current, { kind: 'hangup-received', at: now }, now)
+  if (next !== null && next !== current) callSessions.set(peerId, next)
+  clearCallTimersAndMedia(peerId)
+  notifyCallListeners()
+}
+
+/**
+ * `call-q` receive path: mute → parse → the 30/min/peer cap → the live,
+ * callId-matched session → the nudge is stored as a sending-tier CEILING
+ * (latest wins, a higher one lifts) and the tier is re-applied at once.
+ */
+function handleCallQuality(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isMuted(connection, peerId)) return
+  const payload = parseCallQuality(data)
+  if (payload === null) return
+  if (!consumeRollingBudget(connection.callQTimes, peerId, CALL_Q_RATE_CAP, RATE_WINDOW_MS)) {
+    return
+  }
+  const session = callSessions.get(peerId)
+  if (session === undefined || session.callId !== payload.callId) return
+  if (session.phase !== 'connecting' && session.phase !== 'active') return
+  callNudgeCeilings.set(peerId, payload.tier)
+  applyEffectiveCallTier(peerId)
+  notifyCallListeners()
+}
+
+/**
+ * The room's inbound-stream delivery: the metadata must be a plain object
+ * carrying the callId of THIS peer's live connecting session — a stream whose
+ * metadata matches no live call is ignored, never rendered (R7). A matching
+ * stream becomes the remote leg and the session goes active when both
+ * directions are attached.
+ */
+function handleCallPeerStream(
+  connection: RoomInternals,
+  stream: MediaStream,
+  context: { peerId: string; metadata?: unknown },
+): void {
+  const metadata = context.metadata
+  const callId =
+    typeof metadata === 'object' &&
+    metadata !== null &&
+    typeof (metadata as { callId?: unknown }).callId === 'string'
+      ? (metadata as { callId: string }).callId
+      : null
+  if (callId === null) return
+  const session = callSessions.get(context.peerId)
+  if (session === undefined || session.callId !== callId || session.phase !== 'connecting') return
+  const media = callMedia.get(context.peerId)
+  if (media === undefined) return
+  media.remote = stream
+  resolveCallVideoSender(connection, context.peerId)
+  tryFoldCallMediaEstablished(context.peerId)
+  notifyCallListeners()
+}
+
+// ---------------------------------------------------------------------------
+// Media attach and the active transition
+// ---------------------------------------------------------------------------
+
+/** Best-effort targeted attach of the local stream with the call metadata. */
+function attachCallLocalStream(connection: RoomInternals, peerId: string, callId: string): void {
+  const media = callMedia.get(peerId)
+  if (media === undefined) return
+  try {
+    void Promise.resolve(
+      connection.trystero.addStream(media.local, {
+        target: peerId,
+        metadata: { callId, kind: 'call' },
+      }),
+    ).catch(() => {
+      // Channel closed mid-handshake — best-effort, like every directed send.
+    })
+  } catch {
+    // Fake transports in tests may throw synchronously; same policy.
+  }
+}
+
+/** Resolves the bound peer connection's video sender once, for the ceilings. */
+function resolveCallVideoSender(connection: RoomInternals, peerId: string): void {
+  const media = callMedia.get(peerId)
+  if (media === undefined || media.videoSender !== null) return
+  try {
+    const peerConnection = connection.trystero.getPeers()[peerId]?.connection ?? null
+    if (peerConnection === null || typeof peerConnection.getSenders !== 'function') return
+    media.videoSender =
+      peerConnection.getSenders().find((sender) => sender.track?.kind === 'video') ?? null
+  } catch {
+    // An unusable handle leaves the sender unresolved: the ceiling step is
+    // omitted honestly, never guessed.
+  }
+}
+
+/**
+ * The active transition: both directions' streams are attached while the
+ * session is connecting → the fold stamps `activeAt`, the ladder opens (the
+ * granted media's tier), the ~2 s stats loop arms and the starting tier
+ * applies at once.
+ */
+function tryFoldCallMediaEstablished(peerId: string): void {
+  const session = callSessions.get(peerId)
+  if (session === undefined || session.phase !== 'connecting') return
+  const media = callMedia.get(peerId)
+  if (media === undefined || media.remote === null) return
+  const now = Date.now()
+  const next = reduceCallSession(session, { kind: 'media-established', at: now }, now)
+  if (next === null || next === session) return
+  callSessions.set(peerId, next)
+  ensureCallLadder(peerId, next.grantedMedia)
+  startCallStatsLoop(peerId)
+  applyEffectiveCallTier(peerId)
+}
+
+// ---------------------------------------------------------------------------
+// The ~2 s quality loop (extends the #295/#321 sampler — ONE parse path)
+// ---------------------------------------------------------------------------
+
+function startCallStatsLoop(peerId: string): void {
+  if (callStatsLoops.has(peerId)) return
+  const id = setInterval(() => {
+    void runCallStatsTick(peerId)
+  }, CALL_STATS_INTERVAL_MS)
+  callStatsLoops.set(peerId, id)
+}
+
+/**
+ * One loop tick: the live session's bound connection is sampled through the
+ * SHARED `samplePeerStatsReport` guard (never a second parse path), the
+ * parsed report diffs against the previous sample, the judge classifies and
+ * the ladder steps — then the effective tier applies and a sustained-bad
+ * verdict nudges the peer. A tick with no determinable evidence (no peer
+ * connection — the offline case —, a throwing sample, a report with nothing
+ * readable) yields NO decision (R7): the loop keeps ticking, honest zeros
+ * stay absent.
+ */
+async function runCallStatsTick(peerId: string): Promise<void> {
+  const session = callSessions.get(peerId)
+  if (session === undefined || session.phase !== 'active') {
+    stopCallStatsLoop(peerId)
+    return
+  }
+  const connection = callConnections.get(peerId)
+  // A room torn down mid-call yields no evidence: the tick skips, it never
+  // decides (the `sampleStatsWireBytes` mold).
+  if (connection === undefined || connections.get(connection.roomId) !== connection) return
+  let peerConnection: RTCPeerConnection | null = null
+  try {
+    peerConnection = connection.trystero.getPeers()[peerId]?.connection ?? null
+  } catch {
+    peerConnection = null
+  }
+  if (peerConnection === null) return
+  const report = await samplePeerStatsReport(peerConnection)
+  // The await raced an end/teardown: the session's fate is re-checked.
+  const live = callSessions.get(peerId)
+  if (live === undefined || live.phase !== 'active') return
+  if (report === null) return
+  const sample = parseCallStatsReport(report, callPrevSamples.get(peerId) ?? null)
+  if (sample === undefined) return
+  callPrevSamples.set(peerId, sample)
+  const verdict = judgeCallSample(sample)
+  callLastVerdicts.set(peerId, verdict)
+  const now = Date.now()
+  const current =
+    callLadders.get(peerId) ??
+    initialLadderState(live.grantedMedia === 'av' ? 'high' : 'audio-only', now)
+  // Sustained bad evidence = this verdict makes the streak reach the
+  // ladder's own drop point (two consecutive bad samples) — checked BEFORE
+  // the step, whose drop resets the streak.
+  const sustainedBad = verdict === 'bad' && current.badStreak + 1 >= 2
+  const ladder = stepCallLadder(current, verdict, now)
+  callLadders.set(peerId, ladder)
+  applyEffectiveCallTier(peerId)
+  // Receiver nudge: sustained bad evidence tells the PEER to ease its
+  // sending — the tier one below the effective tier this side just applied
+  // (the symmetric ladders' honest local proxy of the peer's sending state),
+  // or the audio-only floor itself. Directed at the counterpart, never
+  // broadcast.
+  if (sustainedBad) {
+    sendCallQualityNudge(connection, peerId, live.callId)
+  }
+  notifyCallListeners()
+}
+
+/** Sends the directed `call-q` nudge for a sustained-bad verdict. */
+function sendCallQualityNudge(connection: RoomInternals, peerId: string, callId: string): void {
+  const applied = callAppliedTiers.get(peerId) ?? callLadders.get(peerId)?.tier ?? 'audio-only'
+  const index = TIER_ORDER.indexOf(applied)
+  const nudged = TIER_ORDER[Math.max(0, index - 1)]
+  safeSend(connection.actions['call-q'], { callId, tier: nudged } satisfies CallQualityPayload, {
+    target: peerId,
+  })
+}
+
+/**
+ * The tier that must ACTUALLY apply: the manual preference clamps the
+ * ladder's tier (`'auto'` follows it, a named tier pins it exactly), then
+ * the peer's nudge ceiling takes the LOWER of the two in `TIER_ORDER` — the
+ * nudged tier is a ceiling, and a newer higher nudge lifts the clamp.
+ */
+function effectiveCallTier(peerId: string, ladderTier: CallTier): CallTier {
+  let tier = effectiveTier(callQualityPref, ladderTier)
+  const ceiling = callNudgeCeilings.get(peerId)
+  if (ceiling !== undefined) {
+    const clamped: CallTier | undefined =
+      TIER_ORDER[Math.min(TIER_ORDER.indexOf(tier), TIER_ORDER.indexOf(ceiling))]
+    if (clamped !== undefined) tier = clamped
+  }
+  return tier
+}
+
+/** Applies the effective tier when it CHANGED (first application included). */
+function applyEffectiveCallTier(peerId: string): void {
+  const session = callSessions.get(peerId)
+  if (session === undefined || session.phase !== 'active') return
+  const ladder = callLadders.get(peerId)
+  if (ladder === undefined) return
+  const tier = effectiveCallTier(peerId, ladder.tier)
+  if (callAppliedTiers.get(peerId) === tier) return
+  callAppliedTiers.set(peerId, tier)
+  applyCallTierToMedia(peerId, tier)
+}
+
+/**
+ * Applies one tier to the live media: the video track's enabled flip (the
+ * `audio-only` floor drops video at zero bandwidth, no renegotiation; a
+ * recovery re-enables), the capture constraints (`applyConstraints`, guarded)
+ * and the sender ceiling (`encodings[0].maxBitrate` +
+ * `degradationPreference: 'maintain-framerate'` via `setParameters`,
+ * guarded). AUDIO parameters are never touched (R9): audio never drops, and
+ * native Opus adapts on its own. Every failed step is omitted honestly —
+ * never a crash.
+ */
+function applyCallTierToMedia(peerId: string, tier: CallTier): void {
+  const media = callMedia.get(peerId)
+  if (media === undefined) return
+  const config = CALL_TIERS[tier]
+  const videoTrack = media.local.getVideoTracks()[0] ?? null
+  if (videoTrack !== null) {
+    if (!config.video) {
+      try {
+        videoTrack.enabled = false
+      } catch {
+        // A dead track is left as-is — the next tier change retries.
+      }
+    } else {
+      try {
+        videoTrack.enabled = true
+      } catch {
+        // Same policy.
+      }
+      if (config.maxHeight !== undefined || config.maxFps !== undefined) {
+        try {
+          void Promise.resolve(
+            videoTrack.applyConstraints({ height: config.maxHeight, frameRate: config.maxFps }),
+          ).catch(() => {
+            // A failed capture clamp is omitted honestly.
+          })
+        } catch {
+          // Same policy for synchronous fakes.
+        }
+      }
+    }
+  }
+  const sender = media.videoSender
+  if (sender !== null && config.video && typeof config.maxVideoBitrate === 'number') {
+    try {
+      const parameters = sender.getParameters()
+      const encoding: RTCRtpEncodingParameters | undefined = parameters.encodings[0]
+      if (encoding !== undefined) {
+        encoding.maxBitrate = config.maxVideoBitrate
+        parameters.degradationPreference = 'maintain-framerate'
+        void Promise.resolve(sender.setParameters(parameters)).catch(() => {
+          // A failed ceiling is omitted honestly.
+        })
+      }
+    } catch {
+      // Same policy for synchronous fakes.
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Teardown — every ending funnels through the same cleanup
+// ---------------------------------------------------------------------------
+
+/**
+ * The media/timer/map cleanup of a call whose session fold already happened
+ * (or needed none): stops EVERY track of the local and the remote stream,
+ * removes the local stream best-effort, clears the ring timer and the stats
+ * loop and deletes the per-peer engine entries. The SESSION ROW survives
+ * (the UI's transient "Call ended · duration" line) — deleting it is the
+ * caller's explicit decision (a cancelled/declined ring leaves no session).
+ * Idempotent: late calls (the hangup terminator) contribute nothing.
+ */
+function clearCallTimersAndMedia(peerId: string): void {
+  clearCallTimer(peerId)
+  stopCallStatsLoop(peerId)
+  const connection = callConnections.get(peerId)
+  const media = callMedia.get(peerId)
+  if (media !== undefined) {
+    for (const stream of [media.local, media.remote]) {
+      if (stream === null) continue
+      try {
+        for (const track of stream.getTracks()) track.stop()
+      } catch {
+        // A fake/dead stream contributes nothing to stop.
+      }
+    }
+    if (connection !== undefined) {
+      try {
+        connection.trystero.removeStream(media.local, { target: peerId })
+      } catch {
+        // Best-effort: the transport may be gone already.
+      }
+    }
+  }
+  callMedia.delete(peerId)
+  callLadders.delete(peerId)
+  callPrevSamples.delete(peerId)
+  callNudgeCeilings.delete(peerId)
+  callAppliedTiers.delete(peerId)
+  callLastVerdicts.delete(peerId)
+  callConnections.delete(peerId)
+}
+
+/**
+ * Ends a call locally, folding the terminal event while the session is still
+ * live (`local-hangup` → 'hung-up', `call-failed` → 'failed'), then the
+ * shared cleanup. Sends nothing — senders dispatch their own action first.
+ */
+function endCallLocally(peerId: string, fold: 'local-hangup' | 'call-failed' | null): void {
+  if (fold !== null) {
+    const session = callSessions.get(peerId)
+    if (session !== undefined) {
+      const now = Date.now()
+      const next = reduceCallSession(session, { kind: fold, at: now }, now)
+      if (next !== null && next !== session) callSessions.set(peerId, next)
+    }
+  }
+  clearCallTimersAndMedia(peerId)
+  notifyCallListeners()
+}
+
+/** The sweep half of `teardownConnection`: every call riding THIS connection. */
+function endCallsBoundToConnection(connection: RoomInternals): void {
+  for (const [peerId, bound] of [...callConnections]) {
+    if (bound !== connection) continue
+    endCallLocally(peerId, 'call-failed')
+  }
+}
+
+/**
+ * The full-sweep half shared by the panic wipe (`abortAllRooms`) and identity
+ * regeneration: every live call ends 'failed' (the wire identity or the whole
+ * session is gone), and the ENDED rows, the cooldowns and the hints die too —
+ * state announced under the old identity or the wiped session is meaningless
+ * afterwards.
+ */
+function endAllCallsOnSweep(): void {
+  for (const peerId of [...callSessions.keys()]) {
+    endCallLocally(peerId, 'call-failed')
+  }
+  callSessions.clear()
+  callCooldowns.clear()
+  callHints.clear()
+  notifyCallListeners()
+}
+
+// ---------------------------------------------------------------------------
+// Engine snapshot seam (plain data only — the §12.9 R1 parity)
+// ---------------------------------------------------------------------------
+
+/** The engine's read-out for the UI (task 5 renders it; R1: plain data). */
+export interface CallEngineSnapshot {
+  /** Every session row by peerId, ended rows included. */
+  readonly sessions: Readonly<Record<string, CallSession>>
+  /** The ONE live call's peer, when any exists. */
+  readonly livePeerId: string | null
+  /** The live media refs the UI renders via `srcObject` (never the tracks). */
+  readonly media: Readonly<Record<string, { local: MediaStream | null; remote: MediaStream | null }>>
+  /** The live call's local track states; null when no live call or track. */
+  readonly micEnabled: boolean | null
+  readonly cameraEnabled: boolean | null
+  /** Per-peer quality read-out: the applied tier, the pref, the last verdict. */
+  readonly quality: Readonly<
+    Record<
+      string,
+      { tier: CallTier; pref: CallQualityPref; verdict: SampleVerdict | null; parked: boolean; nudged: boolean }
+    >
+  >
+  /** The honest ring-timeout hints (task 4 renders the "older build" line). */
+  readonly hints: Readonly<Record<string, 'timeout' | null>>
+}
+
+/**
+ * The engine's read-out, rebuilt on every read (no live references): the
+ * session snapshots, the media refs the UI renders via `srcObject`, the
+ * track toggles, the per-peer quality state and the hints. No RTC surface
+ * and no MediaStream tracks escape (R1, the §12.9 parity).
+ */
+export function getCallSnapshot(): CallEngineSnapshot {
+  const sessions: Record<string, CallSession> = {}
+  for (const [peerId, session] of callSessions) sessions[peerId] = session
+  const media: Record<string, { local: MediaStream | null; remote: MediaStream | null }> = {}
+  for (const [peerId, handles] of callMedia) {
+    media[peerId] = { local: handles.local, remote: handles.remote }
+  }
+  const quality: Record<
+    string,
+    { tier: CallTier; pref: CallQualityPref; verdict: SampleVerdict | null; parked: boolean; nudged: boolean }
+  > = {}
+  for (const [peerId, ladder] of callLadders) {
+    quality[peerId] = {
+      tier: callAppliedTiers.get(peerId) ?? ladder.tier,
+      pref: callQualityPref,
+      verdict: callLastVerdicts.get(peerId) ?? null,
+      parked: ladder.parked,
+      nudged: callNudgeCeilings.has(peerId),
+    }
+  }
+  const hints: Record<string, 'timeout' | null> = {}
+  for (const [peerId, hint] of callHints) hints[peerId] = hint
+  const livePeerId = findLiveCallPeer()
+  let micEnabled: boolean | null = null
+  let cameraEnabled: boolean | null = null
+  if (livePeerId !== null) {
+    const handles = callMedia.get(livePeerId)
+    if (handles !== undefined) {
+      const audioTrack = handles.local.getAudioTracks()[0] ?? null
+      const videoTrack = handles.local.getVideoTracks()[0] ?? null
+      micEnabled = audioTrack !== null ? audioTrack.enabled : null
+      cameraEnabled = videoTrack !== null ? videoTrack.enabled : null
+    }
+  }
+  return { sessions, livePeerId, media, micEnabled, cameraEnabled, quality, hints }
+}
+
+/**
+ * Test-only reset: the engine starts pristine — sessions, cooldowns, ladders,
+ * media handles, timers, listeners, the injected factory and the preference.
+ * Never call from production code.
+ */
+function resetCallEngineState(): void {
+  for (const peerId of [...callTimers.keys()]) clearCallTimer(peerId)
+  for (const peerId of [...callStatsLoops.keys()]) stopCallStatsLoop(peerId)
+  callSessions.clear()
+  callCooldowns.clear()
+  callLadders.clear()
+  callPrevSamples.clear()
+  callNudgeCeilings.clear()
+  callMedia.clear()
+  callConnections.clear()
+  callAppliedTiers.clear()
+  callLastVerdicts.clear()
+  callHints.clear()
+  callListeners.clear()
+  callQualityPref = 'auto'
+  setCallMediaStreamFactory(null)
+}
+
+/**
+ * Module-load wiring (the fileTransfer.ts mold): identity regeneration ends
+ * every call — the media paths and every peerId were announced under the OLD
+ * identity's transport peers, so nothing of the call survives the RF-07
+ * sweep (zero live tracks left). Wiring, never disposable listener state.
+ */
+onSessionIdentityRegenerated(function endCallsOnIdentityRegeneration() {
+  endAllCallsOnSweep()
+})
+
 function teardownConnection(connection: RoomInternals): void {
   disarmErrorHeuristic(connection)
   // Issue #103 (spec §12.4) — the room's file-transfer host dies with the
@@ -6089,6 +7273,12 @@ function teardownConnection(connection: RoomInternals): void {
     clearInterval(connection.typingTimer)
     connection.typingTimer = null
   }
+  // Issue #320 (task 2) — every call whose sending path was THIS connection
+  // dies with it (room leave, the panic wipe's per-room pass, the test
+  // reset): 'call-failed' folded honestly, every live track stopped, no
+  // packets to a departing transport. The room's inbound-stream subscription
+  // detaches too.
+  endCallsBoundToConnection(connection)
   // Issue #142 — 0.27 subscriptions detach through their handles (the old
   // null-assignable listener properties are gone). Issue #295 — the room's
   // onError subscription detaches the same way: no diagnostics fire for a
@@ -6096,6 +7286,7 @@ function teardownConnection(connection: RoomInternals): void {
   connection.unsubscribePeerJoin()
   connection.unsubscribePeerLeave()
   connection.unsubscribeError()
+  connection.unsubscribePeerStream()
 }
 
 /**
@@ -6150,6 +7341,11 @@ export function resetManagerForTests(): void {
   // Issue #103 — the engine's records, sessions, hosts, rate budgets and
   // seams die with the manager's state: tests start pristine.
   resetFileTransfersForTests()
+  // Issue #320 (task 2) — the call engine starts pristine too: sessions,
+  // cooldowns, ladders, media handles, timers, listeners, the injected media
+  // factory and the quality pref (the teardown loop above already ended the
+  // calls bound to each connection; the explicit reset guarantees it).
+  resetCallEngineState()
   // Issue #321 (task 2) — re-install the stats engine's module-load wiring
   // into the transfer listeners the reset above cleared (the onReact mold).
   installStatsFileTransferWiring()
@@ -6204,6 +7400,10 @@ export function abortAllRooms(): void {
   // fold, the session start stamp, the net reading and the enable gate (the
   // settings reset that follows lands the HUD back at its default OFF).
   resetStatsEngineState(true)
+  // Issue #320 (task 2, R2) — the panic kills every live call in the same
+  // stroke (zero live tracks left) and takes the ended rows, the cooldowns
+  // and the hints with it: a wiped session owes nobody a call card.
+  endAllCallsOnSweep()
 }
 
 /**
