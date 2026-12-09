@@ -8,6 +8,25 @@ The build uses a **relative base** (`base: './'` in `vite.config.ts`): all asset
 
 `npm run build` also emits `sw.js` with a content-hashed precache of that exact build (a tiny Vite plugin injects the file list and the `gritos-shell-v…` cache version at build time). Served from `./sw.js`, its scope covers subpath deployments; the shell — document, manifest, icons and hashed assets — is answered cache-first, while anything cross-origin (the `wss:` relay sockets first among them) passes through untouched and is never cached. On a new deploy the updated worker installs and **waits**; on the visitor's next visit a local toast ("New version available") offers "Reload", whose reload activates the new version and deletes the previous caches. There is no `skipWaiting` and no silent swap: an open session keeps running the version it loaded until the user reloads. `npm run dev` stays SW-free (the worker is production-only, mirroring the dev-only CSP strip). Service workers share the HTTPS requirement of the secure context — they simply do not register over plain HTTP. **iOS Safari caveat:** add-to-home-screen works, but iOS has no install prompt and other PWA gaps (occasional service-worker quirks), so treat iOS as best-effort/partial support.
 
+## The Trystero appId is the peer-discovery namespace (issue #325)
+
+The appId comes from `VITE_TRYSTERO_APP_ID` (`.env` or the build environment — see `.env.example`), is **baked into the bundle at build time**, and _is_ Trystero's peer-discovery namespace: two deployments built with different values connect to their relays fine and then never discover each other — every tab sits at "0 peers" forever, with no error anywhere. A **missing** value is loud (joins fail at runtime with a clear error, issue #90); a **wrong-but-present** value is silent — that is the exact fork risk this section exists to prevent.
+
+Every `vite build` therefore logs the value it is about to bake — read that line to know what a bundle carries:
+
+```
+appId baked into this bundle: <value> — builds with a different value cannot discover these peers
+```
+
+Two build environments are guarded: one that exports the vitest fixture value `gritos-app-v1` **fails outright** (that literal is the test suite's contamination fingerprint — vitest exports its `test.env` into `process.env`, and Vite resolves `process.env` with the highest priority over `.env`); a build with no value at all logs a warning, and its joins fail at runtime.
+
+To verify an already-built `dist/`, grep the bundle — the value ships as a string literal, so it survives minification:
+
+```bash
+grep -rlo '<your-app-id>' dist/assets/ | head -1   # present = baked into this build
+grep -rl 'gritos-app-v1' dist/assets/              # must find nothing: the fixture value never ships
+```
+
 ## Hosts
 
 **GitHub Pages**
