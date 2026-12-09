@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as manager from '../src/lib/p2p/roomManager'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { useAppStore } from '../src/stores/useAppStore'
 import {
   CALL_INVITE_RATE_CAP,
   CALL_Q_RATE_CAP,
@@ -133,10 +134,20 @@ async function introducePeer(room: FakeTrysteroRoom, id = 'peer-1', nick = 'peer
   const peer = await makeFakeRemotePeer(id)
   await fakePeerJoins(room, peer, { nick })
   // The keys handler lands peerKeyFps through an async computeFingerprint
-  // tail (real event-loop crypto, not a fake-timer tick) — flush twice so
-  // the mute gate and every keys-derived read see it.
-  await flushMicrotasks()
-  await flushMicrotasks()
+  // tail (real Web Crypto, resolved off the fake-timer clock): flushing
+  // microtasks is not enough — under load the digest can still be pending,
+  // and keys-derived reads like the mute gate would silently miss the peer.
+  // The observable landing signal is the store's peer row, which carries
+  // the fingerprint in the same `.then()` that fills peerKeyFps.
+  await vi.waitFor(
+    () =>
+      expect(
+        Object.values(useAppStore.getState().rooms)
+          .flatMap((roomState) => roomState.peers)
+          .find((stored) => stored.id === peer.id)?.fingerprint,
+      ).toBe(peer.fingerprint),
+    { timeout: 5_000 },
+  )
   return peer
 }
 
