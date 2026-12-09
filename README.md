@@ -15,7 +15,7 @@ other through public Nostr relays — and disappear when the tabs do.
 [![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Zustand](https://img.shields.io/badge/Zustand-5-fa8072)](https://github.com/pmndrs/zustand)
-[![WebRTC P2P](https://img.shields.io/badge/P2P-Trystero_·_WebRTC-F55D5D)](https://github.com/tinychat/trystero)
+[![WebRTC P2P](https://img.shields.io/badge/P2P-Trystero_·_WebRTC-F55D5D)](https://github.com/dmotz/trystero)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5_26-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-21c05d)](https://github.com/juliangt/gritos/issues)
 
@@ -67,6 +67,7 @@ A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling 
 - **Relay picker at first run** — a collapsed "Relays" disclosure on the home screen: keep the bundled defaults or pick your own discovery relays before the first connection exists (catalog checkboxes or hand-added `wss://` URLs, up to 5); a chosen list replaces the defaults and persists instantly.
 - **Setup QR** — share your network setup, not your secrets: a Settings → Network generator packs your relays, credential-free ICE servers and the auto-join preference (plus an optional room name) into a static `#setup=` link or QR that preloads another device's first visit. Scanning discloses exactly what it would change and writes nothing until confirmed; room passwords and TURN credentials never enter a link; PNG download + native share; origin-locked to the deployment — a printed code stops working if the domain moves.
 - **Privacy controls** — mute by fingerprint, panic wipe, identity regeneration, transport-identity reset; only five `gritos:*` keys ever touch `localStorage`.
+- **About tab** — what gritos is and what it is not: the principles, the honest limits, and every library the bundle ships with its MIT notice, inside Settings; the standalone notice file ships next to the app.
 - **Installable PWA** — offline app shell, exact connection states, explicit "new version available" toast.
 
 Every guarantee, cap and edge case is spelled out in the **[feature reference](docs/features.md)**.
@@ -77,7 +78,7 @@ Gritos speaks English and Spanish (issue #119). On first boot the UI follows you
 
 ## How it works
 
-1. **Discover** — [Trystero](https://github.com/tinychat/trystero) (nostr strategy, exact-pinned) introduces peers through public Nostr relays (NIP-01) over `wss:`. Only the handshake touches a relay — the room name is hashed to an opaque id first.
+1. **Discover** — [Trystero](https://github.com/dmotz/trystero) (nostr strategy, exact-pinned) introduces peers through public Nostr relays (NIP-01) over `wss:`. Only the handshake touches a relay — the room name is hashed to an opaque id first.
 2. **Connect** — application traffic flows over direct WebRTC data channels, DTLS-encrypted by the browser. Each room is a full mesh, comfortable up to ~15 peers.
 3. **Encrypt** — password rooms derive keys with PBKDF2-SHA-256 (600k iterations); DMs use an identity-bound key agreement (session-ephemeral ECDH P-256 plus identity×ephemeral terms) + AES-256-GCM, so recorded DM history becomes undecryptable when the session ends (against classical adversaries — the [post-quantum status](#post-quantum-status) section below documents the gap and its pending fix).
 4. **Persist (almost) nothing** — room passwords and all message content stay memory-only. The whole on-disk footprint is five `gritos:*` settings keys in `localStorage` plus an IndexedDB vault wrapping the private key, encrypted at rest — and if browser storage ever failed at save time, the Privacy tab says so until the key is re-encrypted automatically on the next start (issue #155). The transport identity is ephemeral (issue #154): no device signing key is persisted, the panic wipe clears any record an older build left behind, and Settings → Privacy offers a confirm-guarded "Reset transport identity" control — details in the [security model](docs/security.md#transport-identity-issues-142-154).

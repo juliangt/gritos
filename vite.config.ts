@@ -25,6 +25,10 @@ function stripCspMetaInDev(): Plugin {
  * phase 2), enumerated explicitly. If public/ gains a shell-relevant file
  * it must be added here — tests/buildOutput.test.ts asserts this list
  * matches the served files of dist/ exactly, so an omission fails CI.
+ * `./third-party-notices.txt` (issue #289, task 2) is the generated
+ * third-party notice document: precaching it keeps the offline shell
+ * carrying the third-party licenses, and its bytes fold into the cache
+ * version digest below like every other served file.
  */
 const SW_PUBLIC_ASSETS = [
   './manifest.webmanifest',
@@ -32,6 +36,7 @@ const SW_PUBLIC_ASSETS = [
   './favicon-32.png',
   './apple-touch-icon.png',
   './robots.txt',
+  './third-party-notices.txt',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-192.png',

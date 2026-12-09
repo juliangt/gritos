@@ -2,7 +2,16 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
 import { NetworkErrorBanner } from '../src/components/chat/NetworkErrorBanner'
@@ -39,10 +48,10 @@ import { installFakeIndexedDB } from './fakeIndexedDB'
 
 /**
  * M5 (RF-07/RF-08/RF-10): the settings modal with the Network / Privacy /
- * Appearance tabs — exact English control wording, instant persistence to
- * the stores, inline validation errors, the permission flow, identity
- * regeneration, the panic double confirmation and the nickname change with
- * persistence + presence re-announce.
+ * Appearance / About tabs — exact English control wording, instant
+ * persistence to the stores, inline validation errors, the permission flow,
+ * identity regeneration, the panic double confirmation and the nickname
+ * change with persistence + presence re-announce.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -111,7 +120,7 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
     )
   }
 
-  it('opens from the header gear (shared settings seam) and shows the three tabs', () => {
+  it('opens from the header gear (shared settings seam) and shows the four tabs', () => {
     render(<HeaderWithSharedSettings />)
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
 
@@ -120,6 +129,7 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
     expect(screen.getByRole('tab', { name: 'Network' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Privacy' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Appearance' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'About' })).toBeInTheDocument()
     // Audit F2 — the nickname editor is no longer a strip above the tabs:
     // it only renders inside the Appearance tabpanel (see the Profile suite).
     expect(screen.queryByLabelText('Your nickname')).not.toBeInTheDocument()
@@ -150,6 +160,10 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
     openTab('Appearance')
     expect(screen.getByRole('radio', { name: 'System' })).toBeChecked()
 
+    // Issue #289 — the fourth tab: About renders its philosophy section.
+    openTab('About')
+    expect(screen.getByText(en['about.philosophyHeading'])).toBeInTheDocument()
+
     openTab('Network')
     expect(screen.getByText('Auto-join #lobby on start')).toBeInTheDocument()
   })
@@ -159,6 +173,7 @@ describe('Tabs pattern — APG (audit A6)', () => {
   const NETWORK_ID = 'settings-tab-network'
   const PRIVACY_ID = 'settings-tab-privacy'
   const APPEARANCE_ID = 'settings-tab-appearance'
+  const ABOUT_ID = 'settings-tab-about'
   const PANEL_ID = 'settings-tabpanel'
 
   function tab(name: string): HTMLElement {
@@ -171,12 +186,14 @@ describe('Tabs pattern — APG (audit A6)', () => {
     const network = tab('Network')
     const privacy = tab('Privacy')
     const appearance = tab('Appearance')
+    const about = tab('About')
 
     // Stable per-tab ids, every tab wired to the single panel.
     expect(network).toHaveAttribute('id', NETWORK_ID)
     expect(privacy).toHaveAttribute('id', PRIVACY_ID)
     expect(appearance).toHaveAttribute('id', APPEARANCE_ID)
-    for (const element of [network, privacy, appearance]) {
+    expect(about).toHaveAttribute('id', ABOUT_ID)
+    for (const element of [network, privacy, appearance, about]) {
       expect(element).toHaveAttribute('aria-controls', PANEL_ID)
     }
 
@@ -187,6 +204,8 @@ describe('Tabs pattern — APG (audit A6)', () => {
     expect(privacy).toHaveAttribute('tabindex', '-1')
     expect(appearance).toHaveAttribute('aria-selected', 'false')
     expect(appearance).toHaveAttribute('tabindex', '-1')
+    expect(about).toHaveAttribute('aria-selected', 'false')
+    expect(about).toHaveAttribute('tabindex', '-1')
   })
 
   it('the panel is the controlled tabpanel: id, active-tab label, focusable', () => {
@@ -200,6 +219,10 @@ describe('Tabs pattern — APG (audit A6)', () => {
     // The label follows the selection (aria-labelledby → the active tab id).
     openTab('Privacy')
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', PRIVACY_ID)
+
+    // Issue #289 — the fourth tab labels the panel just the same.
+    openTab('About')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', ABOUT_ID)
   })
 
   it('ArrowRight/ArrowLeft move selection AND focus together, with wrap-around', () => {
@@ -219,15 +242,22 @@ describe('Tabs pattern — APG (audit A6)', () => {
     expect(tab('Appearance')).toHaveFocus()
     expect(tab('Appearance')).toHaveAttribute('aria-selected', 'true')
 
-    // Wraps: Right on the last tab returns to the first.
+    // Issue #289 — the walk now traverses the fourth tab too.
     fireEvent.keyDown(tab('Appearance'), { key: 'ArrowRight' })
+    expect(tab('About')).toHaveFocus()
+    expect(tab('About')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('About')).toHaveAttribute('tabindex', '0')
+    expect(screen.getByText(en['about.philosophyHeading'])).toBeInTheDocument()
+
+    // Wraps: Right on the last tab returns to the first.
+    fireEvent.keyDown(tab('About'), { key: 'ArrowRight' })
     expect(tab('Network')).toHaveFocus()
     expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
 
     // And Left on the first tab wraps to the last.
     fireEvent.keyDown(tab('Network'), { key: 'ArrowLeft' })
-    expect(tab('Appearance')).toHaveFocus()
-    expect(tab('Appearance')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('About')).toHaveFocus()
+    expect(tab('About')).toHaveAttribute('aria-selected', 'true')
   })
 
   it('arrows never scroll (preventDefault) and Home/End jump to the ends', () => {
@@ -241,10 +271,10 @@ describe('Tabs pattern — APG (audit A6)', () => {
     expect(right.defaultPrevented).toBe(true)
 
     fireEvent.keyDown(tab('Privacy'), { key: 'End' })
-    expect(tab('Appearance')).toHaveFocus()
-    expect(tab('Appearance')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('About')).toHaveFocus()
+    expect(tab('About')).toHaveAttribute('aria-selected', 'true')
 
-    fireEvent.keyDown(tab('Appearance'), { key: 'Home' })
+    fireEvent.keyDown(tab('About'), { key: 'Home' })
     expect(tab('Network')).toHaveFocus()
     expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
   })
@@ -756,10 +786,11 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
 
     const section = liveSection()
     // Deterministic order (by url), the url verbatim, the state text beside it.
-    expect(within(section).getAllByText(/wss:\/\//).map((row) => row.textContent)).toEqual([
-      'wss://alpha.example',
-      'wss://zeta.example',
-    ])
+    expect(
+      within(section)
+        .getAllByText(/wss:\/\//)
+        .map((row) => row.textContent),
+    ).toEqual(['wss://alpha.example', 'wss://zeta.example'])
     // Shape vocabulary (audit A8/C8): the open row's mark is the solid
     // success dot — the set's only filled circle — the closed one the
     // hollow ring; the text carries the state either way.
@@ -1384,9 +1415,9 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     // record to a v1 envelope (reported as migrated)...
     installFakeIndexedDB()
     resetKeyVaultForTests()
-    const restored = await restoreSessionIdentity(loadIdentity() as NonNullable<
-      ReturnType<typeof loadIdentity>
-    >)
+    const restored = await restoreSessionIdentity(
+      loadIdentity() as NonNullable<ReturnType<typeof loadIdentity>>,
+    )
     expect(restored.migrated).toBe(true)
 
     // ...and the notice is gone: it keys on the stored envelope shape, so
@@ -1677,7 +1708,9 @@ describe('Appearance tab (RF-07/RF-10)', () => {
     // The editor lives INSIDE the Appearance panel now — nothing renders
     // above the tabs (pinned by the shell suite on the Network tab).
     expect(within(section as HTMLElement).getByLabelText('Your nickname')).toBeInTheDocument()
-    expect(within(section as HTMLElement).getByRole('button', { name: 'Save nickname' })).toBeInTheDocument()
+    expect(
+      within(section as HTMLElement).getByRole('button', { name: 'Save nickname' }),
+    ).toBeInTheDocument()
   })
 })
 
@@ -1817,9 +1850,8 @@ describe('Busy states on long actions (audit H5)', () => {
     })
     const spy = vi
       .spyOn(subtle, 'generateKey')
-      .mockImplementation(
-        (...args: Parameters<typeof realGenerateKey>) =>
-          realGenerateKey(...args).then((keypair) => gate.then(() => keypair)),
+      .mockImplementation((...args: Parameters<typeof realGenerateKey>) =>
+        realGenerateKey(...args).then((keypair) => gate.then(() => keypair)),
       )
 
     try {

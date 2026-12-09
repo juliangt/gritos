@@ -163,7 +163,8 @@ export const es: Translations = {
   'settings.relayErrorDuplicate': 'Ese relay ya está en tu lista.',
   'settings.relayErrorFull': 'Puedes añadir hasta {max} relays.',
 
-  'settings.emptyTrackersHint': 'Lista vacía: se usan los relays Nostr predeterminados de Trystero.',
+  'settings.emptyTrackersHint':
+    'Lista vacía: se usan los relays Nostr predeterminados de Trystero.',
   'settings.emptyIceHint': 'Lista vacía: se usa la configuración ICE predeterminada de Trystero.',
   'settings.reconnectNote': 'Los cambios de red se aplican cuando las salas se reconectan.',
 
@@ -221,8 +222,9 @@ export const es: Translations = {
     'Solo las personas con la contraseña encuentran esta sala; los mensajes viajan cifrados y su nombre nunca se guarda en este navegador.',
   'settings.emptyRoomPassword': 'Escribe una contraseña para la sala cifrada',
 
-  // Phase 3 — the inline literals of the modal itself and its three tabs. The
-  // modal label/heading render the shared `common.settings` wording.
+  // Phase 3 — the inline literals of the modal itself and its four tabs
+  // (issue #289 added the fourth, Acerca de). The modal label/heading render
+  // the shared `common.settings` wording.
 
   'settings.closeAria': 'Cerrar los ajustes',
   'settings.changeNicknameLabel': 'Cambiar el apodo',
@@ -231,6 +233,7 @@ export const es: Translations = {
   'settings.tabNetwork': 'Red',
   'settings.tabPrivacy': 'Privacidad',
   'settings.tabAppearance': 'Apariencia',
+  'settings.tabAbout': 'Acerca de',
   /** Auditoría F2 — el encabezado de la sección «Perfil» de la pestaña
    * Apariencia, sobre el editor de apodo que se trasladó aquí desde la
    * tira superior de los ajustes. */
@@ -406,6 +409,113 @@ export const es: Translations = {
   'settings.installApp': 'Instalar la app',
   'settings.installAppHint':
     'Se abre en su propia ventana y con su propio icono, como una app nativa.',
+
+  // -------------------------------------------------------------------------
+  // about — the About tab of the settings modal (issue #289, task 3): the
+  // philosophy, the honest limits, the library catalogue rendered from
+  // components/about/aboutCatalog.ts and the license notice. The
+  // `about.lib*Role` keys are named by the catalogue's plain `roleKey`
+  // strings — they must match it exactly; tests/aboutCatalog.test.ts pins
+  // the namespace and tests/aboutTab.test.tsx pins that every key resolves.
+  // -------------------------------------------------------------------------
+
+  /** Philosophy — six claim-sized rows (bold lead over its one-line claim);
+   * the wording never claims more than the README does. */
+  'about.philosophyHeading': 'Qué es gritos',
+  'about.principleNoServerTitle': 'Sin servidor',
+  'about.principleNoServer':
+    'El paquete estático es toda la aplicación: nadie se sienta entre las personas que conversan.',
+  'about.principleNoAccountsTitle': 'Sin cuentas',
+  'about.principleNoAccounts':
+    'La identidad es un par de claves generado en tu navegador y un apodo.',
+  'about.principleEphemeralTitle': 'Efímero',
+  'about.principleEphemeral': 'Los mensajes viven en memoria y desaparecen al cerrar las pestañas.',
+  'about.principleEncryptedTitle': 'Cifrado',
+  'about.principleEncrypted':
+    'Transporte cifrado de navegador a navegador, más cifrado de extremo a extremo en las salas con contraseña y los mensajes directos.',
+  'about.principleOpenWebTitle': 'Web abierta',
+  'about.principleOpenWeb':
+    'Construido sobre WebRTC, Web Crypto y service workers: instalable, sin tienda de aplicaciones.',
+  'about.principleOpenSourceTitle': 'Código abierto',
+  'about.principleOpenSource':
+    'Bajo la licencia MIT, apoyado en bibliotecas que mantienen otras personas.',
+
+  /** Honest limits — each trade-off stated plainly (one line of
+   * docs/limitations.md and docs/security.md each), with its own document
+   * link beside it. */
+  'about.limitsHeading': 'Límites honestos',
+  'about.limitRelays':
+    'Los pares se presentan a través de relays públicos de Nostr de terceros: nunca llevan el contenido de los mensajes, pero quienes operan los relays ven tu dirección IP y cuándo te unes.',
+  'about.limitMeshSize':
+    'Una sala es cómoda hasta unos 15 pares: cada persona nueva multiplica la malla completa.',
+  'about.limitNoOffline':
+    'Sin entrega diferida: una pestaña cerrada es una conversación cerrada, y nada se guarda para más tarde.',
+  'about.limitNotPostQuantum':
+    'Los mensajes directos aún no son post-cuánticos: un futuro ordenador cuántico podría descifrar las sesiones grabadas hoy.',
+  'about.limitLinkSecurity': 'Leer el modelo de seguridad',
+  'about.limitLinkLimits': 'Leer las limitaciones conocidas',
+
+  /** Libraries — two real tables over the catalogue scopes (shipped vs
+   * build tooling): column headers, the not-shipped intro and the one-line
+   * roles. The 26 `about.lib*Role` lines follow the catalogue's order. */
+  'about.librariesHeading': 'Bibliotecas',
+  'about.librariesRuntimeHeading': 'En la aplicación',
+  'about.librariesBuildHeading': 'Compilación y desarrollo',
+  'about.librariesBuildIntro':
+    'Estas compilan y verifican el paquete: nunca se ejecutan en tu navegador.',
+  'about.libColumnLibrary': 'Biblioteca',
+  'about.libColumnVersion': 'Versión',
+  'about.libColumnRole': 'Qué hace aquí',
+  'about.libColumnCopyright': 'Licencia y copyright',
+  'about.libColumnLicense': 'Licencia',
+
+  /** The shipped libraries' roles (runtime scope, catalogue order). */
+  'about.libReactRole': 'Dibuja la interfaz.',
+  'about.libReactDomRole': 'Conecta React con el DOM del navegador.',
+  'about.libSchedulerRole': 'Planifica el trabajo de renderizado de React.',
+  'about.libZustandRole': 'Guarda el estado de la aplicación en stores separados.',
+  'about.libTrysteroRole':
+    'Presenta los pares a través de relays públicos de Nostr y sostiene las salas WebRTC.',
+  'about.libTrysteroCoreRole': 'El motor par a par bajo la estrategia Nostr.',
+  'about.libNobleSecp256k1Role': 'Firma los eventos de Nostr (firmas Schnorr sobre secp256k1).',
+  'about.libQrcodeGeneratorRole': 'Genera las matrices QR de invitación.',
+
+  /** The build and development tooling's roles (build scope, catalogue
+   * order; the About tab does not render these — but every key still
+   * resolves, so a catalogue rename cannot point at dead copy). */
+  'about.libViteRole': 'Compila el paquete de producción.',
+  'about.libVitePluginReactRole': 'Enseña al compilador el fast refresh de React.',
+  'about.libTypescriptRole': 'Comprueba los tipos del código.',
+  'about.libTailwindcssRole': 'Genera los estilos de utilidades.',
+  'about.libTailwindcssViteRole': 'Integra Tailwind en la compilación.',
+  'about.libEsbuildRole': 'Transpila y minifica el código durante la compilación.',
+  'about.libVitestRole': 'Ejecuta la suite de pruebas.',
+  'about.libTestingLibraryReactRole': 'Renderiza los componentes bajo prueba.',
+  'about.libTestingLibraryJestDomRole': 'Aporta los matchers de DOM con los que se comprueba.',
+  'about.libJsdomRole': 'Simula un navegador para las pruebas.',
+  'about.libEslintRole': 'Analiza el código (lint).',
+  'about.libTypescriptEslintRole': 'Aporta reglas de TypeScript al linter.',
+  'about.libEslintPluginReactHooksRole': 'Exige las reglas de los hooks de React.',
+  'about.libEslintPluginReactRefreshRole': 'Valida los límites del fast refresh.',
+  'about.libGlobalsRole': 'Aporta las variables globales del entorno que comprueba el linter.',
+  'about.libPrettierRole': 'Formatea el código.',
+  'about.libTypesReactRole': 'Definiciones de tipos de React.',
+  'about.libTypesReactDomRole': 'Definiciones de tipos de react-dom.',
+
+  /** License notice — the shared permission text renders verbatim from the
+   * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
+   * translate. */
+  'about.licenseHeading': 'Licencia',
+  'about.licenseIntro':
+    'Todas las bibliotecas anteriores viajan en el paquete bajo la licencia MIT.',
+  'about.licenseOwnLine':
+    'El propio gritos se distribuye bajo la licencia MIT — Copyright (c) 2026 Julián Garcia Tuñón.',
+
+  /** Project links — the three base URLs, each with a discernible name. */
+  'about.linksHeading': 'Enlaces del proyecto',
+  'about.linksRepository': 'Repositorio',
+  'about.linksSecurity': 'Política de seguridad',
+  'about.linksLicense': 'Licencia',
 
   // -------------------------------------------------------------------------
   // chat — the chat header/composer: the §10.3 connection-status templates,
@@ -653,7 +763,8 @@ export const es: Translations = {
   // Audit H1 — the empty room reads as a calm narrative, not a problem:
   // being first is normal, the share-the-name ask stays folded into the
   // one line.
-  'feed.emptyRoom': 'Eres la primera persona aquí — comparte el nombre de la sala para que más gente se una.',
+  'feed.emptyRoom':
+    'Eres la primera persona aquí — comparte el nombre de la sala para que más gente se una.',
   // Audit D11 — the room empty-state block's discovery sentence (ONE
   // factual line: serverless P2P, the link IS the room) and its two CTAs
   // (the header's share/QR seam).
@@ -755,9 +866,11 @@ export const es: Translations = {
   // pantalla; la clave Title es el tooltip con la frase completa. Se
   // muestran igual en DmList y en el menú del RoomSwitcher.
   'dm.manualMarkAria': 'DM manual — sin sala compartida',
-  'dm.manualMarkTitle': 'Sin sala compartida — conversación directa creada manualmente mediante invitación',
+  'dm.manualMarkTitle':
+    'Sin sala compartida — conversación directa creada manualmente mediante invitación',
   'dm.globalMarkAria': 'Canal DM global — sin sala compartida',
-  'dm.globalMarkTitle': 'Sin sala compartida — conversación directa abierta por huella a través del canal global (activación voluntaria)',
+  'dm.globalMarkTitle':
+    'Sin sala compartida — conversación directa abierta por huella a través del canal global (activación voluntaria)',
 
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
@@ -942,7 +1055,8 @@ export const es: Translations = {
     'Sala pública: este archivo no viajará protegido de extremo a extremo. Solo viaja con el cifrado estándar de la conexión (DTLS).',
 
   'files.encStateSealed': 'Cifrado de extremo a extremo.',
-  'files.encStateClear': 'Sin cifrado de extremo a extremo: solo el cifrado estándar de la conexión (DTLS).',
+  'files.encStateClear':
+    'Sin cifrado de extremo a extremo: solo el cifrado estándar de la conexión (DTLS).',
 
   'files.sendButton': 'Enviar archivo',
 
@@ -958,8 +1072,7 @@ export const es: Translations = {
   'files.refusalConcurrencyCap':
     'El destinatario ya tiene 3 transferencias en curso: espera a que termine una.',
   'files.refusalDmKeyUnavailable': 'Sin clave DM disponible: el archivo nunca viaja sin cifrar.',
-  'files.refusalKeyResolutionFailed':
-    'No se pudo resolver la clave de cifrado: no se envió nada.',
+  'files.refusalKeyResolutionFailed': 'No se pudo resolver la clave de cifrado: no se envió nada.',
 
   'files.cardsRegionLabel': 'Transferencias de archivos',
   'files.cardLabel': 'Transferencia de {fileName}',
@@ -1029,10 +1142,12 @@ export const es: Translations = {
   'qr.downloadButton': 'Descargar PNG',
   // Auditoría I4 — lenguaje llano en las dos notas QR: el alcance honesto
   // («esta misma app») sustituye a «instalación», en paralelo con en.
-  'qr.sameInstallNote': 'Este código lleva tu enlace de contacto: solo funciona dentro de esta misma app.',
+  'qr.sameInstallNote':
+    'Este código lleva tu enlace de contacto: solo funciona dentro de esta misma app.',
   'qr.title': 'Escanea para entrar en #{roomName}',
   'qr.closeAria': 'Cerrar el código QR',
-  'qr.scanNote': 'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona dentro de esta misma app.',
+  'qr.scanNote':
+    'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona dentro de esta misma app.',
 
   // -------------------------------------------------------------------------
   // setupQr — Settings → Network setup-link & QR generator (issue #279).
@@ -1168,7 +1283,8 @@ export const es: Translations = {
   'wizard.peerErrorBadBlob': 'El texto pegado no es una respuesta válida para esta invitación.',
   'wizard.peerErrorFingerprintMismatch': 'La huella de la respuesta no coincide con la esperada.',
   'wizard.peerErrorConnectTimeout': 'La conexión no se estableció a tiempo. Inténtalo de nuevo.',
-  'wizard.peerErrorIllegalTransition': 'El asistente ya no está en el estado esperado. Empieza de nuevo.',
+  'wizard.peerErrorIllegalTransition':
+    'El asistente ya no está en el estado esperado. Empieza de nuevo.',
   'wizard.peerErrorNotConnected': 'El canal no está conectado.',
   'wizard.peerErrorTooLong': 'El mensaje supera el límite de 4000 caracteres.',
 
