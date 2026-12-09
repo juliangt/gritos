@@ -356,24 +356,34 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
-  it('the open peer menu portals out of the sidebar scroll container (audit E8)', () => {
+  it('the open peer menu is an in-flow collapsible inside the pressed row (issue #335)', () => {
     seedStore()
     render(<Sidebar />)
-    fireEvent.click(screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement)
+    const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
+    fireEvent.click(trigger)
 
     const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
-    // Audit E8 — the menu used to be absolutely positioned INSIDE the
-    // sidebar's `overflow-y-auto` list wrapper, so a long peer list could
-    // clip it or demand scrolling to reach its items. Portaled to
-    // document.body, it is no longer a descendant of that scroll container
-    // (nor of the Peers section itself).
+    // Issue #335 — in the compact shell the sidebar is the drawer (fixed,
+    // z-30) and the old portaled z-10 fixed surface painted underneath it:
+    // in the DOM but never visible or clickable. The panel now renders IN
+    // FLOW, inside the sidebar's `overflow-y-auto` scroll container.
     const scrollable = screen.getByRole('region', { name: 'Peers' }).closest('.overflow-y-auto')
     expect(scrollable).not.toBeNull()
-    expect(scrollable?.contains(menu)).toBe(false)
-    // It lives directly under the portal target (body), floated by a fixed
-    // wrapper anchored to the trigger — outside every clipping context.
-    expect(menu.parentElement).toHaveStyle({ position: 'fixed' })
-    expect(menu.parentElement?.parentElement).toBe(document.body)
+    expect(scrollable?.contains(menu)).toBe(true)
+    // It is a direct child of the pressed row's <li> — no fixed portal
+    // wrapper sits between them.
+    const row = trigger.closest('li')
+    expect(row).not.toBeNull()
+    expect(menu.parentElement).toBe(row)
+    expect(menu.parentElement).not.toHaveStyle({ position: 'fixed' })
+    // The trigger announces the panel it owns.
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    expect(trigger).toHaveAttribute('aria-controls', menu.id)
+    // The in-flow panel cannot go stale: scrolling the sidebar container
+    // does NOT close it (the old floating-anchor contract closed here).
+    fireEvent.scroll(scrollable as HTMLElement)
+    expect(screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })).toBeInTheDocument()
   })
 
   it('peer menu opens with the focus on its first item and cycles it with the arrow keys (audit A7)', () => {
