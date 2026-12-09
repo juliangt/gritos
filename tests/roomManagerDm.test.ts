@@ -64,6 +64,23 @@ function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 60))
 }
 
+/** Polls `cond` until it holds (or ~2 s elapse, then fail). The availability
+ * flip's queued-DM flush runs the full deriveDmSessionKey → seal → send
+ * chain, whose tail the fixed sleep cannot bound under CI's parallel-worker
+ * load (one flaked exactly there) — wait on the observable wire effect
+ * instead, the signalChannelManager.test.ts `until` mold. */
+function until(cond: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  return new Promise((resolve, reject) => {
+    const tick = (): void => {
+      if (cond()) return resolve()
+      if (Date.now() > deadline) return reject(new Error('condition not met within 2s'))
+      setTimeout(tick, 20)
+    }
+    tick()
+  })
+}
+
 function waitForReceiptDebounce(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, manager.RECEIPT_DEBOUNCE_MS + 100))
 }
@@ -1123,7 +1140,9 @@ describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
     // DIRECTED, over the PRE-GENERATED echo id (the receipt maps onto the
     // queued row).
     await fakePeerJoins(room, A)
-    await flushMicrotasks()
+    // The flip's flush seals (async crypto) before the wire send — under CI
+    // load the fixed sleep undershoots, so wait on the observable send.
+    await until(() => dmSends(room).length >= 2)
     expect(dmSends(room)).toHaveLength(2)
     const sent = dmSends(room)[1]
     expect(sent?.options).toEqual({ target: A.id })
