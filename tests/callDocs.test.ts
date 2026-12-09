@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import spec from '../docs/spec.md?raw'
+import features from '../docs/features.md?raw'
+import limitations from '../docs/limitations.md?raw'
+import security from '../docs/security.md?raw'
+import qaChecklist from '../docs/qa-checklist.md?raw'
+import readme from '../README.md?raw'
 import {
+  CALL_ID_MAX_LENGTH,
   CALL_INVITE_RATE_CAP,
   CALL_Q_RATE_CAP,
   CALL_TIERS,
@@ -15,8 +21,8 @@ import { en } from '../src/i18n/en'
 /**
  * Release guard for issue #320 (peer voice & video calls) — the docs pin
  * started in task 4 (the §12.8 note is the BINDING CONTRACT the engine
- * tasks followed; task 6's docs sweep will extend this file with the UI
- * and QA rows). Pinned here:
+ * tasks followed) and the task-6 docs sweep extended it following the
+ * fileTransferDocs discipline. Pinned here:
  *
  *  1. the §12.8 design-note heading exists, and the §12.5 parity note ties
  *     the swarm's call rows to it,
@@ -31,8 +37,13 @@ import { en } from '../src/i18n/en'
  *     capability gate ("no addStream before an accept") wording,
  *  6. the §12.8 engine-state honesty (memory-only, "Call ended · duration"
  *     session-only line, the recorded timeout hint the UI renders),
- *  7. and the task-4 UI vocabulary pins: the en/es ended-line and timeout
- *     strings the docs name, frozen verbatim in both dictionaries.
+ *  7. the task-4 UI vocabulary pins: the en/es ended-line and timeout
+ *     strings the docs name, frozen verbatim in both dictionaries,
+ *  8. and (task 6) the docs sweep: the features.md `## Calls` section with
+ *     its guarantees and engine-interpolated figures, limitations item 15,
+ *     the security.md media note, the README bullet, the QA-320 matrix
+ *     rows, the §12.8 implemented status lead and the corrected §12.7
+ *     action-count figure.
  *
  * The markdown is read through vite's `?raw` transform (no `node:fs` — the
  * project deliberately ships no Node types), so the assertions run against
@@ -114,5 +125,110 @@ describe('call documentation (issue #320, task 4 guard)', () => {
       'La invitación agotó el tiempo — puede que el par use una versión antigua',
     )
     expect(es['call.quality.weakConnection']).toContain('solo audio')
+  })
+})
+
+describe('call documentation (issue #320, task 6 docs sweep)', () => {
+  it('adds the features.md Calls section with the consent-first premise and the surface', () => {
+    expect(features).toContain('## Calls (issue #320)')
+    expect(features).toContain('**Consent-first 1:1 calls over the connections chat already holds**')
+    expect(features).toContain('no new server, no new dependency')
+    expect(features).toContain('manual-invite DMs (issue #97) have no call surface at all')
+    expect(features).toContain('Exactly one live call locally across BOTH swarms')
+    expect(features).toContain('**The call surface**')
+    expect(features).toContain('"Call ended · duration"')
+    expect(features).toContain('"Invite timed out — they may be on an older build"')
+    expect(features).toContain('**Measured honesty**')
+    expect(features).toContain('shape + text, never color alone')
+  })
+
+  it('pins the features.md ladder figures to the engine constants', () => {
+    expect(features).toContain('**The adaptive quality ladder — fluency over fidelity**')
+    expect(features).toContain(
+      `\`low\` (≤ ${CALL_TIERS.low.maxHeight} px @ ${CALL_TIERS.low.maxFps} fps, ≤ ${
+        CALL_TIERS.low.maxVideoBitrate! / 1000
+      } kbps video)`,
+    )
+    expect(features).toContain(
+      `\`medium\` (≤ ${CALL_TIERS.medium.maxHeight} px @ ${CALL_TIERS.medium.maxFps} fps, ≤ ${
+        CALL_TIERS.medium.maxVideoBitrate! / 1000
+      } kbps video)`,
+    )
+    expect(features).toContain(
+      `\`high\` (≤ ${CALL_TIERS.high.maxHeight} px @ ${CALL_TIERS.high.maxFps} fps, ≤ ${
+        CALL_TIERS.high.maxVideoBitrate! / 1_000_000
+      } Mbps video)`,
+    )
+    // The shipped start tier: medium for an 'av' grant, audio-only for audio.
+    expect(features).toContain('A video call opens at `medium`')
+    expect(features).toContain(`\`CALL_STATS_INTERVAL_MS\` = ${CALL_STATS_INTERVAL_MS}`)
+    expect(features).toContain('**Audio never drops mid-call**')
+    expect(features).toContain("`degradationPreference: 'maintain-framerate'`")
+    expect(features).toContain('Settings → Network: Auto / Audio-only / Low / Medium / High')
+  })
+
+  it('pins the caps, gates and memory-only premise in features.md to the engine constants', () => {
+    expect(features).toContain(`the callId is 1..${CALL_ID_MAX_LENGTH} raw characters`)
+    expect(features).toContain(`${CALL_INVITE_RATE_CAP} \`call-invite\` per peer per rolling minute`)
+    expect(features).toContain(`${CALL_Q_RATE_CAP} \`call-q\` per peer per minute`)
+    expect(features).toContain(`A ring lives ${RING_TIMEOUT_MS / 1000} s (\`RING_TIMEOUT_MS\`)`)
+    expect(
+      features,
+    ).toContain(`a ${DECLINE_COOLDOWN_MS / 1000} s re-invite cooldown (\`DECLINE_COOLDOWN_MS\`)`)
+    expect(features).toContain('no recording, no persistence, no new storage key')
+    expect(features).toContain('the quality preference lives INSIDE `gritos:settings`')
+    expect(features).toContain('no media negotiation starts before a `call-accept`')
+  })
+
+  it('adds limitations item 15 with the headline call trade-offs', () => {
+    expect(limitations).toContain('15. **Call trade-offs (issue #320):**')
+    expect(limitations).toContain('no TURN is provided (BYO ICE as everywhere')
+    expect(limitations).toContain('being in a call is NOT hidden')
+    expect(limitations).toContain('Media confidentiality is DTLS-SRTP browser-to-browser')
+    expect(limitations).toContain('does NOT wrap media')
+    expect(limitations).toContain('The tab must stay open')
+    expect(limitations).toContain('Manual-invite DMs and group calls are deliberate non-goals')
+    expect(limitations).toContain('recording is incompatible with the ephemeral premise')
+  })
+
+  it('states the media confidentiality class in security.md, never implied', () => {
+    expect(security).toContain('Peer voice & video calls (issue #320) state their own class')
+    expect(security).toContain('flows DTLS-SRTP browser-to-browser between the two call peers')
+    expect(security).toContain('does **not** wrap media')
+    expect(security).toContain('stated here rather than implied')
+    expect(security).toContain('no post-quantum media claim beyond the accepted §9.6-class posture')
+    expect(security).toContain('Recording is incompatible with the ephemeral premise')
+  })
+
+  it('adds the README features bullet', () => {
+    expect(readme).toContain('**Voice & video calls**')
+    expect(readme).toContain('consent-first 1:1 calls over the existing peer connections')
+    expect(readme).toContain('adaptive quality ladder')
+  })
+
+  it('adds the calls QA matrix with all sixteen rows, honesty rows verbatim', () => {
+    expect(qaChecklist).toContain('## Calls (issue #320)')
+    for (let i = 1; i <= 16; i++) {
+      expect(qaChecklist).toContain(`| QA-320-${i} |`)
+    }
+    // The honesty-critical rows the task names, verbatim: ICE-blocked,
+    // old-build, panic wipe — plus the ladder walk and the cap row.
+    expect(qaChecklist).toContain(
+      'The call fails explicitly ("Call failed") naming the honest cause — no TURN is configured',
+    )
+    expect(qaChecklist).toContain('the caller\'s ring times out at 30 s with the older-build hint')
+    expect(qaChecklist).toContain('Every track stops immediately (camera indicator off)')
+    expect(qaChecklist).toContain('medium → low → audio-only')
+    expect(qaChecklist).toContain(
+      `the 5th invite within the minute is dropped by the ${CALL_INVITE_RATE_CAP}/min/peer cap`,
+    )
+  })
+
+  it('marks §12.8 implemented and fixes the stale §12.7 action-count figure', () => {
+    expect(spec).toContain('**Status: implemented (issue #320, tasks 1-5).**')
+    expect(spec).toContain('the registration list is pinned by `tests/roomManager.test.ts` (28 actions)')
+    expect(spec).not.toContain('(22 actions)')
+    // The shipped start tier replaced the pre-implementation guess.
+    expect(spec).toContain("The ladder opens at the granted media's tier (`medium` for `'av'`")
   })
 })
