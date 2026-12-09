@@ -1,6 +1,8 @@
 <div align="center">
 
-# <img src="public/favicon.svg" width="34" alt="gritos logo" /> gritos
+<img src="public/favicon.svg" width="80" alt="gritos logo" />
+
+# gritos
 
 ### Serverless P2P chat that runs entirely in your browser
 
