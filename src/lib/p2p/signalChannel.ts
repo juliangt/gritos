@@ -60,17 +60,44 @@ import {
   TYPING_TTL_MS,
   byFirstSentAt,
   consumeRollingBudget,
+  engineHandleCallAccept,
+  engineHandleCallCancel,
+  engineHandleCallDecline,
+  engineHandleCallHangup,
+  engineHandleCallInvite,
+  engineHandleCallPeerStream,
+  engineHandleCallQuality,
   ensureSessionIdentity,
   getSessionIdentity,
   joinAuxiliarySwarm,
   noteSignalStatsWireEvent,
   onIdentityMaterialRebroadcast,
+  registerCallTransportHost,
   registerSwarmNetWatchSurface,
   resetSignalStatsFold,
   sweepDeadUnacked,
+  unregisterCallTransportHost,
   type AuxiliarySwarmRoom,
+  type CallTransportHost,
   type UnackedEntry,
 } from './roomManager'
+import {
+  CALL_INVITE_RATE_CAP,
+  CALL_Q_RATE_CAP,
+  RATE_WINDOW_MS,
+  parseCallAccept,
+  parseCallCancel,
+  parseCallDecline,
+  parseCallHangup,
+  parseCallInvite,
+  parseCallQuality,
+  type CallAcceptPayload,
+  type CallCancelPayload,
+  type CallDeclinePayload,
+  type CallHangupPayload,
+  type CallInvitePayload,
+  type CallQualityPayload,
+} from './call'
 import {
   KNOCK_RATE_CAP,
   MAX_SIGNAL_PRESENCE,
@@ -98,6 +125,16 @@ import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFinge
  * (so the DM v3 derivation works over signal-backed channels exactly as §9.2
  * defines it) — never conversation content: DMs only flow AFTER consent,
  * inside the signal-backed DmChannel both sides open on accept.
+ *
+ * Issue #320 (task 3, spec §12.8) — the six directed `call-*` actions ride
+ * this swarm too, with the SAME names/payloads/caps/validators as the room
+ * swarm and the SAME engine state (roomManager's call engine holds every
+ * session, cooldown, ladder and media handle behind the registered
+ * `CallTransportHost` below): ONE live call locally ACROSS both swarms, one
+ * seam API, media over this swarm's own peer connections after a
+ * `call-accept` only (R6). Still not conversation content — the call
+ * control plane is signaling, gated by the same keys-derived-fp identity
+ * rule (route-nothing) and the same mute gate as every swarm surface.
  *
  * Lifecycle: join/leave is strictly bound to `Settings.globalDm` (default
  * OFF) through a module-level subscription to the settings store — the
@@ -269,16 +306,34 @@ interface InboundKnock {
 }
 
 /**
- * Issue #321 (task 2) — the swarm's action bag with the DM-transport trio
- * (`dm` / `typing` / `receipt`) carrying the stats shim's observational
- * surface: the wrapped handles expose exactly the send/onMessage pair the
- * manager touches; every other action keeps its full library type.
+ * Issue #321 (task 2) — the swarm's action bag with the stats-shimmed actions
+ * (the DM-transport trio `dm` / `typing` / `receipt`, plus — since issue #320
+ * task 3 — the six directed `call-*` actions) carrying the shim's
+ * observational surface: the wrapped handles expose exactly the send/onMessage
+ * pair the manager touches; every other action keeps its full library type.
  */
 type SignalActions = ReturnType<typeof makeSignalActions>
-type StatsShimmedSignalActions = Omit<SignalActions, 'dm' | 'typing' | 'receipt'> & {
+type StatsShimmedSignalActions = Omit<
+  SignalActions,
+  | 'dm'
+  | 'typing'
+  | 'receipt'
+  | 'call-invite'
+  | 'call-accept'
+  | 'call-decline'
+  | 'call-cancel'
+  | 'call-hangup'
+  | 'call-q'
+> & {
   dm: SwarmAction<Envelope>
   typing: SwarmAction<TypingPayload>
   receipt: SwarmAction<ReceiptPayload>
+  'call-invite': SwarmAction<CallInvitePayload>
+  'call-accept': SwarmAction<CallAcceptPayload>
+  'call-decline': SwarmAction<CallDeclinePayload>
+  'call-cancel': SwarmAction<CallCancelPayload>
+  'call-hangup': SwarmAction<CallHangupPayload>
+  'call-q': SwarmAction<CallQualityPayload>
 }
 
 interface SignalSwarm {
@@ -366,6 +421,16 @@ interface SignalSwarm {
   readonly drawClearTimes: Map<string, number[]>
   /** This tab's own catch-up ask budget, per channel key (DRAW_REQ_RATE_CAP). */
   readonly boardAskTimes: Map<string, number[]>
+  /**
+   * Issue #320 (task 3, spec §12.8) — the rolling receive-path budgets of the
+   * two capped call actions on THIS swarm: `call-invite` at
+   * `CALL_INVITE_RATE_CAP` (4/min/peer) and `call-q` at `CALL_Q_RATE_CAP`
+   * (30/min/peer), the `reactTimes`/`drawTimes` discipline verbatim (kept
+   * across peer leaves — clearing on leave would let rejoin churn reset the
+   * cap — and freed with the swarm teardown).
+   */
+  readonly callInviteTimes: Map<string, number[]>
+  readonly callQTimes: Map<string, number[]>
   receiptTimer: ReturnType<typeof setTimeout> | null
   typingTimer: ReturnType<typeof setInterval> | null
   /**
@@ -375,6 +440,12 @@ interface SignalSwarm {
    */
   readonly unsubscribePeerJoin: () => void
   readonly unsubscribePeerLeave: () => void
+  /**
+   * Issue #320 (task 3) — the swarm's inbound-stream subscription handle
+   * (call media arrives through the same peer connections the DM path
+   * holds); detached in `leaveSignalSwarm` like every 0.27 subscription.
+   */
+  readonly unsubscribePeerStream: () => void
 }
 
 /**
@@ -416,6 +487,24 @@ function makeSignalActions(room: AuxiliarySwarmRoom) {
     'draw-log': room.makeAction<SignalDrawLogPayload>('draw-log'),
     'draw-undo': room.makeAction<SignalDrawUndoPayload>('draw-undo'),
     'draw-clear': room.makeAction<SignalDrawEmptyPayload>('draw-clear'),
+    // Issue #320 (task 3, spec §12.8) — the six peer-call actions ride the
+    // signal swarm with the SAME names and payloads as the room swarm (§7.1
+    // shapes; lib/p2p/call.ts's pure parsers are the single validation gate).
+    // Same mixed-build tolerance as every additive name (§12.3's spike
+    // result: actions route by name — an old build parks these payloads
+    // without firing a handler), and the media half is SAFE with mixed
+    // builds, not just silent, through the engine's capability gate (R6):
+    // no `addStream` ever leaves this build before a `call-accept` from the
+    // peer, so a peer that never registered the call actions never receives
+    // a stream — its invites simply never arrive, and the caller's own 30 s
+    // ring timeout ends the attempt honestly (the `call-cancel` it parks is
+    // harmless). All six are DIRECTED at the call's counterpart (`target`).
+    'call-invite': room.makeAction<CallInvitePayload>('call-invite'),
+    'call-accept': room.makeAction<CallAcceptPayload>('call-accept'),
+    'call-decline': room.makeAction<CallDeclinePayload>('call-decline'),
+    'call-cancel': room.makeAction<CallCancelPayload>('call-cancel'),
+    'call-hangup': room.makeAction<CallHangupPayload>('call-hangup'),
+    'call-q': room.makeAction<CallQualityPayload>('call-q'),
   }
 }
 
@@ -427,18 +516,19 @@ type SignalDrawUndoPayload = { readonly ids: string[] }
 type SignalDrawEmptyPayload = Record<string, never>
 
 /**
- * Issue #321 (task 2, DM parity) — wraps the swarm's DM-transport trio
- * (`dm` / `typing` / `receipt`, the §12.5 `DmTransport` wire) with the same
+ * Issue #321 (task 2, DM parity) — wraps a swarm action with the same
  * observational shims the room-swarm actions carry: the outbound shim counts
  * the dispatched payload before delegating, the inbound shim counts each
  * delivered payload before the registered handler runs. `dm` counts as a
- * message AND the DM split, `typing`/`receipt` as control traffic (the room
- * classification table applies unchanged); everything folds into the
- * `signal` pseudo-room fold (see roomManager's engine section). Purely
- * observational — no action changes, no new actions (R5), and HUD-off makes
- * each shim a boolean check (R4/R6).
+ * message AND the DM split, `typing`/`receipt` as control traffic, and —
+ * since issue #320 task 3 — the six `call-*` actions count as control
+ * traffic under the same classification table; everything folds into the
+ * `signal` pseudo-room fold (see roomManager's engine section). Task 3
+ * renames the task-2 `shimSignalDmActionForStats` to this generic name: the
+ * call actions ride the SAME discipline, not a second one. Purely
+ * observational, and HUD-off makes each shim a boolean check (R4/R6).
  */
-function shimSignalDmActionForStats<T>(name: string, action: SwarmAction<T>): SwarmAction<T> {
+function shimSignalActionForStats<T>(name: string, action: SwarmAction<T>): SwarmAction<T> {
   const count = (direction: 'in' | 'out'): void => {
     noteSignalStatsWireEvent(name, direction)
   }
@@ -950,10 +1040,13 @@ function handleSignalReceipt(swarm: SignalSwarm, payload: ReceiptPayload, peerId
  * arrival effects beyond the board itself (R5).
  */
 
-/** The board gate both halves share: the sender's fp must exist and not be muted. */
-function signalBoardSenderFp(swarm: SignalSwarm, peerId: string): string | null {
+/**
+ * The sender gate the board AND call folds share (issue #320, task 3): the
+ * sender's keys-derived fp must exist and the sender must not be muted.
+ */
+function signalSenderFp(swarm: SignalSwarm, peerId: string): string | null {
   const senderFp = swarm.peerKeyFps.get(peerId)
-  if (senderFp === undefined) return null // route-nothing (issue #150): no key → no board to key
+  if (senderFp === undefined) return null // route-nothing (issue #150): no key → no identity to route
   if (isMutedFingerprint(senderFp)) return null // the mute gate, pre-parse (issue #95)
   return senderFp
 }
@@ -974,7 +1067,7 @@ function applySignalBoardOp(
 
 /** Receive path of one directed `draw {stroke}` (the room handler's gates). */
 function handleSignalDraw(swarm: SignalSwarm, data: unknown, peerId: string): void {
-  const senderFp = signalBoardSenderFp(swarm, peerId)
+  const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   const stroke = parseStroke((data as { stroke?: unknown } | null)?.stroke)
   if (stroke === null) return
@@ -989,7 +1082,7 @@ function handleSignalDraw(swarm: SignalSwarm, data: unknown, peerId: string): vo
  * members' boards for us). A peer holding no strokes answers nothing.
  */
 function handleSignalDrawRequest(swarm: SignalSwarm, data: unknown, peerId: string): void {
-  const senderFp = signalBoardSenderFp(swarm, peerId)
+  const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   if (!isDrawControlPayload(data)) return
   if (!consumeRollingBudget(swarm.drawReqTimes, peerId, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)) {
@@ -1006,7 +1099,7 @@ function handleSignalDrawRequest(swarm: SignalSwarm, data: unknown, peerId: stri
 
 /** Receive path of one directed `draw-log {batch}` catch-up answer. */
 function handleSignalDrawLog(swarm: SignalSwarm, data: unknown, peerId: string): void {
-  const senderFp = signalBoardSenderFp(swarm, peerId)
+  const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   const batch = parseDrawBatch(data)
   if (batch === null) return
@@ -1018,7 +1111,7 @@ function handleSignalDrawLog(swarm: SignalSwarm, data: unknown, peerId: string):
 
 /** Receive path of one directed `draw-undo {ids}` (author-scoped, R4). */
 function handleSignalDrawUndoOp(swarm: SignalSwarm, data: unknown, peerId: string): void {
-  const senderFp = signalBoardSenderFp(swarm, peerId)
+  const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   const ids = parseDrawUndo(data)
   if (ids === null) return
@@ -1037,7 +1130,7 @@ function handleSignalDrawUndoOp(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** Receive path of one directed `draw-clear {}` (author-scoped, R4). */
 function handleSignalDrawClearOp(swarm: SignalSwarm, data: unknown, peerId: string): void {
-  const senderFp = signalBoardSenderFp(swarm, peerId)
+  const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   if (!isDrawControlPayload(data)) return
   if (
@@ -1051,6 +1144,130 @@ function handleSignalDrawClearOp(swarm: SignalSwarm, data: unknown, peerId: stri
     return
   }
   applySignalBoardOp(swarm, senderFp, { kind: 'draw-clear' }, peerId)
+}
+
+// ---------------------------------------------------------------------------
+// Peer calls over the signal swarm (issue #320, task 3 — spec §12.8 parity)
+// ---------------------------------------------------------------------------
+
+/**
+ * The six directed `call-*` actions ride this swarm with the SAME names,
+ * payloads, validators, caps and engine folds as the room swarm (§12.8, one
+ * engine — no session logic duplicated here, R1). Each receive path runs the
+ * swarm's own gates in the tightening order: the sender gate (the
+ * keys-derived fp MUST have landed — route-nothing, issue #150: it is both
+ * the mute key and the only trustworthy sender identity — then the local
+ * mute gate BEFORE any parsing, issue #95, the `signalSenderFp` mold), then
+ * the pure validator (drop-whole, §7.3), then the swarm-level rolling cap
+ * (`callInviteTimes`/`callQTimes`), and only then the shared engine fold
+ * through the exported `engineHandleCall*` seam (the ONE copy of the
+ * state machine, the cooldowns, the busy auto-decline, the media lifecycle
+ * and the ladder — all living in roomManager). No extra consent gate is
+ * added at the engine level: a call needs the swarm joined and the peer
+ * present (the host's `isPeerPresent`), nothing more.
+ */
+
+/** The host id the swarm's call-transport adapter registers under. */
+const SIGNAL_CALL_HOST_ID = 'signal'
+
+/**
+ * Issue #320 (task 3) — the swarm's `CallTransportHost` adapter: the minimal
+ * engine surface over THIS swarm (the room connection's adapter is the
+ * mold). Liveness reads `swarmRef` live — after a leave every member reads
+ * inert (absent peers, no RTC handle, no sends), so a stale host never
+ * carries a call. Sends go through the shimmed actions (never-throw, the
+ * `sendSignalDm` safeSend policy); the stream pair attaches to THIS swarm's
+ * own peer connections (media rides the swarm, DTLS-SRTP, no TURN
+ * assumption — the same posture as the room swarm).
+ */
+function makeSignalCallHost(swarm: SignalSwarm): CallTransportHost {
+  return {
+    id: SIGNAL_CALL_HOST_ID,
+    isPeerPresent: (peerId) => swarmRef === swarm && swarm.peerKeys.has(peerId),
+    peerConnection: (peerId) => {
+      if (swarmRef !== swarm) return null
+      try {
+        return swarm.room.getPeers()[peerId]?.connection ?? null
+      } catch {
+        return null
+      }
+    },
+    sendCallAction: (action, payload, target) => {
+      safeSend(swarm.actions[action] as SwarmAction<object>, payload, { target })
+    },
+    addStream: (stream, target, metadata) => {
+      if (swarmRef !== swarm) return
+      try {
+        void Promise.resolve(swarm.room.addStream(stream, { target, metadata })).catch(() => {
+          // Channel closed mid-handshake — best-effort, like every directed send.
+        })
+      } catch {
+        // Fake transports in tests may throw synchronously; same policy.
+      }
+    },
+    removeStream: (stream, target) => {
+      if (swarmRef !== swarm) return
+      try {
+        swarm.room.removeStream(stream, { target })
+      } catch {
+        // Best-effort: the transport may be gone already.
+      }
+    },
+  }
+}
+
+/** `call-invite` receive path: sender gate → validator → 4/min/peer cap → fold. */
+function handleSignalCallInvite(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  if (signalSenderFp(swarm, peerId) === null) return
+  const payload = parseCallInvite(data)
+  if (payload === null) return
+  if (!consumeRollingBudget(swarm.callInviteTimes, peerId, CALL_INVITE_RATE_CAP, RATE_WINDOW_MS)) {
+    return
+  }
+  engineHandleCallInvite(SIGNAL_CALL_HOST_ID, peerId, payload)
+}
+
+/** `call-accept` receive path: sender gate → validator → fold (no cap). */
+function handleSignalCallAccept(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  if (signalSenderFp(swarm, peerId) === null) return
+  const payload = parseCallAccept(data)
+  if (payload === null) return
+  engineHandleCallAccept(SIGNAL_CALL_HOST_ID, peerId, payload)
+}
+
+/** `call-decline` receive path: sender gate → validator → fold (no cap). */
+function handleSignalCallDecline(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  if (signalSenderFp(swarm, peerId) === null) return
+  const payload = parseCallDecline(data)
+  if (payload === null) return
+  engineHandleCallDecline(SIGNAL_CALL_HOST_ID, peerId, payload)
+}
+
+/** `call-cancel` receive path: sender gate → validator → fold (no cap). */
+function handleSignalCallCancel(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  if (signalSenderFp(swarm, peerId) === null) return
+  const payload = parseCallCancel(data)
+  if (payload === null) return
+  engineHandleCallCancel(SIGNAL_CALL_HOST_ID, peerId, payload)
+}
+
+/** `call-hangup` receive path: sender gate → validator → fold (no cap). */
+function handleSignalCallHangup(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  if (signalSenderFp(swarm, peerId) === null) return
+  const payload = parseCallHangup(data)
+  if (payload === null) return
+  engineHandleCallHangup(SIGNAL_CALL_HOST_ID, peerId, payload)
+}
+
+/** `call-q` receive path: sender gate → validator → 30/min/peer cap → fold. */
+function handleSignalCallQuality(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  if (signalSenderFp(swarm, peerId) === null) return
+  const payload = parseCallQuality(data)
+  if (payload === null) return
+  if (!consumeRollingBudget(swarm.callQTimes, peerId, CALL_Q_RATE_CAP, RATE_WINDOW_MS)) {
+    return
+  }
+  engineHandleCallQuality(SIGNAL_CALL_HOST_ID, peerId, payload)
 }
 
 /**
@@ -1313,14 +1530,22 @@ async function joinSignalSwarm(): Promise<void> {
     // failure (the `joining` flag resets in the finally below).
     const selfInfo = await room.getSelf()
     // Issue #321 (task 2, DM parity) — the DM-transport trio rides the same
-    // observational stats shims as the room swarm; the rest of the swarm's
-    // actions (presence/knock/keys/board) stay unshimmed per the task scope.
+    // observational stats shims as the room swarm; issue #320 (task 3) adds
+    // the six `call-*` actions to the same shim discipline. The rest of the
+    // swarm's actions (presence/knock/keys/board) stay unshimmed per the
+    // original task scopes.
     const rawActions = makeSignalActions(room)
     const actions: StatsShimmedSignalActions = {
       ...rawActions,
-      dm: shimSignalDmActionForStats('dm', rawActions.dm),
-      typing: shimSignalDmActionForStats('typing', rawActions.typing),
-      receipt: shimSignalDmActionForStats('receipt', rawActions.receipt),
+      dm: shimSignalActionForStats('dm', rawActions.dm),
+      typing: shimSignalActionForStats('typing', rawActions.typing),
+      receipt: shimSignalActionForStats('receipt', rawActions.receipt),
+      'call-invite': shimSignalActionForStats('call-invite', rawActions['call-invite']),
+      'call-accept': shimSignalActionForStats('call-accept', rawActions['call-accept']),
+      'call-decline': shimSignalActionForStats('call-decline', rawActions['call-decline']),
+      'call-cancel': shimSignalActionForStats('call-cancel', rawActions['call-cancel']),
+      'call-hangup': shimSignalActionForStats('call-hangup', rawActions['call-hangup']),
+      'call-q': shimSignalActionForStats('call-q', rawActions['call-q']),
     }
     // Issue #142 — 0.27 listeners are subscribe-style: onPeerJoin(handler)
     // returns the unsubscribe handle `leaveSignalSwarm` invokes (the old
@@ -1332,6 +1557,13 @@ async function joinSignalSwarm(): Promise<void> {
     const unsubscribePeerLeave = room.onPeerLeave((context) =>
       handleSignalPeerLeave(swarm, context.peerId),
     )
+    // Issue #320 (task 3) — inbound call media arrives through the same peer
+    // connections the DM path holds; the ONE subscription feeds the shared
+    // engine fold (R7 metadata validation inside). Detached in
+    // `leaveSignalSwarm` like every 0.27 subscription.
+    const unsubscribePeerStream = room.onPeerStream((stream, context) => {
+      engineHandleCallPeerStream(SIGNAL_CALL_HOST_ID, context.peerId, stream, context.metadata)
+    })
     const swarm: SignalSwarm = {
       roomId,
       room,
@@ -1358,10 +1590,13 @@ async function joinSignalSwarm(): Promise<void> {
       drawUndoTimes: new Map<string, number[]>(),
       drawClearTimes: new Map<string, number[]>(),
       boardAskTimes: new Map<string, number[]>(),
+      callInviteTimes: new Map<string, number[]>(),
+      callQTimes: new Map<string, number[]>(),
       receiptTimer: null,
       typingTimer: null,
       unsubscribePeerJoin,
       unsubscribePeerLeave,
+      unsubscribePeerStream,
     }
     actions.whoami.onMessage((data, context) => handleWhoami(swarm, data, context.peerId))
     actions.knock.onMessage((data, context) => handleKnock(swarm, data, context.peerId))
@@ -1379,7 +1614,22 @@ async function joinSignalSwarm(): Promise<void> {
     actions['draw-log'].onMessage((data, context) => handleSignalDrawLog(swarm, data, context.peerId))
     actions['draw-undo'].onMessage((data, context) => handleSignalDrawUndoOp(swarm, data, context.peerId))
     actions['draw-clear'].onMessage((data, context) => handleSignalDrawClearOp(swarm, data, context.peerId))
+    // Issue #320 (task 3) — the call receive paths (the sender gate first,
+    // inside each handler: keys-derived fp route-nothing + mute gate, then
+    // the pure validator, the swarm-level rolling cap, and the shared engine
+    // fold — the gate order tightens cost exactly like the room swarm's).
+    actions['call-invite'].onMessage((data, context) => handleSignalCallInvite(swarm, data, context.peerId))
+    actions['call-accept'].onMessage((data, context) => handleSignalCallAccept(swarm, data, context.peerId))
+    actions['call-decline'].onMessage((data, context) => handleSignalCallDecline(swarm, data, context.peerId))
+    actions['call-cancel'].onMessage((data, context) => handleSignalCallCancel(swarm, data, context.peerId))
+    actions['call-hangup'].onMessage((data, context) => handleSignalCallHangup(swarm, data, context.peerId))
+    actions['call-q'].onMessage((data, context) => handleSignalCallQuality(swarm, data, context.peerId))
     swarmRef = swarm
+    // Issue #320 (task 3) — THIS swarm's call-transport host joins the
+    // engine's registry: `placeCall` resolves the room shared connection
+    // first, then this host (one engine, one live call across swarms).
+    // `leaveSignalSwarm` unregisters it (ending the calls riding it).
+    registerCallTransportHost(makeSignalCallHost(swarm))
   } finally {
     joining = false
   }
@@ -1398,9 +1648,11 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
   swarmRef = null
   if (swarm === null) return
   // Issue #142 — 0.27 subscriptions detach through their handles (the old
-  // null-assignable listener properties are gone).
+  // null-assignable listener properties are gone). Issue #320 (task 3) —
+  // the inbound-call-media subscription detaches the same way.
   swarm.unsubscribePeerJoin()
   swarm.unsubscribePeerLeave()
+  swarm.unsubscribePeerStream()
   try {
     void swarm.room.leave()
   } catch {
@@ -1434,6 +1686,16 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
   swarm.drawUndoTimes.clear()
   swarm.drawClearTimes.clear()
   swarm.boardAskTimes.clear()
+  // Issue #320 (task 3, R2) — the call budgets die with the swarm, and the
+  // swarm's call-transport host unregisters: the engine ends every call
+  // riding it ('call-failed', zero live tracks left) and drops the registry
+  // entry. The RF-08 panic pass needs no extra wiring here — panic's
+  // `abortAllRooms` has already ended EVERY call (both swarms) before
+  // `abortSignalChannel` runs, making this sweep idempotent there; the
+  // toggle-off pass (`setGlobalDmEnabled(false)`) relies on it.
+  swarm.callInviteTimes.clear()
+  swarm.callQTimes.clear()
+  unregisterCallTransportHost(SIGNAL_CALL_HOST_ID)
   signalBoardChangeListeners.clear()
   if (markDisconnected) {
     const state = useAppStore.getState()

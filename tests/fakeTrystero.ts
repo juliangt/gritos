@@ -405,6 +405,46 @@ export function installFakeTrystero(): ReturnType<typeof createFakeTrystero> {
 }
 
 // ---------------------------------------------------------------------------
+// Issue #320 (task 3) — structural fake media streams for the call tests
+// ---------------------------------------------------------------------------
+
+/**
+ * A structural fake media track: the exact surface the call engine touches
+ * (`kind`/`enabled`/`stop()`/`applyConstraints()`), so the injected media
+ * factory in any suite stays structural (the roomManager R1 discipline).
+ */
+export interface FakeMediaTrack {
+  kind: 'audio' | 'video'
+  enabled: boolean
+  stop: ReturnType<typeof vi.fn>
+  applyConstraints: ReturnType<typeof vi.fn>
+}
+
+/** A structural fake MediaStream over fake tracks (the engine's view). */
+export interface FakeMediaStream {
+  tracks: FakeMediaTrack[]
+  getTracks: () => FakeMediaTrack[]
+  getAudioTracks: () => FakeMediaTrack[]
+  getVideoTracks: () => FakeMediaTrack[]
+}
+
+/** One fake track of `kind` (enabled, stop/applyConstraints recorded). */
+export function makeFakeMediaTrack(kind: 'audio' | 'video'): FakeMediaTrack {
+  return { kind, enabled: true, stop: vi.fn(), applyConstraints: vi.fn(async () => {}) }
+}
+
+/** A fake stream carrying one track per entry of `kinds`, in order. */
+export function makeFakeMediaStream(kinds: ('audio' | 'video')[]): FakeMediaStream {
+  const tracks = kinds.map(makeFakeMediaTrack)
+  return {
+    tracks,
+    getTracks: () => [...tracks],
+    getAudioTracks: () => tracks.filter((track) => track.kind === 'audio'),
+    getVideoTracks: () => tracks.filter((track) => track.kind === 'video'),
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Issue #93 (spec §12.1) — v2-capable fake remote peers
 // ---------------------------------------------------------------------------
 

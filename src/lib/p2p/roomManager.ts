@@ -943,6 +943,13 @@ interface RoomInternals extends RoomConnection {
    * `teardownConnection` like every 0.27 subscription.
    */
   unsubscribePeerStream: () => void
+  /**
+   * Issue #320 (task 3) — this connection's `CallTransportHost` adapter (the
+   * engine's generalized transport binding): built once below and never
+   * reassigned afterwards (the placeholder-then-assign pattern of the
+   * unsubscribe handles above), what the engine stores in `callConnections`.
+   */
+  callHost: CallTransportHost
 }
 
 // ---------------------------------------------------------------------------
@@ -4449,6 +4456,63 @@ function createConnection(init: {
     pong: shim('pong', trysteroRoom.makeAction<PongPayload>('pong')),
   }
 
+  // Issue #320 (task 3) — this connection's call-transport adapter: the
+  // minimal host surface the engine stores in `callConnections` (the
+  // generalized task-2 RoomInternals binding). Every member keeps the exact
+  // task-2 semantics: directed sends through the never-throw safeSend, the
+  // stream attach/detach pair's best-effort policy, and the peer-connection
+  // read guarded and LIVE — a torn-down connection (left room, panic pass)
+  // reports no peers and no RTC handle, so the engine's stats tick yields no
+  // evidence and `isPeerPresent` reads false (the acceptCall liveness gate).
+  // The members close over `connection` below (invoked only after both
+  // bindings exist).
+  const callHost: CallTransportHost = {
+    id: `room:${init.roomId}`,
+    isPeerPresent: (peerId) => {
+      if (connections.get(connection.roomId) !== connection) return false
+      try {
+        return connection.trystero.getPeers()[peerId] !== undefined
+      } catch {
+        return false
+      }
+    },
+    peerConnection: (peerId) => {
+      if (connections.get(connection.roomId) !== connection) return null
+      try {
+        return connection.trystero.getPeers()[peerId]?.connection ?? null
+      } catch {
+        return null
+      }
+    },
+    sendCallAction: (action, payload, target) => {
+      safeSend(
+        connection.actions[action] as {
+          send: (data: unknown, options?: { target: string }) => Promise<void>
+        },
+        payload,
+        { target },
+      )
+    },
+    addStream: (stream, target, metadata) => {
+      try {
+        void Promise.resolve(
+          connection.trystero.addStream(stream, { target, metadata }),
+        ).catch(() => {
+          // Channel closed mid-handshake — best-effort, like every directed send.
+        })
+      } catch {
+        // Fake transports in tests may throw synchronously; same policy.
+      }
+    },
+    removeStream: (stream, target) => {
+      try {
+        connection.trystero.removeStream(stream, { target })
+      } catch {
+        // Best-effort: the transport may be gone already.
+      }
+    },
+  }
+
   const connection: RoomInternals = {
     roomId: init.roomId,
     name: init.name,
@@ -4498,6 +4562,7 @@ function createConnection(init: {
     unsubscribePeerLeave: () => {},
     unsubscribeError: () => {},
     unsubscribePeerStream: () => {},
+    callHost,
   }
 
   // Issue #103 (spec §12.4) — the per-connection context every file
@@ -4970,7 +5035,7 @@ function handlePeerLeave(connection: RoomInternals, peerId: string): void {
   // full local teardown with zero live tracks left and NO packets to the
   // departed peer (the connection-level sweeps cover the room deaths; this
   // is the per-peer one).
-  if (callConnections.get(peerId) === connection) {
+  if (callConnections.get(peerId) === connection.callHost) {
     endCallLocally(peerId, 'call-failed')
   }
   connection.announcedPeers.delete(peerId)
@@ -6228,10 +6293,94 @@ export function pruneExpiredDmTyping(now: number): void {
  * `abortAllRooms` (RF-08 panic) and identity regeneration (RF-07, subscribed
  * at module load below like the file-transfer wiring) — plus per-peer on
  * `onPeerLeave` ('failed', no packets to a departed peer).
+ *
+ * Issue #320 (task 3) — signal-swarm parity: the engine core is
+ * TRANSPORT-AGNOSTIC. Task 2's `RoomInternals` binding generalized into the
+ * minimal `CallTransportHost` below (a stable id, presence/peer-connection
+ * reads, directed call sends and the stream attach/detach pair); the room
+ * connection adapts via a small adapter built in `createConnection`, and an
+ * auxiliary swarm (the signal channel, `lib/p2p/signalChannel.ts`) builds its
+ * own adapter and registers it through `registerCallTransportHost` at swarm
+ * join / `unregisterCallTransportHost` at swarm leave (which ends the calls
+ * riding it). Transport resolution runs room-shared-connection FIRST, then
+ * any registered auxiliary host whose peer is present — ONE seam API
+ * (`placeCall`/`acceptCall`/...), ONE engine state, ONE live call locally
+ * ACROSS both swarms, the same caps, validators and mute-gate discipline
+ * (each swarm applies its own mute gate before the shared fold; the folds
+ * below are the single copy of the state-machine/ladder/media logic).
  */
 
 /** The stats-loop cadence of an active call (pinned in tests). */
 export const CALL_STATS_INTERVAL_MS = 2_000
+
+/**
+ * The wire names of the six directed call actions (issue #320, spec §12.8) —
+ * the exact names both swarms register (the signal swarm rides the SAME
+ * names and payloads, task 3). The engine sends through a host with these.
+ */
+export type CallActionName =
+  | 'call-invite'
+  | 'call-accept'
+  | 'call-decline'
+  | 'call-cancel'
+  | 'call-hangup'
+  | 'call-q'
+
+/**
+ * Issue #320 (task 3) — the minimal transport binding the call engine stores
+ * per session: the room swarm's `RoomInternals` adapts to it (adapter built
+ * in `createConnection`), and an auxiliary swarm (the signal channel) builds
+ * and REGISTERS its own. The engine touches only this surface — never a
+ * trystero room nor a swarm directly — so the sessions, cooldowns, ladders,
+ * media handles, timers and stats loops stay shared across transports (one
+ * engine, one live call locally). Dependency direction: this module never
+ * imports signalChannel; the swarm calls the registration and fold seams.
+ */
+export interface CallTransportHost {
+  /** Stable id for stats folds / debugging ('room:<roomId>' / 'signal'). */
+  readonly id: string
+  /** Whether the transport can currently carry traffic for `peerId`. */
+  isPeerPresent(peerId: string): boolean
+  /** The bound peer connection for stats sampling, null when unusable. */
+  peerConnection(peerId: string): RTCPeerConnection | null
+  /** One directed call-action send (never-throw, the safeSend policy). */
+  sendCallAction(action: CallActionName, payload: object, target: string): void
+  /** Targeted local-stream attach with the call metadata (best-effort). */
+  addStream(stream: MediaStream, target: string, metadata: { callId: string; kind: string }): void
+  /** Targeted local-stream detach (best-effort; the transport may be gone). */
+  removeStream(stream: MediaStream, target: string): void
+}
+
+/**
+ * The auxiliary-host registry (issue #320, task 3): the signal swarm's
+ * adapter lands here at swarm join. The room swarm is NOT registered — its
+ * hosts resolve through `findSharedConnection` first, exactly the task-2
+ * resolution order. Memory-only engine state, cleared by the test reset.
+ */
+const callTransportHosts = new Map<string, CallTransportHost>()
+
+/**
+ * Registers an auxiliary transport host (the signal swarm calls this at
+ * swarm join). Re-registering the same id replaces the entry (a swarm
+ * leave/join cycle). The room swarm never registers — it resolves first.
+ */
+export function registerCallTransportHost(host: CallTransportHost): void {
+  callTransportHosts.set(host.id, host)
+}
+
+/**
+ * Unregisters an auxiliary transport host AND ends every call bound to it
+ * ('call-failed', the `endCallsBoundToConnection` discipline — zero live
+ * tracks left): the signal swarm's leave (toggle-off, the RF-08 panic pass,
+ * the test reset) must not strand a call whose sending path just died.
+ */
+export function unregisterCallTransportHost(id: string): void {
+  callTransportHosts.delete(id)
+  for (const [peerId, host] of [...callConnections]) {
+    if (host.id !== id) continue
+    endCallLocally(peerId, 'call-failed')
+  }
+}
 
 /** One call's local/remote media handles, engine-held per live session. */
 interface CallMediaHandles {
@@ -6259,8 +6408,12 @@ const callListeners = new Set<() => void>()
 const callTimers = new Map<string, number>()
 /** The ~2 s stats-loop interval ids per active peer. */
 const callStatsLoops = new Map<string, number>()
-/** The room connection each call's sending path rides, by peer. */
-const callConnections = new Map<string, RoomInternals>()
+/**
+ * The transport host each call's sending path rides, by peer (issue #320
+ * task 3: the room adapter or a registered auxiliary host — the generalized
+ * task-2 `RoomInternals` binding).
+ */
+const callConnections = new Map<string, CallTransportHost>()
 /** The tier actually applied to the media per peer (the snapshot's `tier`). */
 const callAppliedTiers = new Map<string, CallTier>()
 /** Each peer's latest sample verdict (the snapshot's `verdict`). */
@@ -6352,6 +6505,22 @@ function ensureCallLadder(peerId: string, granted: CallMedia | null): void {
   callLadders.set(peerId, initialLadderState(granted === 'av' ? 'high' : 'audio-only', Date.now()))
 }
 
+/**
+ * Issue #320 (task 3) — the transport resolution every send-side seam shares:
+ * the room shared connection FIRST (the exact task-2 `findSharedConnection`
+ * resolution, byte-identical for the room swarm), then any registered
+ * auxiliary host whose peer is present (the signal swarm — a call to a
+ * swarm peer whose keys have landed), else null (`'no-peer'`).
+ */
+function resolveCallTransportHost(peerId: string): CallTransportHost | null {
+  const shared = findSharedConnection(peerId)
+  if (shared !== null) return shared.callHost
+  for (const host of callTransportHosts.values()) {
+    if (host.isPeerPresent(peerId)) return host
+  }
+  return null
+}
+
 // ---------------------------------------------------------------------------
 // Engine API — the send-side seams the UI (task 5) consumes
 // ---------------------------------------------------------------------------
@@ -6362,20 +6531,22 @@ export type PlaceCallOutcome =
   | { ok: false; reason: 'in-call' | 'cooldown' | 'no-peer' | 'media-unavailable' }
 
 /**
- * Places a call: the v1 one-live-call guard (any peer), the shared-connection
- * guard (`'no-peer'` — the peer's keys never landed here), task 1's
- * `decidePlaceCall` (a live same-peer session → `'in-call'`, a latched
- * cooldown → `'cooldown'`), then the capture — R8: the caller's button is
- * the gesture, so `getUserMedia` runs NOW and a refusal here is the typed
- * `'media-unavailable'` outcome, never a silently spinning card (no session
- * was folded, nothing was sent). On success the invite rides the wire
- * targeted, the 30 s ring timer arms, and the honest `'timeout'` hint is
- * recorded when it fires.
+ * Places a call: the v1 one-live-call guard (any peer — ONE live call
+ * locally, ACROSS swarms since task 3), the transport resolution
+ * (`'no-peer'` — the room-shared connection first, then a registered
+ * auxiliary swarm whose peer is present), task 1's `decidePlaceCall` (a live
+ * same-peer session → `'in-call'`, a latched cooldown → `'cooldown'`), then
+ * the capture — R8: the caller's button is the gesture, so `getUserMedia`
+ * runs NOW and a refusal here is the typed `'media-unavailable'` outcome,
+ * never a silently spinning card (no session was folded, nothing was sent).
+ * On success the invite rides the wire targeted through the resolved host,
+ * the 30 s ring timer arms, and the honest `'timeout'` hint is recorded
+ * when it fires.
  */
 export async function placeCall(peerId: string, media: CallMedia): Promise<PlaceCallOutcome> {
   if (findLiveCallPeer() !== null) return { ok: false, reason: 'in-call' }
-  const connection = findSharedConnection(peerId)
-  if (connection === null) return { ok: false, reason: 'no-peer' }
+  const host = resolveCallTransportHost(peerId)
+  if (host === null) return { ok: false, reason: 'no-peer' }
   const decision = decidePlaceCall({
     session: callSessions.get(peerId) ?? null,
     peerCooldownUntil: callCooldowns.get(peerId) ?? null,
@@ -6402,12 +6573,10 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
   // unchanged, non-null) — the fold's null is the honest refusal regardless.
   if (session === null) return { ok: false, reason: 'in-call' }
   callSessions.set(peerId, session)
-  callConnections.set(peerId, connection)
+  callConnections.set(peerId, host)
   callMedia.set(peerId, { local, remote: null, videoSender: null })
   callHints.delete(peerId)
-  safeSend(connection.actions['call-invite'], { callId, media } satisfies CallInvitePayload, {
-    target: peerId,
-  })
+  host.sendCallAction('call-invite', { callId, media } satisfies CallInvitePayload, peerId)
   callTimers.set(
     peerId,
     setTimeout(() => {
@@ -6430,11 +6599,9 @@ function fireRingTimeout(peerId: string, callId: string): void {
   // callee's card disappears even on a build without its own ring expiry)
   // and the hint is recorded for the caller's UI — task 4 renders the
   // "may be running an older build" line.
-  const connection = callConnections.get(peerId)
-  if (connection !== undefined) {
-    safeSend(connection.actions['call-cancel'], { callId } satisfies CallCancelPayload, {
-      target: peerId,
-    })
+  const host = callConnections.get(peerId)
+  if (host !== undefined) {
+    host.sendCallAction('call-cancel', { callId } satisfies CallCancelPayload, peerId)
   }
   callHints.set(peerId, 'timeout')
   clearCallTimersAndMedia(peerId)
@@ -6453,8 +6620,11 @@ function fireRingTimeout(peerId: string, callId: string): void {
 export async function acceptCall(peerId: string): Promise<boolean> {
   const session = callSessions.get(peerId)
   if (session === undefined || session.phase !== 'ringing-in') return false
-  const connection = callConnections.get(peerId)
-  if (connection === undefined || connections.get(connection.roomId) !== connection) return false
+  const host = callConnections.get(peerId)
+  // The bound transport must still carry the peer (a torn-down room, or a
+  // left signal swarm, ends the call above this point anyway — belt and
+  // braces here, the host reads it live).
+  if (host === undefined || !host.isPeerPresent(peerId)) return false
   const requested = session.requestedMedia
   const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
   let local: MediaStream
@@ -6462,10 +6632,10 @@ export async function acceptCall(peerId: string): Promise<boolean> {
     local = await factory({ audio: true, video: requested === 'av' })
   } catch {
     const now = Date.now()
-    safeSend(
-      connection.actions['call-decline'],
+    host.sendCallAction(
+      'call-decline',
       { callId: session.callId, reason: 'unsupported' } satisfies CallDeclinePayload,
-      { target: peerId },
+      peerId,
     )
     callCooldowns.set(peerId, noteDecline(callCooldowns.get(peerId) ?? null, now))
     clearCallTimersAndMedia(peerId)
@@ -6486,12 +6656,12 @@ export async function acceptCall(peerId: string): Promise<boolean> {
   callMedia.set(peerId, { local, remote: null, videoSender: null })
   ensureCallLadder(peerId, granted)
   clearCallTimer(peerId)
-  safeSend(
-    connection.actions['call-accept'],
+  host.sendCallAction(
+    'call-accept',
     { callId: session.callId, media: granted } satisfies CallAcceptPayload,
-    { target: peerId },
+    peerId,
   )
-  attachCallLocalStream(connection, peerId, session.callId)
+  attachCallLocalStream(host, peerId, session.callId)
   notifyCallListeners()
   return true
 }
@@ -6504,13 +6674,13 @@ export async function acceptCall(peerId: string): Promise<boolean> {
 export function declineCall(peerId: string, reason: CallDeclineReason): boolean {
   const session = callSessions.get(peerId)
   if (session === undefined || session.phase !== 'ringing-in') return false
-  const connection = callConnections.get(peerId) ?? findSharedConnection(peerId)
-  if (connection === null) return false
+  const host = callConnections.get(peerId) ?? resolveCallTransportHost(peerId)
+  if (host === null) return false
   const now = Date.now()
-  safeSend(
-    connection.actions['call-decline'],
+  host.sendCallAction(
+    'call-decline',
     { callId: session.callId, reason } satisfies CallDeclinePayload,
-    { target: peerId },
+    peerId,
   )
   callCooldowns.set(peerId, noteDecline(callCooldowns.get(peerId) ?? null, now))
   clearCallTimersAndMedia(peerId)
@@ -6529,11 +6699,9 @@ export function declineCall(peerId: string, reason: CallDeclineReason): boolean 
 export function hangupCall(peerId: string): boolean {
   const session = callSessions.get(peerId)
   if (session === undefined || !isLiveCallPhase(session.phase)) return false
-  const connection = callConnections.get(peerId)
-  if (connection !== undefined) {
-    safeSend(connection.actions['call-hangup'], { callId: session.callId } satisfies CallHangupPayload, {
-      target: peerId,
-    })
+  const host = callConnections.get(peerId)
+  if (host !== undefined) {
+    host.sendCallAction('call-hangup', { callId: session.callId } satisfies CallHangupPayload, peerId)
   }
   endCallLocally(peerId, 'local-hangup')
   return true
@@ -6587,18 +6755,17 @@ export function setQualityPref(pref: CallQualityPref): void {
 }
 
 // ---------------------------------------------------------------------------
-// Wire receive paths (the gate order tightens cost: mute → parse → cap → fold)
+// Wire receive paths (the gate order tightens cost: mute → parse → cap →
+// fold). Issue #320 (task 3): each swarm runs its OWN mute gate and caps
+// (rooms through the connection budgets below; the signal swarm through its
+// `signalChannel.ts` handlers, which validate + cap and then call the
+// exported `engineHandleCall*` seams) — the `foldCall*` functions are the
+// ONE copy of the state-machine/ladder/media logic, host-agnostic.
 // ---------------------------------------------------------------------------
 
 /**
- * `call-invite` receive path: mute first, then the drop-whole validator, the
- * 4/min/peer rolling cap, the cross-peer busy sweep (a live call with ANY
- * other peer answers 'busy' without prompting), task 1's same-peer decision
- * table, and finally the consent card — the ringing-in session IS the card,
- * with a 30 s local expiry timer (a stale card is dismissed silently,
- * cancel-equivalent: the caller's own timeout drives its side). A duplicate
- * invite (same callId, still ringing-in) folds to the unchanged session and
- * leaves the timer alone.
+ * `call-invite` receive path (room swarm): mute first, then the drop-whole
+ * validator, the 4/min/peer rolling cap, then the shared invite fold.
  */
 function handleCallInvite(connection: RoomInternals, data: unknown, peerId: string): void {
   if (isMuted(connection, peerId)) return
@@ -6609,12 +6776,25 @@ function handleCallInvite(connection: RoomInternals, data: unknown, peerId: stri
   ) {
     return
   }
+  foldCallInvite(connection.callHost, peerId, payload)
+}
+
+/**
+ * The shared invite fold (both swarms): the cross-peer busy sweep (a live
+ * call with ANY other peer answers 'busy' without prompting), task 1's
+ * same-peer decision table, and finally the consent card — the ringing-in
+ * session IS the card, with a 30 s local expiry timer (a stale card is
+ * dismissed silently, cancel-equivalent: the caller's own timeout drives
+ * its side). A duplicate invite (same callId, still ringing-in) folds to
+ * the unchanged session and leaves the timer alone.
+ */
+function foldCallInvite(host: CallTransportHost, peerId: string, payload: CallInvitePayload): void {
   const livePeer = findLiveCallPeer()
   if (livePeer !== null && livePeer !== peerId) {
-    safeSend(
-      connection.actions['call-decline'],
+    host.sendCallAction(
+      'call-decline',
       { callId: payload.callId, reason: 'busy' } satisfies CallDeclinePayload,
-      { target: peerId },
+      peerId,
     )
     return
   }
@@ -6637,10 +6817,10 @@ function handleCallInvite(connection: RoomInternals, data: unknown, peerId: stri
   })
   if (decision.action === 'drop') return
   if (decision.action === 'busy') {
-    safeSend(
-      connection.actions['call-decline'],
+    host.sendCallAction(
+      'call-decline',
       { callId: payload.callId, reason: 'busy' } satisfies CallDeclinePayload,
-      { target: peerId },
+      peerId,
     )
     return
   }
@@ -6652,7 +6832,7 @@ function handleCallInvite(connection: RoomInternals, data: unknown, peerId: stri
   )
   if (next === null || next === current) return
   callSessions.set(peerId, next)
-  callConnections.set(peerId, connection)
+  callConnections.set(peerId, host)
   callHints.delete(peerId)
   clearCallTimer(peerId)
   callTimers.set(
@@ -6675,16 +6855,24 @@ function fireInboundRingExpiry(peerId: string, callId: string): void {
 }
 
 /**
- * `call-accept` receive path (the caller side): mute → parse → the fold —
- * the ring timer dies and the LOCAL stream (captured at placeCall) attaches
- * targeted with the call metadata. Media negotiation only ever starts AFTER
- * an accept (R6); the remote one arrives through `onPeerStream`, and the
- * session goes active when both directions are attached.
+ * `call-accept` receive path (room swarm, the caller side): mute → parse →
+ * the shared accept fold.
  */
 function handleCallAccept(connection: RoomInternals, data: unknown, peerId: string): void {
   if (isMuted(connection, peerId)) return
   const payload = parseCallAccept(data)
   if (payload === null) return
+  foldCallAccept(connection.callHost, peerId, payload)
+}
+
+/**
+ * The shared accept fold (the caller side, both swarms): the ring timer dies
+ * and the LOCAL stream (captured at placeCall) attaches targeted with the
+ * call metadata. Media negotiation only ever starts AFTER an accept (R6);
+ * the remote one arrives through `onPeerStream`, and the session goes active
+ * when both directions are attached.
+ */
+function foldCallAccept(host: CallTransportHost, peerId: string, payload: CallAcceptPayload): void {
   const current = callSessions.get(peerId)
   if (current === undefined) return
   const now = Date.now()
@@ -6695,23 +6883,29 @@ function handleCallAccept(connection: RoomInternals, data: unknown, peerId: stri
   )
   if (next === null || next === current) return
   callSessions.set(peerId, next)
-  callConnections.set(peerId, connection)
+  callConnections.set(peerId, host)
   clearCallTimer(peerId)
   ensureCallLadder(peerId, next.grantedMedia)
-  attachCallLocalStream(connection, peerId, payload.callId)
+  attachCallLocalStream(host, peerId, payload.callId)
   tryFoldCallMediaEstablished(peerId)
   notifyCallListeners()
 }
 
 /**
- * `call-decline` receive path (the caller side): the refusal ends the
- * ringing-out session with the payload reason and latches the re-invite
- * cooldown for that peer (the `noteDecline` latch, memory-only).
+ * `call-decline` receive path (room swarm, the caller side): mute → parse →
+ * the shared decline fold — the refusal ends the ringing-out session with
+ * the payload reason and latches the re-invite cooldown for that peer (the
+ * `noteDecline` latch, memory-only).
  */
 function handleCallDecline(connection: RoomInternals, data: unknown, peerId: string): void {
   if (isMuted(connection, peerId)) return
   const payload = parseCallDecline(data)
   if (payload === null) return
+  foldCallDecline(peerId, payload)
+}
+
+/** The shared decline fold (the caller side, both swarms). */
+function foldCallDecline(peerId: string, payload: CallDeclinePayload): void {
   const current = callSessions.get(peerId)
   if (current === undefined) return
   const now = Date.now()
@@ -6728,16 +6922,22 @@ function handleCallDecline(connection: RoomInternals, data: unknown, peerId: str
 }
 
 /**
- * `call-cancel` receive path (the callee side): the engine matches the
- * payload's callId BEFORE the fold — the pure `cancel-received` event carries
- * no id, so a stale cancel from a previous call must never dismiss a NEW
- * ringing-in card. A matched cancel deletes the card: a cancelled ring leaves
- * no session behind.
+ * `call-cancel` receive path (room swarm, the callee side): mute → parse →
+ * the shared cancel fold — the engine matches the payload's callId BEFORE
+ * the fold (the pure `cancel-received` event carries no id, so a stale
+ * cancel from a previous call must never dismiss a NEW ringing-in card). A
+ * matched cancel deletes the card: a cancelled ring leaves no session
+ * behind.
  */
 function handleCallCancel(connection: RoomInternals, data: unknown, peerId: string): void {
   if (isMuted(connection, peerId)) return
   const payload = parseCallCancel(data)
   if (payload === null) return
+  foldCallCancel(peerId, payload)
+}
+
+/** The shared cancel fold (the callee side, both swarms). */
+function foldCallCancel(peerId: string, payload: CallCancelPayload): void {
   const current = callSessions.get(peerId)
   if (current === undefined || current.callId !== payload.callId) return
   const now = Date.now()
@@ -6749,15 +6949,21 @@ function handleCallCancel(connection: RoomInternals, data: unknown, peerId: stri
 }
 
 /**
- * `call-hangup` receive path (either direction): the idempotent terminator —
- * the fold ends a live session ('hung-up') and the full local teardown runs
- * EVEN when the session was already ended locally, so a late hangup after a
- * timeout still stops every track the fold could not reach.
+ * `call-hangup` receive path (room swarm, either direction): mute → parse →
+ * the shared hangup fold — the idempotent terminator: the fold ends a live
+ * session ('hung-up') and the full local teardown runs EVEN when the session
+ * was already ended locally, so a late hangup after a timeout still stops
+ * every track the fold could not reach.
  */
 function handleCallHangup(connection: RoomInternals, data: unknown, peerId: string): void {
   if (isMuted(connection, peerId)) return
   const payload = parseCallHangup(data)
   if (payload === null) return
+  foldCallHangup(peerId, payload)
+}
+
+/** The shared hangup fold (either direction, both swarms). */
+function foldCallHangup(peerId: string, payload: CallHangupPayload): void {
   const current = callSessions.get(peerId)
   if (current === undefined || current.callId !== payload.callId) return
   const now = Date.now()
@@ -6768,9 +6974,8 @@ function handleCallHangup(connection: RoomInternals, data: unknown, peerId: stri
 }
 
 /**
- * `call-q` receive path: mute → parse → the 30/min/peer cap → the live,
- * callId-matched session → the nudge is stored as a sending-tier CEILING
- * (latest wins, a higher one lifts) and the tier is re-applied at once.
+ * `call-q` receive path (room swarm): mute → parse → the 30/min/peer cap →
+ * the shared quality fold.
  */
 function handleCallQuality(connection: RoomInternals, data: unknown, peerId: string): void {
   if (isMuted(connection, peerId)) return
@@ -6779,6 +6984,15 @@ function handleCallQuality(connection: RoomInternals, data: unknown, peerId: str
   if (!consumeRollingBudget(connection.callQTimes, peerId, CALL_Q_RATE_CAP, RATE_WINDOW_MS)) {
     return
   }
+  foldCallQuality(peerId, payload)
+}
+
+/**
+ * The shared quality fold (both swarms): the live, callId-matched session →
+ * the nudge is stored as a sending-tier CEILING (latest wins, a higher one
+ * lifts) and the tier is re-applied at once.
+ */
+function foldCallQuality(peerId: string, payload: CallQualityPayload): void {
   const session = callSessions.get(peerId)
   if (session === undefined || session.callId !== payload.callId) return
   if (session.phase !== 'connecting' && session.phase !== 'active') return
@@ -6788,18 +7002,30 @@ function handleCallQuality(connection: RoomInternals, data: unknown, peerId: str
 }
 
 /**
- * The room's inbound-stream delivery: the metadata must be a plain object
- * carrying the callId of THIS peer's live connecting session — a stream whose
- * metadata matches no live call is ignored, never rendered (R7). A matching
- * stream becomes the remote leg and the session goes active when both
- * directions are attached.
+ * The room swarm's inbound-stream delivery (the signal swarm folds through
+ * the exported seam below): the shared stream fold.
  */
 function handleCallPeerStream(
   connection: RoomInternals,
   stream: MediaStream,
   context: { peerId: string; metadata?: unknown },
 ): void {
-  const metadata = context.metadata
+  foldCallPeerStream(connection.callHost, context.peerId, stream, context.metadata)
+}
+
+/**
+ * The shared inbound-stream fold (both swarms): the metadata must be a plain
+ * object carrying the callId of THIS peer's live connecting session — a
+ * stream whose metadata matches no live call is ignored, never rendered
+ * (R7). A matching stream becomes the remote leg and the session goes active
+ * when both directions are attached.
+ */
+function foldCallPeerStream(
+  host: CallTransportHost,
+  peerId: string,
+  stream: MediaStream,
+  metadata: unknown,
+): void {
   const callId =
     typeof metadata === 'object' &&
     metadata !== null &&
@@ -6807,14 +7033,97 @@ function handleCallPeerStream(
       ? (metadata as { callId: string }).callId
       : null
   if (callId === null) return
-  const session = callSessions.get(context.peerId)
+  const session = callSessions.get(peerId)
   if (session === undefined || session.callId !== callId || session.phase !== 'connecting') return
-  const media = callMedia.get(context.peerId)
+  const media = callMedia.get(peerId)
   if (media === undefined) return
   media.remote = stream
-  resolveCallVideoSender(connection, context.peerId)
-  tryFoldCallMediaEstablished(context.peerId)
+  resolveCallVideoSender(host, peerId)
+  tryFoldCallMediaEstablished(peerId)
   notifyCallListeners()
+}
+
+// ---------------------------------------------------------------------------
+// Auxiliary-host receive seams (issue #320, task 3) — the signal swarm's
+// handlers in `lib/p2p/signalChannel.ts` run the swarm's own gates (the
+// keys-derived fp route-nothing rule, the mute gate BEFORE parsing, the
+// swarm-level rolling caps on `callInviteTimes`/`callQTimes`) and then fold
+// the VALIDATED payload here, into the SAME engine state the room swarm
+// uses. An unknown host id (swarm already left) drops silently.
+// ---------------------------------------------------------------------------
+
+/** The shared invite fold for a registered auxiliary host. */
+export function engineHandleCallInvite(
+  hostId: string,
+  peerId: string,
+  payload: CallInvitePayload,
+): void {
+  const host = callTransportHosts.get(hostId)
+  if (host === undefined) return
+  foldCallInvite(host, peerId, payload)
+}
+
+/** The shared accept fold for a registered auxiliary host. */
+export function engineHandleCallAccept(
+  hostId: string,
+  peerId: string,
+  payload: CallAcceptPayload,
+): void {
+  const host = callTransportHosts.get(hostId)
+  if (host === undefined) return
+  foldCallAccept(host, peerId, payload)
+}
+
+/** The shared decline fold for a registered auxiliary host. */
+export function engineHandleCallDecline(
+  hostId: string,
+  peerId: string,
+  payload: CallDeclinePayload,
+): void {
+  if (!callTransportHosts.has(hostId)) return
+  foldCallDecline(peerId, payload)
+}
+
+/** The shared cancel fold for a registered auxiliary host. */
+export function engineHandleCallCancel(
+  hostId: string,
+  peerId: string,
+  payload: CallCancelPayload,
+): void {
+  if (!callTransportHosts.has(hostId)) return
+  foldCallCancel(peerId, payload)
+}
+
+/** The shared hangup fold for a registered auxiliary host. */
+export function engineHandleCallHangup(
+  hostId: string,
+  peerId: string,
+  payload: CallHangupPayload,
+): void {
+  if (!callTransportHosts.has(hostId)) return
+  foldCallHangup(peerId, payload)
+}
+
+/** The shared quality fold for a registered auxiliary host. */
+export function engineHandleCallQuality(
+  hostId: string,
+  peerId: string,
+  payload: CallQualityPayload,
+): void {
+  if (!callTransportHosts.has(hostId)) return
+  foldCallQuality(peerId, payload)
+}
+
+/** The shared inbound-stream fold for a registered auxiliary host. */
+export function engineHandleCallPeerStream(
+  hostId: string,
+  peerId: string,
+  stream: MediaStream,
+  metadata: unknown,
+): void {
+  const host = callTransportHosts.get(hostId)
+  if (host === undefined) return
+  foldCallPeerStream(host, peerId, stream, metadata)
 }
 
 // ---------------------------------------------------------------------------
@@ -6822,29 +7131,18 @@ function handleCallPeerStream(
 // ---------------------------------------------------------------------------
 
 /** Best-effort targeted attach of the local stream with the call metadata. */
-function attachCallLocalStream(connection: RoomInternals, peerId: string, callId: string): void {
+function attachCallLocalStream(host: CallTransportHost, peerId: string, callId: string): void {
   const media = callMedia.get(peerId)
   if (media === undefined) return
-  try {
-    void Promise.resolve(
-      connection.trystero.addStream(media.local, {
-        target: peerId,
-        metadata: { callId, kind: 'call' },
-      }),
-    ).catch(() => {
-      // Channel closed mid-handshake — best-effort, like every directed send.
-    })
-  } catch {
-    // Fake transports in tests may throw synchronously; same policy.
-  }
+  host.addStream(media.local, peerId, { callId, kind: 'call' })
 }
 
 /** Resolves the bound peer connection's video sender once, for the ceilings. */
-function resolveCallVideoSender(connection: RoomInternals, peerId: string): void {
+function resolveCallVideoSender(host: CallTransportHost, peerId: string): void {
   const media = callMedia.get(peerId)
   if (media === undefined || media.videoSender !== null) return
   try {
-    const peerConnection = connection.trystero.getPeers()[peerId]?.connection ?? null
+    const peerConnection = host.peerConnection(peerId)
     if (peerConnection === null || typeof peerConnection.getSenders !== 'function') return
     media.videoSender =
       peerConnection.getSenders().find((sender) => sender.track?.kind === 'video') ?? null
@@ -6902,13 +7200,13 @@ async function runCallStatsTick(peerId: string): Promise<void> {
     stopCallStatsLoop(peerId)
     return
   }
-  const connection = callConnections.get(peerId)
-  // A room torn down mid-call yields no evidence: the tick skips, it never
-  // decides (the `sampleStatsWireBytes` mold).
-  if (connection === undefined || connections.get(connection.roomId) !== connection) return
+  const host = callConnections.get(peerId)
+  // A transport torn down mid-call yields no evidence: the tick skips, it
+  // never decides (the `sampleStatsWireBytes` mold).
+  if (host === undefined) return
   let peerConnection: RTCPeerConnection | null = null
   try {
-    peerConnection = connection.trystero.getPeers()[peerId]?.connection ?? null
+    peerConnection = host.peerConnection(peerId)
   } catch {
     peerConnection = null
   }
@@ -6940,19 +7238,17 @@ async function runCallStatsTick(peerId: string): Promise<void> {
   // or the audio-only floor itself. Directed at the counterpart, never
   // broadcast.
   if (sustainedBad) {
-    sendCallQualityNudge(connection, peerId, live.callId)
+    sendCallQualityNudge(host, peerId, live.callId)
   }
   notifyCallListeners()
 }
 
 /** Sends the directed `call-q` nudge for a sustained-bad verdict. */
-function sendCallQualityNudge(connection: RoomInternals, peerId: string, callId: string): void {
+function sendCallQualityNudge(host: CallTransportHost, peerId: string, callId: string): void {
   const applied = callAppliedTiers.get(peerId) ?? callLadders.get(peerId)?.tier ?? 'audio-only'
   const index = TIER_ORDER.indexOf(applied)
   const nudged = TIER_ORDER[Math.max(0, index - 1)]
-  safeSend(connection.actions['call-q'], { callId, tier: nudged } satisfies CallQualityPayload, {
-    target: peerId,
-  })
+  host.sendCallAction('call-q', { callId, tier: nudged } satisfies CallQualityPayload, peerId)
 }
 
 /**
@@ -7059,7 +7355,7 @@ function applyCallTierToMedia(peerId: string, tier: CallTier): void {
 function clearCallTimersAndMedia(peerId: string): void {
   clearCallTimer(peerId)
   stopCallStatsLoop(peerId)
-  const connection = callConnections.get(peerId)
+  const host = callConnections.get(peerId)
   const media = callMedia.get(peerId)
   if (media !== undefined) {
     for (const stream of [media.local, media.remote]) {
@@ -7070,12 +7366,8 @@ function clearCallTimersAndMedia(peerId: string): void {
         // A fake/dead stream contributes nothing to stop.
       }
     }
-    if (connection !== undefined) {
-      try {
-        connection.trystero.removeStream(media.local, { target: peerId })
-      } catch {
-        // Best-effort: the transport may be gone already.
-      }
+    if (host !== undefined) {
+      host.removeStream(media.local, peerId)
     }
   }
   callMedia.delete(peerId)
@@ -7105,10 +7397,15 @@ function endCallLocally(peerId: string, fold: 'local-hangup' | 'call-failed' | n
   notifyCallListeners()
 }
 
-/** The sweep half of `teardownConnection`: every call riding THIS connection. */
+/**
+ * The sweep half of `teardownConnection`: every call whose sending path was
+ * THIS connection — matched through the room host's stable id
+ * (`room:<roomId>`, issue #320 task 3's generalized binding).
+ */
 function endCallsBoundToConnection(connection: RoomInternals): void {
-  for (const [peerId, bound] of [...callConnections]) {
-    if (bound !== connection) continue
+  const hostId = `room:${connection.roomId}`
+  for (const [peerId, host] of [...callConnections]) {
+    if (host.id !== hostId) continue
     endCallLocally(peerId, 'call-failed')
   }
 }
@@ -7214,6 +7511,10 @@ function resetCallEngineState(): void {
   callNudgeCeilings.clear()
   callMedia.clear()
   callConnections.clear()
+  // Issue #320 (task 3) — the auxiliary-host registry starts pristine too
+  // (the signal swarm re-registers at its own rejoin; the reset above ended
+  // every call, so no host-bound session survives).
+  callTransportHosts.clear()
   callAppliedTiers.clear()
   callLastVerdicts.clear()
   callHints.clear()
