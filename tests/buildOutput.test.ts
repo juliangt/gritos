@@ -1,7 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { readFile, readdir } from 'node:fs/promises'
 import { build, resolveConfig, type Plugin } from 'vite'
-import config from '../vite.config'
+import config, {
+  bakedAppIdDecision,
+  VITEST_APP_ID_FIXTURE,
+  type BakedAppIdDecision,
+} from '../vite.config'
 import indexHtmlSource from '../index.html?raw'
 import robotsTxt from '../public/robots.txt?raw'
 import manifestSource from '../public/manifest.webmanifest?raw'
@@ -815,9 +819,7 @@ describe('PWA manifest, icons + service worker (issue #104)', () => {
     // No origin-pinned URLs anywhere: they would break deployments that
     // move between paths or domains.
     expect(distManifest).not.toMatch(/https?:\/\//)
-    expect(distManifest, 'no root-absolute URL fields').not.toMatch(
-      /"(start_url|scope|id)": "\//,
-    )
+    expect(distManifest, 'no root-absolute URL fields').not.toMatch(/"(start_url|scope|id)": "\//)
   })
 
   it('declares pure-metadata: description, lang, dir, orientation, categories (audit J1)', () => {
@@ -1148,4 +1150,156 @@ describe('PWA manifest, icons + service worker (issue #104)', () => {
     )
     expect(js, 'the reload action of the toast').toContain('Reload')
   })
+})
+
+/**
+ * Issue #325 — the baked appId contract. Trystero's appId is the
+ * peer-discovery namespace (src/lib/p2p/appId.ts), and Vite bakes it into
+ * the bundle at build time. A MISSING value is loud (#90: joins fail at
+ * runtime with MissingAppIdError), but a WRONG-but-present value is
+ * silent: a build carrying a different appId connects to its relays fine
+ * and then never discovers peers from any other build — every tab sits at
+ * "0 peers" forever, with no error anywhere. That was #325's failure mode:
+ * a build started from an environment where vitest had exported the
+ * `test.env` fixture into `process.env` baked `gritos-app-v1`, because
+ * Vite's env resolution gives `process.env` the highest priority. The
+ * fixture literal is therefore the contamination fingerprint. Task 1 put
+ * the gritos-app-id-guard plugin into vite.config.ts; this block pins the
+ * contract it must honor:
+ *
+ *  1. the pure decision matrix (bakedAppIdDecision) — skip missing/blank,
+ *     warn on the fixture under vitest, fail on it outside vitest, log a
+ *     real appId;
+ *  2. the plugin's build/serve gating (mirrors the SW-manifest gating
+ *     above);
+ *  3. the invariant that matters — a build whose environment is CLEAN of
+ *     the fixture bakes the `.env` value, never `gritos-app-v1` ("the
+ *     fixture value never ships"); and
+ *  4. the contamination mechanism itself — an environment that exports
+ *     the fixture really does bake it, which is what the guard's
+ *     fingerprint detection keys on.
+ */
+describe('baked appId guard (issue #325)', () => {
+  it('decides skip for a missing appId (undefined)', () => {
+    // #90 makes a missing appId a runtime failure (MissingAppIdError), so
+    // the guard only notes absence at build time and stays warning-only —
+    // CI builds with no .env must remain green.
+    expect(bakedAppIdDecision(undefined, false)).toBe('skip')
+    expect(bakedAppIdDecision(undefined, true)).toBe('skip')
+  })
+
+  it('decides skip for blank appIds — empty and whitespace-only', () => {
+    // Blank is as good as missing: there is no namespace to discover on,
+    // and absence is the runtime's problem to report (issue #90).
+    expect(bakedAppIdDecision('', false)).toBe('skip')
+    expect(bakedAppIdDecision('   ', true)).toBe('skip')
+  })
+
+  it('decides warn for the fixture appId under vitest', () => {
+    // Vitest's in-memory builds bake the fixture via test.env by design —
+    // failing them would break the suite. Warning only.
+    expect(bakedAppIdDecision(VITEST_APP_ID_FIXTURE, true)).toBe('warn')
+  })
+
+  it('decides fail for the fixture appId outside vitest', () => {
+    // The #325 contamination fingerprint: a real build must never ship
+    // the fixture, so the guard hard-fails the build. The annotation pins
+    // the four-outcome union the guard's switch is written against.
+    const decision: BakedAppIdDecision = bakedAppIdDecision(VITEST_APP_ID_FIXTURE, false)
+    expect(decision).toBe('fail')
+  })
+
+  it('decides log for a real appId, whatever the vitest flag is', () => {
+    // A real appId (the .env.example value) is recorded for swarm
+    // forensics; under vitest or not makes no difference for it.
+    const real = 'bebf21e4-20ea-4626-9e88-f450626b6b8e/gritos-dev'
+    expect(bakedAppIdDecision(real, false)).toBe('log')
+    expect(bakedAppIdDecision(real, true)).toBe('log')
+  })
+
+  it('applies the guard to builds only (mirrors the SW-manifest gating)', async () => {
+    const prod = await resolveConfig({ ...config, configFile: false }, 'build', 'production')
+    expect(collectPluginNames(prod.plugins), 'builds must load the appId guard').toContain(
+      'gritos-app-id-guard',
+    )
+    const serve = await resolveConfig({ ...config, configFile: false }, 'serve', 'development')
+    expect(
+      collectPluginNames(serve.plugins),
+      'the dev server must not load the appId guard (it resolves env per request and never bakes anything)',
+    ).not.toContain('gritos-app-id-guard')
+  })
+
+  /**
+   * A quiet in-memory production build (NODE_ENV pinned exactly like the
+   * blocks above) whose `process.env.VITE_TRYSTERO_APP_ID` is forced to
+   * `appId` for the duration — `undefined` deletes the variable, leaving
+   * `.env` (if present) as the only source. Both env pins are restored in
+   * finally. Returns the JS chunks. Vite's env resolution gives
+   * `process.env` the highest priority, so this one lever decides what
+   * the bundle bakes — the exact mechanism issue #325 tripped.
+   */
+  async function buildJsWithAppIdEnv(appId: string | undefined): Promise<string> {
+    const previousNodeEnv = nodeProcess?.env.NODE_ENV
+    const previousAppId = nodeProcess?.env.VITE_TRYSTERO_APP_ID
+    if (nodeProcess != null) {
+      nodeProcess.env.NODE_ENV = 'production'
+      if (appId === undefined) delete nodeProcess.env.VITE_TRYSTERO_APP_ID
+      else nodeProcess.env.VITE_TRYSTERO_APP_ID = appId
+    }
+    try {
+      const result = await build({
+        ...config,
+        configFile: false,
+        mode: 'production',
+        logLevel: 'silent',
+        build: { ...config.build, write: false },
+      })
+      return emittedJs(result)
+    } finally {
+      if (nodeProcess != null) {
+        nodeProcess.env.NODE_ENV = previousNodeEnv
+        if (previousAppId === undefined) delete nodeProcess.env.VITE_TRYSTERO_APP_ID
+        else nodeProcess.env.VITE_TRYSTERO_APP_ID = previousAppId
+      }
+    }
+  }
+
+  it('bakes the .env value — never the fixture — from a clean environment (issue #325)', async () => {
+    // The invariant that matters: the fixture value never ships. The
+    // environment must be scrubbed for this build, because vitest itself
+    // exports the fixture into this worker's process.env (via test.env)
+    // and Vite gives process.env the highest priority — the suite's
+    // un-scrubbed builds legitimately bake it (the guard's warn path).
+    // With the variable deleted, .env is the only source left.
+    const js = await buildJsWithAppIdEnv(undefined)
+    expect(
+      js,
+      'the vitest fixture appId must never be baked by a build whose environment does not export it',
+    ).not.toContain(VITEST_APP_ID_FIXTURE)
+    // Sanity: the chunks are the real app code, not an empty shell.
+    expect(js).toContain("You're the first one here — share the room name so people can join.")
+    // When the checkout is configured (.env present, plain KEY=value as in
+    // .env.example), the baked value must be exactly the configured one.
+    // Fresh checkouts without configuration bake nothing — the guard's
+    // skip-branch warning covers them — so that half is skipped here.
+    const dotEnv = await readFile(new URL('../.env', import.meta.url), 'utf8').catch(() => null)
+    const configured = dotEnv?.match(/^VITE_TRYSTERO_APP_ID=(.+)$/m)?.[1]?.trim()
+    if (configured != null) {
+      expect(js, 'a clean environment bakes the configured .env value').toContain(configured)
+    }
+  }, 120_000)
+
+  it('bakes the fixture when the environment exports it — the #325 contamination mechanism', async () => {
+    // Mirror of the clean-environment test above: force the fixture into
+    // process.env (what vitest's test.env export does to a shell that then
+    // runs `vite build`) and the bundle must carry it. This pins the exact
+    // mechanism of #325 — process.env wins over .env — that the guard's
+    // fixture-fingerprint detection keys on. Under vitest the build still
+    // proceeds (the guard's warn path); the point here is what gets baked,
+    // not the warning.
+    const js = await buildJsWithAppIdEnv(VITEST_APP_ID_FIXTURE)
+    expect(js, 'the contamination fingerprint must be visible in the emitted chunks').toContain(
+      VITEST_APP_ID_FIXTURE,
+    )
+  }, 120_000)
 })
