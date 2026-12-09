@@ -64,17 +64,21 @@ function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 60))
 }
 
-/** Polls `cond` until it holds (or ~2 s elapse, then fail). The availability
- * flip's queued-DM flush runs the full deriveDmSessionKey → seal → send
- * chain, whose tail the fixed sleep cannot bound under CI's parallel-worker
- * load (one flaked exactly there) — wait on the observable wire effect
- * instead, the signalChannelManager.test.ts `until` mold. */
-function until(cond: () => boolean, timeoutMs = 2000): Promise<void> {
+/** Polls `cond` until it holds (or the budget elapses, then fail). The
+ * availability flip's queued-DM flush runs the full deriveDmSessionKey →
+ * seal → send chain, whose tail the fixed sleep cannot bound under CI's
+ * parallel-worker load: one flake undershot the fixed sleep exactly there
+ * (fixed in 752a507) and the next run undershot this helper's own 2 s
+ * ceiling — the sibling workers run PBKDF2 workloads, so every Web Crypto
+ * roundtrip can stall for seconds behind the shared threadpool. The 15 s
+ * budget pairs with the per-test timeout overrides on the flip tests. */
+function until(cond: () => boolean, timeoutMs = 15_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   return new Promise((resolve, reject) => {
     const tick = (): void => {
       if (cond()) return resolve()
-      if (Date.now() > deadline) return reject(new Error('condition not met within 2s'))
+      if (Date.now() > deadline)
+        return reject(new Error(`condition not met within ${timeoutMs}ms`))
       setTimeout(tick, 20)
     }
     tick()
@@ -1155,7 +1159,7 @@ describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
     room.receive('receipt', { ids: [queuedRow?.id] }, A.id)
     expect(dmChannel(A.id).messages.find((m) => m.id === queuedRow?.id)?.status).toBe('delivered')
     expect(manager.unackedCountsForTests().dms).toBe(0)
-  })
+  }, 30_000)
 
   it('a sent-but-unacked DM is resent DIRECTED on the availability flip — verbatim, ≤ 3 attempts, then silent', async () => {
     await manager.ensureSessionIdentity()
@@ -1165,7 +1169,12 @@ describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
     const envelope = await manager.sendDm(A.id, 'importante')
     expect(dmSends(room)).toHaveLength(1)
 
+    // The resend rides the compat transition (the announced keys' async
+    // fingerprints) — the flip's crypto tail is not bounded by flipA's
+    // sleeps, so wait on the observable wire effect like the queued-DM
+    // test above.
     await flipA(room)
+    await until(() => dmSends(room).length >= 2)
     expect(dmSends(room)).toHaveLength(2)
     // Same envelope OBJECT (same id — R4), still DIRECTED at the peer,
     // never re-broadcast to the room.
@@ -1173,14 +1182,19 @@ describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
     expect(dmSends(room)[1]?.options).toEqual({ target: A.id })
 
     await flipA(room)
+    await until(() => dmSends(room).length >= 3)
     expect(dmSends(room)).toHaveLength(3) // attempt 3
 
     await flipA(room)
     await flipA(room)
+    // Exhaustion is observable too: attempts >= MAX_RESEND_ATTEMPTS drops
+    // the entry at the flip's sweep, so the unacked count can only hit 0
+    // after the sweep actually processed the exhausted attempt.
+    await until(() => manager.unackedCountsForTests().dms === 0)
     expect(dmSends(room)).toHaveLength(3) // exhausted: no further resends
     expect(manager.unackedCountsForTests().dms).toBe(0)
     expect(dmChannel(A.id).messages[0]?.status).toBe('sent') // the honest ✓
-  })
+  }, 30_000)
 
   it('teardown prunes DM entries of peers left unreachable; a peer in another room keeps them', async () => {
     await manager.ensureSessionIdentity()
