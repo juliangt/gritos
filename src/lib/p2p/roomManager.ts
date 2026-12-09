@@ -137,16 +137,22 @@ import { joinSystemLine, leaveSystemLine, muteSystemLine, unmuteSystemLine } fro
 import {
   abortActiveTransfersWithPeer,
   abortAllOnIdentityRegeneration,
+  getFileTransferRecord,
   handleFileAbort,
   handleFileAck,
   handleFileChunk,
   handleFileEnd,
   handleFileMeta,
+  onFileAbort,
+  onFileDone,
+  onFileFailed,
+  onFileOfferDropped,
   onPeerGone,
   registerFileHost,
   resetFileTransfersForTests,
   roomTornDown,
   sendFileTransfer,
+  transferKeyOf,
   type FileAbortPayload,
   type FileAckPayload,
   type FileEndPayload,
@@ -154,6 +160,17 @@ import {
   type FileTransferHost,
   type SendFileOutcome,
 } from './fileTransfer'
+import {
+  aggregateStats,
+  emptyStatsCounters,
+  parseWireBytes,
+  reduceStats,
+  type RoomStatsFold,
+  type StatsCounters,
+  type StatsEvent,
+  type StatsHudSnapshot,
+  type WireBytesSample,
+} from './statsHud'
 
 /**
  * The single Trystero surface of the app (plan.md §3 architecture rules:
@@ -1248,6 +1265,13 @@ function applyNetWatchDecision(facts: NetWatchFacts, decision: NetWatchDecision)
  * executes it. One decision per transition, event-driven only (R3).
  */
 function handleNetWatchTransition(transition: NetWatchTransition): void {
+  // Issue #321 (task 2) — the HUD's honest online/offline read-out tracks
+  // the same transitions (#301's states). One assignment on an existing
+  // event pass, ungated: the fact stays current even while the HUD is off,
+  // so enabling it never shows a stale reading (state freezes only for the
+  // gated counters, never for this live platform fact).
+  if (transition === 'offline') statsNetOnline = false
+  else if (transition === 'online') statsNetOnline = true
   const documentVisible = resolveNetWatchNavigator().isDocumentVisible()
   const facts = gatherNetWatchFacts(documentVisible)
   const decision =
@@ -1602,6 +1626,13 @@ export async function regenerateSessionIdentity(): Promise<SessionIdentity | nul
   for (const listeners of dmBoardChangeListeners.values()) {
     for (const listener of [...listeners]) listener(null)
   }
+  // Issue #321 (task 2, R2) — every stats fold dies in the regeneration
+  // sweep with the boards and the unacked maps whose traffic they counted
+  // (the conversation state they observed was announced under the OLD
+  // identity). The gate is untouched: regeneration is not a settings event.
+  // The session start re-stamps — the uptime reads from the new identity's
+  // session, like every other memory-only surface of this sweep.
+  resetStatsEngineState(false)
   return session
 }
 
@@ -2433,18 +2464,30 @@ export async function getRoomTransport(roomId: string): Promise<Record<string, L
   return paths
 }
 
+/**
+ * One peer's parsed `getStats()` report, or null when not determinable: a
+ * null connection (mesh-routed peer), one without `getStats` (closed or
+ * non-WebRTC stand-in), or a throwing call all yield null — the shared
+ * guard of BOTH consumers, the #295 link classifier and the #321 wire-byte
+ * sampler (the same parsed-report discipline, one RTC touch).
+ */
+async function samplePeerStatsReport(
+  peerConnection: RTCPeerConnection | null,
+): Promise<StatsReportLike | null> {
+  if (peerConnection === null || typeof peerConnection.getStats !== 'function') {
+    return null
+  }
+  try {
+    return statsReportToRecord(await peerConnection.getStats())
+  } catch {
+    return null
+  }
+}
+
 /** One peer's verdict: guard the RTC surface, parse, classify (see above). */
 async function samplePeerLinkPath(peerConnection: RTCPeerConnection | null): Promise<LinkPath> {
-  if (peerConnection === null || typeof peerConnection.getStats !== 'function') {
-    return 'unknown'
-  }
-  let report: RTCStatsReport
-  try {
-    report = await peerConnection.getStats()
-  } catch {
-    return 'unknown'
-  }
-  return classifyLink(statsReportToRecord(report))
+  const report = await samplePeerStatsReport(peerConnection)
+  return report === null ? 'unknown' : classifyLink(report)
 }
 
 /**
@@ -2460,6 +2503,319 @@ function statsReportToRecord(report: RTCStatsReport): StatsReportLike {
   })
   return parsed
 }
+
+// ---------------------------------------------------------------------------
+// Stats HUD engine (issue #321, task 2) — the ONE seam (R1/R2/R4/R5/R6)
+// ---------------------------------------------------------------------------
+
+/**
+ * The engine half of the floating stats HUD (spec §12.9): event-driven
+ * message/control counters, per-peer wire-byte sampling and the file-transfer
+ * record read-outs, all folded into per-conversation folds (the task-1
+ * `RoomStatsFold` shape) and read through ONE seam — `getStatsSnapshot` /
+ * `onStatsChange` / `sampleStatsWireBytes` — that task 4's `useStatsHud`
+ * hook consumes on its throttled tick. The UI never touches RTC (R1) and
+ * the HUD adds no wire surface (R5): counters observe payloads that already
+ * cross through the existing action shims, sampling extends the #295
+ * `getStats()` pass, and file counters read the existing §12.4 record
+ * transitions through the module-load listener wiring.
+ *
+ * Counting discipline (open decision 2 — totals + DM split): every payload
+ * crossing a room-swarm action (or the signal swarm's DM trio) increments
+ * exactly once at DELIVERY/DISPATCH time — `chat` is a message, `dm` is a
+ * message AND the DM split (the split is a subset), everything else
+ * (presence, keys, typing, receipts, react, hist, file frames, board ops,
+ * ping/pong) is the one aggregate control row. The bounded resend engine's
+ * re-sends ARE wire sends (each goes through the shimmed action again), so
+ * they count as out; queued sends count when their flush actually dispatches.
+ * A malformed payload still crossed the wire — the counter increments before
+ * any handler validation, observing without effect (R4: nothing the counters
+ * do affects message flow).
+ *
+ * State (R2 — memory-only, the board-engine mold): one fold per conversation
+ * — the roomId for joined rooms, the `signal` pseudo-room key for the signal
+ * swarm's DM transport traffic (its totals and DM split feed the same
+ * aggregates; task 4 filters snapshot rows by the store's rooms). A fold
+ * dies with its conversation in the EXISTING sweep passes (room leave/
+ * teardown drops the room fold; the panic wipe, identity regeneration and
+ * the test reset clear the lot and re-stamp the session start). No storage
+ * key, nothing survives a reload.
+ *
+ * The gate (R4/R6 — "HUD off = zero work beyond the check"): default OFF;
+ * `setStatsHudEnabled` only flips the boolean. When disabled the shims do
+ * nothing beyond that boolean check (no counter increments, no fold writes,
+ * no notifications) and `sampleStatsWireBytes` is a no-op. A mid-session
+ * disable resets nothing: the state freezes and resumes truthfully when
+ * re-enabled (a frozen counter is a fact about the session so far, not a
+ * lie). Task 3 wires the settings store to this setter.
+ */
+
+/**
+ * The fold key of the signal swarm's DM-transport traffic (§12.5's `dm` /
+ * `typing` / `receipt` actions, shimmed in signalChannel with the same
+ * room-swarm discipline — DM parity). It is NOT a joinable room id (those
+ * are derived §9.4 hashes), so it can never collide with one; the UI skips
+ * snapshot rows the store holds no room for.
+ */
+export const STATS_SIGNAL_FOLD_KEY = 'signal'
+
+/** The engine's enable gate (R4/R6). Default OFF — zero work when off. */
+let statsHudEnabled = false
+
+/** Engine-start stamp (the session uptime basis; reset by the full sweeps). */
+let statsStartedAt = Date.now()
+
+/**
+ * The per-conversation folds. `counters` is replaced per event through the
+ * pure task-1 reducer (never mutated in place); `peers` holds each peer's
+ * latest determinable wire reading (the parseWireBytes reset baseline).
+ */
+interface StatsFold {
+  counters: StatsCounters
+  peers: Record<string, WireBytesSample>
+}
+
+const statsFolds = new Map<string, StatsFold>()
+
+/** The UI's change listeners (task 4's hook; cheap Set, notified eagerly). */
+const statsListeners = new Set<() => void>()
+
+/**
+ * The netWatch online/offline state (#301), seeded from the platform's own
+ * reading and kept current by the watcher transitions below. `undefined`
+ * when the platform offers no reading — the snapshot omits the fact (R3).
+ */
+let statsNetOnline: boolean | undefined =
+  typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' ? navigator.onLine : undefined
+
+/** The action-name → StatsEvent classification (one table, both swarms). */
+function statsEventForWireAction(action: string, direction: 'in' | 'out'): StatsEvent {
+  if (action === 'chat') return { kind: direction === 'in' ? 'message-in' : 'message-out', dm: false }
+  if (action === 'dm') return { kind: direction === 'in' ? 'message-in' : 'message-out', dm: true }
+  return direction === 'in' ? { kind: 'control-in' } : { kind: 'control-out' }
+}
+
+/** Notifies the HUD listeners (empty set → free; a disabled HUD has none). */
+function notifyStatsListeners(): void {
+  for (const listener of statsListeners) listener()
+}
+
+/**
+ * Folds one wire crossing into a conversation's counters. The R4/R6 gate is
+ * the FIRST statement: HUD off → a boolean read, nothing else.
+ */
+export function noteStatsWireEvent(foldKey: string, event: StatsEvent): void {
+  if (!statsHudEnabled) return
+  let fold = statsFolds.get(foldKey)
+  if (fold === undefined) {
+    fold = { counters: emptyStatsCounters(), peers: {} }
+    statsFolds.set(foldKey, fold)
+  }
+  fold.counters = reduceStats(fold.counters, event)
+  notifyStatsListeners()
+}
+
+/**
+ * One wire crossing on the signal swarm's DM transport (the §12.5 `dm` /
+ * `typing` / `receipt` actions) — the DM-parity shim's emitter, folding into
+ * the `signal` pseudo-room fold with the room-swarm classification.
+ */
+export function noteSignalStatsWireEvent(action: string, direction: 'in' | 'out'): void {
+  noteStatsWireEvent(STATS_SIGNAL_FOLD_KEY, statsEventForWireAction(action, direction))
+}
+
+/** The signal swarm's fold dies with the swarm (leaveSignalSwarm's sweep). */
+export function resetSignalStatsFold(): void {
+  if (statsFolds.delete(STATS_SIGNAL_FOLD_KEY)) notifyStatsListeners()
+}
+
+/** The task-3 settings toggle lands here; flipping it resets nothing (R4). */
+export function setStatsHudEnabled(enabled: boolean): void {
+  statsHudEnabled = enabled === true
+}
+
+/**
+ * The HUD's read-out: the task-1 aggregate over the live folds (counters,
+ * per-room/per-peer rows, summed wire bytes, uptime) plus the session
+ * read-outs the engine holds or reuses — the handshake-failure tallies from
+ * their Live-status source (the store rooms' memory-only counters, #295
+ * task 2), rooms joined, DMs open, and the netWatch online state (omitted
+ * when the platform offers no reading). Plain data only — no connection, no
+ * RTC surface escapes (R1).
+ */
+export function getStatsSnapshot(): StatsHudSnapshot {
+  const folds: Record<string, RoomStatsFold> = {}
+  for (const [key, fold] of statsFolds) {
+    folds[key] = { counters: fold.counters, peers: { ...fold.peers } }
+  }
+  const snapshot = aggregateStats(statsStartedAt, Date.now(), folds)
+  const store = useAppStore.getState()
+  let handshakeFailures = 0
+  for (const room of Object.values(store.rooms)) handshakeFailures += room.handshakeFailures ?? 0
+  return {
+    ...snapshot,
+    handshakeFailures,
+    roomsJoined: connections.size,
+    dmsOpen: Object.keys(store.dms).length,
+    ...(statsNetOnline !== undefined ? { online: statsNetOnline } : {}),
+  }
+}
+
+/** Subscribes to stats change notifications; returns the unsubscribe. */
+export function onStatsChange(listener: () => void): () => void {
+  statsListeners.add(listener)
+  return () => {
+    statsListeners.delete(listener)
+  }
+}
+
+/**
+ * The wire-byte sampling pass (task 4 drives it on the #295 cadence — there
+ * is NO stats timer here, R6): a `getStats()` pass over every joined room's
+ * peers through the SAME parsed-report discipline as `samplePeerLinkPath`,
+ * each report narrowed through the task-1 `parseWireBytes` against the
+ * peer's previous reading (reconnect resets surface as `reset: true`).
+ * Per room the peers map is REBUILT — only the peers present at sampling
+ * time appear, so a departed peer's stale reading never lingers; a peer
+ * with no determinable reading this pass is simply absent (omit, never
+ * guess — R3). A room torn down mid-pass writes nothing (the fold is gone).
+ * HUD off → a no-op beyond the gate check (R4/R6).
+ */
+export async function sampleStatsWireBytes(): Promise<void> {
+  if (!statsHudEnabled) return
+  for (const connection of connections.values()) {
+    let peers: Record<string, PeerInfo>
+    try {
+      peers = connection.trystero.getPeers()
+    } catch {
+      // Same guard as getRoomTransport: an unusable handle is an empty
+      // sample, not an error.
+      continue
+    }
+    const fold = statsFolds.get(connection.roomId)
+    const previous = fold?.peers ?? {}
+    const sampled: Record<string, WireBytesSample> = {}
+    for (const [peerId, peer] of Object.entries(peers)) {
+      const report = await samplePeerStatsReport(peer.connection)
+      if (report === null) continue
+      const sample = parseWireBytes(report, previous[peerId] ?? null)
+      if (sample === undefined) continue
+      sampled[peerId] = sample
+    }
+    // A leave/teardown raced the awaits: the fold died with the connection
+    // and nothing may resurrect it.
+    if (connections.get(connection.roomId) !== connection) continue
+    if (Object.keys(sampled).length > 0) {
+      const target = statsFolds.get(connection.roomId) ?? {
+        counters: emptyStatsCounters(),
+        peers: {},
+      }
+      target.peers = sampled
+      statsFolds.set(connection.roomId, target)
+    } else if (fold !== undefined) {
+      fold.peers = {}
+    }
+  }
+  notifyStatsListeners()
+}
+
+/**
+ * Wraps one room-swarm action with the stats shims (issue #321 task 2 — no
+ * action changes, no new actions, R5): the OUTBOUND shim counts the
+ * dispatched payload before delegating (every send funnel — safeSend,
+ * sendTracked, the file host — crosses exactly this one wrapped `send`, so
+ * retries count as the real wire sends they are), and the INBOUND shim
+ * counts each payload the transport DELIVERS before delegating to the
+ * registered handler (validation drops happen after — the payload crossed
+ * the wire either way). The untouched `onReceive*` surfaces pass through.
+ */
+function shimRoomActionForStats<T>(roomId: string, name: string, action: MessageAction<T>): MessageAction<T> {
+  const count = (direction: 'in' | 'out'): void => {
+    noteStatsWireEvent(roomId, statsEventForWireAction(name, direction))
+  }
+  return {
+    send: (data, options) => {
+      count('out')
+      return action.send(data, options)
+    },
+    onMessage: (handler, options) =>
+      action.onMessage((data, context) => {
+        count('in')
+        return handler(data, context)
+      }, options),
+    onReceiveProgress: (handler, options) => action.onReceiveProgress(handler, options),
+    onReceive: (handler, options) => action.onReceive(handler, options),
+  }
+}
+
+/**
+ * Room teardown (leave, reconnectAll's per-room pass, the panic loop, the
+ * test reset): the conversation's fold dies with it — counters, per-peer
+ * wire readings, all of it (R2; the board-state sweep precedent). Other
+ * conversations' folds are untouched.
+ */
+function statsRoomTornDown(roomId: string): void {
+  if (statsFolds.delete(roomId)) notifyStatsListeners()
+}
+
+/**
+ * The full-sweep reset shared by the panic wipe, identity regeneration and
+ * the test reset: every fold, the session start stamp and the net reading
+ * return to pristine. `resetGate` (panic and tests only) also flips the
+ * enable gate off and drops the disposable change listeners (the
+ * pongListeners mold — task 4's hook resubscribes per mount); identity
+ * regeneration never touches settings or the mounted UI's subscription.
+ */
+function resetStatsEngineState(resetGate: boolean): void {
+  statsFolds.clear()
+  statsStartedAt = Date.now()
+  statsNetOnline =
+    typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' ? navigator.onLine : undefined
+  if (resetGate) {
+    statsHudEnabled = false
+    statsListeners.clear()
+  }
+  notifyStatsListeners()
+}
+
+/**
+ * Module-load wiring (the onReact/onHistRequest precedent — subscriptions
+ * are wiring, never disposable state): the §12.4 file-transfer record
+ * transitions fold into the stats counters through the engine's existing
+ * listener seams. COMPLETED transfers count with their APPLICATION bytes
+ * (the record's `meta.size`), direction read from the live record (the
+ * documented listener contract — receiver mints a url, sender does not —
+ * backs the direction up when the record is already gone). ENDED-without-
+ * bytes transfers count only: a `rejected` state (the declined/refused
+ * offer, both ends) lands in the FAILED row per the issue's counting
+ * discipline, every other abort in the aborted row; gate-dropped offers
+ * (invalid/rate-capped/capped/duplicate) land in the failed row too, and a
+ * failure whose record vanished counts as the failure it was announced as.
+ * `resetFileTransfersForTests` clears these listeners — resetManagerForTests
+ * re-installs the wiring, like onReact.
+ */
+function installStatsFileTransferWiring(): void {
+  onFileDone((roomId, peerId, meta, url) => {
+    const record = getFileTransferRecord(transferKeyOf(peerId, meta.id))
+    const direction = record?.direction ?? (url !== null ? 'receive' : 'send')
+    noteStatsWireEvent(
+      roomId,
+      direction === 'send' ? { kind: 'file-sent', bytes: meta.size } : { kind: 'file-received', bytes: meta.size },
+    )
+  })
+  onFileAbort((roomId, peerId, id) => {
+    const state = getFileTransferRecord(transferKeyOf(peerId, id))?.state
+    noteStatsWireEvent(roomId, state === 'rejected' ? { kind: 'file-failed' } : { kind: 'file-aborted' })
+  })
+  onFileFailed((roomId) => {
+    noteStatsWireEvent(roomId, { kind: 'file-failed' })
+  })
+  onFileOfferDropped((roomId) => {
+    noteStatsWireEvent(roomId, { kind: 'file-failed' })
+  })
+}
+
+installStatsFileTransferWiring()
 
 // ---------------------------------------------------------------------------
 // Outgoing chat / typing (RF-03) — used by ChatInput and the debug panel
@@ -3923,14 +4279,20 @@ function createConnection(init: {
   trystero: TrysteroRoom
 }): RoomInternals {
   const trysteroRoom = init.trystero
+  // Issue #321 (task 2) — every action passes through the stats shim (the
+  // wrapped send/onMessage count the payloads crossing the wire; see the
+  // engine section). Purely observational: the action names, payloads and
+  // handlers are byte-identical with and without the HUD.
+  const shim = <T>(name: string, action: MessageAction<T>): MessageAction<T> =>
+    shimRoomActionForStats(init.roomId, name, action)
   const actions: RoomActions = {
-    presence: trysteroRoom.makeAction<PresencePayload>('presence'),
-    keys: trysteroRoom.makeAction<Uint8Array | ArrayBuffer>('keys'),
-    ephkeys: trysteroRoom.makeAction<Uint8Array | ArrayBuffer>('ephkeys'),
-    chat: trysteroRoom.makeAction<Envelope>('chat'),
-    dm: trysteroRoom.makeAction<Envelope>('dm'),
-    typing: trysteroRoom.makeAction<TypingPayload>('typing'),
-    receipt: trysteroRoom.makeAction<ReceiptPayload>('receipt'),
+    presence: shim('presence', trysteroRoom.makeAction<PresencePayload>('presence')),
+    keys: shim('keys', trysteroRoom.makeAction<Uint8Array | ArrayBuffer>('keys')),
+    ephkeys: shim('ephkeys', trysteroRoom.makeAction<Uint8Array | ArrayBuffer>('ephkeys')),
+    chat: shim('chat', trysteroRoom.makeAction<Envelope>('chat')),
+    dm: shim('dm', trysteroRoom.makeAction<Envelope>('dm')),
+    typing: shim('typing', trysteroRoom.makeAction<TypingPayload>('typing')),
+    receipt: shim('receipt', trysteroRoom.makeAction<ReceiptPayload>('receipt')),
     // Issue #98 phase 1 — SPIKE RESULT (mixed-build tolerance), by source
     // analysis of the installed @trystero-p2p/core 0.25.4
     // (node_modules/@trystero-p2p/core/dist/action-wire.mjs). Registering one
@@ -3963,24 +4325,24 @@ function createConnection(init: {
     // `pendingActionPayloads` without bound (Trystero's own design); the
     // sender-side REACT_RATE_CAP and the cosmetic payload size keep honest
     // builds' contribution negligible.
-    react: trysteroRoom.makeAction<ReactPayload>('react'),
+    react: shim('react', trysteroRoom.makeAction<ReactPayload>('react')),
     // Issue #102 phase 1 — history gossip rides the same mixed-build
     // tolerance analyzed for `react` above (actions route by name; old
     // builds park unclaimed payloads without firing a handler), so
     // `hist-req`/`hist` register as their own actions.
-    'hist-req': trysteroRoom.makeAction<HistReqPayload>('hist-req'),
-    hist: trysteroRoom.makeAction<HistPayload>('hist'),
+    'hist-req': shim('hist-req', trysteroRoom.makeAction<HistReqPayload>('hist-req')),
+    hist: shim('hist', trysteroRoom.makeAction<HistPayload>('hist')),
     // Issue #103 (spec §12.4) — the five file-transfer actions, registered
     // together after `hist` and before `ping`/`pong` in §12.4's reading
     // order: offer, data, credit, close, cancel (the order is NOT
     // load-bearing — actions route by name). Same mixed-build tolerance as
     // `react`/`hist`: an old build parks these payloads without firing a
     // handler (silent §12.4 degradation with mixed builds).
-    'file-meta': trysteroRoom.makeAction<FileMeta>('file-meta'),
-    'file-chunk': trysteroRoom.makeAction<Uint8Array | ArrayBuffer>('file-chunk'),
-    'file-ack': trysteroRoom.makeAction<FileAckPayload>('file-ack'),
-    'file-end': trysteroRoom.makeAction<FileEndPayload>('file-end'),
-    'file-abort': trysteroRoom.makeAction<FileAbortPayload>('file-abort'),
+    'file-meta': shim('file-meta', trysteroRoom.makeAction<FileMeta>('file-meta')),
+    'file-chunk': shim('file-chunk', trysteroRoom.makeAction<Uint8Array | ArrayBuffer>('file-chunk')),
+    'file-ack': shim('file-ack', trysteroRoom.makeAction<FileAckPayload>('file-ack')),
+    'file-end': shim('file-end', trysteroRoom.makeAction<FileEndPayload>('file-end')),
+    'file-abort': shim('file-abort', trysteroRoom.makeAction<FileAbortPayload>('file-abort')),
     // Issue #300 (spec §12.7) — the five shared-board actions, registered
     // together after the file block and before `ping`/`pong` (the reading
     // order: live upsert, catch-up ask, catch-up answer, undo, clear — the
@@ -3988,13 +4350,13 @@ function createConnection(init: {
     // tolerance as `react`/`hist`/`file-*`: an old build parks these
     // payloads without firing a handler (silent §12.3 degradation — R6,
     // the old build may draw alone locally).
-    draw: trysteroRoom.makeAction<DrawStrokePayload>('draw'),
-    'draw-req': trysteroRoom.makeAction<DrawEmptyPayload>('draw-req'),
-    'draw-log': trysteroRoom.makeAction<DrawLogPayload>('draw-log'),
-    'draw-undo': trysteroRoom.makeAction<DrawUndoPayload>('draw-undo'),
-    'draw-clear': trysteroRoom.makeAction<DrawEmptyPayload>('draw-clear'),
-    ping: trysteroRoom.makeAction<PingPayload>('ping'),
-    pong: trysteroRoom.makeAction<PongPayload>('pong'),
+    draw: shim('draw', trysteroRoom.makeAction<DrawStrokePayload>('draw')),
+    'draw-req': shim('draw-req', trysteroRoom.makeAction<DrawEmptyPayload>('draw-req')),
+    'draw-log': shim('draw-log', trysteroRoom.makeAction<DrawLogPayload>('draw-log')),
+    'draw-undo': shim('draw-undo', trysteroRoom.makeAction<DrawUndoPayload>('draw-undo')),
+    'draw-clear': shim('draw-clear', trysteroRoom.makeAction<DrawEmptyPayload>('draw-clear')),
+    ping: shim('ping', trysteroRoom.makeAction<PingPayload>('ping')),
+    pong: shim('pong', trysteroRoom.makeAction<PongPayload>('pong')),
   }
 
   const connection: RoomInternals = {
@@ -5692,6 +6054,9 @@ function teardownConnection(connection: RoomInternals): void {
   // connection and its active transfers fail locally (no file-abort: the
   // channels are going away).
   roomTornDown(connection.roomId)
+  // Issue #321 (task 2, R2) — the room's stats fold (counters + per-peer
+  // wire readings) dies with the conversation in the same sweep.
+  statsRoomTornDown(connection.roomId)
   // Issue #300 (spec §12.7, R2) — the board is memory-only per conversation:
   // it dies with the connection here (leave, the panic wipe, test reset all
   // run this pass), joining the same sweep as the file-transfer host. The
@@ -5757,6 +6122,10 @@ export function resetManagerForTests(): void {
   // the explicit clear guarantees it regardless of reachability).
   noResendEnvelopeIds.clear()
   unackedDms.clear()
+  // Issue #321 (task 2) — the stats engine starts pristine too (folds, gate,
+  // start stamp); the wiring re-install below must follow
+  // resetFileTransfersForTests, which cleared the transfer listeners.
+  resetStatsEngineState(true)
   pongListeners.clear()
   reactListeners.clear()
   // Issue #98 phase 2 — re-install the module-load seam→store wiring the
@@ -5781,6 +6150,9 @@ export function resetManagerForTests(): void {
   // Issue #103 — the engine's records, sessions, hosts, rate budgets and
   // seams die with the manager's state: tests start pristine.
   resetFileTransfersForTests()
+  // Issue #321 (task 2) — re-install the stats engine's module-load wiring
+  // into the transfer listeners the reset above cleared (the onReact mold).
+  installStatsFileTransferWiring()
   clearDmKeyCache()
   sessionIdentity = null
   identityPromise = null
@@ -5828,6 +6200,10 @@ export function abortAllRooms(): void {
   dmBoards.clear()
   dmBoardChangeListeners.clear()
   dmBoardAskTimes.clear()
+  // Issue #321 (task 2, R2) — the stats engine dies with the wipe too: every
+  // fold, the session start stamp, the net reading and the enable gate (the
+  // settings reset that follows lands the HUD back at its default OFF).
+  resetStatsEngineState(true)
 }
 
 /**

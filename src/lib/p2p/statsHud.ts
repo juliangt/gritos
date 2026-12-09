@@ -382,6 +382,23 @@ export interface StatsHudSnapshot {
   readonly rooms: Readonly<Record<string, RoomStatsSnapshot>>
   /** Sum over all rooms' peers; omitted when no peer reading is determinable. */
   readonly wireBytes?: WireBytesSummary
+  /**
+   * Issue #321 (task 2) — the session read-outs the ENGINE (roomManager's
+   * seam) folds in on top of `aggregateStats`'s pure result; this pure module
+   * never sets them (no store reads, no engine state here). Optional and
+   * omitted-when-undeterminable per R3:
+   *
+   * - `handshakeFailures`: the Live-status source reused as-is — the sum of
+   *   the store rooms' memory-only `handshakeFailures` tallies (#295 task 2).
+   * - `roomsJoined` / `dmsOpen`: the engine's active connections and the
+   *   store's open DM channels, counted at read time (a fact, not a counter).
+   * - `online`: the netWatch online/offline state (#301); absent when the
+   *   platform offers no reading (omit, never guess).
+   */
+  readonly handshakeFailures?: number
+  readonly roomsJoined?: number
+  readonly dmsOpen?: number
+  readonly online?: boolean
 }
 
 /**
