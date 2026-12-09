@@ -19,6 +19,7 @@ import { CallBar } from '../call/CallBar'
 import { CallOverlay } from '../call/CallOverlay'
 import { callTargetForChannel } from '../call/callPeer'
 import { ReturnToCallChip } from '../call/ReturnToCallChip'
+import { RoomCallBar } from '../call/RoomCallBar'
 import { SlashHelpModal } from './SlashHelpModal'
 import { QuickSwitcher } from './QuickSwitcher'
 import { SettingsModal } from '../settings/SettingsModal'
@@ -710,10 +711,12 @@ export function ChatLayout() {
   // store key IS the transport id; a signal channel resolves through its
   // swarm's seam; manual channels have none → no strip). The bar renders
   // per conversation below; the overlay + the inbound card live at the
-  // layout level. The room-view mount is deliberately skipped in v1 —
-  // calls are DM-shaped and the peer-row entry opens the DM; from issue
-  // #327 (task 2) on, every OTHER view keeps the controls one click away
-  // through the return-to-call chip mounted above the header.
+  // layout level. Issue #327 closed the v1 skip of the room view (task 3):
+  // the room branch below mounts the SAME CallBar through RoomCallBar,
+  // gated on the room's own peer ids + the engine's livePeerId (no
+  // activeCallTarget there), and every view that does not already show the
+  // controls keeps them one click away through task 2's return-to-call
+  // chip mounted above the header.
   const activeCallTarget = activeDm !== null ? callTargetForChannel(activeDm) : null
   // Issue #327 (task 2) — the current room view's peer ids (the room.peers
   // rows), null when the view is not a room: the chip's visibility input
@@ -1116,6 +1119,17 @@ export function ChatLayout() {
               onCancel={fileTransfers.cancel}
               onDismiss={fileTransfers.dismiss}
             />
+            {/* Issue #327 (task 3) — the call strip of the room view, the
+                same strip slot as the transfer cards above: the SAME CallBar
+                the DM strip renders (the v1 mount was DM-only; this closes
+                the parity gap for a call accepted from the room view). The
+                gate pairs the engine's livePeerId with this room's peer ids
+                — the room branch has no activeCallTarget and needs none —
+                and CallBar's own gating applies (nothing without a session
+                row; the unanswered ring stays with the global inbound card).
+                The chip above the header stays hidden while this bar shows:
+                same view ⇒ no chip (liveCallVisibleInView's room clause). */}
+            <RoomCallBar activeRoomPeerIds={activeRoomPeerIds} />
             <TypingBar typing={activeRoom.typing} peers={activeRoom.peers} />
             <ChatInput
               room={activeRoom}
