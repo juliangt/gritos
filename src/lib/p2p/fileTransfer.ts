@@ -349,18 +349,43 @@ export type FileFailedListener = (
   id: string,
   reason: FileFailureReason,
 ) => void
+/**
+ * Issue #321 (task 2) — an offer the receive-path gates dropped whole
+ * (§7.3): an invalid `file-meta` (`metaId` null — nothing parseable arrived),
+ * the FILE_OFFER_RATE_CAP budget, the MAX_TRANSFERS_PER_PEER cap, or the
+ * duplicate-key guard. The stats HUD counts each drop into its failed row
+ * (issue #321: "rejected/invalid offers count into the failed row") through
+ * roomManager's module-load wiring; nothing else subscribes. Deliberately
+ * NOT fired for the muted-sender gate — that drop happens in roomManager
+ * BEFORE this handler (issue #95: muted traffic is content and drops before
+ * any parsing, effect or state).
+ */
+export type FileOfferDroppedListener = (
+  roomId: string,
+  peerId: string,
+  metaId: string | null,
+) => void
 
 const offerListeners = new Set<FileOfferListener>()
 const progressListeners = new Set<FileProgressListener>()
 const doneListeners = new Set<FileDoneListener>()
 const abortListeners = new Set<FileAbortListener>()
 const failedListeners = new Set<FileFailedListener>()
+const offerDroppedListeners = new Set<FileOfferDroppedListener>()
 
 /** Subscribes to validated incoming offers; returns the unsubscribe function. */
 export function onFileOffer(listener: FileOfferListener): () => void {
   offerListeners.add(listener)
   return () => {
     offerListeners.delete(listener)
+  }
+}
+
+/** Subscribes to gate-dropped incoming offers; returns the unsubscribe. */
+export function onFileOfferDropped(listener: FileOfferDroppedListener): () => void {
+  offerDroppedListeners.add(listener)
+  return () => {
+    offerDroppedListeners.delete(listener)
   }
 }
 
@@ -1073,14 +1098,32 @@ async function openSealedChunk(
  */
 export function handleFileMeta(host: FileTransferHost, raw: unknown, peerId: string): void {
   const meta = parseFileMeta(raw)
-  if (meta === null) return
-  if (!consumeOfferBudget(host.roomId, peerId)) return
+  if (meta === null) {
+    // Issue #321 (task 2) — the invalid-offer drop counts too (the id may be
+    // garbage; null is the honest "nothing parseable arrived").
+    for (const listener of offerDroppedListeners) {
+      listener(
+        host.roomId,
+        peerId,
+        typeof (raw as { id?: unknown } | null)?.['id'] === 'string' ? (raw as { id: string }).id : null,
+      )
+    }
+    return
+  }
+  if (!consumeOfferBudget(host.roomId, peerId)) {
+    for (const listener of offerDroppedListeners) listener(host.roomId, peerId, meta.id)
+    return
+  }
   if (countActiveForPeer(peerId) >= MAX_TRANSFERS_PER_PEER) {
     host.send('file-abort', { id: meta.id } satisfies FileAbortPayload, peerId)
+    for (const listener of offerDroppedListeners) listener(host.roomId, peerId, meta.id)
     return
   }
   const key = transferKeyOf(peerId, meta.id)
-  if (transferRecords.has(key)) return
+  if (transferRecords.has(key)) {
+    for (const listener of offerDroppedListeners) listener(host.roomId, peerId, meta.id)
+    return
+  }
   const record: FileTransferRecord = {
     key,
     roomId: host.roomId,
@@ -1404,4 +1447,5 @@ export function resetFileTransfersForTests(): void {
   doneListeners.clear()
   abortListeners.clear()
   failedListeners.clear()
+  offerDroppedListeners.clear()
 }

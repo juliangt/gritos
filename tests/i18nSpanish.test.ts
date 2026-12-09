@@ -405,6 +405,25 @@ describe('network diagnostics copy (issue #295)', () => {
   })
 })
 
+describe('stats HUD settings toggle copy (issue #321, task 3)', () => {
+  it('pins the statsHud label + hint verbatim in both dictionaries', () => {
+    // The Settings → Network toggle rendered directly above the live-status
+    // section (open decision 1). The en label keeps the feature's own name
+    // (HUD = acronym, all-caps per copy-style rule 5); the es side speaks
+    // natural Spanish ("panel flotante de estadísticas") and the hint is
+    // honest in both locales: a local read-out — counts, never content,
+    // zero network effect. Quoted verbatim in docs/spec.md §10.3.
+    expect(en['settings.statsHudLabel']).toBe('Floating stats HUD')
+    expect(es['settings.statsHudLabel']).toBe('Panel flotante de estadísticas')
+    expect(en['settings.statsHudHint']).toBe(
+      "Shows a small on-screen panel with this session's live statistics: relays, peers, latency, messages, files and bytes. Local read-out only — it sends nothing and shows counts, never message content.",
+    )
+    expect(es['settings.statsHudHint']).toBe(
+      'Muestra un pequeño panel en pantalla con las estadísticas en vivo de esta sesión: relays, pares, latencia, mensajes, archivos y bytes. Es solo una lectura local: no envía nada y muestra recuentos, nunca contenido de mensajes.',
+    )
+  })
+})
+
 describe('sealed-room copy (issue #294)', () => {
   it('pins the six sealed-room keys verbatim in both dictionaries', () => {
     // The mode label (open decision 3, made minimal by issue #313, task 7:

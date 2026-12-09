@@ -935,6 +935,51 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
   })
 })
 
+describe('Network tab — stats HUD toggle (issue #321, task 3)', () => {
+  it('renders above the Live status section, off by default, hint beside the label', () => {
+    renderModal()
+    const toggle = screen.getByRole('checkbox', { name: en['settings.statsHudLabel'] })
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText(en['settings.statsHudHint'])).toBeInTheDocument()
+
+    // Open decision 1's slot: directly above the "Live status" heading
+    // (between the direct-mode switch and the section).
+    const heading = screen.getByRole('heading', { name: en['settings.liveStatusTitle'] })
+    const directSwitch = screen.getByRole('checkbox', { name: en['settings.directModeLabel'] })
+    expect(
+      directSwitch.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      toggle.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('persists instantly through the store setSettings path (no engine wiring here)', () => {
+    renderModal()
+    const toggle = screen.getByRole('checkbox', { name: en['settings.statsHudLabel'] })
+    fireEvent.click(toggle)
+
+    expect(toggle).toBeChecked()
+    expect(useSettingsStore.getState().settings.statsHud).toBe(true)
+    expect(rawSettings().statsHud).toBe(true)
+
+    // Off again: the same single-field write, nothing else touched.
+    fireEvent.click(toggle)
+    expect(useSettingsStore.getState().settings.statsHud).toBe(false)
+    expect(rawSettings().statsHud).toBe(false)
+    expect(rawSettings().theme).toBe('system')
+  })
+
+  it('is locale-live (es): the label and the hint flip with the locale', () => {
+    setLocale('es')
+    renderModal()
+    const toggle = screen.getByRole('checkbox', { name: es['settings.statsHudLabel'] })
+    expect(screen.getByText(es['settings.statsHudHint'])).toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(useSettingsStore.getState().settings.statsHud).toBe(true)
+  })
+})
+
 describe('Network tab — reconnect confirmation + pending notice (audit F3)', () => {
   /** Joins a room and drives a fake peer in, i.e. store status 'connected'. */
   async function joinConnectedRoom(): Promise<string> {

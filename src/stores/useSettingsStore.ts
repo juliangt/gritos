@@ -48,6 +48,11 @@ export const DEFAULT_SETTINGS: Settings = {
   // Audit E10: the Suggested section starts expanded — the untouched
   // sidebar; collapsing it is the user's explicit, persisted choice.
   showSuggestedRooms: true,
+  // Issue #321: the floating stats HUD is strictly opt-in — a pure local
+  // diagnostic never runs silently, and off means zero timers/sampling
+  // (R4). Rides inside this same record (spec §8.2: no sixth
+  // `gritos:*` key), so the panic button wipes it with the rest.
+  statsHud: false,
 }
 
 export interface SettingsStore {

@@ -450,5 +450,10 @@ export function normalizeSettings(raw: unknown, fallback: Settings): Settings {
       typeof record.showSuggestedRooms === 'boolean'
         ? record.showSuggestedRooms
         : fallback.showSuggestedRooms,
+    // Issue #321 — same boolean pass as `shareHistory`/`globalDm`:
+    // type-checked, defaulting to false (the stats HUD is a pure local
+    // diagnostic that never runs silently — off means zero
+    // timers/sampling, R4).
+    statsHud: typeof record.statsHud === 'boolean' ? record.statsHud : fallback.statsHud,
   }
 }

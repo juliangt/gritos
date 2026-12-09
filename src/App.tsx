@@ -4,11 +4,13 @@ import { OnboardingScreen } from './components/onboarding/OnboardingScreen'
 import { ChatLayout } from './components/chat/ChatLayout'
 import { UpdateToast } from './components/common/UpdateToast'
 import { FeedbackToast } from './components/common/FeedbackToast'
+import { StatsHud } from './components/stats/StatsHud'
 import { useAppBootstrap } from './hooks/useAppBootstrap'
 import { useTheme } from './hooks/useTheme'
 import { useTextSize } from './hooks/useTextSize'
 import { useUnreadCues } from './hooks/useUnreadCues'
 import { useAppStore } from './stores/useAppStore'
+import { useSettingsStore } from './stores/useSettingsStore'
 
 /**
  * View routing (plan §3): no local identity → OnboardingScreen (RF-01);
@@ -21,6 +23,11 @@ import { useAppStore } from './stores/useAppStore'
  * feedback toast (audit H2, generalizing D2's undo toast) mounts beside it
  * for the same reach: a mute or a copy confirmation from any surface
  * (message row, peer list, headers) lands on the same single instance.
+ * Issue #321 (task 4) — the floating stats HUD mounts beside them too,
+ * gated on the persisted `statsHud` flag: the conditional render IS the
+ * off switch (R4), so with the toggle off nothing mounts at all — no hook,
+ * no engine gate, no timer — and the widget's z-order (z-20) keeps it
+ * below the drawer, the modals and these toasts by construction.
  */
 export default function App() {
   useTheme()
@@ -32,6 +39,10 @@ export default function App() {
   // the favicon dot while unread is pending outside the focused window.
   useUnreadCues()
   const identity = useAppStore((state) => state.identity)
+  // Issue #321 — the HUD's only mount gate: the flag read straight from
+  // the settings store; the engine bridge lives inside the component's own
+  // hook (useStatsHud), never here.
+  const statsHud = useSettingsStore((state) => state.settings.statsHud)
   const showDebug = useMemo(() => new URLSearchParams(window.location.search).has('debug'), [])
 
   return (
@@ -42,6 +53,7 @@ export default function App() {
     <div className="min-h-dvh bg-bg text-text">
       {identity === null ? <OnboardingScreen /> : <ChatLayout />}
       {import.meta.env.DEV && showDebug && <DebugPanel />}
+      {statsHud && <StatsHud />}
       <UpdateToast />
       <FeedbackToast />
     </div>

@@ -52,6 +52,9 @@ describe('settings store defaults (spec §8.1)', () => {
       // Audit E10 — the Suggested section starts expanded: the untouched
       // sidebar; collapsing it is the user's explicit, persisted choice.
       showSuggestedRooms: true,
+      // Issue #321 — the floating stats HUD is strictly opt-in: a pure
+      // local diagnostic never runs silently (off = zero timers/sampling).
+      statsHud: false,
     })
   })
 

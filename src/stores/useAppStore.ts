@@ -133,6 +133,20 @@ export interface Settings {
    * like the rest of the record. Default: true — the untouched sidebar.
    */
   showSuggestedRooms: boolean
+  /**
+   * Issue #321 — the floating stats HUD: an opt-in, collapsible on-screen
+   * widget that reads the session's live statistics in one place (relay
+   * connections, peers, per-peer link path and latency, message/file
+   * counters, wire bytes). It is a pure local read-out of data the engines
+   * already hold — zero network effect (it sends nothing, R5), zero
+   * chat-pipeline effects, and it reports counts and sizes only, never
+   * message or file content. Off means off (R4): with the flag false the
+   * HUD mounts nothing — no timers, no byte sampling, no counters. Rides
+   * inside `gritos:settings` (spec §8.2: no sixth localStorage key) and is
+   * wiped by the panic button like the rest of the record. Default:
+   * false — a diagnostic never runs silently.
+   */
+  statsHud: boolean
 }
 
 export interface Identity {

@@ -63,8 +63,10 @@ import {
   ensureSessionIdentity,
   getSessionIdentity,
   joinAuxiliarySwarm,
+  noteSignalStatsWireEvent,
   onIdentityMaterialRebroadcast,
   registerSwarmNetWatchSurface,
+  resetSignalStatsFold,
   sweepDeadUnacked,
   type AuxiliarySwarmRoom,
   type UnackedEntry,
@@ -266,6 +268,19 @@ interface InboundKnock {
   readonly peerId: string
 }
 
+/**
+ * Issue #321 (task 2) — the swarm's action bag with the DM-transport trio
+ * (`dm` / `typing` / `receipt`) carrying the stats shim's observational
+ * surface: the wrapped handles expose exactly the send/onMessage pair the
+ * manager touches; every other action keeps its full library type.
+ */
+type SignalActions = ReturnType<typeof makeSignalActions>
+type StatsShimmedSignalActions = Omit<SignalActions, 'dm' | 'typing' | 'receipt'> & {
+  dm: SwarmAction<Envelope>
+  typing: SwarmAction<TypingPayload>
+  receipt: SwarmAction<ReceiptPayload>
+}
+
 interface SignalSwarm {
   readonly roomId: string
   readonly room: AuxiliarySwarmRoom
@@ -277,7 +292,7 @@ interface SignalSwarm {
    * armed and every self-gate/sender identity reads the page-load-wide id.
    */
   readonly selfPeerId: string
-  readonly actions: ReturnType<typeof makeSignalActions>
+  readonly actions: StatsShimmedSignalActions
   /** Per-swarm dedup window for dm envelopes (spec §7.3). */
   readonly seenDmIds: BoundedSeenIds
   /** Transport peerId → announced identity raw key / its derived fp. */
@@ -410,6 +425,35 @@ type SignalDrawStrokePayload = { readonly stroke: Stroke }
 type SignalDrawLogPayload = { readonly batch: Stroke[] }
 type SignalDrawUndoPayload = { readonly ids: string[] }
 type SignalDrawEmptyPayload = Record<string, never>
+
+/**
+ * Issue #321 (task 2, DM parity) — wraps the swarm's DM-transport trio
+ * (`dm` / `typing` / `receipt`, the §12.5 `DmTransport` wire) with the same
+ * observational shims the room-swarm actions carry: the outbound shim counts
+ * the dispatched payload before delegating, the inbound shim counts each
+ * delivered payload before the registered handler runs. `dm` counts as a
+ * message AND the DM split, `typing`/`receipt` as control traffic (the room
+ * classification table applies unchanged); everything folds into the
+ * `signal` pseudo-room fold (see roomManager's engine section). Purely
+ * observational — no action changes, no new actions (R5), and HUD-off makes
+ * each shim a boolean check (R4/R6).
+ */
+function shimSignalDmActionForStats<T>(name: string, action: SwarmAction<T>): SwarmAction<T> {
+  const count = (direction: 'in' | 'out'): void => {
+    noteSignalStatsWireEvent(name, direction)
+  }
+  return {
+    send: (data, options) => {
+      count('out')
+      return action.send(data, options)
+    },
+    onMessage: (handler) =>
+      action.onMessage((data, context) => {
+        count('in')
+        return handler(data, context)
+      }),
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Module state
@@ -1268,7 +1312,16 @@ async function joinSignalSwarm(): Promise<void> {
     // fast and works offline; a rejection propagates like any other join
     // failure (the `joining` flag resets in the finally below).
     const selfInfo = await room.getSelf()
-    const actions = makeSignalActions(room)
+    // Issue #321 (task 2, DM parity) — the DM-transport trio rides the same
+    // observational stats shims as the room swarm; the rest of the swarm's
+    // actions (presence/knock/keys/board) stay unshimmed per the task scope.
+    const rawActions = makeSignalActions(room)
+    const actions: StatsShimmedSignalActions = {
+      ...rawActions,
+      dm: shimSignalDmActionForStats('dm', rawActions.dm),
+      typing: shimSignalDmActionForStats('typing', rawActions.typing),
+      receipt: shimSignalDmActionForStats('receipt', rawActions.receipt),
+    }
     // Issue #142 — 0.27 listeners are subscribe-style: onPeerJoin(handler)
     // returns the unsubscribe handle `leaveSignalSwarm` invokes (the old
     // null-assignable properties are gone). The closures below read `swarm`
@@ -1368,6 +1421,9 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
   swarmNetRecovering = false
   swarm.pendingReceipts.clear()
   swarm.unackedDms.clear()
+  // Issue #321 (task 2, R2) — the swarm's stats fold (its DM-transport
+  // counters) dies with the swarm in the same sweep.
+  resetSignalStatsFold()
   // Issue #300 (task 3, R2) — the DM boards die with the swarm teardown in
   // the same stroke (the toggle-off AND panic passes both come through
   // here), their change subscribers with them.

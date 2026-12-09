@@ -476,6 +476,19 @@ export const en = {
   'settings.handshakeFailuresCountOne': '{count} handshake failure',
   'settings.handshakeFailuresCountOther': '{count} handshake failures',
 
+  /**
+   * Issue #321 (task 3) — the Settings → Network toggle for the floating
+   * stats HUD, rendered directly above the live-status section (open
+   * decision 1: the HUD is a network diagnostic and that section already
+   * carries half of its data). The hint states the widget honestly: a
+   * local read-out of the session's own statistics — counts and sizes,
+   * never message content — with zero network effect; off means off
+   * (no timers, no sampling, R4).
+   */
+  'settings.statsHudLabel': 'Floating stats HUD',
+  'settings.statsHudHint':
+    "Shows a small on-screen panel with this session's live statistics: relays, peers, latency, messages, files and bytes. Local read-out only — it sends nothing and shows counts, never message content.",
+
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
    * and the per-row accessible names live here. */
@@ -2084,6 +2097,74 @@ export const en = {
   'board.hint': '{n} strokes · memory-only — lost when the tab closes',
   'board.open': 'Drawing board',
   'board.openAria': 'Open the shared drawing board',
+
+  // -------------------------------------------------------------------------
+  // stats — the floating stats HUD (issue #321, spec §12.9): the opt-in
+  // widget's chrome and its per-row labels. Counts and sizes only — this
+  // namespace never names a message, a file or a peer beyond the labels the
+  // app already shows (peer nicknames). Reused vocabulary, never duplicated:
+  // the transport path reuses `chat.linkDirect`/`chat.linkRelay` ('unknown'
+  // renders nothing), peers ride the `common.peerCount` pair, handshake
+  // failures ride the `settings.handshakeFailuresCount` pair and the relay
+  // rows reuse `settings.relayRowOpen`/`relayRowClosed` +
+  // `settings.emptyTrackersHint`. Uptime is rendered as literal `d/h/m/s`
+  // units (the feed's HH:MM precedent — numeric formatting, not prose).
+  // -------------------------------------------------------------------------
+
+  /** The collapsed chip: visible text and the base of its accessible name. */
+  'stats.chipTitle': 'Stats',
+  /** The chip toggle's accessible name and tooltip, collapsed / expanded
+   * (aria-expanded carries the state; these name the ACTION). */
+  'stats.expandTitle': 'Show session statistics',
+  'stats.collapseTitle': 'Hide session statistics',
+  /** The chip's aggregate-latency fragment (the mean over the peers with a
+   * measured RTT; the fragment renders only when at least one is known). */
+  'stats.chipLatency': 'avg {ms} ms',
+  /** The expanded panel's accessible name (region label). */
+  'stats.panelLabel': 'Session statistics',
+  /** The honest netWatch state (snapshot.online === false): a visible note,
+   * rendered instead of pretending the numbers are still live. */
+  'stats.offlineNote': 'Offline — counters pause until the connection returns.',
+  /** The relay section heading; the rows reuse the live-status vocabulary. */
+  'stats.relaysHeading': 'Relays',
+  /** Session summary rows ({count} are params through tPlural). */
+  'stats.roomsCountOne': '{count} room joined',
+  'stats.roomsCountOther': '{count} rooms joined',
+  'stats.dmsCountOne': '{count} DM open',
+  'stats.dmsCountOther': '{count} DMs open',
+  'stats.uptimeLabel': 'Session uptime',
+  /** Message counters (open decision 2 — totals + DM split; the DM rows are
+   * a SUBSET of the message totals, control traffic its own pair). */
+  'stats.messagesInLabel': 'Messages in',
+  'stats.messagesOutLabel': 'Messages out',
+  'stats.dmInLabel': 'DMs in',
+  'stats.dmOutLabel': 'DMs out',
+  'stats.controlInLabel': 'Control in',
+  'stats.controlOutLabel': 'Control out',
+  /** File counters: completed transfers with their APPLICATION bytes
+   * (rendered through `formatByteCount`); aborted/failed are count-only
+   * endings and render above zero only (diagnostics, not alarm). */
+  'stats.filesSentLabel': 'Files sent',
+  'stats.filesReceivedLabel': 'Files received',
+  'stats.filesAbortedLabel': 'Transfers aborted',
+  'stats.filesFailedLabel': 'Transfers failed',
+  /** The wire-byte section (ICE-level totals, overhead honestly included);
+   * the whole section renders nothing when no reading is determinable, and
+   * the reset note renders when any peer's latest reading is a post-reset
+   * basis — the reconnect is shown, never smoothed over (R3). */
+  'stats.wireInLabel': 'Bytes in',
+  'stats.wireOutLabel': 'Bytes out',
+  'stats.wireResetNote': 'reset on reconnect',
+  /** Per-peer detail fragments: the wire totals of one peer ({bytes} are
+   * `formatByteCount` values), inside its expandable row. */
+  'stats.wireInFragment': '{bytes} in',
+  'stats.wireOutFragment': '{bytes} out',
+  /** The per-peer section heading and the expandable peer row's toggle
+   * titles (the row's visible label is the nickname; the collapsed detail
+   * is open decision 5). */
+  'stats.peersHeading': 'Peers',
+  'stats.peerExpandTitle': 'Show peer statistics',
+  'stats.peerCollapseTitle': 'Hide peer statistics',
 } as const
 
 /** Every legal dictionary key — the flat dotted literal union above. */

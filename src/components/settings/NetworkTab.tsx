@@ -134,7 +134,13 @@ const LINK_SUMMARY_KEYS: Partial<Record<LinkSummary, TranslationKey>> = {
  * empty pool it reuses the relay group's defaults note verbatim (the
  * library's default Nostr relays are exactly what would pool on the next
  * join); with configured relays but no pooled sockets it renders nothing
- * beyond the heading — there is no honest live fact yet.
+ * beyond the heading — there is no honest live fact yet. Issue #321
+ * (task 3): the floating stats HUD's only settings entry sits directly
+ * above that section (open decision 1 — the HUD is a network diagnostic
+ * and the Live status rows already carry half of its data), persisting the
+ * `statsHud` flag through the same instant `setSettings` path as every
+ * toggle here; the HUD's engine seam is bridged by its own hook (task 4),
+ * never from this tab.
  */
 function LiveStatusSection() {
   const t = useT()
@@ -479,6 +485,20 @@ export function NetworkTab() {
         checked={directMode}
         hint={t('settings.directModeHint')}
         onChange={setDirectMode}
+      />
+
+      {/* Issue #321 (task 3) — the floating stats HUD's only settings
+          entry, directly above the Live status section (open decision 1:
+          the HUD is a network diagnostic and that section already carries
+          half of its data). Persistence only: the flag rides the existing
+          `setSettings` path into `gritos:settings` (spec §8.2, no sixth
+          key) — the engine's setStatsHudEnabled seam is bridged by the
+          task-4 hook, never wired from here. */}
+      <Toggle
+        label={t('settings.statsHudLabel')}
+        checked={settings.statsHud}
+        hint={t('settings.statsHudHint')}
+        onChange={(statsHud) => setSettings({ statsHud })}
       />
 
       {/* Issue #295 (task 5) — the live-status section, directly below the
