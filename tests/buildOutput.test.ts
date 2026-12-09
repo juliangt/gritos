@@ -1282,8 +1282,16 @@ describe('baked appId guard (issue #325)', () => {
     // .env.example), the baked value must be exactly the configured one.
     // Fresh checkouts without configuration bake nothing — the guard's
     // skip-branch warning covers them — so that half is skipped here.
-    const dotEnv = await readFile(new URL('../.env', import.meta.url), 'utf8').catch(() => null)
-    const configured = dotEnv?.match(/^VITE_TRYSTERO_APP_ID=(.+)$/m)?.[1]?.trim()
+    // Bytes + TextDecoder (the file's minimal node typings only pair an
+    // encoding argument with a string path — see the styles.css read above).
+    const dotEnv = await readFile(new URL('../.env', import.meta.url)).catch(() => null)
+    const configured =
+      dotEnv === null
+        ? undefined
+        : new TextDecoder()
+            .decode(dotEnv)
+            .match(/^VITE_TRYSTERO_APP_ID=(.+)$/m)?.[1]
+            ?.trim()
     if (configured != null) {
       expect(js, 'a clean environment bakes the configured .env value').toContain(configured)
     }
