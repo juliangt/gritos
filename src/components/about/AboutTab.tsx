@@ -15,7 +15,9 @@ import { ABOUT_CATALOG, MIT_PERMISSION_TEXT } from './aboutCatalog'
  * anchor carries the markdown renderer's house convention
  * (`target="_blank"` + `rel="noopener noreferrer"`) with a translated
  * discernible name, and every cell wraps freely: the layout targets the
- * 448px modal (and a 375px phone) with no fixed widths and no nowrap.
+ * 448px modal (and a 375px phone) — the library tables use fixed layout
+ * with pinned column proportions so cells shrink and wrap instead of
+ * forcing their min-content width (which overflowed the panel at 375px).
  */
 
 /** The three base URLs of the project (issue #289), linked from the links
@@ -116,22 +118,32 @@ export function AboutTab() {
 
       {/* 3. Libraries: two real tables over the catalogue scopes. The group
           headings are h4 under the section's h3; the names come from
-          ABOUT_CATALOG filtered by scope, never hardcoded. */}
+          ABOUT_CATALOG filtered by scope, never hardcoded. Both tables are
+          table-fixed with pinned column proportions: an auto-layout table
+          keeps its min-content width and overflowed the 309px panel at a
+          375px viewport (smoke, issue #289) — fixed layout lets every cell
+          wrap instead. */}
       <AboutSection headingKey="about.librariesHeading">
         <h4 className="text-sm font-medium">{t('about.librariesRuntimeHeading')}</h4>
-        <table className="w-full text-xs">
+        <table className="w-full table-fixed text-xs">
+          <colgroup>
+            <col className="w-[27%]" />
+            <col className="w-[16%]" />
+            <col className="w-[27%]" />
+            <col className="w-[30%]" />
+          </colgroup>
           <thead>
             <tr>
-              <th scope="col" className="py-1 pr-2 text-left font-medium">
+              <th scope="col" className="py-1 pr-2 break-words text-left font-medium">
                 {t('about.libColumnLibrary')}
               </th>
-              <th scope="col" className="py-1 pr-2 text-left font-medium">
+              <th scope="col" className="py-1 pr-2 break-words text-left font-medium">
                 {t('about.libColumnVersion')}
               </th>
-              <th scope="col" className="py-1 pr-2 text-left font-medium">
+              <th scope="col" className="py-1 pr-2 break-words text-left font-medium">
                 {t('about.libColumnRole')}
               </th>
-              <th scope="col" className="py-1 text-left font-medium">
+              <th scope="col" className="py-1 break-words text-left font-medium">
                 {t('about.libColumnCopyright')}
               </th>
             </tr>
@@ -168,16 +180,21 @@ export function AboutTab() {
           {/* The honesty line: this tooling never runs in the visitor's
               browser — the group must never read as something shipped. */}
           <p className="text-xs break-words text-muted">{t('about.librariesBuildIntro')}</p>
-          <table className="w-full text-xs">
+          <table className="w-full table-fixed text-xs">
+            <colgroup>
+              <col className="w-[50%]" />
+              <col className="w-[22%]" />
+              <col className="w-[28%]" />
+            </colgroup>
             <thead>
               <tr>
-                <th scope="col" className="py-1 pr-2 text-left font-medium">
+                <th scope="col" className="py-1 pr-2 break-words text-left font-medium">
                   {t('about.libColumnLibrary')}
                 </th>
-                <th scope="col" className="py-1 pr-2 text-left font-medium">
+                <th scope="col" className="py-1 pr-2 break-words text-left font-medium">
                   {t('about.libColumnVersion')}
                 </th>
-                <th scope="col" className="py-1 text-left font-medium">
+                <th scope="col" className="py-1 break-words text-left font-medium">
                   {t('about.libColumnLicense')}
                 </th>
               </tr>
