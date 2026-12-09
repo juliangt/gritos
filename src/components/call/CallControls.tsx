@@ -1,6 +1,5 @@
-import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
+import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
-import { ExpandIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import type { CallEngineSnapshot } from '../../lib/p2p/roomManager'
 
@@ -82,14 +81,19 @@ export function CallControls({
 }
 
 /**
- * The compact icon-only expand affordance of the CallBar (the overlay twin
- * renders a text Collapse instead). Icon-only: the aria-label/title name the
- * action and the shared HIT_AREA floors the box. The click focuses the
- * trigger FIRST so the overlay's focus trap hands the focus back here on
- * collapse (the drawer's deterministic-focus precedent — a plain click may
- * leave the button unfocused on Safari).
+ * The compact bar's expand affordance (the overlay twin renders a text
+ * Collapse instead) — issue #333 (task 2) made it a VISIBLE labeled sibling
+ * of the control row (the old icon-only muted ghost was the
+ * discoverability bug): the row's secondary variant and hit floor, the
+ * visible text IS the accessible name — a call granted video reads "Show
+ * video" (the honest wording; the generic "Expand call" before a grant
+ * lands), the title names the ACTION per the row's documented pattern and
+ * NO aria-label overrides the text. The click focuses the trigger FIRST so
+ * the overlay's focus trap hands the focus back here on collapse (the
+ * drawer's deterministic-focus precedent — a plain click may leave the
+ * button unfocused on Safari).
  */
-export function CallExpandButton(props: { onExpand: () => void }) {
+export function CallExpandButton(props: { grantedVideo: boolean; onExpand: () => void }) {
   const t = useT()
   return (
     <button
@@ -98,12 +102,11 @@ export function CallExpandButton(props: { onExpand: () => void }) {
         event.currentTarget.focus()
         props.onExpand()
       }}
-      aria-label={t('call.expand')}
       title={t('call.expand')}
       aria-haspopup="dialog"
-      className={buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`}
+      className={buttonStyle('secondary', 'px-3 py-1.5 text-xs font-medium') + ` ${ACTION_AREA}`}
     >
-      <ExpandIcon size={16} />
+      {props.grantedVideo ? t('call.expandVideo') : t('call.expand')}
     </button>
   )
 }

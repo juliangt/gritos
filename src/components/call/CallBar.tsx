@@ -224,7 +224,11 @@ export function CallBar({ peerId }: { peerId: string }) {
           onToggleCamera={call.toggleCamera}
           onHangup={call.hangup}
         />
-        <CallExpandButton onExpand={() => openOverlay()} />
+        {/* Issue #333 (task 2): the visible labeled expand control — a
+            granted-'av' session reads "Show video"; `grantedMedia` is null
+            until the accept lands, so pre-active rows show the generic
+            wording (honest, not guessed). */}
+        <CallExpandButton grantedVideo={session.grantedMedia === 'av'} onExpand={() => openOverlay()} />
       </div>
     </div>
   )

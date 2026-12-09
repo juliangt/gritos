@@ -658,6 +658,69 @@ describe('CallBar (issue #320, task 4)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// The bar's expand control (issue #333, task 2)
+// ---------------------------------------------------------------------------
+
+describe('the bar expand control (issue #333, task 2)', () => {
+  /** A live-row snapshot with the granted media under test. */
+  function barSnapshot(granted: CallSession['grantedMedia']): CallEngineSnapshot {
+    return snapshotWith({
+      sessions: {
+        'peer-9': sessionWith({ peerId: 'peer-9', grantedMedia: granted }),
+      },
+      livePeerId: 'peer-9',
+      micEnabled: true,
+      cameraEnabled: true,
+      media: { 'peer-9': { local: fakeStream(['audio', 'video']), remote: null } },
+    })
+  }
+
+  it.each([
+    ['av', 'Show video'],
+    ['audio', 'Expand call'],
+    [null, 'Expand call'],
+  ] as ReadonlyArray<[CallSession['grantedMedia'], string]>)(
+    'labels the control honestly from the granted media (%s)',
+    (granted, label) => {
+      seedRoomDm()
+      currentSnapshot = barSnapshot(granted)
+      render(<CallBar peerId="peer-9" />)
+      // `grantedMedia` is null until an accept lands: the generic wording
+      // renders until the grant is a fact — never a guessed video promise.
+      expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
+    },
+  )
+
+  it('renders a visible labeled sibling of the row, not the old icon-only ghost', () => {
+    seedRoomDm()
+    currentSnapshot = barSnapshot('av')
+    render(<CallBar peerId="peer-9" />)
+    const expand = screen.getByRole('button', { name: 'Show video' })
+    // The row's secondary variant + ACTION_AREA floor — a visible outlined
+    // control carrying its meaning in text, not the muted ghost glyph.
+    expect(expand).toHaveTextContent('Show video')
+    expect(expand).toHaveClass('border', 'bg-surface', 'min-h-10')
+    expect(expand).not.toHaveClass('text-muted')
+    // The visible text IS the accessible name (no aria-label override —
+    // the row's documented pattern) and the popup semantics stay.
+    expect(expand).not.toHaveAttribute('aria-label')
+    expect(expand).toHaveAttribute('aria-haspopup', 'dialog')
+  })
+
+  it('the click focuses the trigger first, then opens the overlay (the handoff intact)', () => {
+    seedRoomDm()
+    currentSnapshot = barSnapshot('av')
+    render(<CallBar peerId="peer-9" />)
+    const expand = screen.getByRole('button', { name: 'Show video' })
+    fireEvent.click(expand)
+    // Focus FIRST (the overlay's focus trap hands the focus back HERE on
+    // collapse — the deterministic handoff), then the store seam opens.
+    expect(document.activeElement).toBe(expand)
+    expect(useUiStore.getState().callOverlayOpen).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // CallOverlay — the expanded view
 // ---------------------------------------------------------------------------
 
@@ -745,7 +808,9 @@ describe('CallOverlay (issue #320, task 4)', () => {
 
   it('omits the remote video element honestly for an audio-only remote', () => {
     renderBarAndOverlay(['audio'])
-    fireEvent.click(screen.getByRole('button', { name: 'Expand call' }))
+    // The fixture's granted-'av' session labels the expand control "Show
+    // video" (issue #333, task 2) — the overlay opens through it all the same.
+    fireEvent.click(screen.getByRole('button', { name: 'Show video' }))
     const dialog = screen.getByRole('dialog')
     const videos = dialog.querySelectorAll('video')
     // Only the local PiP video renders; the audio leg remains.
