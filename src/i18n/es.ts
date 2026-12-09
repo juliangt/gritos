@@ -1646,6 +1646,7 @@ export const es: Translations = {
   'call.cameraOn': 'Encender la cámara',
   'call.cameraOff': 'Apagar la cámara',
   'call.expand': 'Ampliar la llamada',
+  'call.expandVideo': 'Ver video',
   'call.collapse': 'Reducir la llamada',
   /** Líneas de estado de la barra de llamada ({nick} es el nombre del par). */
   'call.state.ringingOut': 'Llamando…',

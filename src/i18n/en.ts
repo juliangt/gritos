@@ -2201,6 +2201,7 @@ export const en = {
   'call.cameraOn': 'Turn camera on',
   'call.cameraOff': 'Turn camera off',
   'call.expand': 'Expand call',
+  'call.expandVideo': 'Show video',
   'call.collapse': 'Collapse call',
   /** Live state lines of the call bar ({nick} is the peer's display name). */
   'call.state.ringingOut': 'Ringing…',

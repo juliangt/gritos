@@ -30,6 +30,19 @@ import { resolveCallPeerIdentity } from './callPeer'
  * pause() themselves (autoplay + user gestures drive real browsers; the
  * jsdom tests stub the prototypes where needed).
  *
+ * Auto-expand (issue #333, task 1): the expanded view also opens ITSELF —
+ * exactly once per call, the moment the live session turns `phase: 'active'`
+ * with a granted `'av'` (media is truly up both ways). The once-per-call
+ * memory is a ref stamped with the session's `callId` at the open, so later
+ * engine notifies for the SAME call stay silent — a mid-call collapse
+ * (button/Esc) sticks for the rest of that call — while a NEW call to the
+ * same peer (a new `callId`) auto-opens again. Honest media (R7): an
+ * `'audio'` grant never auto-expands (there is no video to show) and
+ * neither do the pre-active phases (ringing/connecting — nothing is live
+ * yet). This composes with the stale-flag effect below: that one closes a
+ * leftover open flag when the call ends, this one opens for a fresh active
+ * callId — never a stale auto-expand of the NEXT call.
+ *
  * A11y: `role="dialog"` + the shared `useFocusTrap` (initial focus on the
  * first control, Tab cycling, Esc collapse with focus return — the trap's
  * opener handoff; the expand button focuses itself before opening, so the
@@ -40,6 +53,7 @@ export function CallOverlay() {
   const t = useT()
   const { snapshot, toggleMicrophone, toggleCamera, hangup } = useCall()
   const open = useUiStore((state) => state.callOverlayOpen)
+  const openOverlay = useUiStore((state) => state.openCallOverlay)
   const closeOverlay = useUiStore((state) => state.closeCallOverlay)
 
   const peerId = snapshot.livePeerId
@@ -62,6 +76,23 @@ export function CallOverlay() {
     if (!open) return
     if (peerId === null || session === undefined || session.phase === 'ended') closeOverlay()
   }, [open, peerId, session, closeOverlay])
+
+  // The once-per-call AUTO-EXPAND (issue #333, task 1): media live both ways
+  // with a granted 'av' opens the expanded view itself. The ref stamps the
+  // callId at the moment of the open, so later notifies for the SAME call
+  // stay silent (a mid-call collapse sticks) while a NEW call — a new
+  // callId — auto-opens again; an 'audio' grant and the pre-active phases
+  // (ringing/connecting) never qualify. Reads only the snapshot useCall
+  // already refreshed (no clock in render — purity). Composes with the
+  // stale-flag effect above: it closes at call end, this opens for a fresh
+  // active callId.
+  const autoOpenedCallId = useRef<string | null>(null)
+  useEffect(() => {
+    if (session === undefined || session.phase !== 'active' || session.grantedMedia !== 'av') return
+    if (autoOpenedCallId.current === session.callId) return
+    autoOpenedCallId.current = session.callId
+    openOverlay()
+  }, [session, openOverlay])
 
   // The remote video renders only when the remote stream truly carries
   // video — an honest omission, never an empty player.

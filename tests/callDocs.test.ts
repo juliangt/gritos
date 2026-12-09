@@ -232,3 +232,18 @@ describe('call documentation (issue #320, task 6 docs sweep)', () => {
     expect(spec).toContain("The ladder opens at the granted media's tier (`medium` for `'av'`")
   })
 })
+
+describe('call documentation (issue #333, task 2 guard)', () => {
+  it('documents BOTH expand paths in features.md: the auto-expand and the visible control', () => {
+    // The call-surface bullet names the issue-#333 behaviors: a granted-video
+    // call expands itself when media goes live (once per call, collapse
+    // respected) and the bar's expand control is a visible labeled button.
+    expect(features).toContain('expands on its own the moment the media goes live')
+    expect(features).toContain('exactly once per call — a mid-call collapse stays respected')
+    expect(features).toContain('visible labeled button reading "Show video"')
+    expect(features).toContain('("Expand call" on audio-only and not-yet-granted rows)')
+    // The quoted label is frozen in BOTH dictionaries (the docs name it).
+    expect(en['call.expandVideo']).toBe('Show video')
+    expect(es['call.expandVideo']).toBe('Ver video')
+  })
+})

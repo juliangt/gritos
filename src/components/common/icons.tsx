@@ -347,15 +347,3 @@ export function VideoIcon(props: IconProps) {
     </IconBase>
   )
 }
-
-/**
- * Expand-call action (issue #320): arrows leaving the corners — opens the
- * expanded call view. Decoration only; the control names the action.
- */
-export function ExpandIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M3.5 7.5v-4h4M16.5 12.5v4h-4M3.5 3.5l5 5M16.5 16.5l-5-5" />
-    </IconBase>
-  )
-}

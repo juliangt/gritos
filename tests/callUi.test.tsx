@@ -658,15 +658,78 @@ describe('CallBar (issue #320, task 4)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// The bar's expand control (issue #333, task 2)
+// ---------------------------------------------------------------------------
+
+describe('the bar expand control (issue #333, task 2)', () => {
+  /** A live-row snapshot with the granted media under test. */
+  function barSnapshot(granted: CallSession['grantedMedia']): CallEngineSnapshot {
+    return snapshotWith({
+      sessions: {
+        'peer-9': sessionWith({ peerId: 'peer-9', grantedMedia: granted }),
+      },
+      livePeerId: 'peer-9',
+      micEnabled: true,
+      cameraEnabled: true,
+      media: { 'peer-9': { local: fakeStream(['audio', 'video']), remote: null } },
+    })
+  }
+
+  it.each([
+    ['av', 'Show video'],
+    ['audio', 'Expand call'],
+    [null, 'Expand call'],
+  ] as ReadonlyArray<[CallSession['grantedMedia'], string]>)(
+    'labels the control honestly from the granted media (%s)',
+    (granted, label) => {
+      seedRoomDm()
+      currentSnapshot = barSnapshot(granted)
+      render(<CallBar peerId="peer-9" />)
+      // `grantedMedia` is null until an accept lands: the generic wording
+      // renders until the grant is a fact — never a guessed video promise.
+      expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
+    },
+  )
+
+  it('renders a visible labeled sibling of the row, not the old icon-only ghost', () => {
+    seedRoomDm()
+    currentSnapshot = barSnapshot('av')
+    render(<CallBar peerId="peer-9" />)
+    const expand = screen.getByRole('button', { name: 'Show video' })
+    // The row's secondary variant + ACTION_AREA floor — a visible outlined
+    // control carrying its meaning in text, not the muted ghost glyph.
+    expect(expand).toHaveTextContent('Show video')
+    expect(expand).toHaveClass('border', 'bg-surface', 'min-h-10')
+    expect(expand).not.toHaveClass('text-muted')
+    // The visible text IS the accessible name (no aria-label override —
+    // the row's documented pattern) and the popup semantics stay.
+    expect(expand).not.toHaveAttribute('aria-label')
+    expect(expand).toHaveAttribute('aria-haspopup', 'dialog')
+  })
+
+  it('the click focuses the trigger first, then opens the overlay (the handoff intact)', () => {
+    seedRoomDm()
+    currentSnapshot = barSnapshot('av')
+    render(<CallBar peerId="peer-9" />)
+    const expand = screen.getByRole('button', { name: 'Show video' })
+    fireEvent.click(expand)
+    // Focus FIRST (the overlay's focus trap hands the focus back HERE on
+    // collapse — the deterministic handoff), then the store seam opens.
+    expect(document.activeElement).toBe(expand)
+    expect(useUiStore.getState().callOverlayOpen).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // CallOverlay — the expanded view
 // ---------------------------------------------------------------------------
 
 describe('CallOverlay (issue #320, task 4)', () => {
-  function renderBarAndOverlay(remoteKinds: ('audio' | 'video')[]) {
+  function renderBarAndOverlay(remoteKinds: ('audio' | 'video')[], session: Partial<CallSession> = {}) {
     seedRoomDm()
     const remote = fakeStream(remoteKinds)
     currentSnapshot = snapshotWith({
-      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9' }) },
+      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9', ...session }) },
       livePeerId: 'peer-9',
       micEnabled: true,
       cameraEnabled: true,
@@ -683,13 +746,34 @@ describe('CallOverlay (issue #320, task 4)', () => {
   }
 
   it('binds the video/audio elements to the engine streams, traps the focus and collapses on Esc with focus return', () => {
-    const { remote } = renderBarAndOverlay(['audio', 'video'])
+    // Media not live yet (issue #333's auto-expand must not have fired).
+    const { remote } = renderBarAndOverlay(['audio', 'video'], {
+      phase: 'connecting',
+      grantedMedia: null,
+      activeAt: null,
+    })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     const expand = screen.getByRole('button', { name: 'Expand call' })
     fireEvent.click(expand)
 
     const dialog = screen.getByRole('dialog', { name: 'Call with zorro-bravo, active' })
+    // Media goes live with a granted 'av' WHILE expanded: the auto-expand
+    // (issue #333) is then a no-op — the flag never flips again, so the
+    // trap's opener (the expand trigger) stays latched for the Esc return.
+    act(() => {
+      currentSnapshot = snapshotWith({
+        sessions: { 'peer-9': sessionWith({ peerId: 'peer-9' }) },
+        livePeerId: 'peer-9',
+        micEnabled: true,
+        cameraEnabled: true,
+        media: { 'peer-9': { local: fakeStream(['audio', 'video']), remote } },
+        quality: { 'peer-9': activeQuality('high') },
+      })
+      notifyEngine?.()
+    })
+    expect(screen.getByRole('dialog', { name: 'Call with zorro-bravo, active' })).toBe(dialog)
+
     // The remote video (the remote stream HAS video tracks) + the local PiP.
     const videos = dialog.querySelectorAll('video')
     expect(videos).toHaveLength(2)
@@ -724,12 +808,159 @@ describe('CallOverlay (issue #320, task 4)', () => {
 
   it('omits the remote video element honestly for an audio-only remote', () => {
     renderBarAndOverlay(['audio'])
-    fireEvent.click(screen.getByRole('button', { name: 'Expand call' }))
+    // The fixture's granted-'av' session labels the expand control "Show
+    // video" (issue #333, task 2) — the overlay opens through it all the same.
+    fireEvent.click(screen.getByRole('button', { name: 'Show video' }))
     const dialog = screen.getByRole('dialog')
     const videos = dialog.querySelectorAll('video')
     // Only the local PiP video renders; the audio leg remains.
     expect(videos).toHaveLength(1)
     expect(dialog.querySelector('audio')).not.toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// CallOverlay auto-expand (issue #333, task 1)
+// ---------------------------------------------------------------------------
+
+describe('CallOverlay auto-expand (issue #333, task 1)', () => {
+  // Behavior-faithful fakes of the store seams (the same zustand store the
+  // component subscribes): each fake flips the real flag AND records the
+  // flip, so call-count assertions read the component's actual seam use.
+  const openOverlay = vi.fn(() => useUiStore.setState({ callOverlayOpen: true }))
+  const closeOverlay = vi.fn(() => useUiStore.setState({ callOverlayOpen: false }))
+  const realOpen = useUiStore.getState().openCallOverlay
+  const realClose = useUiStore.getState().closeCallOverlay
+
+  beforeEach(() => {
+    openOverlay.mockClear()
+    closeOverlay.mockClear()
+    useUiStore.setState({ openCallOverlay: openOverlay, closeCallOverlay: closeOverlay })
+  })
+
+  afterEach(() => {
+    useUiStore.setState({
+      openCallOverlay: realOpen,
+      closeCallOverlay: realClose,
+      callOverlayOpen: false,
+    })
+  })
+
+  /** A live-call snapshot for the session row, media up both ways. */
+  function liveSnapshot(session: CallSession): CallEngineSnapshot {
+    return snapshotWith({
+      sessions: { [session.peerId]: session },
+      livePeerId: session.peerId,
+      micEnabled: true,
+      cameraEnabled: true,
+      media: {
+        [session.peerId]: {
+          local: fakeStream(['audio', 'video']),
+          remote: fakeStream(['audio', 'video']),
+        },
+      },
+      quality: { [session.peerId]: activeQuality('high') },
+    })
+  }
+
+  function renderOverlay(session: CallSession) {
+    seedRoomDm()
+    currentSnapshot = liveSnapshot(session)
+    render(<CallOverlay />)
+  }
+
+  /** Swaps the live session row and fires one engine notify. */
+  function notifyWith(session: CallSession) {
+    act(() => {
+      currentSnapshot = liveSnapshot(session)
+      notifyEngine?.()
+    })
+  }
+
+  it('auto-opens exactly once when a granted-video call goes active (AC1)', () => {
+    // Pre-active (connecting): no auto-expand yet — nothing is live.
+    renderOverlay(
+      sessionWith({ callId: 'call-1', phase: 'connecting', grantedMedia: null, activeAt: null }),
+    )
+    expect(openOverlay).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    // Media goes live with a granted 'av': the one auto-open fires.
+    notifyWith(sessionWith({ callId: 'call-1', phase: 'active', grantedMedia: 'av' }))
+    expect(openOverlay).toHaveBeenCalledTimes(1)
+    expect(useUiStore.getState().callOverlayOpen).toBe(true)
+    expect(screen.getByRole('dialog', { name: 'Call with zorro-bravo, active' })).toBeInTheDocument()
+
+    // Further engine notifies for the SAME call (quality jitter, mic flips)
+    // stay silent — the auto-open is once per call, never a repeating drum.
+    notifyWith(sessionWith({ callId: 'call-1', phase: 'active', grantedMedia: 'av' }))
+    notifyWith(sessionWith({ callId: 'call-1', phase: 'active', grantedMedia: 'av' }))
+    expect(openOverlay).toHaveBeenCalledTimes(1)
+  })
+
+  it('respects a mid-call collapse: the SAME call never re-opens (AC2)', () => {
+    renderOverlay(sessionWith({ callId: 'call-1', phase: 'active', grantedMedia: 'av' }))
+    expect(openOverlay).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    // The user collapses (the overlay's own path through the store seam).
+    act(() => {
+      closeOverlay()
+    })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    // Further notifies for the SAME call keep the collapse respected.
+    notifyWith(sessionWith({ callId: 'call-1', phase: 'active', grantedMedia: 'av' }))
+    expect(openOverlay).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('a NEW call (new callId) to the same peer auto-opens again (AC3)', () => {
+    renderOverlay(sessionWith({ callId: 'call-1', phase: 'active', grantedMedia: 'av' }))
+    expect(openOverlay).toHaveBeenCalledTimes(1)
+    act(() => {
+      closeOverlay()
+    })
+
+    // Call 1 ends collapsed; a fresh call to the same peer rings first.
+    notifyWith(
+      sessionWith({
+        callId: 'call-1',
+        phase: 'ended',
+        endReason: 'hung-up',
+        endedAt: Date.now(),
+      }),
+    )
+    notifyWith(
+      sessionWith({
+        callId: 'call-2',
+        phase: 'ringing-out',
+        grantedMedia: null,
+        ringStartedAt: Date.now(),
+        activeAt: null,
+      }),
+    )
+    // The new ring alone still does not expand (pre-active honesty).
+    expect(openOverlay).toHaveBeenCalledTimes(1)
+
+    // The new call goes live with a granted 'av': auto-opens AGAIN.
+    notifyWith(sessionWith({ callId: 'call-2', phase: 'active', grantedMedia: 'av' }))
+    expect(openOverlay).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('dialog', { name: 'Call with zorro-bravo, active' })).toBeInTheDocument()
+  })
+
+  it('never auto-opens an audio-only grant, at any phase (AC4)', () => {
+    renderOverlay(
+      sessionWith({ callId: 'call-1', phase: 'connecting', grantedMedia: null, activeAt: null }),
+    )
+    notifyWith(sessionWith({ callId: 'call-1', phase: 'active', grantedMedia: 'audio' }))
+    expect(openOverlay).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    // Later notifies of the same audio-only call stay silent too.
+    notifyWith(sessionWith({ callId: 'call-1', phase: 'active', grantedMedia: 'audio' }))
+    expect(openOverlay).not.toHaveBeenCalled()
+    expect(useUiStore.getState().callOverlayOpen).toBe(false)
   })
 })
 
@@ -852,8 +1083,12 @@ describe('call entry points (issue #320, task 4 decision 1b)', () => {
   it('the DM view mounts the call strip keyed to the conversation transport peer', () => {
     seedRoomDm()
     useAppStore.getState().setActiveView({ kind: 'dm', peerId: 'peer-9' })
+    // An audio grant (issue #333) never auto-expands, so the strip's manual
+    // expand affordance stays the test's path into the overlay.
     currentSnapshot = snapshotWith({
-      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9' }) },
+      sessions: {
+        'peer-9': sessionWith({ peerId: 'peer-9', requestedMedia: 'audio', grantedMedia: 'audio' }),
+      },
       livePeerId: 'peer-9',
       micEnabled: true,
       cameraEnabled: true,
