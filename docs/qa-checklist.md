@@ -895,11 +895,56 @@ row. Fill in Pass/Fail and the browser used during manual execution.
 | QA-320-6 | Hang up from both directions in turn.                                                                                                         | The other side shows the session-only "Call ended · duration" line; a reload clears it (memory-only, nothing persisted).                                                                                                                                                                             |           |         |
 | QA-320-7 | Decline and re-invite: B declines A's call; A invites again immediately.                                                                      | A's re-invite is refused with "They declined a recent call — try again in a minute" — the 60 s cooldown latches on BOTH sides; after it lapses the invite goes through. A declined call never becomes a ring every few seconds.                                                                       |           |         |
 | QA-320-8 | Ring timeout: A invites, B ignores the card.                                                                                                  | B's card expires silently; after 30 s A's ring gives up with the honest hint "Invite timed out — they may be on an older build" and a `call-cancel` goes on the wire.                                                                                                                                |           |         |
-| QA-320-9 | DevTools CPU/network throttling during a video call, then remove it.                                                                          | The tier walks DOWN one step at a time medium → low → audio-only (bad samples ~4 s apart, the floor parks visibly with "Their connection is weak — switched to audio-only") and back UP one tier per ~10 clean seconds — never a skip, never an instant jump; AUDIO keeps flowing at every tier.     |           |         |
+| QA-320-9 | DevTools CPU/network throttling during a video call, then remove it.                                                                          | The tier walks DOWN one step at a time medium → low → audio-only (bad samples ~4 s apart, the floor parks visibly with "Their connection is weak — switched to audio-only") and back UP one tier per ~10 clean seconds — never a skip, never an instant jump; AUDIO keeps flowing at every tier.     | **Partial** (live execution 2026-12-09, notes below — UP walk + honest strain indicator verified live; the throttled DOWN walk is not inducible in the automation sandbox, filed as #330) | Chromium ×2 (Playwright headless + fake-media flags, localhost:4173 / 4174), production bundle |
 | QA-320-10 | ICE-blocked failure: block the WebRTC media path (firewall/extension) and invite.                                                            | The call fails explicitly ("Call failed") naming the honest cause — no TURN is configured — instead of spinning or hanging silently; no infrastructure is reached for.                                                                                                                               |           |         |
 | QA-320-11 | Relays parked mid-call: establish a call, turn direct mode on (Settings → Network), then end the call and try a NEW one.                     | The ESTABLISHED call keeps flowing (media needs no relays); a NEW call while parked cannot negotiate and fails honestly — no silent hang.                                                                                                                                                            |           |         |
-| QA-320-12 | Old-build tab: keep one tab on the previous build (main before this branch) and invite from the new build.                                   | The old tab never shows a ring and is never rung into a broken state (no media negotiation before a `call-accept`); the caller's ring times out at 30 s with the older-build hint.                                                                                                                   |           |         |
+| QA-320-12 | Old-build tab: keep one tab on the previous build (main before this branch) and invite from the new build.                                   | The old tab never shows a ring and is never rung into a broken state (no media negotiation before a `call-accept`); the caller's ring times out at 30 s with the older-build hint.                                                                                                                   | **Pass** (live execution 2026-12-09, notes below — zero media negotiation on the old tab, caller timed out at 30.4 s with the exact hint) | Chromium ×2 (Playwright headless, localhost:4174 new build / 4175 old-build dist of 92930c6), production bundles |
 | QA-320-13 | Offline mid-call: DevTools → Network → Offline during an active call, then back online.                                                      | The visible degraded state appears ("You're offline — the call may drop") — never a silent death; on `online` the hint clears with ONE re-judge — never an auto re-ring.                                                                                                                             |           |         |
 | QA-320-14 | Panic wipe mid-call: with an active call and camera on, run "Wipe everything and leave" (both confirmations).                                 | Every track stops immediately (camera indicator off), all call state drops, the app lands on the clean onboarding; `localStorage` holds NO `gritos:*` keys and no call trace anywhere.                                                                                                                |           |         |
 | QA-320-15 | Mute-gated peer cannot ring: mute peer B in tab A (issue #95); B invites A.                                                                   | A shows NO inbound card, NO notification, no ring — the muted peer's call traffic drops whole, silently (the mute gate runs before parsing); A's own calls to B still work (the mute is receive-path).                                                                                               |           |         |
 | QA-320-16 | Cap enforcement: from B, fire 5 `call-invite`s within a rolling minute (invite → cancel, five times — do NOT decline, a decline latches its own cooldown). | A sees exactly 4 rings; the 5th invite within the minute is dropped by the 4/min/peer cap (`CALL_INVITE_RATE_CAP`) — no fifth ring on A, no error surfaced on B (drop-whole, silently).                                                                                                              |           |         |
+
+### Live execution notes (issue #326, 2026-12-09)
+
+Executed against the production bundle on two Playwright-Chromium contexts
+(headless, `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`),
+one context per origin — separate origins ⇒ separate identities, per the
+honesty notes above — with peer discovery through the public nostr relays.
+Timelines below are the recorded transcripts of the runs (dev/test drivers,
+kept out of the repo).
+
+- **QA-320-9 (Partial — the live half is recorded, the throttled half is #330).**
+  Live two-peer video call: room `qa320call9`, caller on `localhost:4173`,
+  callee on `localhost:4174`, same build, same baked appId. Both bars went
+  active with the honest indicator; the caller's ladder walked **UP medium →
+  high exactly one tier after ~10 clean seconds** (caller at t=19.1 s, callee
+  at t=21.5 s from call start — no skip, no jump), and a **single measured bad
+  sample rendered the strain reason ("High packet loss or latency") without
+  dropping the tier** (callee t=9.3 s, caller t=75.3 s) — the
+  two-consecutive-bad drop discipline observed live in the negative. Hangup
+  produced the session-only ended lines on both sides. The throttled DOWN
+  walk could NOT be induced: four degradation techniques (CDP
+  `Network.emulateNetworkConditions` 25% packet loss + 600 ms + 8 KB/s applied
+  mid-call AND before the invite; CDP CPU throttling 20×; sender bitrate
+  clamp 15 kbps/2 fps) produced zero sustained bad samples — DevTools
+  emulation does not reach the WebRTC media path in headless Chromium, and
+  OS-level shaping needs privileges the sandbox lacks. Routed to #330 per
+  this issue's deviation rule; the ladder's thresholds remain pinned by
+  `tests/callAdaptive.test.ts`.
+
+- **QA-320-12 (Pass).** Old build = the production `dist/` of 92930c6 (the
+  merge that immediately precedes the #320 branch), served on
+  `localhost:4175` with the same `.env` appId as the new build on `4174`.
+  Cross-build sanity first: a room chat message from the new build rendered
+  on the old tab (the swarm is intact). Then a video call FROM the new build
+  TO the old tab:
+  - The old tab rendered **no inbound-call copy at any point** (it has no
+    call UI — the invite payload carries no registered action there and is
+    dropped whole).
+  - Its instrumented `RTCPeerConnection` log (read-only wrapper installed
+    before any app script) recorded **zero media negotiation**: every remote
+    offer was datachannel-only (`m=application` — the room's own transport);
+    no `addTrack`/`addStream`/`getUserMedia` ever fired (its only `ontrack`
+    wiring is Trystero's own internal peer setup, present before the invite).
+  - The caller's ring gave up at **30.4 s** with the exact hint "Invite timed
+    out — they may be on an older build" (engine `RING_TIMEOUT_MS` = 30 s).
