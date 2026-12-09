@@ -1,0 +1,885 @@
+// @vitest-environment jsdom
+import './dom-setup'
+import '@testing-library/jest-dom/vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { ChatLayout } from '../src/components/chat/ChatLayout'
+import { FeedbackToast } from '../src/components/common/FeedbackToast'
+import { InboundCallCard } from '../src/components/call/InboundCallCard'
+import { CallBar } from '../src/components/call/CallBar'
+import { CallOverlay } from '../src/components/call/CallOverlay'
+import * as manager from '../src/lib/p2p/roomManager'
+import type { CallEngineSnapshot } from '../src/lib/p2p/roomManager'
+import type { CallSession } from '../src/lib/p2p/call'
+import { en } from '../src/i18n/en'
+import { es } from '../src/i18n/es'
+import { setLocale } from '../src/i18n/index'
+import {
+  INITIAL_APP_STATE,
+  useAppStore,
+  type Identity,
+  type Peer,
+  type Room,
+} from '../src/stores/useAppStore'
+import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { useUiStore } from '../src/stores/useUiStore'
+import { canonicalFingerprint } from '../src/lib/crypto/dm'
+import { installFakeTrystero } from './fakeTrystero'
+
+/**
+ * Issue #320 (task 4) — the call UI. Layered like the statsHudUi/dmView
+ * molds:
+ *
+ *  - the component tests render the card / bar / overlay against a
+ *    CONTROLLED snapshot (`getCallSnapshot`/`onCallChange` are the mock
+ *    seams) and pin: the inbound ring's wording + consent wiring + live
+ *    region + hit areas + the hidden-tab notification (the RF-09 gate and
+ *    the programmatic close), the bar's live state lines, the mm:ss
+ *    duration ticker, the measured-only quality indicator (tier label per
+ *    tier, the parked/strain reasons, NOTHING without evidence), the
+ *    honest ended lines per reason + the timeout hint, the toggle labels
+ *    calling the engine seams, the TURN line only on unanimous relay
+ *    evidence, and the overlay's video/audio binding + focus trap + Esc
+ *    collapse with focus return;
+ *  - the entry-point tests render ChatLayout (+ the shared toast renderer)
+ *    and pin the DmHeader call button, the peer menu's call items (place +
+ *    openDm, refusals on the honest toast), the signal-channel transport
+ *    resolution and the global inbound card visible from a ROOM view;
+ *  - the i18n tests pin every `call.*` key in BOTH dictionaries (compile
+ *    parity plus runtime resolution) and the tuteo register (no 'usted').
+ */
+
+const { openDm } = vi.hoisted(() => ({ openDm: vi.fn() }))
+
+vi.mock('../src/hooks/useRoomManager', () => ({
+  useRoomManager: () => ({
+    joinRoom: vi.fn(async () => null),
+    joinRoomFocused: vi.fn(async () => ({ roomId: null, error: null })),
+    leaveRoom: vi.fn(),
+    sendChat: vi.fn(),
+    sendTyping: vi.fn(),
+    sendDm: vi.fn(async () => true),
+    sendDmTyping: vi.fn(),
+    openDm,
+    changeNickname: vi.fn(),
+    reconnectAll: vi.fn(),
+    enterWithNickname: vi.fn(async () => {}),
+  }),
+}))
+
+vi.mock('../src/lib/p2p/roomManager', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/p2p/roomManager')>()
+  return {
+    ...actual,
+    placeCall: vi.fn(),
+    acceptCall: vi.fn(),
+    declineCall: vi.fn(),
+    hangupCall: vi.fn(),
+    toggleCamera: vi.fn(async () => true),
+    toggleMicrophone: vi.fn(() => true),
+    getCallSnapshot: vi.fn(),
+    onCallChange: vi.fn(() => () => {}),
+  }
+})
+
+const { signalDmTransportMock, getSignalPresenceMock } = vi.hoisted(() => ({
+  signalDmTransportMock: vi.fn<(fp: string) => unknown>(() => null),
+  getSignalPresenceMock: vi.fn<() => Array<{ fp: string; nick: string }>>(() => []),
+}))
+vi.mock('../src/lib/p2p/signalChannel', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/p2p/signalChannel')>()
+  return {
+    ...actual,
+    signalDmTransport: signalDmTransportMock,
+    getSignalPresence: getSignalPresenceMock,
+  }
+})
+
+const placeCall = vi.mocked(manager.placeCall)
+const acceptCall = vi.mocked(manager.acceptCall)
+const declineCall = vi.mocked(manager.declineCall)
+const hangupCall = vi.mocked(manager.hangupCall)
+const toggleCamera = vi.mocked(manager.toggleCamera)
+const toggleMicrophone = vi.mocked(manager.toggleMicrophone)
+const getCallSnapshot = vi.mocked(manager.getCallSnapshot)
+
+const IDENTITY: Identity = {
+  nickname: 'luna-cauta',
+  fingerprint: 'B31F 09BC 77D2 4E5A',
+  createdAt: 1_700_000_000_000,
+}
+
+// ---------------------------------------------------------------------------
+// Controlled snapshot + store fixtures
+// ---------------------------------------------------------------------------
+
+let currentSnapshot: CallEngineSnapshot
+let notifyEngine: (() => void) | null = null
+
+function emptySnapshot(): CallEngineSnapshot {
+  return {
+    sessions: {},
+    livePeerId: null,
+    media: {},
+    micEnabled: null,
+    cameraEnabled: null,
+    quality: {},
+    hints: {},
+  }
+}
+
+function sessionWith(overrides: Partial<CallSession> & { peerId?: string }): CallSession {
+  return {
+    callId: 'call-1',
+    peerId: 'peer-9',
+    direction: 'out',
+    requestedMedia: 'av',
+    grantedMedia: 'av',
+    phase: 'active',
+    endReason: null,
+    ringStartedAt: null,
+    activeAt: Date.now() - 65_000,
+    endedAt: null,
+    ...overrides,
+  }
+}
+
+function snapshotWith(
+  overrides: Partial<CallEngineSnapshot> & {
+    sessions?: Record<string, CallSession>
+  },
+): CallEngineSnapshot {
+  return { ...emptySnapshot(), ...overrides }
+}
+
+function fakeStream(kinds: ('audio' | 'video')[]): MediaStream {
+  const track = (kind: 'audio' | 'video') => ({ kind, enabled: true, stop: vi.fn() })
+  return {
+    getVideoTracks: () => kinds.filter((kind) => kind === 'video').map(() => track('video')),
+    getAudioTracks: () => kinds.filter((kind) => kind === 'audio').map(() => track('audio')),
+  } as unknown as MediaStream
+}
+
+function peer(id: string, nickname: string): Peer {
+  return { id, nickname, fingerprint: null, latencyMs: null, degraded: false }
+}
+
+function roomWith(
+  peers: Peer[],
+  linkPaths?: Record<string, 'direct' | 'relay' | 'unknown'>,
+): Room {
+  return {
+    id: 'room-lobby-id',
+    name: 'lobby',
+    hasPassword: false,
+    status: 'connected',
+    peers,
+    messages: [],
+    typing: {},
+    unread: 0,
+    fifoTrimmed: false,
+    expiredCount: 0,
+    recoveredCount: 0,
+    historyAskDismissed: false,
+    ...(linkPaths !== undefined ? { linkPaths } : {}),
+  }
+}
+
+/** Seeds the room-backed DM channel + its shared room (the dmView mold). */
+function seedRoomDm(): void {
+  const store = useAppStore.getState()
+  store.setIdentity(IDENTITY)
+  store.ensureDmChannel('peer-9', 'zorro-bravo', 'A31F 09BC 77D2 4E5A')
+  store.setDmAvailable('peer-9', true)
+}
+
+function activeQuality(
+  tier: CallEngineSnapshot['quality'][string]['tier'],
+  overrides: Partial<CallEngineSnapshot['quality'][string]> = {},
+): CallEngineSnapshot['quality'][string] {
+  return { tier, pref: 'auto', verdict: null, parked: false, nudged: false, ...overrides }
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  localStorage.clear()
+  useAppStore.setState({ ...INITIAL_APP_STATE })
+  useSettingsStore.getState().resetSettings()
+  useUiStore.setState({ callOverlayOpen: false })
+  installFakeTrystero()
+  setLocale('en')
+  currentSnapshot = emptySnapshot()
+  getCallSnapshot.mockImplementation(() => currentSnapshot)
+  vi.mocked(manager.onCallChange).mockImplementation((listener) => {
+    notifyEngine = listener
+    return () => {
+      notifyEngine = null
+    }
+  })
+  placeCall.mockResolvedValue({ ok: true })
+  acceptCall.mockResolvedValue(true)
+  signalDmTransportMock.mockReturnValue(null)
+  getSignalPresenceMock.mockReturnValue([])
+})
+
+afterEach(() => {
+  cleanup()
+  setLocale('en')
+  manager.resetManagerForTests()
+  useAppStore.setState({ ...INITIAL_APP_STATE })
+  useUiStore.setState({ callOverlayOpen: false })
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+  localStorage.clear()
+  Object.defineProperty(document, 'hidden', { value: false, configurable: true })
+})
+
+// ---------------------------------------------------------------------------
+// InboundCallCard — the consent card
+// ---------------------------------------------------------------------------
+
+describe('InboundCallCard (issue #320, task 4)', () => {
+  function ringingSnapshot(media: 'audio' | 'av'): CallEngineSnapshot {
+    return snapshotWith({
+      sessions: {
+        'peer-9': sessionWith({ peerId: 'peer-9', direction: 'in', phase: 'ringing-in', requestedMedia: media, grantedMedia: null, activeAt: null }),
+      },
+      livePeerId: 'peer-9',
+    })
+  }
+
+  it('renders the video wording, the live region, the fingerprint and the consent pair', () => {
+    seedRoomDm()
+    currentSnapshot = ringingSnapshot('av')
+    const { container } = render(<InboundCallCard />)
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveAttribute(
+      'aria-label',
+      'Incoming video call from zorro-bravo',
+    )
+    expect(screen.getByText('zorro-bravo is calling you — video call')).toBeInTheDocument()
+    // The icon rides the text (iconography AND wording — never one alone):
+    // the card's svg glyph is aria-hidden decoration next to the sentence.
+    expect(alert.querySelector('svg')).not.toBeNull()
+    // The resolvable fingerprint shows in the display form (R7 honesty:
+    // resolved from the DM channel row, never the engine).
+    expect(screen.getByText('A31F 09BC 77D2 4E5A')).toBeInTheDocument()
+    // The consent pair, hit-floored.
+    const accept = screen.getByRole('button', { name: 'Accept' })
+    const decline = screen.getByRole('button', { name: 'Decline' })
+    expect(accept).toHaveClass('min-h-10')
+    expect(decline).toHaveClass('min-h-10')
+    expect(container.querySelector('.gritos-call-ring')).not.toBeNull()
+  })
+
+  it('uses the voice wording for an audio ask', () => {
+    seedRoomDm()
+    currentSnapshot = ringingSnapshot('audio')
+    render(<InboundCallCard />)
+    expect(screen.getByRole('alert')).toHaveAttribute(
+      'aria-label',
+      'Incoming voice call from zorro-bravo',
+    )
+    expect(screen.getByText('zorro-bravo is calling you — voice call')).toBeInTheDocument()
+  })
+
+  it('omits the fingerprint honestly when no seam resolves one', () => {
+    seedRoomDm()
+    getSignalPresenceMock.mockReturnValue([])
+    currentSnapshot = snapshotWith({
+      sessions: {
+        'signal-peer-7': sessionWith({
+          peerId: 'signal-peer-7',
+          direction: 'in',
+          phase: 'ringing-in',
+          requestedMedia: 'audio',
+          grantedMedia: null,
+          activeAt: null,
+        }),
+      },
+      livePeerId: 'signal-peer-7',
+    })
+    render(<InboundCallCard />)
+    // No nickname resolution either — the wording renders without the name
+    // rather than guessing one, and no fingerprint line renders at all.
+    expect(screen.getByText('is calling you — voice call')).toBeInTheDocument()
+    expect(screen.queryByText(/·/)).not.toBeInTheDocument()
+  })
+
+  it('accept triggers the engine seam; decline sends the typed declined reason', () => {
+    seedRoomDm()
+    currentSnapshot = ringingSnapshot('av')
+    render(<InboundCallCard />)
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    expect(acceptCall).toHaveBeenCalledWith('peer-9')
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
+    expect(declineCall).toHaveBeenCalledWith('peer-9', 'declined')
+  })
+
+  it('renders nothing without a ringing-in session', () => {
+    seedRoomDm()
+    currentSnapshot = snapshotWith({
+      sessions: { 'peer-9': sessionWith({ phase: 'active' }) },
+      livePeerId: 'peer-9',
+    })
+    const { container } = render(<InboundCallCard />)
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The hidden-tab notification (decision 3, the RF-09 mold)
+// ---------------------------------------------------------------------------
+
+class FakeNotification {
+  static permission = 'granted'
+  static instances: FakeNotification[] = []
+  static closed: FakeNotification[] = []
+  onclick: (() => void) | null = null
+  title: string
+  options?: NotificationOptions
+  private closedFlag = false
+
+  constructor(title: string, options?: NotificationOptions) {
+    this.title = title
+    this.options = options
+    FakeNotification.instances.push(this)
+  }
+
+  close(): void {
+    this.closedFlag = true
+    FakeNotification.closed.push(this)
+  }
+
+  get isClosed(): boolean {
+    return this.closedFlag
+  }
+}
+
+function stubNotifications(permission = 'granted'): void {
+  FakeNotification.permission = permission
+  FakeNotification.instances = []
+  FakeNotification.closed = []
+  vi.stubGlobal('Notification', FakeNotification)
+}
+
+describe('the inbound-call notification (RF-09 gate, task 4 decision 3)', () => {
+  beforeEach(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    useSettingsStore.getState().setSettings({ notifications: true })
+  })
+
+  it('fires while the tab is hidden and closes when the ring resolves', async () => {
+    seedRoomDm()
+    stubNotifications()
+    currentSnapshot = ringingSnapshotFixup()
+    render(<InboundCallCard />)
+
+    expect(FakeNotification.instances).toHaveLength(1)
+    const notification = FakeNotification.instances[0]
+    expect(notification.title).toBe('gritos — incoming call')
+    expect(notification.options?.body).toBe('zorro-bravo is calling you — voice call')
+    expect(notification.options?.tag).toBe('call:peer-9')
+    expect((notification.options as { renotify?: boolean } | undefined)?.renotify).toBe(true)
+
+    // The ring resolves (accept/decline/expiry all remove the session):
+    // the OS alert is dismissed programmatically.
+    await act(async () => {
+      currentSnapshot = emptySnapshot()
+      notifyEngine?.()
+    })
+    expect(notification.isClosed).toBe(true)
+  })
+
+  it('does not fire when the settings toggle is off (never a new prompt)', () => {
+    seedRoomDm()
+    stubNotifications()
+    useSettingsStore.getState().setSettings({ notifications: false })
+    currentSnapshot = ringingSnapshotFixup()
+    render(<InboundCallCard />)
+    expect(FakeNotification.instances).toHaveLength(0)
+  })
+
+  it('does not fire for a visible tab', () => {
+    seedRoomDm()
+    stubNotifications()
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true })
+    currentSnapshot = ringingSnapshotFixup()
+    render(<InboundCallCard />)
+    expect(FakeNotification.instances).toHaveLength(0)
+  })
+})
+
+function ringingSnapshotFixup(): CallEngineSnapshot {
+  seedRoomDm()
+  return snapshotWith({
+    sessions: {
+      'peer-9': sessionWith({
+        peerId: 'peer-9',
+        direction: 'in',
+        phase: 'ringing-in',
+        requestedMedia: 'audio',
+        grantedMedia: null,
+        activeAt: null,
+      }),
+    },
+    livePeerId: 'peer-9',
+  })
+}
+
+// ---------------------------------------------------------------------------
+// CallBar — the per-conversation strip
+// ---------------------------------------------------------------------------
+
+describe('CallBar (issue #320, task 4)', () => {
+  function activeSnapshot(
+    overrides: Partial<CallEngineSnapshot> = {},
+    session: Partial<CallSession> = {},
+  ): CallEngineSnapshot {
+    return snapshotWith({
+      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9', ...session }) },
+      livePeerId: 'peer-9',
+      micEnabled: true,
+      cameraEnabled: true,
+      media: { 'peer-9': { local: fakeStream(['audio', 'video']), remote: null } },
+      ...overrides,
+    })
+  }
+
+  it.each([
+    ['high', 'High'],
+    ['medium', 'Medium'],
+    ['low', 'Low'],
+    ['audio-only', 'Audio-only'],
+  ] as const)('labels the measured tier (%s)', (tier, label) => {
+    seedRoomDm()
+    currentSnapshot = activeSnapshot({ quality: { 'peer-9': activeQuality(tier) } })
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.getByText(label)).toBeInTheDocument()
+    // Shape + text together: the 3-segment glyph rides the label (never
+    // color alone), with exactly the tier's filled segments.
+    const glyph = screen.getByText(label).previousElementSibling
+    expect(glyph?.querySelectorAll('span')).toHaveLength(3)
+  })
+
+  it('ticks the active duration every second (the ONLY call-UI timer)', () => {
+    seedRoomDm()
+    currentSnapshot = activeSnapshot()
+    render(<CallBar peerId="peer-9" />)
+    // The activation render shows the clamped 00:00 until the first tick.
+    expect(screen.getByText('00:00')).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByText('01:06')).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByText('01:07')).toBeInTheDocument()
+  })
+
+  it('shows the honest reasons: parked beats strain, unknown verdict renders the tier only', () => {
+    seedRoomDm()
+    // Parked at the audio-only floor: the honest weak-connection line.
+    currentSnapshot = activeSnapshot({
+      quality: { 'peer-9': activeQuality('audio-only', { parked: true, verdict: 'bad' }) },
+    })
+    const { unmount } = render(<CallBar peerId="peer-9" />)
+    expect(screen.getByText('Their connection is weak — switched to audio-only')).toBeInTheDocument()
+    expect(screen.queryByText('High packet loss or latency')).not.toBeInTheDocument()
+    unmount()
+
+    // A 'bad' verdict without parking: the generic strain wording.
+    currentSnapshot = activeSnapshot({
+      quality: { 'peer-9': activeQuality('medium', { verdict: 'bad' }) },
+    })
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.getByText('High packet loss or latency')).toBeInTheDocument()
+    // No color-only indicator: the label is always the text next to the glyph.
+    expect(screen.getByText('Medium')).toBeInTheDocument()
+  })
+
+  it('renders NO reason when no evidence exists', () => {
+    seedRoomDm()
+    currentSnapshot = activeSnapshot()
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.queryByText('High packet loss or latency')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Their connection is weak — switched to audio-only'),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText("You're on TURN")).not.toBeInTheDocument()
+    // No ladder row at all → the whole indicator is absent.
+    expect(screen.queryByText('High')).not.toBeInTheDocument()
+  })
+
+  it('names the TURN path only when every shared room determinably relays', () => {
+    seedRoomDm()
+    useAppStore.getState().upsertRoom(roomWith([peer('peer-9', 'zorro-bravo')], { 'peer-9': 'relay' }))
+    currentSnapshot = activeSnapshot()
+    const { unmount } = render(<CallBar peerId="peer-9" />)
+    expect(screen.getByText("You're on TURN")).toBeInTheDocument()
+    unmount()
+
+    // A single direct reading poisons the claim — omitted, not guessed.
+    useAppStore.getState().upsertRoom(
+      roomWith([peer('peer-9', 'zorro-bravo')], { 'peer-9': 'direct' }),
+    )
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.queryByText("You're on TURN")).not.toBeInTheDocument()
+  })
+
+  it('shows the phase lines for ringing-out and connecting', () => {
+    seedRoomDm()
+    currentSnapshot = activeSnapshot(
+      {},
+      { phase: 'ringing-out', grantedMedia: null, activeAt: null },
+    )
+    const { unmount } = render(<CallBar peerId="peer-9" />)
+    expect(screen.getByText('Ringing…')).toBeInTheDocument()
+    unmount()
+    currentSnapshot = activeSnapshot({}, { phase: 'connecting', activeAt: null })
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.getByText('Connecting…')).toBeInTheDocument()
+  })
+
+  it('renders nothing for a ringing-in session (the global card owns it) or without a row', () => {
+    seedRoomDm()
+    currentSnapshot = activeSnapshot(
+      {},
+      { phase: 'ringing-in', direction: 'in', grantedMedia: null, activeAt: null },
+    )
+    const { container, unmount } = render(<CallBar peerId="peer-9" />)
+    expect(container).toBeEmptyDOMElement()
+    unmount()
+    currentSnapshot = emptySnapshot()
+    const empty = render(<CallBar peerId="peer-9" />)
+    expect(empty.container).toBeEmptyDOMElement()
+  })
+
+  it('wires the toggles and the hang-up to the engine seams with next-state labels', async () => {
+    seedRoomDm()
+    currentSnapshot = activeSnapshot({ micEnabled: true, cameraEnabled: false })
+    render(<CallBar peerId="peer-9" />)
+    // Mic ON → the label offers Mute; camera OFF → Turn camera on (null and
+    // false render the same honest upgrade/enable affordance).
+    expect(screen.getByRole('button', { name: 'Mute' })).toHaveTextContent('Mute')
+    expect(screen.getByRole('button', { name: 'Turn camera on' })).toHaveTextContent(
+      'Turn camera on',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Mute' }))
+    expect(toggleMicrophone).toHaveBeenCalledWith('peer-9')
+    fireEvent.click(screen.getByRole('button', { name: 'Turn camera on' }))
+    await act(async () => {})
+    expect(toggleCamera).toHaveBeenCalledWith('peer-9')
+    fireEvent.click(screen.getByRole('button', { name: 'Hang up' }))
+    expect(hangupCall).toHaveBeenCalledWith('peer-9')
+
+    // The flipped states swap the labels (mic off → Unmute; camera on →
+    // Turn camera off).
+    currentSnapshot = activeSnapshot({ micEnabled: false, cameraEnabled: true })
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.getByRole('button', { name: 'Unmute' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Turn camera off' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['hung-up', 'Call ended · 01:05'],
+    ['declined', 'Call declined'],
+    ['busy', 'Busy'],
+    ['failed', 'Call failed'],
+    ['unsupported', 'Their device could not share audio or video'],
+  ] as const)('renders the ended line for %s', (endReason, line) => {
+    seedRoomDm()
+    currentSnapshot = snapshotWith({
+      sessions: {
+        'peer-9': sessionWith({
+          phase: 'ended',
+          endReason,
+          activeAt: endReason === 'hung-up' ? Date.now() - 65_000 : null,
+          endedAt: endReason === 'hung-up' ? Date.now() : null,
+        }),
+      },
+    })
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.getByText(line)).toBeInTheDocument()
+  })
+
+  it('renders the timeout hint line for an unanswered ring', () => {
+    seedRoomDm()
+    currentSnapshot = snapshotWith({
+      sessions: {
+        'peer-9': sessionWith({ phase: 'ended', endReason: 'timeout', activeAt: null, endedAt: Date.now() }),
+      },
+      hints: { 'peer-9': 'timeout' },
+    })
+    render(<CallBar peerId="peer-9" />)
+    expect(
+      screen.getByText('Invite timed out — they may be on an older build'),
+    ).toBeInTheDocument()
+  })
+
+  it('renders the plain ended line when no duration is determinable', () => {
+    seedRoomDm()
+    currentSnapshot = snapshotWith({
+      sessions: {
+        'peer-9': sessionWith({ phase: 'ended', endReason: 'hung-up', activeAt: null, endedAt: Date.now() }),
+      },
+    })
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.getByText('Call ended')).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// CallOverlay — the expanded view
+// ---------------------------------------------------------------------------
+
+describe('CallOverlay (issue #320, task 4)', () => {
+  function renderBarAndOverlay(remoteKinds: ('audio' | 'video')[]) {
+    seedRoomDm()
+    const remote = fakeStream(remoteKinds)
+    currentSnapshot = snapshotWith({
+      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9' }) },
+      livePeerId: 'peer-9',
+      micEnabled: true,
+      cameraEnabled: true,
+      media: { 'peer-9': { local: fakeStream(['audio', 'video']), remote } },
+      quality: { 'peer-9': activeQuality('high') },
+    })
+    render(
+      <>
+        <CallBar peerId="peer-9" />
+        <CallOverlay />
+      </>,
+    )
+    return { remote }
+  }
+
+  it('binds the video/audio elements to the engine streams, traps the focus and collapses on Esc with focus return', () => {
+    const { remote } = renderBarAndOverlay(['audio', 'video'])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    const expand = screen.getByRole('button', { name: 'Expand call' })
+    fireEvent.click(expand)
+
+    const dialog = screen.getByRole('dialog', { name: 'Call with zorro-bravo, active' })
+    // The remote video (the remote stream HAS video tracks) + the local PiP.
+    const videos = dialog.querySelectorAll('video')
+    expect(videos).toHaveLength(2)
+    expect(videos[0]?.srcObject).toBe(remote)
+    expect(videos[1]?.srcObject).not.toBeNull()
+    // The remote <audio> is ALWAYS rendered, autoplaying and NOT muted.
+    const audio = dialog.querySelector('audio')
+    expect(audio).not.toBeNull()
+    expect(audio?.srcObject).toBe(remote)
+    expect(audio?.hasAttribute('autoplay')).toBe(true)
+    expect(audio?.muted).toBe(false)
+    // The shared controls render inside the dialog (one wiring, two mounts).
+    expect(within(dialog).getByRole('button', { name: 'Hang up' })).toBeInTheDocument()
+
+    // The focus trap holds the initial focus inside the panel and cycles.
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    const focusables = dialog.querySelectorAll(
+      'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )
+    ;(focusables[0] as HTMLElement).focus()
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement).toBe(focusables[focusables.length - 1])
+
+    // Esc collapses (the call itself keeps running — the bar is still there).
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByText('High')).toBeInTheDocument() // the bar survived
+    // The focus returned to the expand trigger (the deterministic handoff).
+    expect(document.activeElement).toBe(expand)
+  })
+
+  it('omits the remote video element honestly for an audio-only remote', () => {
+    renderBarAndOverlay(['audio'])
+    fireEvent.click(screen.getByRole('button', { name: 'Expand call' }))
+    const dialog = screen.getByRole('dialog')
+    const videos = dialog.querySelectorAll('video')
+    // Only the local PiP video renders; the audio leg remains.
+    expect(videos).toHaveLength(1)
+    expect(dialog.querySelector('audio')).not.toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Entry points — DmHeader button, PeerList menu, ChatLayout mounts
+// ---------------------------------------------------------------------------
+
+describe('call entry points (issue #320, task 4 decision 1b)', () => {
+  it('the DmHeader call button places a voice call to the room channel peer', () => {
+    seedRoomDm()
+    useAppStore.getState().setActiveView({ kind: 'dm', peerId: 'peer-9' })
+    render(<ChatLayout />)
+    const button = screen.getByRole('button', { name: 'Start voice call with zorro-bravo' })
+    fireEvent.click(button)
+    expect(placeCall).toHaveBeenCalledWith('peer-9', 'audio')
+  })
+
+  it('the signal channel resolves its transport peer through the swarm seam', () => {
+    const FP = canonicalFingerprint('C31F 09BC 77D2 4E5A 51C0 FFEE 1234 5678')
+    const store = useAppStore.getState()
+    store.setIdentity(IDENTITY)
+    store.ensureGlobalDmChannel(FP, 'luna-signal', FP)
+    store.setDmAvailable(FP, true)
+    store.setActiveView({ kind: 'dm', peerId: FP })
+    signalDmTransportMock.mockImplementation(
+      (fp: string) => (fp === FP ? { peerId: 'signal-peer-1' } as never : null),
+    )
+    render(<ChatLayout />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice call with luna-signal' }))
+    expect(placeCall).toHaveBeenCalledWith('signal-peer-1', 'audio')
+  })
+
+  it('an unreachable transport and every typed refusal surface on the honest toast', async () => {
+    seedRoomDm()
+    useAppStore.getState().setActiveView({ kind: 'dm', peerId: 'peer-9' })
+    placeCall.mockResolvedValue({ ok: false, reason: 'no-peer' })
+    render(
+      <>
+        <ChatLayout />
+        <FeedbackToast />
+      </>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice call with zorro-bravo' }))
+    await act(async () => {})
+    expect(screen.getByText('Peer unavailable right now')).toBeInTheDocument()
+  })
+
+  it('the peer menu gains the call items: place + openDm (one call surface)', async () => {
+    const store = useAppStore.getState()
+    store.setIdentity(IDENTITY)
+    store.upsertRoom(roomWith([peer('peer-9', 'zorro-bravo')]))
+    store.setActiveView({ kind: 'room', id: 'room-lobby-id' })
+    render(
+      <>
+        <ChatLayout />
+        <FeedbackToast />
+      </>,
+    )
+    fireEvent.click(screen.getAllByText('zorro-bravo')[0]?.closest('button') as HTMLElement)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Voice call' }))
+    expect(placeCall).toHaveBeenCalledWith('peer-9', 'audio')
+    await act(async () => {})
+    expect(openDm).toHaveBeenCalledWith('peer-9')
+
+    // The video entry asks for 'av' the same way.
+    fireEvent.click(screen.getAllByText('zorro-bravo')[0]?.closest('button') as HTMLElement)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Video call' }))
+    expect(placeCall).toHaveBeenCalledWith('peer-9', 'av')
+  })
+
+  it('the peer menu surfaces a typed refusal on the honest toast', async () => {
+    const store = useAppStore.getState()
+    store.setIdentity(IDENTITY)
+    store.upsertRoom(roomWith([peer('peer-9', 'zorro-bravo')]))
+    store.setActiveView({ kind: 'room', id: 'room-lobby-id' })
+    placeCall.mockResolvedValue({ ok: false, reason: 'in-call' })
+    render(
+      <>
+        <ChatLayout />
+        <FeedbackToast />
+      </>,
+    )
+    fireEvent.click(screen.getAllByText('zorro-bravo')[0]?.closest('button') as HTMLElement)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Voice call' }))
+    await act(async () => {})
+    expect(screen.getByText('You are already in a call')).toBeInTheDocument()
+    // A refusal opens NO DM context.
+    expect(openDm).not.toHaveBeenCalled()
+  })
+
+  it('an inbound ring is answerable from a ROOM view (the global card)', () => {
+    const store = useAppStore.getState()
+    store.setIdentity(IDENTITY)
+    // The caller is a room peer with NO DM channel open yet — the identity
+    // resolves through the room peer list (the honest-resolution mold).
+    store.upsertRoom(roomWith([peer('peer-1', 'otro-peer'), peer('peer-9', 'zorro-bravo')]))
+    store.setActiveView({ kind: 'room', id: 'room-lobby-id' })
+    currentSnapshot = snapshotWith({
+      sessions: {
+        'peer-9': sessionWith({
+          peerId: 'peer-9',
+          direction: 'in',
+          phase: 'ringing-in',
+          requestedMedia: 'av',
+          grantedMedia: null,
+          activeAt: null,
+        }),
+      },
+      livePeerId: 'peer-9',
+    })
+    render(<ChatLayout />)
+    // The ring card renders above the ROOM view (no DM view is active).
+    expect(screen.getByRole('alert')).toHaveAttribute(
+      'aria-label',
+      'Incoming video call from zorro-bravo',
+    )
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+  })
+
+  it('the DM view mounts the call strip keyed to the conversation transport peer', () => {
+    seedRoomDm()
+    useAppStore.getState().setActiveView({ kind: 'dm', peerId: 'peer-9' })
+    currentSnapshot = snapshotWith({
+      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9' }) },
+      livePeerId: 'peer-9',
+      micEnabled: true,
+      cameraEnabled: true,
+      quality: { 'peer-9': activeQuality('high') },
+    })
+    render(<ChatLayout />)
+    // The bar renders inside the DM view (state line + shared controls).
+    expect(screen.getByText('High')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Hang up' })).toBeInTheDocument()
+    // The expand affordance opens the overlay at the layout root.
+    fireEvent.click(screen.getByRole('button', { name: 'Expand call' }))
+    expect(screen.getByRole('dialog', { name: 'Call with zorro-bravo, active' })).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// i18n — every call.* key resolves in both dictionaries (tuteo)
+// ---------------------------------------------------------------------------
+
+describe('call i18n (issue #320, task 4)', () => {
+  const callKeys = Object.keys(en).filter((key) => key.startsWith('call.')) as Array<
+    keyof typeof en
+  >
+
+  it('resolves every call.* key in en and es (compile parity + runtime truth)', () => {
+    expect(callKeys.length).toBeGreaterThanOrEqual(30)
+    for (const key of callKeys) {
+      expect(typeof en[key]).toBe('string')
+      expect((en[key] as string).length).toBeGreaterThan(0)
+      expect(es[key]).toBeDefined()
+      expect(typeof es[key]).toBe('string')
+      expect((es[key] as string).length).toBeGreaterThan(0)
+      // The {placeholder} sets stay in lockstep across locales.
+      const enTokens = (en[key] as string).match(/\{[a-z]+\}/gu) ?? []
+      const esTokens = (es[key] as string).match(/\{[a-z]+\}/gu) ?? []
+      expect(esTokens.sort()).toEqual(enTokens.sort())
+    }
+  })
+
+  it('keeps the tuteo register (no usted) and the glossary pairings', () => {
+    for (const key of callKeys) {
+      expect((es[key] as string).toLowerCase()).not.toContain('usted')
+    }
+    expect(es['call.hangup']).toBe('Colgar')
+    expect(es['call.quality.audioOnly']).toBe('Solo audio')
+    expect(es['call.action.videoCall']).toBe('Videollamada')
+    expect(es['call.action.voiceCall']).toBe('Llamada de voz')
+    expect(es['call.state.incomingVoice']).toContain('te está llamando')
+  })
+})

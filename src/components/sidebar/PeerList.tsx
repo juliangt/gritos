@@ -3,6 +3,8 @@ import { type Peer, type Room, useAppStore } from '../../stores/useAppStore'
 import { canonicalFingerprint } from '../../lib/crypto/dm'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { disambiguatedNickname } from '../../lib/nickname'
+import type { CallMedia } from '../../lib/p2p/call'
+import { placeCall } from '../../lib/p2p/roomManager'
 import { renderInPortal, useAnchoredPopover } from '../../hooks/useAnchoredPopover'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
@@ -12,6 +14,7 @@ import { LatencyMark } from '../common/LatencyMark'
 import { WarningIcon } from '../common/icons'
 import { showToast, showUndoToast } from '../common/toastStore'
 import { tPlural, useT } from '../../i18n/index'
+import { placeCallRefusalText } from '../call/callPeer'
 
 /*
  * Audit A4 — visible selected state for sidebar rows: a 3px accent bar on
@@ -41,7 +44,10 @@ const SELECTED_ROW_CLASSES =
  * mark is a tab stop so keyboard users reach it too).
  * Duplicate nicknames get a short peerId suffix ('nick·a3f1'). Clicking a
  * peer opens the menu (§10.1): 'Direct message' (M3, RF-04) opens the
- * E2EE DM view; 'Copy fingerprint' uses the clipboard; issue #95 adds
+ * E2EE DM view; issue #320 adds 'Voice call'/'Video call' right after it
+ * (the invite rides the transport peerId, success also opens the DM view —
+ * exactly one call surface — and any typed refusal lands on the honest
+ * warning toast); 'Copy fingerprint' uses the clipboard; issue #95 adds
  * 'Mute' (local mute keyed by the identity fingerprint, with a
  * confirm when the peer has an open DM channel — muting also ignores its
  * future DMs) or 'Unmute' while muted. The menu closes
@@ -166,6 +172,23 @@ export function PeerList({ room }: { room: Room | null }) {
   const startDm = (peer: Peer) => {
     setMenuPeerId(null)
     openDm(peer.id)
+  }
+
+  // Issue #320 (task 4, decision 1b) — the peer menu's call entries: a
+  // voice or video invite to THIS room peer (peer.id IS the transport
+  // peerId the engine keys sessions by). On success the DM context opens
+  // too — `openDm`, the exact call `startDm` makes — so there is exactly
+  // one call surface (the DM view's strip + the global inbound card), and
+  // every typed refusal lands on the honest warning toast.
+  const startCall = (peer: Peer, media: CallMedia) => {
+    setMenuPeerId(null)
+    void placeCall(peer.id, media).then((outcome) => {
+      if (outcome.ok) {
+        openDm(peer.id)
+        return
+      }
+      showToast({ kind: 'warning', message: placeCallRefusalText(outcome.reason, t) })
+    })
   }
 
   // Issue #95 — whether the peer's displayed fingerprint is on the mute
@@ -313,6 +336,28 @@ export function PeerList({ room }: { room: Room | null }) {
                         className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
                       >
                         {t('dm.directMessageAction')}
+                      </button>
+                      {/* Issue #320 (task 4) — the call entries ride right
+                      after "Direct message" (decision 1b): both share the
+                      menu item wiring (`role="menuitem"`, ACTION_AREA), the
+                      keyboard cycling walks them generically, and both open
+                      the DM context on success so the call renders in its
+                      one surface. */}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => startCall(peer, 'audio')}
+                        className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+                      >
+                        {t('call.action.voiceCall')}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => startCall(peer, 'av')}
+                        className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+                      >
+                        {t('call.action.videoCall')}
                       </button>
                       <button
                         type="button"

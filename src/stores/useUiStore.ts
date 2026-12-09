@@ -41,6 +41,15 @@ export interface UiSession {
    * so no surface ever double-mounts the dialog.
    */
   settingsOpen: boolean
+  /**
+   * Issue #320 (task 4) — whether the expanded call view (CallOverlay) is
+   * open. Flipped by the call bar's expand button and the overlay's own
+   * collapse (button or Esc); ChatLayout renders the single overlay
+   * instance at the layout root, so the expanded view survives navigating
+   * away from the conversation whose strip button expanded it. The call
+   * itself NEVER depends on this flag — collapsing only hides the dialog.
+   */
+  callOverlayOpen: boolean
 }
 
 export interface UiStore extends UiPersisted, UiSession {
@@ -60,6 +69,9 @@ export interface UiStore extends UiPersisted, UiSession {
   /** Audit E4 — opens the shared settings modal (any entry point). */
   openSettings: () => void
   closeSettings: () => void
+  /** Issue #320 (task 4) — the expanded call view (the CallOverlay). */
+  openCallOverlay: () => void
+  closeCallOverlay: () => void
 }
 
 /** Same defensive raw-JSON storage as the settings store (§8.2). */
@@ -94,6 +106,7 @@ export const useUiStore = create<UiStore>()(
       clearFeedOpen: false,
       recoveryRoom: null,
       settingsOpen: false,
+      callOverlayOpen: false,
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       openJoinPopover: (joinPopoverName) => set({ joinPopoverName }),
@@ -106,6 +119,8 @@ export const useUiStore = create<UiStore>()(
       clearPasswordRecovery: () => set({ recoveryRoom: null }),
       openSettings: () => set({ settingsOpen: true }),
       closeSettings: () => set({ settingsOpen: false }),
+      openCallOverlay: () => set({ callOverlayOpen: true }),
+      closeCallOverlay: () => set({ callOverlayOpen: false }),
     }),
     {
       name: UI_STORAGE_KEY,

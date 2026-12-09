@@ -6708,34 +6708,134 @@ export function hangupCall(peerId: string): boolean {
 }
 
 /**
- * Zero-bandwidth camera toggle: the local video track's `enabled` flip — no
- * renegotiation, no ladder interaction. False when no live call carries a
- * camera track.
+ * The camera toggle (issue #320 task 4's ONE engine touch). Two paths:
+ *
+ *  - The zero-bandwidth flip: the local video track's `enabled` invert — no
+ *    renegotiation, no ladder interaction (the audio twin below is exactly
+ *    this). False when no live call carries a camera track.
+ *  - The mid-call UPGRADE: an audio-only call carries NO video track, so the
+ *    flip-ON ask becomes a capture (`{ audio: false, video: true }` through
+ *    the injectable factory — this is a gesture-time capture, R8), the new
+ *    track joins the LIVE local stream and the stream re-attaches targeted
+ *    with the SAME call metadata (Trystero renegotiates on the re-add,
+ *    best-effort). Every failure rolls the upgrade back — the new track is
+ *    stopped, the stream untouched — and reports false honestly; the engine
+ *    state never changes on a failed upgrade. A call that ended while the
+ *    capture was in flight refuses the same way (its teardown already ran).
+ *
+ * The sync paths return a plain boolean; the upgrade path is async (the
+ * factory is), so the return is `boolean | Promise<boolean>` — callers
+ * that do not care hand it to `Promise.resolve` (the snapshot's
+ * `cameraEnabled` is the UI's source of truth either way, and it goes
+ * tri-state by construction: `null` = no camera track = the upgrade path).
  */
-export function toggleCamera(peerId: string): boolean {
-  return toggleCallTrack(peerId, 'video')
-}
-
-/** The microphone twin of `toggleCamera`. */
-export function toggleMicrophone(peerId: string): boolean {
-  return toggleCallTrack(peerId, 'audio')
-}
-
-function toggleCallTrack(peerId: string, kind: 'audio' | 'video'): boolean {
+export function toggleCamera(peerId: string): boolean | Promise<boolean> {
   const session = callSessions.get(peerId)
   if (session === undefined || !isLiveCallPhase(session.phase)) return false
   const media = callMedia.get(peerId)
   if (media === undefined) return false
-  const track =
-    kind === 'video'
-      ? (media.local.getVideoTracks()[0] ?? null)
-      : (media.local.getAudioTracks()[0] ?? null)
+  const track = media.local.getVideoTracks()[0] ?? null
+  if (track === null) return upgradeCallCamera(peerId, session, media)
+  return toggleCallTrackEnabled(track)
+}
+
+/** The microphone twin of `toggleCamera` (always the plain enabled flip). */
+export function toggleMicrophone(peerId: string): boolean {
+  const session = callSessions.get(peerId)
+  if (session === undefined || !isLiveCallPhase(session.phase)) return false
+  const media = callMedia.get(peerId)
+  if (media === undefined) return false
+  const track = media.local.getAudioTracks()[0] ?? null
   if (track === null) return false
+  return toggleCallTrackEnabled(track)
+}
+
+/** The enabled flip both toggles share (false when a dead track refuses). */
+function toggleCallTrackEnabled(track: MediaStreamTrack): boolean {
   try {
     track.enabled = !track.enabled
   } catch {
     return false
   }
+  notifyCallListeners()
+  return true
+}
+
+/**
+ * The camera upgrade: capture → addTrack → re-attach, with the rollback
+ * discipline of every engine seam (a failure stops the new track and leaves
+ * the engine state exactly as it was). Deliberately NO tier interaction: the
+ * ~2 s loop keeps governing the new track through the applied tier (a parked
+ * `audio-only` floor disables it again on the next tier application), and
+ * the video sender resolves once so the ceilings can reach it.
+ */
+async function upgradeCallCamera(
+  peerId: string,
+  session: CallSession,
+  media: { local: MediaStream; remote: MediaStream | null; videoSender: RTCRtpSender | null },
+): Promise<boolean> {
+  const host = callConnections.get(peerId)
+  if (host === undefined) return false
+  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
+  let captured: MediaStream
+  try {
+    captured = await factory({ audio: false, video: true })
+  } catch {
+    // The gesture's capture was denied: nothing was folded, nothing was sent.
+    return false
+  }
+  const videoTrack = captured.getVideoTracks()[0] ?? null
+  // Stop every track the factory produced that we will not use — the engine
+  // leaks no capture it does not hand to the call.
+  for (const track of captured.getTracks()) {
+    if (track !== videoTrack) {
+      try {
+        track.stop()
+      } catch {
+        // A fake/dead track contributes nothing to stop.
+      }
+    }
+  }
+  if (videoTrack === null) return false
+  // The await raced an end/teardown: the session row and the media handles
+  // must be the EXACT objects this upgrade started with.
+  const live = callSessions.get(peerId)
+  if (live !== session || !isLiveCallPhase(live.phase) || callMedia.get(peerId) !== media) {
+    try {
+      videoTrack.stop()
+    } catch {
+      // Nothing to stop on a fake.
+    }
+    return false
+  }
+  try {
+    media.local.addTrack(videoTrack)
+  } catch {
+    try {
+      videoTrack.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  try {
+    host.addStream(media.local, peerId, { callId: session.callId, kind: 'call' })
+  } catch {
+    // Roll the upgrade back: the stream returns to its pre-upgrade track set.
+    try {
+      media.local.removeTrack(videoTrack)
+    } catch {
+      // A stream that refuses removeTrack keeps the track object; the next
+      // teardown stops it through the stream's own track list either way.
+    }
+    try {
+      videoTrack.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  resolveCallVideoSender(host, peerId)
   notifyCallListeners()
   return true
 }

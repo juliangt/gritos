@@ -842,3 +842,128 @@ describe('call snapshot seam (issue #320, task 2)', () => {
     void callId
   })
 })
+
+// ---------------------------------------------------------------------------
+// The camera upgrade (issue #320, task 4's ONE engine touch): an audio-only
+// call's flip-ON captures a video track mid-call, joins the live local
+// stream and re-attaches it with the SAME call metadata; every failure
+// rolls back with the engine state untouched.
+// ---------------------------------------------------------------------------
+
+/** A fake stream that also supports the addTrack/removeTrack list edits. */
+function makeFakeEditableStream(kinds: ('audio' | 'video')[]): FakeStream & {
+  addTrack: (track: FakeTrack) => void
+  removeTrack: (track: FakeTrack) => void
+} {
+  const stream = makeFakeStream(kinds) as FakeStream & {
+    addTrack: (track: FakeTrack) => void
+    removeTrack: (track: FakeTrack) => void
+  }
+  stream.addTrack = (track) => {
+    stream.tracks.push(track)
+  }
+  stream.removeTrack = (track) => {
+    const index = stream.tracks.indexOf(track)
+    if (index !== -1) stream.tracks.splice(index, 1)
+  }
+  return stream
+}
+
+describe('toggleCamera mid-call upgrade (issue #320, task 4)', () => {
+  /** Installs an editable-stream factory (the upgrade mutates the track list). */
+  function installEditableMediaFactory(): ReturnType<typeof vi.fn> {
+    const factory = vi.fn(async (constraints: { audio: boolean; video: boolean }) => {
+      if (failMedia) throw new Error('fake capture denied')
+      const kinds: ('audio' | 'video')[] = []
+      if (constraints.audio) kinds.push('audio')
+      if (constraints.video) kinds.push('video')
+      const stream = makeFakeEditableStream(kinds)
+      producedStreams.push(stream)
+      return stream
+    })
+    manager.setCallMediaStreamFactory(factory as unknown as manager.CallMediaStreamFactory)
+    return factory
+  }
+
+  it('upgrade captures a video track, joins the local stream and re-attaches it with the same callId', async () => {
+    const editableFactory = installEditableMediaFactory()
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    // An audio-only call: no camera track was captured, so the snapshot's
+    // cameraEnabled is honestly null and the toggle means UPGRADE.
+    await establishActiveCall(room, 'peer-1', 'audio')
+    const editableLocal = snapshot().media['peer-1']?.local as unknown as ReturnType<
+      typeof makeFakeEditableStream
+    >
+    expect(editableLocal.getVideoTracks()).toHaveLength(0)
+    expect(snapshot().cameraEnabled).toBeNull()
+
+    // The upgrade factory call captures video-only media.
+    failMedia = false
+    const addsBefore = room.streamAdds.length
+    expect(await manager.toggleCamera('peer-1')).toBe(true)
+
+    // The factory got the audio:false / video:true ask.
+    expect(editableFactory).toHaveBeenLastCalledWith({ audio: false, video: true })
+    // The live local stream now carries the camera track, enabled.
+    const videoTrack = editableLocal.getVideoTracks()[0]
+    expect(videoTrack).toBeDefined()
+    expect(videoTrack?.enabled).toBe(true)
+    // The stream re-attached targeted with the SAME call metadata.
+    expect(room.streamAdds.length).toBe(addsBefore + 1)
+    const lastAdd = room.streamAdds.at(-1)
+    expect(lastAdd?.options?.target).toBe('peer-1')
+    expect(lastAdd?.options?.metadata).toEqual({
+      callId: snapshot().sessions['peer-1']?.callId,
+      kind: 'call',
+    })
+    // The snapshot's tri-state camera reads honestly ON now.
+    expect(snapshot().cameraEnabled).toBe(true)
+  })
+
+  it('factory failure rolls the upgrade back: no track, no stream add, false', async () => {
+    const editableFactory = installEditableMediaFactory()
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await establishActiveCall(room, 'peer-1', 'audio')
+    const local = snapshot().media['peer-1']?.local as unknown as ReturnType<
+      typeof makeFakeEditableStream
+    >
+    const addsBefore = room.streamAdds.length
+    failMedia = true
+    expect(await manager.toggleCamera('peer-1')).toBe(false)
+    // The upgrade still ASKED the factory for the camera (the capture was
+    // denied — that is the honest failure being pinned).
+    expect(editableFactory).toHaveBeenLastCalledWith({ audio: false, video: true })
+    // Engine state unchanged: no camera track, no re-attach, session live.
+    expect(local.getVideoTracks()).toHaveLength(0)
+    expect(room.streamAdds.length).toBe(addsBefore)
+    expect(snapshot().livePeerId).toBe('peer-1')
+    expect(snapshot().cameraEnabled).toBeNull()
+  })
+
+  it('flip-off stays the zero-bandwidth enabled flip and the audio twin is untouched', async () => {
+    const editableFactory = installEditableMediaFactory()
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await establishActiveCall(room, 'peer-1', 'av')
+    const local = snapshot().media['peer-1']?.local as unknown as ReturnType<
+      typeof makeFakeEditableStream
+    >
+    expect(snapshot().cameraEnabled).toBe(true)
+    // Flip OFF: plain enabled=false (zero bandwidth), no factory call, no re-add.
+    const addsBefore = room.streamAdds.length
+    const factoryCallsBefore = editableFactory.mock.calls.length
+    expect(manager.toggleCamera('peer-1')).toBe(true)
+    expect(local.getVideoTracks()[0]?.enabled).toBe(false)
+    expect(snapshot().cameraEnabled).toBe(false)
+    expect(editableFactory.mock.calls.length).toBe(factoryCallsBefore)
+    expect(room.streamAdds.length).toBe(addsBefore)
+    // Flip back ON with a track present: still the plain flip, not an upgrade.
+    expect(manager.toggleCamera('peer-1')).toBe(true)
+    expect(local.getVideoTracks()[0]?.enabled).toBe(true)
+    // The audio twin never upgrades: a stream without an audio track refuses.
+    for (const track of local.getAudioTracks()) local.removeTrack(track)
+    expect(manager.toggleMicrophone('peer-1')).toBe(false)
+  })
+})

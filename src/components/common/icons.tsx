@@ -321,3 +321,41 @@ export function RefreshIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Voice-call entry/action (issue #320): the handset glyph. Decoration only —
+ * every call control carries its own localized accessible name (and, where
+ * the surface is text-labeled, the icon rides next to the words).
+ */
+export function PhoneIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M17.9 13.9v2.4a1.6 1.6 0 0 1-1.75 1.6 15.9 15.9 0 0 1-6.93-2.46 15.65 15.65 0 0 1-4.8-4.8A15.9 15.9 0 0 1 1.96 3.7 1.6 1.6 0 0 1 3.56 1.95h2.4a1.6 1.6 0 0 1 1.6 1.38c.1.86.29 1.7.56 2.5a1.6 1.6 0 0 1-.36 1.69L6.6 8.7a12.8 12.8 0 0 0 4.8 4.8l1.18-1.16a1.6 1.6 0 0 1 1.69-.36c.8.27 1.64.46 2.5.56a1.6 1.6 0 0 1 1.38 1.62z" />
+    </IconBase>
+  )
+}
+
+/**
+ * Video-call entry/action (issue #320): the camera glyph (body + lens).
+ * Decoration only, like the handset.
+ */
+export function VideoIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="2.5" y="5.5" width="11.5" height="9" rx="1.5" />
+      <path d="M14 9.2l3.5-2.2v6l-3.5-2.2" />
+    </IconBase>
+  )
+}
+
+/**
+ * Expand-call action (issue #320): arrows leaving the corners — opens the
+ * expanded call view. Decoration only; the control names the action.
+ */
+export function ExpandIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3.5 7.5v-4h4M16.5 12.5v4h-4M3.5 3.5l5 5M16.5 16.5l-5-5" />
+    </IconBase>
+  )
+}

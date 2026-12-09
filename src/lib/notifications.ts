@@ -80,6 +80,8 @@ export interface RoomMention {
 
 interface FocusableNotification {
   onclick: (() => void) | null
+  /** The programmatic dismissal the incoming-call notification uses. */
+  close(): void
 }
 
 /**
@@ -200,4 +202,65 @@ export function notifyMention(mention: RoomMention): boolean {
       useAppStore.getState().setActiveView({ kind: 'room', id: mention.roomId })
     },
   )
+}
+
+export interface IncomingCall {
+  /** The transport peerId of the caller (the tag basis, like the DM one). */
+  peerId: string
+  /** The caller's display name, resolved by the UI from existing seams. */
+  nick: string
+  /** What the invite asks: voice or video wording on the notification. */
+  media: 'audio' | 'av'
+}
+
+/** Locale-live title of the incoming-call notification (the RF-09 gate). */
+function callNotificationTitle(): string {
+  return t('call.notification.title')
+}
+
+/** Locale-live body: '{nick} is calling you — voice/video'. */
+function callNotificationBody(nick: string, media: 'audio' | 'av'): string {
+  return t(media === 'av' ? 'call.notification.bodyVideo' : 'call.notification.bodyVoice', { nick })
+}
+
+/**
+ * Incoming-call notification (issue #320 task 4, the RF-09 mold): the SAME
+ * gate as every notification — permission granted AND settings.notifications
+ * on AND document.hidden (a visible tab already shows the inbound card, so
+ * alerting twice would be noise). Click focuses the window; the UI decides
+ * where to land (the answer lives in the card, visible once the tab is
+ * focused — no navigation guess from here). Tagged per caller so a re-ring
+ * replaces instead of piling up.
+ *
+ * Unlike the message notifications, this one is DISMISSED programmatically:
+ * it returns a close handle the inbound card calls when the ring resolves
+ * (accept, decline, expiry) — the OS alert must not outlive the ring it
+ * announces. When the gate is closed (or the API is absent) the handle is a
+ * no-op and the notification self-expires, per the OS default.
+ */
+export function notifyIncomingCall(call: IncomingCall): () => void {
+  try {
+    if (!gateOpen()) return () => {}
+    const options: TaggedNotificationOptions = {
+      body: callNotificationBody(call.nick, call.media),
+      icon: NOTIFICATION_ICON,
+      tag: `call:${call.peerId}`,
+      renotify: true,
+    }
+    const notification = new Notification(callNotificationTitle(), options) as FocusableNotification
+    notification.onclick = () => {
+      window.focus()
+    }
+    return () => {
+      try {
+        notification.close()
+      } catch {
+        // A platform that refuses close() leaves the self-expiry default.
+      }
+    }
+  } catch {
+    // No Notification API, denied permission lookups, or construction
+    // failures: notifications are best-effort and must never crash the app.
+    return () => {}
+  }
 }
