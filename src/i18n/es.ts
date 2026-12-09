@@ -355,6 +355,16 @@ export const es: Translations = {
   'settings.statsHudHint':
     'Muestra un pequeño panel en pantalla con las estadísticas en vivo de esta sesión: relays, pares, latencia, mensajes, archivos y bytes. Es solo una lectura local: no envía nada y muestra recuentos, nunca contenido de mensajes.',
 
+  // Issue #320 (task 5) — el selector de calidad de llamada de Ajustes →
+  // Red (la preferencia manual de nivel). La etiqueta nombra el control;
+  // la ayuda declara el comportamiento honesto del modo «Auto» (se adapta
+  // a tu conexión). Las etiquetas de los cuatro niveles REUTILIZAN las
+  // claves `call.quality.*` existentes (sin duplicar); solo «Auto» tiene
+  // palabra propia aquí.
+  'settings.callQualityLabel': 'Calidad de llamada',
+  'settings.callQualityAuto': 'Auto',
+  'settings.callQualityHelp': 'Auto adapta la calidad a tu conexión.',
+
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
   'settings.turnOption': 'TURN',
@@ -1668,6 +1678,11 @@ export const es: Translations = {
   /** El motivo de tensión sostenida (veredicto "bad"; redacción genérica —
    * el veredicto del motor es una sola señal, no se afirma nada más). */
   'call.quality.strain': 'Pérdida de paquetes o latencia altas',
+  /** El aviso honesto de sin conexión (la pista «offline» del motor sobre
+   * la llamada en vivo durante una caída de red): una advertencia visible,
+   * nunca una cancelación automática — la llamada puede cortarse, y el fin
+   * «failed» por salida del par es el terminador honesto si corta. */
+  'call.quality.offline': 'Estás sin conexión — la llamada puede cortarse',
   /** La línea de ruta de medios por relay (solo DMs de sala, desde los
    * linkPaths medidos del store — en DMs de señal se omite, nunca se
    * adivina). */

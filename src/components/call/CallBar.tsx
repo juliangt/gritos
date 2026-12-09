@@ -24,7 +24,11 @@ import { resolveCallPeerIdentity } from './callPeer'
  *    and the reason line renders only from the engine's measured flags —
  *    `parked` names the audio-only floor honestly, a `'bad'` verdict gets
  *    the generic strain wording (the verdict is one flag; no richer claim),
- *    an unknown verdict renders the tier alone.
+ *    an unknown verdict renders the tier alone. The engine's `'offline'`
+ *    hint (issue #320 task 5 — a live call during a local network outage)
+ *    renders the visible warning line; it is a warning, never an
+ *    auto-cancel: the call stays up and the peer-leave 'failed' end is the
+ *    honest terminator if the peer truly vanished.
  *  - "You're on TURN" renders only when EVERY shared room's measured
  *    link path for this peer determinably says 'relay' (the store's
  *    transport samples) — mixed or unknown evidence renders nothing, and a
@@ -32,7 +36,9 @@ import { resolveCallPeerIdentity } from './callPeer'
  *  - The ended row renders ONE honest line: the recorded timeout hint
  *    ("older build"), the typed end reason, or the duration line — and the
  *    ended line is session-only (memory-only; the engine replaces it on the
- *    next invite to that peer).
+ *    next invite to that peer). An `'offline'` hint never reaches the ended
+ *    slot's wording: only `'timeout'` is special-cased there, so an
+ *    offline-dropped call reports its typed end reason (usually 'failed').
  *
  * The duration ticker is the ONLY timer of the call UI: a 1 s interval
  * armed strictly while THIS bar renders an active call, cleared on phase
@@ -152,6 +158,11 @@ export function CallBar({ peerId }: { peerId: string }) {
   const quality = snapshot.quality[peerId]
   const parked = quality?.parked === true
   const strain = quality?.verdict === 'bad'
+  // The engine's offline hint (issue #320 task 5): the local network went
+  // down during this live call. Honest and visible; the stats loop keeps
+  // running engine-side (no evidence → no decisions) and no auto-cancel
+  // ever fires from here.
+  const offline = snapshot.hints[peerId] === 'offline'
 
   const stateLine =
     session.phase === 'ringing-out'
@@ -200,6 +211,11 @@ export function CallBar({ peerId }: { peerId: string }) {
       </div>
       {parked && <p className="text-xs text-muted">{t('call.quality.weakConnection')}</p>}
       {strain && !parked && <p className="text-xs text-muted">{t('call.quality.strain')}</p>}
+      {offline && (
+        <p className="text-xs text-muted" role="status">
+          {t('call.quality.offline')}
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <CallControls
           peerId={peerId}

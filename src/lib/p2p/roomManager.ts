@@ -1351,6 +1351,10 @@ function handleNetWatchTransition(transition: NetWatchTransition): void {
   // gated counters, never for this live platform fact).
   if (transition === 'offline') statsNetOnline = false
   else if (transition === 'online') statsNetOnline = true
+  // Issue #320 (task 5) — the call engine's branch of the same hook: the
+  // live call's honest degradation (offline) and its one-tick re-judge
+  // (online). Engine-side wiring only — the pure policy above is untouched.
+  handleCallNetWatchTransition(transition)
   const documentVisible = resolveNetWatchNavigator().isDocumentVisible()
   const facts = gatherNetWatchFacts(documentVisible)
   const decision =
@@ -6418,9 +6422,18 @@ const callConnections = new Map<string, CallTransportHost>()
 const callAppliedTiers = new Map<string, CallTier>()
 /** Each peer's latest sample verdict (the snapshot's `verdict`). */
 const callLastVerdicts = new Map<string, SampleVerdict>()
-/** The honest ring-timeout hints per peer (task 4 renders them). */
-const callHints = new Map<string, 'timeout'>()
-/** The manual quality preference; task 5 wires the Settings store to it. */
+/**
+ * The honest call hints per peer (task 4/5 render them): `'timeout'` — the
+ * caller's unanswered ring — and `'offline'` (issue #320 task 5) — the LIVE
+ * call's visible degradation while the local network is down. Memory-only;
+ * a hint dies with the peer's next invite, the sweep passes or the reset.
+ */
+const callHints = new Map<string, 'timeout' | 'offline'>()
+/**
+ * The manual quality preference — wired to the Settings store's
+ * `callQuality` field at module load below (issue #320, task 5: boot read +
+ * subscription; the test reset re-defaults both sides together).
+ */
 let callQualityPref: CallQualityPref = 'auto'
 
 /**
@@ -6496,13 +6509,15 @@ function stopCallStatsLoop(peerId: string): void {
 }
 
 /**
- * Opens the ladder once media is granted (`high` for `'av'`, `audio-only`
- * for `'audio'` — the granted media's tier; the manual preference clamps at
- * application time, so the ladder itself always spans the full range).
+ * Opens the ladder once media is granted (`medium` for `'av'` — issue #320
+ * open decision 4's confirmed DEFAULT STARTING TIER; `audio-only` for
+ * `'audio'` — the granted media's floor, a grant not a degradation, so
+ * `parked` stays false). The manual preference clamps at application time,
+ * so the ladder itself always spans the full range.
  */
 function ensureCallLadder(peerId: string, granted: CallMedia | null): void {
   if (callLadders.has(peerId)) return
-  callLadders.set(peerId, initialLadderState(granted === 'av' ? 'high' : 'audio-only', Date.now()))
+  callLadders.set(peerId, initialLadderState(granted === 'av' ? 'medium' : 'audio-only', Date.now()))
 }
 
 /**
@@ -6842,9 +6857,12 @@ async function upgradeCallCamera(
 
 /**
  * The manual quality preference (`'auto'` follows the ladder; a named tier
- * pins the applied tier exactly — the ladder is suspended). Task 5 wires the
- * Settings store to this setter; a JS caller's garbage falls back to 'auto'.
- * Re-applies to every live ladder at once.
+ * pins the applied tier exactly — the ladder is suspended). The Settings
+ * store drives this setter (the wiring below); a JS caller's garbage falls
+ * back to 'auto'. Re-applies to every live ladder at once — the immediate
+ * mid-call re-apply: the effective tier is recomputed and the constraints/
+ * ceiling re-applied the moment the pref changes, on the next tick at the
+ * latest even without a live ladder row.
  */
 export function setQualityPref(pref: CallQualityPref): void {
   callQualityPref = pref === 'auto' || TIER_ORDER.includes(pref) ? pref : 'auto'
@@ -6853,6 +6871,28 @@ export function setQualityPref(pref: CallQualityPref): void {
   }
   notifyCallListeners()
 }
+
+/**
+ * Issue #320 (task 5) — the Settings ⇄ engine wiring, module-load wiring
+ * like the `iceServers` subscription above (subscriptions are wiring, never
+ * disposable state; the test reset re-defaults BOTH sides — the engine's
+ * pref through `resetCallEngineState`, the store through its
+ * `DEFAULT_SETTINGS` setState — so they can never drift apart):
+ *
+ * 1. BOOT READ: the persisted preference applies at module load, so a call
+ *    placed before any picker touch already honors it.
+ * 2. SUBSCRIPTION: a picker change mid-call re-applies INSTANTLY —
+ *    `setQualityPref` recomputes the effective tier (preference clamp +
+ *    nudge ceiling) for every live ladder and re-applies the tier to the
+ *    media (capture constraints + sender ceiling) in the same pass, then
+ *    notifies the UI. Reference comparison: `setSettings` shallow-merges,
+ *    so unrelated settings writes never re-apply.
+ */
+setQualityPref(useSettingsStore.getState().settings.callQuality)
+useSettingsStore.subscribe((state, prevState) => {
+  if (state.settings.callQuality === prevState.settings.callQuality) return
+  setQualityPref(state.settings.callQuality)
+})
 
 // ---------------------------------------------------------------------------
 // Wire receive paths (the gate order tightens cost: mute → parse → cap →
@@ -7324,7 +7364,7 @@ async function runCallStatsTick(peerId: string): Promise<void> {
   const now = Date.now()
   const current =
     callLadders.get(peerId) ??
-    initialLadderState(live.grantedMedia === 'av' ? 'high' : 'audio-only', now)
+    initialLadderState(live.grantedMedia === 'av' ? 'medium' : 'audio-only', now)
   // Sustained bad evidence = this verdict makes the streak reach the
   // ladder's own drop point (two consecutive bad samples) — checked BEFORE
   // the step, whose drop resets the streak.
@@ -7349,6 +7389,46 @@ function sendCallQualityNudge(host: CallTransportHost, peerId: string, callId: s
   const index = TIER_ORDER.indexOf(applied)
   const nudged = TIER_ORDER[Math.max(0, index - 1)]
   host.sendCallAction('call-q', { callId, tier: nudged } satisfies CallQualityPayload, peerId)
+}
+
+/**
+ * Issue #320 (task 5) — the call engine's branch of the netWatch transition
+ * hook (called from `handleNetWatchTransition`, the same pass that stamps
+ * `statsNetOnline`; the pure policy in netWatch.ts is untouched). Memory
+ * only — nothing is persisted, and recovery never re-rings:
+ *
+ * - `offline` (any live phase — ringing both ways, connecting, active): the
+ *   honest, VISIBLE degradation — the `'offline'` hint goes up for the live
+ *   call (task 4's CallBar renders the warning line). The stats loop keeps
+ *   running (a tick with no peer connection yields no evidence and decides
+ *   nothing, R7 — the ladder is never steered by absence). NEVER an
+ *   auto-cancel and NEVER a re-ring: the call stays up, and the peer-leave
+ *   → `'failed'` end stays the honest terminator if the peer truly vanished.
+ * - `online`: the hint comes down and ONE immediate stats tick is forced for
+ *   the live call — a single re-judge now, then the ladder resumes its
+ *   normal ~2 s cadence (ladder state is NOT reset: the hysteresis windows
+ *   and any dwell continue undisturbed). With no live call the transition
+ *   is a no-op here.
+ */
+function handleCallNetWatchTransition(transition: NetWatchTransition): void {
+  if (transition !== 'offline' && transition !== 'online') return
+  const livePeerId = findLiveCallPeer()
+  if (livePeerId === null) return
+  if (transition === 'offline') {
+    if (callHints.get(livePeerId) === 'offline') return
+    callHints.set(livePeerId, 'offline')
+    notifyCallListeners()
+    return
+  }
+  const hinted = callHints.get(livePeerId) === 'offline'
+  if (hinted) {
+    callHints.delete(livePeerId)
+    notifyCallListeners()
+  }
+  // The one forced re-judge (fire-and-forget: the tick guards its own live
+  // session and samples through the shared seam; the await inside resolves
+  // on the microtask queue — no timer involved).
+  void runCallStatsTick(livePeerId)
 }
 
 /**
@@ -7549,8 +7629,11 @@ export interface CallEngineSnapshot {
       { tier: CallTier; pref: CallQualityPref; verdict: SampleVerdict | null; parked: boolean; nudged: boolean }
     >
   >
-  /** The honest ring-timeout hints (task 4 renders the "older build" line). */
-  readonly hints: Readonly<Record<string, 'timeout' | null>>
+  /**
+   * The honest call hints (task 4 renders the "older build" line; task 5
+   * adds the live-call `'offline'` outage warning).
+   */
+  readonly hints: Readonly<Record<string, 'timeout' | 'offline' | null>>
 }
 
 /**
@@ -7579,7 +7662,7 @@ export function getCallSnapshot(): CallEngineSnapshot {
       nudged: callNudgeCeilings.has(peerId),
     }
   }
-  const hints: Record<string, 'timeout' | null> = {}
+  const hints: Record<string, 'timeout' | 'offline' | null> = {}
   for (const [peerId, hint] of callHints) hints[peerId] = hint
   const livePeerId = findLiveCallPeer()
   let micEnabled: boolean | null = null

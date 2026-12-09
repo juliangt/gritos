@@ -490,6 +490,17 @@ export const en = {
   'settings.statsHudHint':
     "Shows a small on-screen panel with this session's live statistics: relays, peers, latency, messages, files and bytes. Local read-out only — it sends nothing and shows counts, never message content.",
 
+  /**
+   * Issue #320 (task 5) — the Settings → Network call-quality picker (the
+   * manual tier preference). The label names the control; the helper line
+   * states the honest default ('auto' adapts to the connection). The four
+   * tier option labels REUSE the existing `call.quality.*` keys (no forks);
+   * only 'auto' needs its own word here.
+   */
+  'settings.callQualityLabel': 'Call quality',
+  'settings.callQualityAuto': 'Auto',
+  'settings.callQualityHelp': 'Auto adapts the quality to your connection.',
+
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
    * and the per-row accessible names live here. */
@@ -2222,6 +2233,11 @@ export const en = {
   /** The sustained-strain reason (verdict 'bad'; generic two-word wording —
    * the engine's verdict is a single flag, so no richer claim is made). */
   'call.quality.strain': 'High packet loss or latency',
+  /** The honest offline hint (the engine's `'offline'` hint on the live
+   * call during a network outage): a visible warning, never an
+   * auto-cancel — the call may drop, and the peer-leave 'failed' end is
+   * the honest terminator if it does. */
+  'call.quality.offline': "You're offline — the call may drop",
   /** The relayed media path line (room DMs only, from the store's measured
    * linkPaths — omitted rather than guessed on signal DMs). */
   'call.onTurn': "You're on TURN",

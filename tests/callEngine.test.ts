@@ -443,16 +443,19 @@ describe('accept and media lifecycle (issue #320, task 2)', () => {
 // The ~2 s stats loop and the quality ladder
 // ---------------------------------------------------------------------------
 
-describe('quality ladder (issue #320, task 2)', () => {
+describe('quality ladder (issue #320, task 2; start tier per task 5)', () => {
   it('applies the starting tier at active and keeps it under good reports', async () => {
     const { room } = await joinRoom()
     await introducePeer(room)
     const rtc = makeFakeRtcConnection({ stats: GOOD_REPORT })
     const { rtc: connection } = await establishActiveCall(room, 'peer-1', 'av', rtc)
-    // The first application caps the video sender at the 'high' ceiling.
+    // The first application caps the video sender at the STARTING tier's
+    // ceiling — issue #320 open decision 4: an av call's ladder opens at
+    // 'medium' (the confirmed default starting tier), never 'high'.
     expect(connection.parameterCalls[0]?.encodings[0]?.maxBitrate).toBe(
-      CALL_TIERS.high.maxVideoBitrate,
+      CALL_TIERS.medium.maxVideoBitrate,
     )
+    expect(snapshot().quality['peer-1']?.tier).toBe('medium')
     expect(liveVideoTrack('peer-1').enabled).toBe(true)
     await tick(3)
     expect(connection.parameterCalls).toHaveLength(1)
@@ -465,9 +468,7 @@ describe('quality ladder (issue #320, task 2)', () => {
     const rtc = makeFakeRtcConnection()
     await establishActiveCall(room, 'peer-1', 'av', rtc)
     rtc.stats = BAD_REPORT
-    await tick(2) // ≈ 4 s of bad evidence → one drop
-    expect(rtc.parameterCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.medium.maxVideoBitrate)
-    await tick(2)
+    await tick(2) // ≈ 4 s of bad evidence → one drop (medium → low)
     expect(rtc.parameterCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.low.maxVideoBitrate)
     await tick(2)
     // audio-only: zero bandwidth, no renegotiation — the video track stops.
@@ -487,7 +488,7 @@ describe('quality ladder (issue #320, task 2)', () => {
     const rtc = makeFakeRtcConnection()
     await establishActiveCall(room, 'peer-1', 'av', rtc)
     rtc.stats = BAD_REPORT
-    await tick(6) // high → medium → low → audio-only
+    await tick(4) // medium → low → audio-only
     expect(snapshot().quality['peer-1']?.tier).toBe('audio-only')
     rtc.stats = GOOD_REPORT
     await tick(6) // the clean run + dwell both need ≥ 10 s
@@ -506,7 +507,7 @@ describe('quality ladder (issue #320, task 2)', () => {
     expect(room.action('call-q').sends).toHaveLength(0) // one bad sample is not sustained
     await tick(1)
     const nudge = lastSend(room, 'call-q')
-    expect(nudge.data).toMatchObject({ tier: 'low' }) // one below the just-applied 'medium'
+    expect(nudge.data).toMatchObject({ tier: 'audio-only' }) // one below the just-applied 'low'
     expect(nudge.options).toEqual({ target: 'peer-1' })
   })
 
@@ -965,5 +966,136 @@ describe('toggleCamera mid-call upgrade (issue #320, task 4)', () => {
     // The audio twin never upgrades: a stream without an audio track refuses.
     for (const track of local.getAudioTracks()) local.removeTrack(track)
     expect(manager.toggleMicrophone('peer-1')).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The netWatch call branch (issue #320, task 5): the live call's honest
+// offline degradation, the online one-tick re-judge, and the no-auto-rering
+// rule on recovery. The transitions arrive through the injectable netWatch
+// seam (the statsEngine.test.ts mold); the pure policy is untouched here.
+// ---------------------------------------------------------------------------
+
+/** Installs a netWatch navigator seam whose listeners tests fire directly. */
+function installNetWatchSeam(): { fire: (type: 'online' | 'offline') => void } {
+  const listeners = new Map<string, Set<() => void>>()
+  manager.setNetWatchNavigator({
+    addListener(type, handler) {
+      const set = listeners.get(type) ?? new Set()
+      set.add(handler)
+      listeners.set(type, set)
+    },
+    removeListener(type, handler) {
+      listeners.get(type)?.delete(handler)
+    },
+    isDocumentVisible: () => true,
+  })
+  return {
+    fire(type) {
+      for (const handler of [...(listeners.get(type) ?? [])]) handler()
+    },
+  }
+}
+
+describe('netWatch call branch (issue #320, task 5)', () => {
+  it('offline marks the live call with the honest offline hint and notifies; nothing auto-cancels', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const seam = installNetWatchSeam()
+    const rtc = makeFakeRtcConnection({ stats: GOOD_REPORT })
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    const changes: number[] = []
+    const unsubscribe = manager.onCallChange(() => changes.push(changes.length + 1))
+
+    seam.fire('offline')
+    expect(snapshot().hints['peer-1']).toBe('offline')
+    expect(changes.length).toBeGreaterThan(0) // the UI is told (the visible hint)
+    // Honest degradation only: the session stays live, no wire apology, and
+    // the stats loop keeps its cadence (a tick without evidence decides
+    // nothing — the call is never dropped from the offline fact).
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    expect(room.action('call-cancel').sends).toHaveLength(0)
+    expect(room.action('call-hangup').sends).toHaveLength(0)
+    await tick(2)
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    unsubscribe()
+  })
+
+  it('the offline hint covers the ringing phases too, and recovery clears it across phases', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const seam = installNetWatchSeam()
+    await manager.placeCall('peer-1', 'av') // ringing-out
+    seam.fire('offline')
+    expect(snapshot().hints['peer-1']).toBe('offline')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-out')
+    // The peer accepts mid-outage: the call proceeds honestly (still hinted).
+    const callId = (lastSend(room, 'call-invite').data as { callId: string }).callId
+    room.receive('call-accept', { callId, media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+    expect(snapshot().hints['peer-1']).toBe('offline')
+    // Recovery: the hint comes down on the still-live call.
+    seam.fire('online')
+    expect(snapshot().hints['peer-1']).toBeUndefined()
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+    room.peerStream(makeFakeStream(['audio', 'video']), 'peer-1', { callId, kind: 'call' })
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+  })
+
+  it('online clears the hint and forces ONE immediate stats tick (no 2 s wait, no ladder reset)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const seam = installNetWatchSeam()
+    const rtc = makeFakeRtcConnection()
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    // Downgrade to 'low' first (a real ladder state to preserve).
+    rtc.stats = BAD_REPORT
+    await tick(2)
+    expect(snapshot().quality['peer-1']?.tier).toBe('low')
+    expect(snapshot().quality['peer-1']?.verdict).toBe('bad')
+    rtc.stats = GOOD_REPORT
+    // Count the samples: exactly ONE forced tick lands without advancing the
+    // 2 s cadence (flushing microtasks only — the forced tick is event-driven
+    // and samples synchronously inside the transition pass).
+    let samples = 0
+    const sample = rtc.getStats
+    rtc.getStats = async () => {
+      samples += 1
+      return sample.call(rtc)
+    }
+    seam.fire('offline')
+    seam.fire('online')
+    expect(snapshot().hints['peer-1']).toBeUndefined()
+    await flushMicrotasks()
+    expect(samples).toBe(1)
+    // The forced re-judge judged the good evidence...
+    expect(snapshot().quality['peer-1']?.verdict).toBe('good')
+    // ...but did NOT reset the ladder: the tier stays 'low' (a rise needs
+    // the 10 s dwell — the hysteresis windows continue undisturbed).
+    expect(snapshot().quality['peer-1']?.tier).toBe('low')
+  })
+
+  it('no auto-re-ring after offline → online → peer-gone: one failed end, never a new invite', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const seam = installNetWatchSeam()
+    await establishActiveCall(room, 'peer-1', 'av')
+    seam.fire('offline')
+    expect(snapshot().hints['peer-1']).toBe('offline')
+    seam.fire('online')
+    expect(snapshot().hints['peer-1']).toBeUndefined()
+    // The peer truly vanished during the outage: the honest terminator.
+    room.peerLeave('peer-1')
+    const session = snapshot().sessions['peer-1']
+    expect(session?.phase).toBe('ended')
+    expect(session?.endReason).toBe('failed')
+    expect(snapshot().livePeerId).toBeNull()
+    expect(snapshot().media['peer-1']).toBeUndefined()
+    // Exactly ONE invite was ever sent (the original one); the engine never
+    // re-rings on its own — no cancel, no fresh invite, no retry loop.
+    expect(room.action('call-invite').sends).toHaveLength(1)
+    expect(room.action('call-cancel').sends).toHaveLength(0)
+    await tick(3)
+    expect(room.action('call-invite').sends).toHaveLength(1)
   })
 })

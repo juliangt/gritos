@@ -88,7 +88,8 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
     // Settings + UI changes through the stores. Issue #102 — the
     // history-gossip consent rides inside `gritos:settings` too: setting it
     // must not create a sixth `gritos:*` key either. Issue #321 — the same
-    // for the stats-HUD flag.
+    // for the stats-HUD flag. Issue #320 — and the same for the call
+    // quality preference.
     useSettingsStore.getState().setSettings({
       theme: 'dark',
       trackers: ['wss://tracker.example'],
@@ -97,6 +98,7 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
       rememberRooms: false,
       shareHistory: true,
       statsHud: true,
+      callQuality: 'low',
     })
     useUiStore.getState().setSidebarCollapsed(true)
     // Issue #95 — the mute list rides inside `gritos:settings`: muting a
@@ -132,8 +134,9 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
       ].sort(),
     )
     // The mute list persists in canonical form inside the settings record,
-    // and so does the history-gossip consent (issue #102) and the stats-HUD
-    // flag (issue #321 — inside the record, never its own key).
+    // and so does the history-gossip consent (issue #102), the stats-HUD
+    // flag (issue #321 — inside the record, never its own key) and the
+    // call quality preference (issue #320 — same rule).
     const settings = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as Record<
       string,
       unknown
@@ -141,6 +144,7 @@ describe('spec §8.2 — only the documented gritos:* keys', () => {
     expect(settings.mutedFingerprints).toEqual(['A31F09BC77D24E5A51C0FFEE12345678'])
     expect(settings.shareHistory).toBe(true)
     expect(settings.statsHud).toBe(true)
+    expect(settings.callQuality).toBe('low')
     // Issue #291 (R3) — the direct-mode choice is never a settings field.
     expect(settings.directMode).toBeUndefined()
     // Issue #295 (R9) — nor any diagnostics field (they live only in the

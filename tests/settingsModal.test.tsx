@@ -980,6 +980,72 @@ describe('Network tab — stats HUD toggle (issue #321, task 3)', () => {
   })
 })
 
+describe('Network tab — call quality picker (issue #320, task 5)', () => {
+  it('renders the labeled picker with the five honest options, auto by default', () => {
+    renderModal()
+    const picker = screen.getByLabelText(en['settings.callQualityLabel'])
+    expect(picker).toHaveValue('auto')
+    expect(screen.getByText(en['settings.callQualityHelp'])).toBeInTheDocument()
+    // The five exact literals; the four tier labels REUSE the call.quality.*
+    // keys (no forks) and 'auto' keeps its own label.
+    const options = within(picker).getAllByRole(
+      'option',
+    ) as HTMLOptionElement[]
+    expect(options.map((option) => option.textContent)).toEqual([
+      en['settings.callQualityAuto'],
+      en['call.quality.audioOnly'],
+      en['call.quality.low'],
+      en['call.quality.medium'],
+      en['call.quality.high'],
+    ])
+    expect(options.map((option) => option.value)).toEqual([
+      'auto',
+      'audio-only',
+      'low',
+      'medium',
+      'high',
+    ])
+  })
+
+  it('changing it persists instantly and reaches the engine (the setQualityPref wiring)', () => {
+    renderModal()
+    const changes: number[] = []
+    const unsubscribe = manager.onCallChange(() => changes.push(changes.length + 1))
+    const picker = screen.getByLabelText(en['settings.callQualityLabel'])
+
+    fireEvent.change(picker, { target: { value: 'low' } })
+    expect(useSettingsStore.getState().settings.callQuality).toBe('low')
+    expect(rawSettings().callQuality).toBe('low')
+    // The engine's settings subscription ran setQualityPref in the same
+    // write — it notifies the call listeners (a live call re-applies).
+    expect(changes.length).toBeGreaterThan(0)
+
+    // Back to auto: the same single-field write, nothing else touched.
+    fireEvent.change(picker, { target: { value: 'auto' } })
+    expect(useSettingsStore.getState().settings.callQuality).toBe('auto')
+    expect(rawSettings().callQuality).toBe('auto')
+    expect(rawSettings().theme).toBe('system')
+    unsubscribe()
+  })
+
+  it('is locale-live (es): the label, the helper and the option labels flip with the locale', () => {
+    setLocale('es')
+    renderModal()
+    const picker = screen.getByLabelText(es['settings.callQualityLabel'])
+    expect(screen.getByText(es['settings.callQualityHelp'])).toBeInTheDocument()
+    const options = within(picker).getAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual([
+      es['settings.callQualityAuto'],
+      es['call.quality.audioOnly'],
+      es['call.quality.low'],
+      es['call.quality.medium'],
+      es['call.quality.high'],
+    ])
+    fireEvent.change(picker, { target: { value: 'high' } })
+    expect(useSettingsStore.getState().settings.callQuality).toBe('high')
+  })
+})
+
 describe('Network tab — reconnect confirmation + pending notice (audit F3)', () => {
   /** Joins a room and drives a fake peer in, i.e. store status 'connected'. */
   async function joinConnectedRoom(): Promise<string> {

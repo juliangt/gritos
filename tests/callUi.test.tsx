@@ -518,6 +518,27 @@ describe('CallBar (issue #320, task 4)', () => {
     expect(screen.queryByText('High')).not.toBeInTheDocument()
   })
 
+  it('renders the offline hint for a live call during an outage (issue #320, task 5)', () => {
+    seedRoomDm()
+    currentSnapshot = activeSnapshot({ hints: { 'peer-9': 'offline' } })
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.getByText("You're offline — the call may drop")).toBeInTheDocument()
+    // The warning is a live region (visible degradation, announced).
+    expect(screen.getByText("You're offline — the call may drop")).toHaveAttribute(
+      'role',
+      'status',
+    )
+    // A warning, never an auto-cancel: the call stays rendered and live —
+    // the active duration ticker still runs.
+    expect(screen.getByText('00:00')).toBeInTheDocument()
+
+    // No offline hint → no line (omit, not guess).
+    cleanup()
+    currentSnapshot = activeSnapshot()
+    render(<CallBar peerId="peer-9" />)
+    expect(screen.queryByText("You're offline — the call may drop")).not.toBeInTheDocument()
+  })
+
   it('names the TURN path only when every shared room determinably relays', () => {
     seedRoomDm()
     useAppStore.getState().upsertRoom(roomWith([peer('peer-9', 'zorro-bravo')], { 'peer-9': 'relay' }))
