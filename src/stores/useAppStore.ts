@@ -5,6 +5,9 @@ import { t, tPlural, type LanguageSetting, type TranslationKey } from '../i18n/i
 // each other inside function bodies, never at module-evaluation time.
 import { setDirectMode as setTransportDirectMode } from '../lib/p2p/roomManager'
 import { REACT_EMOJIS, type PeerChannelCompat, type ReactEmoji } from '../lib/p2p/protocol'
+// Issue #320 — the call quality-preference vocabulary (pure types only: the
+// type-only import adds no runtime edge to the call module).
+import type { CallQualityPref } from '../lib/p2p/call'
 // Issue #295 — the transport taxonomy types and the pure room-level
 // aggregation. Strictly pure and RTC-free (no Trystero surface, R1 intact):
 // the store only summarizes plain data sampled elsewhere (the
@@ -147,6 +150,18 @@ export interface Settings {
    * false — a diagnostic never runs silently.
    */
   statsHud: boolean
+  /**
+   * Issue #320 — the peer-call quality preference: `'auto'` follows the
+   * engine's adaptive ladder (the default — the ladder starts at `medium`
+   * and steps on measured evidence); a named tier (`'audio-only' | 'low' |
+   * 'medium' | 'high'`) PINS the sending tier exactly, suspending the
+   * ladder (honest fixed quality). Applied live by the call engine's
+   * settings subscription — a mid-call change re-applies immediately, no
+   * reload. Rides inside `gritos:settings` (spec §8.2: no sixth
+   * localStorage key) and is wiped by the panic button like the rest of
+   * the record. Default: 'auto'.
+   */
+  callQuality: CallQualityPref
 }
 
 export interface Identity {

@@ -2,13 +2,15 @@ import type { DmChannel } from '../../stores/useAppStore'
 import { useAppStore } from '../../stores/useAppStore'
 import { displayFingerprint } from '../../lib/crypto/identity'
 import { getTofuFingerprint, setTofuVerified } from '../../lib/tofu'
+import { placeCall } from '../../lib/p2p/roomManager'
 import { tPlural, useT } from '../../i18n/index'
 import { useUiStore } from '../../stores/useUiStore'
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { showToast } from '../common/toastStore'
-import { CheckIcon, GearIcon, MenuIcon } from '../common/icons'
+import { CheckIcon, GearIcon, MenuIcon, PhoneIcon } from '../common/icons'
 import { DirectModeChip } from '../chat/DirectModeBanner'
+import { callTargetForChannel, placeCallRefusalText } from '../call/callPeer'
 
 /**
  * DM header (spec RF-04/§10.1): the peer's nickname, its fingerprint in the
@@ -50,6 +52,13 @@ import { DirectModeChip } from '../chat/DirectModeBanner'
  * warning ALWAYS outranks the mark: while `keyChanged` stands the warning
  * renders (and the mark control hides — verifying against a flagged
  * rotation is what the out-of-band check is for), even for a verified pin.
+ *
+ * Issue #320 (task 4) — the voice-call entry button rides the header's
+ * right group: it places an audio call to the channel's TRANSPORT peer
+ * (the room key IS the transport id; a signal channel resolves through its
+ * swarm's seam; a manual channel has none) and every refusal — an
+ * unreachable transport included — lands on the honest warning toast, never
+ * a silent swallow.
  */
 export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: () => void }) {
   const t = useT()
@@ -90,6 +99,26 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
     setTofuVerified(channel.peerId, true)
     if (channel.manual === true) setManualDmVerified(channel.peerId, true)
     else setDmVerified(channel.peerId, true)
+  }
+
+  // Issue #320 (task 4) — the voice-call entry point (decision 1b): places
+  // an audio call to the channel's TRANSPORT peer (room channels key the
+  // store by the same id; signal channels resolve through their swarm's
+  // seam; manual channels have none). The button stays visible whatever
+  // the channel state — a call with no reachable transport, or any typed
+  // engine refusal, surfaces on the honest warning toast instead of
+  // disappearing into a disabled control or a silent swallow.
+  const startVoiceCall = () => {
+    if (channel === null) return
+    const target = callTargetForChannel(channel)
+    if (target === null) {
+      showToast({ kind: 'warning', message: t('call.error.peerUnavailable') })
+      return
+    }
+    void placeCall(target, 'audio').then((outcome) => {
+      if (outcome.ok) return
+      showToast({ kind: 'warning', message: placeCallRefusalText(outcome.reason, t) })
+    })
   }
 
   const fingerprint =
@@ -213,10 +242,20 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
 
       <button
         type="button"
+        onClick={startVoiceCall}
+        aria-label={t('call.aria.voiceCall', { nick: channel?.peerNick ?? '' })}
+        title={t('call.aria.voiceCall', { nick: channel?.peerNick ?? '' })}
+        className={buttonStyle('ghost', 'ml-auto') + ` ${HIT_AREA}`}
+      >
+        <PhoneIcon />
+      </button>
+
+      <button
+        type="button"
         onClick={openSettings}
         aria-label={t('common.settings')}
         title={t('common.settings')}
-        className={buttonStyle('ghost', 'ml-auto') + ` ${HIT_AREA}`}
+        className={buttonStyle('ghost') + ` ${HIT_AREA}`}
       >
         <GearIcon />
       </button>

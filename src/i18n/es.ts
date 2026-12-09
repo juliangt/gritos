@@ -355,6 +355,16 @@ export const es: Translations = {
   'settings.statsHudHint':
     'Muestra un pequeño panel en pantalla con las estadísticas en vivo de esta sesión: relays, pares, latencia, mensajes, archivos y bytes. Es solo una lectura local: no envía nada y muestra recuentos, nunca contenido de mensajes.',
 
+  // Issue #320 (task 5) — el selector de calidad de llamada de Ajustes →
+  // Red (la preferencia manual de nivel). La etiqueta nombra el control;
+  // la ayuda declara el comportamiento honesto del modo «Auto» (se adapta
+  // a tu conexión). Las etiquetas de los cuatro niveles REUTILIZAN las
+  // claves `call.quality.*` existentes (sin duplicar); solo «Auto» tiene
+  // palabra propia aquí.
+  'settings.callQualityLabel': 'Calidad de llamada',
+  'settings.callQualityAuto': 'Auto',
+  'settings.callQualityHelp': 'Auto adapta la calidad a tu conexión.',
+
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
   'settings.turnOption': 'TURN',
@@ -1610,4 +1620,90 @@ export const es: Translations = {
   'stats.peersHeading': 'Pares',
   'stats.peerExpandTitle': 'Mostrar las estadísticas del par',
   'stats.peerCollapseTitle': 'Ocultar las estadísticas del par',
+
+  // -------------------------------------------------------------------------
+  // call — llamadas de voz y video entre pares (issue #320, spec §12.8): la
+  // tarjeta de consentimiento entrante, la barra de llamada por
+  // conversación, la vista ampliada y los puntos de entrada (botón de la
+  // cabecera DM, menú del par). Copia de estados honesta: las líneas de
+  // calidad se muestran solo con evidencia MEDIDA (el indicador aparcado de
+  // la escalera y sus veredictos — un veredicto desconocido muestra solo el
+  // nivel), la línea de timeout sale de la pista de timeout grabada por el
+  // motor, y la línea de fin es solo de sesión (en memoria, muere con la
+  // pestaña). Tuteo; glosario: par, llamada, videollamada, colgar.
+  // -------------------------------------------------------------------------
+
+  /** Acciones de los puntos de entrada (botón de la cabecera DM y menú del par). */
+  'call.action.voiceCall': 'Llamada de voz',
+  'call.action.videoCall': 'Videollamada',
+  /** El par aceptar/rechazar de la tarjeta entrante. */
+  'call.accept': 'Aceptar',
+  'call.decline': 'Rechazar',
+  /** Los controles de la llamada activa (texto visible Y nombres accesibles). */
+  'call.hangup': 'Colgar',
+  'call.muteMic': 'Silenciar el micrófono',
+  'call.unmuteMic': 'Activar el micrófono',
+  'call.cameraOn': 'Encender la cámara',
+  'call.cameraOff': 'Apagar la cámara',
+  'call.expand': 'Ampliar la llamada',
+  'call.collapse': 'Reducir la llamada',
+  /** Líneas de estado de la barra de llamada ({nick} es el nombre del par). */
+  'call.state.ringingOut': 'Llamando…',
+  'call.state.connecting': 'Conectando…',
+  /** El nombre accesible de la vista ampliada (la etiqueta del diálogo). */
+  'call.state.active': 'Llamada con {nick}, activa',
+  /** El texto de la tarjeta entrante ({nick} interpolado; icono y texto juntos). */
+  'call.state.incomingVoice': '{nick} te está llamando — llamada de voz',
+  'call.state.incomingVideo': '{nick} te está llamando — videollamada',
+  /** La línea de fin, solo de sesión ({duration} es mm:ss; plana cuando la
+   * llamada nunca conectó y no hay duración determinable). */
+  'call.ended.duration': 'Llamada terminada · {duration}',
+  'call.ended.plain': 'Llamada terminada',
+  /** Motivos de fin de la línea de finalización (una línea honesta cada uno). */
+  'call.reason.declined': 'Llamada rechazada',
+  'call.reason.busy': 'Ocupado',
+  'call.reason.unsupported': 'El dispositivo del par no pudo compartir audio ni video',
+  'call.reason.failed': 'Llamada fallida',
+  /** La línea de la pista de timeout de la invitación (grabada por el motor). */
+  'call.reason.timeout': 'La invitación agotó el tiempo — puede que el par use una versión antigua',
+  /** El indicador de calidad: la etiqueta del nivel y, solo con evidencia
+   * medida, el motivo honesto. El glifo de 3 segmentos es la forma; este
+   * texto es la etiqueta — nunca solo color. */
+  'call.quality.high': 'Alta',
+  'call.quality.medium': 'Media',
+  'call.quality.low': 'Baja',
+  'call.quality.audioOnly': 'Solo audio',
+  /** El motivo honesto del suelo aparcado (ladder.parked). */
+  'call.quality.weakConnection': 'La conexión del par es débil — se pasó a solo audio',
+  /** El motivo de tensión sostenida (veredicto "bad"; redacción genérica —
+   * el veredicto del motor es una sola señal, no se afirma nada más). */
+  'call.quality.strain': 'Pérdida de paquetes o latencia altas',
+  /** El aviso honesto de sin conexión (la pista «offline» del motor sobre
+   * la llamada en vivo durante una caída de red): una advertencia visible,
+   * nunca una cancelación automática — la llamada puede cortarse, y el fin
+   * «failed» por salida del par es el terminador honesto si corta. */
+  'call.quality.offline': 'Estás sin conexión — la llamada puede cortarse',
+  /** La línea de ruta de medios por relay (solo DMs de sala, desde los
+   * linkPaths medidos del store — en DMs de señal se omite, nunca se
+   * adivina). */
+  'call.onTurn': 'Estás pasando por TURN',
+  /** La notificación de llamada entrante con la pestaña oculta (compuerta
+   * RF-09; el idioma se resuelve al dispararla). */
+  'call.notification.title': 'gritos — llamada entrante',
+  'call.notification.bodyVoice': '{nick} te está llamando — llamada de voz',
+  'call.notification.bodyVideo': '{nick} te está llamando — videollamada',
+  /** Nombres accesibles: los controles de solo icono y la región activa de
+   * la tarjeta. */
+  'call.aria.incomingVoice': 'Llamada de voz entrante de {nick}',
+  'call.aria.incomingVideo': 'Videollamada entrante de {nick}',
+  'call.aria.voiceCall': 'Hacer una llamada de voz a {nick}',
+  'call.aria.videoCall': 'Hacer una videollamada a {nick}',
+  'call.aria.mic': 'Alternar el micrófono',
+  'call.aria.camera': 'Alternar la cámara',
+  /** Rechazos tipados que se muestran en los puntos de entrada (nunca en
+   * silencio). */
+  'call.error.peerUnavailable': 'El par no está disponible ahora mismo',
+  'call.error.mediaUnavailable': 'Micrófono o cámara no disponibles — la llamada no se inició',
+  'call.error.inCall': 'Ya estás en una llamada',
+  'call.error.cooldown': 'El par rechazó una llamada reciente — espera un minuto',
 }

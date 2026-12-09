@@ -53,6 +53,12 @@ export const DEFAULT_SETTINGS: Settings = {
   // (R4). Rides inside this same record (spec §8.2: no sixth
   // `gritos:*` key), so the panic button wipes it with the rest.
   statsHud: false,
+  // Issue #320: the peer-call quality preference — 'auto' follows the
+  // engine's adaptive ladder (open decision 4's ladder starts at `medium`);
+  // a named tier pins the sending tier exactly. Rides inside this same
+  // record (spec §8.2: no sixth `gritos:*` key), so the panic button
+  // wipes it with the rest.
+  callQuality: 'auto',
 }
 
 export interface SettingsStore {

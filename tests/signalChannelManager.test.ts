@@ -57,7 +57,9 @@ import {
   FAKE_SELF_PEER_ID,
   fakePeerJoins,
   installFakeTrystero,
+  makeFakeMediaStream,
   makeFakeRemotePeer,
+  type FakeMediaStream,
   type FakeRemotePeer,
   type FakeTrysteroRoom,
   type SendRecord,
@@ -1260,8 +1262,33 @@ describe('DM over the signal swarm (E2EE v2 round trip)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// DmTransport parity: room-backed vs signal-backed, same expectations
+// DmTransport parity: room-backed vs signal-backed, same expectations.
+// Issue #320 (task 3): the call flows are part of the parity contract — the
+// second test per row drives the six directed call-* actions over BOTH
+// transports against the ONE shared engine (same session folds, same caps,
+// same mute gate), and the cross-swarm describe below proves the
+// one-live-call rule holds ACROSS swarms.
 // ---------------------------------------------------------------------------
+
+/**
+ * The injected media factory the call-flow tests use (the callEngine.test.ts
+ * mold): a structural fake stream per capture — audio always, video only
+ * when the ask was 'av'. Disposed by afterEach's resetManagerForTests (the
+ * engine reset clears the factory seam).
+ */
+const producedStreams: FakeMediaStream[] = []
+function installCallMediaFactory(): void {
+  producedStreams.length = 0
+  const factory = async (constraints: { audio: boolean; video: boolean }): Promise<unknown> => {
+    const kinds: ('audio' | 'video')[] = []
+    if (constraints.audio) kinds.push('audio')
+    if (constraints.video) kinds.push('video')
+    const stream = makeFakeMediaStream(kinds)
+    producedStreams.push(stream)
+    return stream
+  }
+  manager.setCallMediaStreamFactory(factory as unknown as manager.CallMediaStreamFactory)
+}
 
 describe('DmTransport parity (room vs signal)', () => {
   interface TransportRow {
@@ -1379,7 +1406,281 @@ describe('DmTransport parity (room vs signal)', () => {
       expect(transport.available()).toBe(false)
       expect(transport.peerIdentityFingerprint()).toBe(canon(peer.fingerprint))
     })
+
+    // Issue #320 (task 3) — the call flows are parity-table rows too: the
+    // six directed actions, the shared engine's folds and the gates behave
+    // identically over BOTH transports (the exit: the table covers both
+    // transports for every call action).
+    it(`call flows behave identically for every call action [${row.name}]`, async () => {
+      installCallMediaFactory()
+      const { room, peerId, peer, expire } = await row.setup()
+      void peer
+      // A second peer on the same transport (the busy answer's target).
+      const peerB = await makeFakeRemotePeer(`${row.kind}-peer-b`)
+      if (row.kind === 'room') {
+        await fakePeerJoins(room, peerB, { nick: 'zorro-b2' })
+        await flushCrypto()
+      } else {
+        await signalPeerJoins(room, peerB)
+      }
+      const snapshot = manager.getCallSnapshot
+      expect(snapshot().livePeerId).toBeNull()
+
+      // call-invite: directed at the peer, the ask payload, ringing-out folded.
+      await expect(manager.placeCall(peerId, 'av')).resolves.toEqual({ ok: true })
+      expect(room.lastSend('call-invite')).toMatchObject({
+        data: { media: 'av' },
+        options: { target: peerId },
+      })
+      const callId = (room.lastSend('call-invite').data as { callId: string }).callId
+      expect(snapshot().sessions[peerId]).toMatchObject({ phase: 'ringing-out', callId })
+      expect(snapshot().livePeerId).toBe(peerId)
+
+      // busy: an invite from another peer during the live ring answers busy
+      // directed at THAT peer and folds no card.
+      room.receive('call-invite', { callId: 'call-busy', media: 'audio' }, peerB.id)
+      expect(room.lastSend('call-decline')).toEqual({
+        data: { callId: 'call-busy', reason: 'busy' },
+        options: { target: peerB.id },
+      })
+      expect(snapshot().sessions[peerB.id]).toBeUndefined()
+
+      // call-accept: the local stream attaches targeted with the call
+      // metadata (media only ever after the accept, R6).
+      room.receive('call-accept', { callId, media: 'av' }, peerId)
+      expect(room.streamAdds).toHaveLength(1)
+      expect(room.streamAdds[0]?.options).toEqual({
+        target: peerId,
+        metadata: { callId, kind: 'call' },
+      })
+      expect(snapshot().sessions[peerId]?.phase).toBe('connecting')
+      // R7: a remote stream whose callId matches nothing is never rendered.
+      room.peerStream(makeFakeMediaStream(['audio', 'video']), peerId, {
+        callId: 'other',
+        kind: 'call',
+      })
+      expect(snapshot().sessions[peerId]?.phase).toBe('connecting')
+      // The matching remote leg activates the call.
+      const remote = makeFakeMediaStream(['audio', 'video'])
+      room.peerStream(remote, peerId, { callId, kind: 'call' })
+      expect(snapshot().sessions[peerId]).toMatchObject({ phase: 'active', grantedMedia: 'av' })
+
+      // call-q: the peer's nudge lands as a sending-tier ceiling.
+      room.receive('call-q', { callId, tier: 'low' }, peerId)
+      expect(snapshot().quality[peerId]).toMatchObject({ tier: 'low', nudged: true })
+
+      // call-hangup: directed terminator, stream detached, every track stopped.
+      expect(manager.hangupCall(peerId)).toBe(true)
+      expect(room.lastSend('call-hangup')).toEqual({ data: { callId }, options: { target: peerId } })
+      expect(room.streamRemoves).toHaveLength(1)
+      const localStream = producedStreams[0]
+      if (localStream === undefined) throw new Error('no captured stream')
+      for (const track of [...localStream.tracks, ...remote.tracks]) {
+        expect(track.stop).toHaveBeenCalled()
+      }
+      expect(snapshot().sessions[peerId]).toMatchObject({ phase: 'ended', endReason: 'hung-up' })
+      expect(snapshot().livePeerId).toBeNull()
+
+      // call-cancel: a matched cancel dismisses the ringing card, leaving
+      // NO session behind.
+      room.receive('call-invite', { callId: 'call-cancel-1', media: 'audio' }, peerId)
+      expect(snapshot().sessions[peerId]?.phase).toBe('ringing-in')
+      room.receive('call-cancel', { callId: 'call-cancel-1' }, peerId)
+      expect(snapshot().sessions[peerId]).toBeUndefined()
+      expect(snapshot().livePeerId).toBeNull()
+
+      // call-decline (callee side): the refusal rides directed and MY
+      // decline-sent latches the re-invite cooldown for that peer.
+      room.receive('call-invite', { callId: 'call-in', media: 'audio' }, peerId)
+      expect(snapshot().sessions[peerId]?.phase).toBe('ringing-in')
+      expect(manager.declineCall(peerId, 'declined')).toBe(true)
+      expect(room.lastSend('call-decline')).toEqual({
+        data: { callId: 'call-in', reason: 'declined' },
+        options: { target: peerId },
+      })
+      expect(snapshot().sessions[peerId]).toBeUndefined()
+      await expect(manager.placeCall(peerId, 'audio')).resolves.toEqual({
+        ok: false,
+        reason: 'cooldown',
+      })
+
+      // Mute gate: a muted peer's call traffic drops BEFORE any parse — no
+      // card, no busy answer (the declines so far: busy × 1 + declined × 1).
+      expect(useSettingsStore.getState().muteFingerprint(peerB.fingerprint, 'zorro-b2')).toBe(true)
+      room.receive('call-invite', { callId: 'call-muted', media: 'audio' }, peerB.id)
+      expect(snapshot().sessions[peerB.id]).toBeUndefined()
+      expect(room.action('call-decline').sends).toHaveLength(2)
+
+      // After the backing dies the peer is unreachable for calls: 'no-peer'.
+      await expire()
+      await expect(manager.placeCall(peerId, 'audio')).resolves.toEqual({
+        ok: false,
+        reason: 'no-peer',
+      })
+    })
   }
+})
+
+// ---------------------------------------------------------------------------
+// Call parity across swarms (issue #320, task 3): ONE live call locally
+// across BOTH swarms behind the SAME engine state, the registered signal
+// host, and the sweeps (panic, toggle-off) ending a signal-swarm call with
+// zero live tracks left.
+// ---------------------------------------------------------------------------
+
+describe('Call parity across swarms (issue #320, task 3)', () => {
+  /** Enables the swarm, joins a peer and drives a signal call to active. */
+  async function establishActiveSignalCall(): Promise<{
+    room: FakeTrysteroRoom
+    peer: FakeRemotePeer
+    local: FakeMediaStream
+    remote: FakeMediaStream
+  }> {
+    installCallMediaFactory()
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    await expect(manager.placeCall(peer.id, 'av')).resolves.toEqual({ ok: true })
+    const callId = (room.lastSend('call-invite').data as { callId: string }).callId
+    room.receive('call-accept', { callId, media: 'av' }, peer.id)
+    const remote = makeFakeMediaStream(['audio', 'video'])
+    room.peerStream(remote, peer.id, { callId, kind: 'call' })
+    expect(manager.getCallSnapshot().sessions[peer.id]?.phase).toBe('active')
+    const local = manager.getCallSnapshot().media[peer.id]?.local as unknown as FakeMediaStream
+    return { room, peer, local, remote }
+  }
+
+  it('a signal invite during a live room call answers busy; once it ends the signal invite cards', async () => {
+    const connection = await manager.joinRoom('lobby')
+    const lobby = fake.rooms[fake.rooms.length - 1] as FakeTrysteroRoom
+    const roomPeer = await makeFakeRemotePeer('room-peer')
+    await fakePeerJoins(lobby, roomPeer, { nick: 'room-peer' })
+    await flushCrypto()
+    installCallMediaFactory()
+    await expect(manager.placeCall(roomPeer.id, 'audio')).resolves.toEqual({ ok: true })
+    expect(manager.getCallSnapshot().livePeerId).toBe(roomPeer.id)
+
+    const room = await enableSwarm()
+    const signalPeer = await makeFakeRemotePeer('signal-peer')
+    await signalPeerJoins(room, signalPeer)
+    // The one-live-call rule holds ACROSS swarms: the signal invite during
+    // the room ring auto-declines busy, directed on the signal swarm.
+    room.receive('call-invite', { callId: 'sig-1', media: 'audio' }, signalPeer.id)
+    expect(room.lastSend('call-decline')).toEqual({
+      data: { callId: 'sig-1', reason: 'busy' },
+      options: { target: signalPeer.id },
+    })
+    expect(manager.getCallSnapshot().sessions[signalPeer.id]).toBeUndefined()
+    expect(manager.getCallSnapshot().livePeerId).toBe(roomPeer.id)
+
+    // The room call ends → the next signal invite surfaces the consent card.
+    expect(manager.hangupCall(roomPeer.id)).toBe(true)
+    room.receive('call-invite', { callId: 'sig-2', media: 'audio' }, signalPeer.id)
+    expect(manager.getCallSnapshot().sessions[signalPeer.id]).toMatchObject({
+      phase: 'ringing-in',
+    })
+    expect(manager.getCallSnapshot().livePeerId).toBe(signalPeer.id)
+    await manager.leaveRoom(connection.roomId)
+  })
+
+  it('panic (abortAllRooms then abortSignalChannel) leaves zero tracks for a signal-swarm call', async () => {
+    const { room, peer, local, remote } = await establishActiveSignalCall()
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    panicWipe({ reload: false })
+    expect(manager.getCallSnapshot().sessions).toEqual({})
+    expect(manager.getCallSnapshot().media).toEqual({})
+    for (const track of [...local.tracks, ...remote.tracks]) {
+      expect(track.stop).toHaveBeenCalled()
+    }
+    expect(isSignalChannelJoined()).toBe(false)
+    expect(room.leave).toHaveBeenCalled()
+    // The host is unregistered: the peer no longer resolves for calls.
+    await expect(manager.placeCall(peer.id, 'audio')).resolves.toEqual({
+      ok: false,
+      reason: 'no-peer',
+    })
+  })
+
+  it('setGlobalDmEnabled(false) ends a live signal call with zero tracks and unregisters the host', async () => {
+    const { peer, local, remote } = await establishActiveSignalCall()
+    setGlobalDmEnabled(false)
+    await until(() => !isSignalChannelJoined(), 'swarm never left')
+    expect(manager.getCallSnapshot().sessions[peer.id]).toMatchObject({
+      phase: 'ended',
+      endReason: 'failed',
+    })
+    for (const track of [...local.tracks, ...remote.tracks]) {
+      expect(track.stop).toHaveBeenCalled()
+    }
+    expect(manager.getCallSnapshot().media[peer.id]).toBeUndefined()
+    expect(manager.getCallSnapshot().livePeerId).toBeNull()
+    await expect(manager.placeCall(peer.id, 'audio')).resolves.toEqual({
+      ok: false,
+      reason: 'no-peer',
+    })
+  })
+
+  it('signal caps: the 5th invite in a rolling minute drops; the mute gate drops before parse', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    const other = await makeFakeRemotePeer('peer-c')
+    await signalPeerJoins(room, peer)
+    await signalPeerJoins(room, other)
+    installCallMediaFactory()
+    // A live ring to `peer`: `other`'s invites meet the busy answer.
+    await expect(manager.placeCall(peer.id, 'audio')).resolves.toEqual({ ok: true })
+    // Mute gate FIRST: a muted sender drops before any parse — no busy
+    // answer, no card, no budget burned.
+    expect(useSettingsStore.getState().muteFingerprint(other.fingerprint, 'peer-c')).toBe(true)
+    room.receive('call-invite', { callId: 'muted-1', media: 'audio' }, other.id)
+    expect(room.action('call-decline').sends).toHaveLength(0)
+    expect(manager.getCallSnapshot().sessions[other.id]).toBeUndefined()
+    // Unmuted, the same invite answers busy (the gate was the only difference).
+    expect(useSettingsStore.getState().unmuteFingerprint(other.fingerprint)).toBe(true)
+    room.receive('call-invite', { callId: 'unmuted-2', media: 'audio' }, other.id)
+    expect(room.action('call-decline').sends).toHaveLength(1)
+    // The cap: three more invites pass (busy × 3 in total), the 5th of the
+    // rolling minute drops whole, silently.
+    room.receive('call-invite', { callId: 'cap-3', media: 'audio' }, other.id)
+    room.receive('call-invite', { callId: 'cap-4', media: 'audio' }, other.id)
+    room.receive('call-invite', { callId: 'cap-5', media: 'audio' }, other.id)
+    expect(room.action('call-decline').sends).toHaveLength(4)
+    room.receive('call-invite', { callId: 'cap-6', media: 'audio' }, other.id)
+    expect(room.action('call-decline').sends).toHaveLength(4)
+    expect(manager.getCallSnapshot().sessions[other.id]).toBeUndefined()
+  })
+
+  it('knock → accepted contact → placeCall: the directed invite rides the swarm', async () => {
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    knockPeer(peer.fingerprint)
+    room.receive('knock-ack', { accept: true, fp: ownFingerprint() }, peer.id)
+    await flushCrypto()
+    installCallMediaFactory()
+    await expect(manager.placeCall(peer.id, 'audio')).resolves.toEqual({ ok: true })
+    expect(room.lastSend('call-invite')).toMatchObject({
+      data: { media: 'audio' },
+      options: { target: peer.id },
+    })
+    expect(manager.getCallSnapshot().sessions[peer.id]).toMatchObject({ phase: 'ringing-out' })
+    expect(manager.getCallSnapshot().livePeerId).toBe(peer.id)
+  })
+
+  it('registers the six call-* actions on the signal swarm (handlers armed)', async () => {
+    const room = await enableSwarm()
+    for (const name of [
+      'call-invite',
+      'call-accept',
+      'call-decline',
+      'call-cancel',
+      'call-hangup',
+      'call-q',
+    ]) {
+      expect(room.action(name).messageHandler).not.toBeNull()
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------

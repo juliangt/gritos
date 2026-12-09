@@ -54,6 +54,7 @@
 
 import { canonicalFingerprint } from './crypto/dm'
 import type { LanguageSetting } from '../i18n/index'
+import type { CallQualityPref } from './p2p/call'
 import type {
   ComposerEnterChoice,
   Settings,
@@ -93,6 +94,23 @@ const TEXT_SIZES: readonly TextSizeChoice[] = ['s', 'm', 'l']
  * line; Ctrl/Cmd+Enter or the Send button send).
  */
 const COMPOSER_ENTER_MODES: readonly ComposerEnterChoice[] = ['send', 'newline']
+
+/**
+ * Issue #320 — the only call quality-preference values the app knows:
+ * 'auto' (follow the engine's adaptive ladder — the documented default)
+ * and the four exact ladder tiers, any of which PINS the sending tier
+ * (the ladder is suspended). Exported for the NetworkTab picker, which
+ * renders one option per entry; the type itself lives in the pure call
+ * module (type-only import here — no cycle: call.ts imports nothing from
+ * this module).
+ */
+export const CALL_QUALITY_PREFS: readonly CallQualityPref[] = [
+  'auto',
+  'audio-only',
+  'low',
+  'medium',
+  'high',
+]
 
 /**
  * Issue #132 — the five `wss://` defaults baked into the retired
@@ -455,5 +473,13 @@ export function normalizeSettings(raw: unknown, fallback: Settings): Settings {
     // diagnostic that never runs silently — off means zero
     // timers/sampling, R4).
     statsHud: typeof record.statsHud === 'boolean' ? record.statsHud : fallback.statsHud,
+    // Issue #320 — same enum pass as `theme`/`language`/`textSize`/
+    // `composerEnter`: only the five CALL_QUALITY_PREFS literals survive
+    // verbatim, anything else (garbage, a guessed neighbor, a number) falls
+    // back to 'auto' (the ladder-following default — an unknown value is
+    // never promoted to a tier).
+    callQuality: CALL_QUALITY_PREFS.includes(record.callQuality as CallQualityPref)
+      ? (record.callQuality as CallQualityPref)
+      : fallback.callQuality,
   }
 }

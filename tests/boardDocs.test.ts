@@ -59,7 +59,7 @@ describe('board documentation (issue #300, implemented)', () => {
     expect(spec).toContain('the five §7.1 actions are on the wire')
     expect(spec).toContain('`draw` → `draw-req` → `draw-log` → `draw-undo` → `draw-clear`')
     expect(spec).toContain('before `ping`/`pong`')
-    expect(spec).toContain('the registration list is pinned by `tests/roomManager.test.ts` (22 actions)')
+    expect(spec).toContain('the registration list is pinned by `tests/roomManager.test.ts` (28 actions)')
     expect(spec).not.toContain('Still pending:')
     expect(spec).not.toContain('wire-pending')
     // Task 3: the DM transports paragraph (three boards, one reducer).

@@ -55,6 +55,9 @@ describe('settings store defaults (spec §8.1)', () => {
       // Issue #321 — the floating stats HUD is strictly opt-in: a pure
       // local diagnostic never runs silently (off = zero timers/sampling).
       statsHud: false,
+      // Issue #320 — the call quality preference: 'auto' follows the
+      // engine's adaptive ladder; a named tier pins the sending tier.
+      callQuality: 'auto',
     })
   })
 

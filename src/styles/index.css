@@ -429,6 +429,19 @@ body {
   }
 }
 
+/* Issue #320 — the inbound-call card's pulsing ring dot (a visible,
+ * non-audio ring cue; the card's text carries the state too). Inert
+ * keyframes only — the rule that applies it lives in the guard below. */
+@keyframes gritos-call-ring {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
 @layer base {
   @media (prefers-reduced-motion: no-preference) {
     /*
@@ -483,6 +496,14 @@ body {
 
     .gritos-drawer-in {
       animation: gritos-drawer-in 150ms ease-out;
+    }
+
+    /* Issue #320 — the inbound-call ring dot's pulse (~1.2 s, subtle).
+       Under `reduce` the class resolves to nothing: the static dot and the
+       card's text carry the ring state (the a11y rule — never audio or
+       motion alone). */
+    .gritos-call-ring {
+      animation: gritos-call-ring 1.2s ease-in-out infinite;
     }
   }
 }

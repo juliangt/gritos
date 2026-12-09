@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useSettingsStore } from '../../stores/useSettingsStore'
-import { useAppStore } from '../../stores/useAppStore'
+import { useAppStore, type Settings } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useLiveNetworkStatus } from '../../hooks/useLiveNetworkStatus'
 import { ConfirmDialog } from '../common/ConfirmDialog'
@@ -603,6 +603,33 @@ export function NetworkTab() {
           onChange={(rememberTurnCredentials) => setSettings({ rememberTurnCredentials })}
         />
       )}
+
+      {/* Issue #320 (task 5) — the peer-call quality preference, with the
+          network/ICE controls (it answers "how should calls ride this
+          network"). Persistence only: the choice rides the same instant
+          `setSettings` path as every control here into `gritos:settings`
+          (spec §8.2, no sixth key); a live call picks it up instantly via
+          the call engine's own settings subscription — never wired from
+          this tab. The four tier option labels reuse the `call.quality.*`
+          keys (no forks); 'auto' keeps its own label. */}
+      <div className="flex flex-col gap-1">
+        <label className="text-sm font-medium" htmlFor="call-quality">
+          {t('settings.callQualityLabel')}
+        </label>
+        <StyledSelect
+          id="call-quality"
+          value={settings.callQuality}
+          onChange={(event) => setSettings({ callQuality: event.target.value as Settings['callQuality'] })}
+          className="text-sm"
+        >
+          <option value="auto">{t('settings.callQualityAuto')}</option>
+          <option value="audio-only">{t('call.quality.audioOnly')}</option>
+          <option value="low">{t('call.quality.low')}</option>
+          <option value="medium">{t('call.quality.medium')}</option>
+          <option value="high">{t('call.quality.high')}</option>
+        </StyledSelect>
+        <p className="text-xs text-muted">{t('settings.callQualityHelp')}</p>
+      </div>
 
       <div className="flex flex-col gap-1">
         <label className="text-sm font-medium" htmlFor="max-active-rooms">

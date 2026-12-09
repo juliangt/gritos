@@ -28,6 +28,17 @@ import {
  * mirror the installed library's (@trystero-p2p/core 0.27, types.d.mts:
  * `peer-connect-failed` carries `peerId` + `turnConfigured: boolean`;
  * `handshake-failed` carries `peerId`; both carry message/appId/roomId).
+ *
+ * Issue #320 (task 2) — the media half the call engine rides:
+ * `getPeers()` returns the `PeerInfo`-shaped map (populated on `peerJoin`,
+ * connection null until a test drives `setPeerConnection`),
+ * `addStream`/`removeStream` record into public arrays, and
+ * `onPeerStream(handler)` is subscribe-style with the `peerStream(...)`
+ * driver firing it (stream + `{peerId, userId, metadata}` context). The
+ * `makeFakeRtcConnection` helper shapes an `RTCPeerConnection`-like object —
+ * a canned `getStats()` bag in the parsed `StatsLike` form, one video sender
+ * whose `getParameters`/`setParameters` the tests inspect — so the call
+ * engine's tier application and stats loop run against plain records.
  */
 
 /** The endpoint peerId every fake room reports through `getSelf()`. */
@@ -64,6 +75,82 @@ export interface SendRecord {
   options?: { target?: string | string[] | null }
 }
 
+/**
+ * Issue #320 (task 2) — the media/RTC record shapes: `addStream`/
+ * `removeStream` payloads (stream ref plus the directed options) and the
+ * `PeerInfo`-shaped entries `getPeers()` returns (connection null until a
+ * test drives `setPeerConnection`).
+ */
+export interface FakeStreamAddRecord {
+  stream: unknown
+  options?: { target?: string; metadata?: unknown }
+}
+
+export interface FakePeerInfo {
+  userId: string
+  connection: FakeRtcConnection | null
+  direct: boolean
+  hops: number
+  roles: string[]
+}
+
+/**
+ * Issue #320 (task 2) — an `RTCPeerConnection`-shaped fake: `getStats()`
+ * resolves the canned `stats` bag wrapped in the `forEach((entry, id))`
+ * form `statsReportToRecord` flattens (plain `StatsLike` records — the same
+ * shape the #295/#321 samplers consume), and `getSenders()` returns one
+ * VIDEO sender whose `getParameters()` produces a fresh `{encodings: [{}]}`
+ * per call and whose `setParameters` is a recorded mock — the tier ladder's
+ * ceilings are asserted through its calls. A no-sender variant (audio-only
+ * calls) passes `senders: []`.
+ */
+export interface FakeRtcSender {
+  track: { kind: string } | null
+  getParameters: () => { encodings: { maxBitrate?: number }[]; degradationPreference?: string }
+  setParameters: (parameters: { encodings: { maxBitrate?: number }[] }) => Promise<void>
+}
+
+export interface FakeRtcConnection {
+  connectionState: string
+  /** The canned parsed report; tests swap it between loop ticks. */
+  stats: Record<string, Record<string, unknown>>
+  getStats: () => Promise<{ forEach: (callback: (entry: unknown, id: string) => void) => void }>
+  getSenders: () => FakeRtcSender[]
+  /** The recorded `setParameters` calls (the applied ceilings). */
+  parameterCalls: { encodings: { maxBitrate?: number }[]; degradationPreference?: string }[]
+}
+
+export function makeFakeRtcConnection(
+  overrides: { stats?: Record<string, Record<string, unknown>>; senders?: FakeRtcSender[] } = {},
+): FakeRtcConnection {
+  const parameterCalls: FakeRtcConnection['parameterCalls'] = []
+  const senders: FakeRtcSender[] =
+    overrides.senders ??
+    [
+      {
+        track: { kind: 'video' },
+        getParameters: () => ({ encodings: [{}], degradationPreference: undefined }),
+        setParameters: async (parameters) => {
+          parameterCalls.push(parameters)
+        },
+      },
+    ]
+  const connection: FakeRtcConnection = {
+    connectionState: 'connected',
+    stats: overrides.stats ?? {},
+    getStats: async () => ({
+      forEach: (callback) => {
+        // Read through the LIVE property: tests swap the canned report
+        // between loop ticks.
+        for (const [id, entry] of Object.entries(connection.stats)) callback(entry, id)
+      },
+    }),
+    getSenders: () => senders,
+    parameterCalls,
+  }
+  return connection
+}
+
 export interface FakeAction {
   name: string
   sends: SendRecord[]
@@ -85,7 +172,20 @@ export class FakeTrysteroRoom {
   private readonly roomId: string
   private readonly peerJoinHandlers = new Set<(context: FakePeerJoinContext) => unknown>()
   private readonly peerLeaveHandlers = new Set<(context: FakePeerLeaveContext) => unknown>()
+  private readonly peerStreamHandlers = new Set<
+    (stream: unknown, context: { peerId: string; userId: string; metadata?: unknown }) => unknown
+  >()
   private readonly errorHandlers = new Set<(error: RoomError) => unknown>()
+  /**
+   * Issue #320 (task 2) — the peers `getPeers()` reports, keyed by transport
+   * peerId; populated on `peerJoin` (connection null), dropped on
+   * `peerLeave`, and `setPeerConnection` drives the RTC leg tests sample.
+   */
+  private readonly peers = new Map<string, FakePeerInfo>()
+  /** Issue #320 (task 2) — every recorded targeted `addStream`. */
+  readonly streamAdds: FakeStreamAddRecord[] = []
+  /** Issue #320 (task 2) — every recorded targeted `removeStream`. */
+  readonly streamRemoves: FakeStreamAddRecord[] = []
   /**
    * Test-only hook (issue #45): when true, every send still records its
    * attempt but rejects, simulating a data channel that closed mid-flight.
@@ -137,6 +237,22 @@ export class FakeTrysteroRoom {
     return action
   }
 
+  /**
+   * Issue #320 (task 2) — the `PeerInfo`-shaped peer map the call engine and
+   * the stats samplers read (connection null until a test sets one).
+   */
+  getPeers(): Record<string, FakePeerInfo> {
+    const record: Record<string, FakePeerInfo> = {}
+    for (const [peerId, peer] of this.peers) record[peerId] = peer
+    return record
+  }
+
+  /** Test driver: attaches (or detaches) a peer's fake RTC connection. */
+  setPeerConnection(peerId: string, connection: FakeRtcConnection | null): void {
+    const peer = this.peers.get(peerId)
+    if (peer !== undefined) peer.connection = connection
+  }
+
   /** 0.27 subscribe-style peer-join listener; returns the unsubscribe fn. */
   onPeerJoin(handler: (context: FakePeerJoinContext) => unknown): () => void {
     this.peerJoinHandlers.add(handler)
@@ -154,15 +270,51 @@ export class FakeTrysteroRoom {
   }
 
   peerJoin(peerId: string): void {
+    if (!this.peers.has(peerId)) {
+      this.peers.set(peerId, { userId: FAKE_USER_ID, connection: null, direct: true, hops: 0, roles: [] })
+    }
     for (const handler of [...this.peerJoinHandlers]) {
       handler({ peerId, userId: FAKE_USER_ID, roles: [] })
     }
   }
 
   peerLeave(peerId: string): void {
+    this.peers.delete(peerId)
     for (const handler of [...this.peerLeaveHandlers]) {
       handler({ peerId, userId: FAKE_USER_ID })
     }
+  }
+
+  /**
+   * Issue #320 (task 2) — 0.27 subscribe-style inbound-stream listener;
+   * returns the unsubscribe fn, exactly like the real `Room.onPeerStream`
+   * handle. Tests fire it through `peerStream(...)`.
+   */
+  onPeerStream(
+    handler: (stream: unknown, context: { peerId: string; userId: string; metadata?: unknown }) => unknown,
+  ): () => void {
+    this.peerStreamHandlers.add(handler)
+    return () => {
+      this.peerStreamHandlers.delete(handler)
+    }
+  }
+
+  /** Fires an inbound stream with the call's `{peerId, userId, metadata}` context. */
+  peerStream(stream: unknown, peerId: string, metadata?: unknown): void {
+    for (const handler of [...this.peerStreamHandlers]) {
+      handler(stream, { peerId, userId: FAKE_USER_ID, metadata })
+    }
+  }
+
+  /** Records the targeted media attach (the call engine's local leg). */
+  addStream(stream: unknown, options?: { target?: string; metadata?: unknown }): Promise<void> {
+    this.streamAdds.push({ stream, options })
+    return Promise.resolve()
+  }
+
+  /** Records the targeted media detach (the call engine's teardown). */
+  removeStream(stream: unknown, options?: { target?: string; metadata?: unknown }): void {
+    this.streamRemoves.push({ stream, options })
   }
 
   /**
@@ -250,6 +402,46 @@ export function installFakeTrystero(): ReturnType<typeof createFakeTrystero> {
   const fake = createFakeTrystero()
   manager.setJoinRoomFactory(fake.joinRoomFn as unknown as manager.TrysteroJoinRoom)
   return fake
+}
+
+// ---------------------------------------------------------------------------
+// Issue #320 (task 3) — structural fake media streams for the call tests
+// ---------------------------------------------------------------------------
+
+/**
+ * A structural fake media track: the exact surface the call engine touches
+ * (`kind`/`enabled`/`stop()`/`applyConstraints()`), so the injected media
+ * factory in any suite stays structural (the roomManager R1 discipline).
+ */
+export interface FakeMediaTrack {
+  kind: 'audio' | 'video'
+  enabled: boolean
+  stop: ReturnType<typeof vi.fn>
+  applyConstraints: ReturnType<typeof vi.fn>
+}
+
+/** A structural fake MediaStream over fake tracks (the engine's view). */
+export interface FakeMediaStream {
+  tracks: FakeMediaTrack[]
+  getTracks: () => FakeMediaTrack[]
+  getAudioTracks: () => FakeMediaTrack[]
+  getVideoTracks: () => FakeMediaTrack[]
+}
+
+/** One fake track of `kind` (enabled, stop/applyConstraints recorded). */
+export function makeFakeMediaTrack(kind: 'audio' | 'video'): FakeMediaTrack {
+  return { kind, enabled: true, stop: vi.fn(), applyConstraints: vi.fn(async () => {}) }
+}
+
+/** A fake stream carrying one track per entry of `kinds`, in order. */
+export function makeFakeMediaStream(kinds: ('audio' | 'video')[]): FakeMediaStream {
+  const tracks = kinds.map(makeFakeMediaTrack)
+  return {
+    tracks,
+    getTracks: () => [...tracks],
+    getAudioTracks: () => tracks.filter((track) => track.kind === 'audio'),
+    getVideoTracks: () => tracks.filter((track) => track.kind === 'video'),
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -215,6 +215,29 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     expect(normalizeSettings({ composerEnter: true }, FALLBACK).composerEnter).toBe('send')
   })
 
+  it('accepts only the call-quality enum and falls back to auto (issue #320)', () => {
+    // Issue #320 (task 5) — same enum pass as `theme`/`language`/`textSize`
+    // /`composerEnter`: only 'auto' plus the four exact ladder tiers
+    // survive verbatim; anything else — a guessed neighbor, a number, null
+    // — falls back to 'auto' (the ladder-following default), never to a
+    // tier the user did not type.
+    expect(DEFAULT_SETTINGS.callQuality).toBe('auto')
+    expect(normalizeSettings({}, FALLBACK).callQuality).toBe('auto')
+    expect(normalizeSettings({ callQuality: 'auto' }, FALLBACK).callQuality).toBe('auto')
+    expect(normalizeSettings({ callQuality: 'audio-only' }, FALLBACK).callQuality).toBe(
+      'audio-only',
+    )
+    expect(normalizeSettings({ callQuality: 'low' }, FALLBACK).callQuality).toBe('low')
+    expect(normalizeSettings({ callQuality: 'medium' }, FALLBACK).callQuality).toBe('medium')
+    expect(normalizeSettings({ callQuality: 'high' }, FALLBACK).callQuality).toBe('high')
+    expect(normalizeSettings({ callQuality: 'ultra' }, FALLBACK).callQuality).toBe('auto')
+    expect(normalizeSettings({ callQuality: 'LOW' }, FALLBACK).callQuality).toBe('auto')
+    expect(normalizeSettings({ callQuality: 42 }, FALLBACK).callQuality).toBe('auto')
+    expect(normalizeSettings({ callQuality: null }, FALLBACK).callQuality).toBe('auto')
+    expect(normalizeSettings({ callQuality: true }, FALLBACK).callQuality).toBe('auto')
+    expect(normalizeSettings({ callQuality: undefined }, FALLBACK).callQuality).toBe('auto')
+  })
+
   it('keeps only well-formed wss:// trackers', () => {
     expect(
       normalizeSettings(
@@ -328,6 +351,7 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
       composerEnter: 'newline',
       showSuggestedRooms: false,
       statsHud: true,
+      callQuality: 'low',
     }
     expect(normalizeSettings(valid, FALLBACK)).toEqual(valid)
   })

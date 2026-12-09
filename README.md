@@ -52,6 +52,7 @@ A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling 
 - **E2EE DMs** — identity-bound key agreement (session-ephemeral ECDH plus identity×ephemeral terms) + AES-256-GCM per peer; both sides can compare fingerprints out-of-band (TOFU), and a copied public key cannot impersonate anyone.
 - **Trackerless DMs** — no relay reachable? Exchange two copy/paste invite blobs and still get the same E2EE 1:1 channel, with zero infrastructure.
 - **Global DMs (opt-in, off by default)** — knock a peer by fingerprint over a dedicated signaling swarm; consent cards, muting, and no contact store.
+- **Voice & video calls** — consent-first 1:1 calls over the existing peer connections (room-backed and global DMs); an adaptive quality ladder keeps the call fluent — video drops before audio — and nothing about a call is ever recorded or persisted.
 
 **Ephemeral & consent**
 

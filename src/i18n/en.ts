@@ -23,6 +23,7 @@
  *   notifications.* desktop notification bodies (§10.5)
  *   panic.*         the panic-button confirmations
  *   errors.*        generic error lines
+ *   call.*          peer voice & video calls (§12.8)
  *
  * Phase 3 moved the remaining inline component literals in: every aria-label,
  * title, placeholder and JSX string of the sidebar, the settings tabs, the
@@ -488,6 +489,17 @@ export const en = {
   'settings.statsHudLabel': 'Floating stats HUD',
   'settings.statsHudHint':
     "Shows a small on-screen panel with this session's live statistics: relays, peers, latency, messages, files and bytes. Local read-out only — it sends nothing and shows counts, never message content.",
+
+  /**
+   * Issue #320 (task 5) — the Settings → Network call-quality picker (the
+   * manual tier preference). The label names the control; the helper line
+   * states the honest default ('auto' adapts to the connection). The four
+   * tier option labels REUSE the existing `call.quality.*` keys (no forks);
+   * only 'auto' needs its own word here.
+   */
+  'settings.callQualityLabel': 'Call quality',
+  'settings.callQualityAuto': 'Auto',
+  'settings.callQualityHelp': 'Auto adapts the quality to your connection.',
 
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
@@ -2165,6 +2177,86 @@ export const en = {
   'stats.peersHeading': 'Peers',
   'stats.peerExpandTitle': 'Show peer statistics',
   'stats.peerCollapseTitle': 'Hide peer statistics',
+
+  // -------------------------------------------------------------------------
+  // call — peer voice & video calls (issue #320, spec §12.8): the inbound
+  // consent card, the per-conversation call bar, the expanded overlay and
+  // the entry points (DM header button, peer menu). Honest-state copy: the
+  // quality lines render from MEASURED evidence only (the ladder's parked
+  // flag and verdicts — an unknown verdict renders the tier alone), the
+  // timeout line renders from the engine's recorded ring-timeout hint, and
+  // the ended line is session-only (memory-only, dies with the tab).
+  // -------------------------------------------------------------------------
+
+  /** Entry-point actions (the DmHeader button and the peer menu items). */
+  'call.action.voiceCall': 'Voice call',
+  'call.action.videoCall': 'Video call',
+  /** The inbound card's consent pair. */
+  'call.accept': 'Accept',
+  'call.decline': 'Decline',
+  /** The live call's controls (visible text AND accessible names). */
+  'call.hangup': 'Hang up',
+  'call.muteMic': 'Mute',
+  'call.unmuteMic': 'Unmute',
+  'call.cameraOn': 'Turn camera on',
+  'call.cameraOff': 'Turn camera off',
+  'call.expand': 'Expand call',
+  'call.collapse': 'Collapse call',
+  /** Live state lines of the call bar ({nick} is the peer's display name). */
+  'call.state.ringingOut': 'Ringing…',
+  'call.state.connecting': 'Connecting…',
+  /** The expanded overlay's accessible name (the dialog label). */
+  'call.state.active': 'Call with {nick}, active',
+  /** The inbound card's wording ({nick} interpolated; icon + text together). */
+  'call.state.incomingVoice': '{nick} is calling you — voice call',
+  'call.state.incomingVideo': '{nick} is calling you — video call',
+  /** The session-only ended line ({duration} is mm:ss; plain when the call
+   * never connected, so no duration is determinable). */
+  'call.ended.duration': 'Call ended · {duration}',
+  'call.ended.plain': 'Call ended',
+  /** End reasons of the ended-line slot (one honest line each). */
+  'call.reason.declined': 'Call declined',
+  'call.reason.busy': 'Busy',
+  'call.reason.unsupported': 'Their device could not share audio or video',
+  'call.reason.failed': 'Call failed',
+  /** The ring-timeout hint's line (the engine's recorded 'timeout' hint). */
+  'call.reason.timeout': 'Invite timed out — they may be on an older build',
+  /** The quality indicator: the tier label plus, only on measured evidence,
+   * the honest reason. The 3-segment glyph is the shape; this text is the
+   * label — never color alone. */
+  'call.quality.high': 'High',
+  'call.quality.medium': 'Medium',
+  'call.quality.low': 'Low',
+  'call.quality.audioOnly': 'Audio-only',
+  /** The parked floor's honest reason (ladder.parked). */
+  'call.quality.weakConnection': 'Their connection is weak — switched to audio-only',
+  /** The sustained-strain reason (verdict 'bad'; generic two-word wording —
+   * the engine's verdict is a single flag, so no richer claim is made). */
+  'call.quality.strain': 'High packet loss or latency',
+  /** The honest offline hint (the engine's `'offline'` hint on the live
+   * call during a network outage): a visible warning, never an
+   * auto-cancel — the call may drop, and the peer-leave 'failed' end is
+   * the honest terminator if it does. */
+  'call.quality.offline': "You're offline — the call may drop",
+  /** The relayed media path line (room DMs only, from the store's measured
+   * linkPaths — omitted rather than guessed on signal DMs). */
+  'call.onTurn': "You're on TURN",
+  /** The hidden-tab incoming-call notification (RF-09 gate; locale-live). */
+  'call.notification.title': 'gritos — incoming call',
+  'call.notification.bodyVoice': '{nick} is calling you — voice call',
+  'call.notification.bodyVideo': '{nick} is calling you — video call',
+  /** Accessible names: the icon-only controls and the card's live region. */
+  'call.aria.incomingVoice': 'Incoming voice call from {nick}',
+  'call.aria.incomingVideo': 'Incoming video call from {nick}',
+  'call.aria.voiceCall': 'Start voice call with {nick}',
+  'call.aria.videoCall': 'Start video call with {nick}',
+  'call.aria.mic': 'Toggle microphone',
+  'call.aria.camera': 'Toggle camera',
+  /** Typed refusals surfaced at the entry points (never silently swallowed). */
+  'call.error.peerUnavailable': 'Peer unavailable right now',
+  'call.error.mediaUnavailable': 'Microphone or camera unavailable — the call was not started',
+  'call.error.inCall': 'You are already in a call',
+  'call.error.cooldown': 'They declined a recent call — try again in a minute',
 } as const
 
 /** Every legal dictionary key — the flat dotted literal union above. */

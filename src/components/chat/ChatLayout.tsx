@@ -14,6 +14,10 @@ import { DmHeader } from '../dm/DmHeader'
 import { ManualDmWizard } from '../dm/ManualDmWizard'
 import { ContactFlow } from '../dm/ContactFlow'
 import { KnockConsentCards } from '../dm/KnockConsentCards'
+import { InboundCallCard } from '../call/InboundCallCard'
+import { CallBar } from '../call/CallBar'
+import { CallOverlay } from '../call/CallOverlay'
+import { callTargetForChannel } from '../call/callPeer'
 import { SlashHelpModal } from './SlashHelpModal'
 import { QuickSwitcher } from './QuickSwitcher'
 import { SettingsModal } from '../settings/SettingsModal'
@@ -700,6 +704,16 @@ export function ChatLayout() {
   // room — header buttons and empty-state block — shares one seam.
   const roomShare = useRoomShare(activeRoom)
 
+  // Issue #320 (task 4) — the DM conversation's call-strip target: the
+  // TRANSPORT peerId the engine keys its sessions by (the room channel's
+  // store key IS the transport id; a signal channel resolves through its
+  // swarm's seam; manual channels have none → no strip). The bar renders
+  // per conversation below; the overlay + the inbound card live at the
+  // layout level. The room-view mount is deliberately skipped in v1 —
+  // calls are DM-shaped and the peer-row entry opens the DM, so the bar is
+  // always in-context.
+  const activeCallTarget = activeDm !== null ? callTargetForChannel(activeDm) : null
+
   // The DM feed reuses the room components: the remote peer rides in as a
   // one-entry peer list (mention candidates, typing bar, author colors).
   const dmPeers = useMemo(
@@ -882,6 +896,13 @@ export function ChatLayout() {
             inbound knock on teardown, so stale cards must not resurface
             when the channel comes back. */}
         <KnockConsentCards key={globalDm ? 'global-dm-on' : 'global-dm-off'} />
+        {/* Issue #320 (task 4) — the inbound-call consent card: the ring
+            strip's sibling of the knock cards above, mounted OUTSIDE any
+            conversation view so a ring is answerable from every view (the
+            engine enforces ONE live call, so at most one card exists). It
+            reads the engine snapshot itself and renders nothing while no
+            ringing-in session exists. */}
+        <InboundCallCard />
         {/* Issue #294 — the sealed deep-link prompt (see SealedJoinPrompt):
             rendered while a flagged link is pending, before any room view
             exists — joining waits for the passphrase. */}
@@ -997,6 +1018,12 @@ export function ChatLayout() {
               onCancel={fileTransfers.cancel}
               onDismiss={fileTransfers.dismiss}
             />
+            {/* Issue #320 (task 4) — the call strip of the DM view: the live
+                call's state/quality line and controls (or the session-only
+                ended line), keyed to the conversation's TRANSPORT peer —
+                the same strip slot the transfer cards occupy. Renders
+                nothing without an engine session row for this peer. */}
+            {activeCallTarget !== null && <CallBar peerId={activeCallTarget} />}
             <TypingBar typing={activeDm.typing} peers={dmPeers} />
             <ChatInput
               dm={{
@@ -1113,6 +1140,14 @@ export function ChatLayout() {
           session-only like the overlays above (the store's `partialize`
           never persists it). */}
       <SettingsModal open={settingsOpen} onClose={closeSettings} />
+
+      {/* Issue #320 (task 4) — the ONE expanded call view, at the layout
+          root like every other dialog: it reads the engine snapshot itself
+          and shows only while the session-only `callOverlayOpen` flag is
+          on, so the expanded view survives navigating away from the
+          conversation whose strip expanded it. Collapsing (button or Esc)
+          never touches the call itself. */}
+      <CallOverlay />
 
       {/* Issue #99 — /clear confirmation (the mute-with-DM ConfirmDialog
           pattern): only an explicit confirm wipes the ACTIVE room's local

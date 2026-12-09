@@ -380,8 +380,8 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     seedStore()
     // The peer under test gets a fingerprint so every one of its menu items
     // is enabled (the copy and mute entries disable without one) and the
-    // cycle visits three actionable items: Direct message, Copy
-    // fingerprint, Mute.
+    // cycle visits five actionable items: Direct message, Voice call, Video
+    // call (issue #320, task 4), Copy fingerprint, Mute.
     const store = useAppStore.getState()
     store.updatePeer('room-lobby', 'peer-aaaa3f1', { fingerprint: 'A31F 09BC 77D2 4E5A' })
     render(<Sidebar />)
@@ -393,10 +393,13 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
 
     const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
     const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'))
-    expect(items).toHaveLength(3)
+    expect(items).toHaveLength(5)
     // Opening moves the focus into the menu, to the first item.
     expect(document.activeElement).toBe(items[0])
     expect(items[0]).toHaveTextContent('Direct message')
+    // Issue #320 — the call entries ride right after the DM one.
+    expect(items[1]).toHaveTextContent('Voice call')
+    expect(items[2]).toHaveTextContent('Video call')
 
     // ArrowDown walks forward, wrapping at the end; ArrowUp walks back,
     // wrapping at the start.
@@ -405,11 +408,15 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     fireEvent.keyDown(items[1], { key: 'ArrowDown' })
     expect(document.activeElement).toBe(items[2])
     fireEvent.keyDown(items[2], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[3])
+    fireEvent.keyDown(items[3], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[4])
+    fireEvent.keyDown(items[4], { key: 'ArrowDown' })
     expect(document.activeElement).toBe(items[0])
     fireEvent.keyDown(items[0], { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(items[2])
-    fireEvent.keyDown(items[2], { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(items[1])
+    expect(document.activeElement).toBe(items[4])
+    fireEvent.keyDown(items[4], { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items[3])
   })
 
   it('marks peers with a changed key and displays the pinned fingerprint (issue #22)', () => {

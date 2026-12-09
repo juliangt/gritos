@@ -1,0 +1,1101 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as manager from '../src/lib/p2p/roomManager'
+import { useSettingsStore } from '../src/stores/useSettingsStore'
+import {
+  CALL_INVITE_RATE_CAP,
+  CALL_Q_RATE_CAP,
+  CALL_TIERS,
+  DECLINE_COOLDOWN_MS,
+  RATE_WINDOW_MS,
+  RING_TIMEOUT_MS,
+} from '../src/lib/p2p/call'
+import {
+  installFakeTrystero,
+  makeFakeRemotePeer,
+  makeFakeRtcConnection,
+  fakePeerJoins,
+  type FakeRtcConnection,
+  type FakeTrysteroRoom,
+} from './fakeTrystero'
+
+/**
+ * Issue #320 task 2 (spec §12.8) — the room-swarm call engine, driven over
+ * the fakeTrystero layer + a fake media factory (the roomManager.test.ts
+ * setup mold, node env, fake timers). The PEER side is simulated by the
+ * fake's inbound drivers — `room.receive('call-*', payload, peerId)` and
+ * `room.peerStream(...)` — with canned responses, exactly how the existing
+ * dm/board tests simulate counterparties. Covers: the targeted wire sends
+ * and their gates (mute → parse → cap → state machine), the media lifecycle
+ * (addStream only AFTER an accept, R6; metadata-matched remote leg, R7), the
+ * ~2 s stats loop walking the ladder from canned getStats reports, the
+ * call-q ceiling, every ending (decline/timeout/busy/cancel/hangup/leave)
+ * and the three sweep passes with zero live tracks left.
+ */
+
+// ---------------------------------------------------------------------------
+// Fake media layer (structural — the engine touches only the pinned surface)
+// ---------------------------------------------------------------------------
+
+interface FakeTrack {
+  kind: 'audio' | 'video'
+  enabled: boolean
+  stop: ReturnType<typeof vi.fn>
+  applyConstraints: ReturnType<typeof vi.fn>
+}
+
+interface FakeStream {
+  tracks: FakeTrack[]
+  getTracks: () => FakeTrack[]
+  getAudioTracks: () => FakeTrack[]
+  getVideoTracks: () => FakeTrack[]
+}
+
+function makeFakeTrack(kind: 'audio' | 'video'): FakeTrack {
+  return { kind, enabled: true, stop: vi.fn(), applyConstraints: vi.fn(async () => {}) }
+}
+
+function makeFakeStream(kinds: ('audio' | 'video')[]): FakeStream {
+  const tracks = kinds.map(makeFakeTrack)
+  return {
+    tracks,
+    getTracks: () => [...tracks],
+    getAudioTracks: () => tracks.filter((track) => track.kind === 'audio'),
+    getVideoTracks: () => tracks.filter((track) => track.kind === 'video'),
+  }
+}
+
+/** Every stream the fake factory produced (teardown assertions walk them). */
+const producedStreams: FakeStream[] = []
+let failMedia = false
+
+function installMediaFactory(): void {
+  producedStreams.length = 0
+  failMedia = false
+  const factory = vi.fn(async (constraints: { audio: boolean; video: boolean }) => {
+    if (failMedia) throw new Error('fake capture denied')
+    const kinds: ('audio' | 'video')[] = []
+    if (constraints.audio) kinds.push('audio')
+    if (constraints.video) kinds.push('video')
+    const stream = makeFakeStream(kinds)
+    producedStreams.push(stream)
+    return stream
+  })
+  manager.setCallMediaStreamFactory(factory as unknown as manager.CallMediaStreamFactory)
+}
+
+// ---------------------------------------------------------------------------
+// Stats-report fixtures (the call.test.ts mold)
+// ---------------------------------------------------------------------------
+
+function reportWithRtt(rtt: number): Record<string, Record<string, unknown>> {
+  return {
+    'pair-1': {
+      type: 'candidate-pair',
+      state: 'succeeded',
+      selected: true,
+      currentRoundTripTime: rtt,
+      localCandidateId: 'local-cand',
+      remoteCandidateId: 'remote-cand',
+    },
+    'local-cand': { type: 'local-candidate', candidateType: 'host', address: '10.0.0.1' },
+    'remote-cand': { type: 'remote-candidate', candidateType: 'host', address: '10.0.0.2' },
+  }
+}
+
+const BAD_REPORT = reportWithRtt(0.9)
+const GOOD_REPORT = reportWithRtt(0.04)
+
+// ---------------------------------------------------------------------------
+// Setup and helpers
+// ---------------------------------------------------------------------------
+
+let fake: ReturnType<typeof installFakeTrystero>
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  fake = installFakeTrystero()
+  installMediaFactory()
+})
+
+afterEach(() => {
+  manager.resetManagerForTests()
+  manager.setJoinRoomFactory(null)
+  vi.useRealTimers()
+})
+
+async function joinRoom(name = 'lobby') {
+  const connection = await manager.joinRoom(name)
+  const room = fake.rooms[fake.rooms.length - 1]
+  return { connection, room, roomId: connection.roomId }
+}
+
+async function introducePeer(room: FakeTrysteroRoom, id = 'peer-1', nick = 'peer') {
+  const peer = await makeFakeRemotePeer(id)
+  await fakePeerJoins(room, peer, { nick })
+  // The keys handler lands peerKeyFps through an async computeFingerprint
+  // tail (real event-loop crypto, not a fake-timer tick) — flush twice so
+  // the mute gate and every keys-derived read see it.
+  await flushMicrotasks()
+  await flushMicrotasks()
+  return peer
+}
+
+async function flushMicrotasks(): Promise<void> {
+  return vi.advanceTimersByTimeAsync(0).then(() => undefined)
+}
+
+function lastSend(room: FakeTrysteroRoom, name: string) {
+  const sends = room.action(name).sends
+  if (sends.length === 0) throw new Error(`no sends recorded for ${name}`)
+  return sends[sends.length - 1]
+}
+
+function snapshot() {
+  return manager.getCallSnapshot()
+}
+
+function liveVideoTrack(peerId: string): FakeTrack {
+  const media = snapshot().media[peerId]
+  if (media === undefined || media.local === null) throw new Error(`no media for ${peerId}`)
+  const track = (media.local as unknown as FakeStream).getVideoTracks()[0]
+  if (track === undefined) throw new Error(`no video track for ${peerId}`)
+  return track
+}
+
+/** Places a call, drives the canned peer accept + remote stream → active. */
+async function establishActiveCall(
+  room: FakeTrysteroRoom,
+  peerId = 'peer-1',
+  media: 'audio' | 'av' = 'av',
+  rtc: FakeRtcConnection = makeFakeRtcConnection(),
+): Promise<{ callId: string; rtc: FakeRtcConnection; localStream: FakeStream }> {
+  room.setPeerConnection(peerId, rtc)
+  const outcome = await manager.placeCall(peerId, media)
+  expect(outcome).toEqual({ ok: true })
+  const invite = lastSend(room, 'call-invite')
+  const callId = (invite.data as { callId: string }).callId
+  room.receive('call-accept', { callId, media }, peerId)
+  const remote = makeFakeStream(media === 'av' ? ['audio', 'video'] : ['audio'])
+  room.peerStream(remote, peerId, { callId, kind: 'call' })
+  const local = snapshot().media[peerId]?.local
+  if (local === undefined) throw new Error('no local media after accept')
+  return { callId, rtc, localStream: local as unknown as FakeStream }
+}
+
+async function tick(times = 1): Promise<void> {
+  for (let i = 0; i < times; i++) {
+    await vi.advanceTimersByTimeAsync(manager.CALL_STATS_INTERVAL_MS)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Wire surface and caps
+// ---------------------------------------------------------------------------
+
+describe('call actions and caps (issue #320, pinned values)', () => {
+  it('registers the six call-* actions directed behind the stats shim', async () => {
+    const { room } = await joinRoom()
+    for (const name of ['call-invite', 'call-accept', 'call-decline', 'call-cancel', 'call-hangup', 'call-q']) {
+      expect(room.action(name).messageHandler).not.toBeNull()
+    }
+  })
+
+  it('pins the receive caps and the loop cadence', () => {
+    expect(CALL_INVITE_RATE_CAP).toBe(4)
+    expect(CALL_Q_RATE_CAP).toBe(30)
+    expect(RATE_WINDOW_MS).toBe(60_000)
+    expect(RING_TIMEOUT_MS).toBe(30_000)
+    expect(DECLINE_COOLDOWN_MS).toBe(60_000)
+    expect(manager.CALL_STATS_INTERVAL_MS).toBe(2_000)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// placeCall — guards, capture, the invite, the ring timeout
+// ---------------------------------------------------------------------------
+
+describe('placeCall (issue #320, task 2)', () => {
+  it('captures media NOW (R8) and sends the invite targeted with the ask', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const outcome = await manager.placeCall('peer-1', 'av')
+    expect(outcome).toEqual({ ok: true })
+    expect(producedStreams).toHaveLength(1)
+    expect(producedStreams[0]?.getVideoTracks()).toHaveLength(1)
+    const invite = lastSend(room, 'call-invite')
+    expect(invite.data).toMatchObject({ media: 'av' })
+    expect((invite.data as { callId: string }).callId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(invite.options).toEqual({ target: 'peer-1' })
+    expect(snapshot().livePeerId).toBe('peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-out')
+  })
+
+  it('asks audio-only media without a camera track', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await manager.placeCall('peer-1', 'audio')
+    expect(producedStreams[0]?.getVideoTracks()).toHaveLength(0)
+    expect(lastSend(room, 'call-invite').data).toMatchObject({ media: 'audio' })
+  })
+
+  it('refuses with in-call while any live session exists (the ONE-call rule)', async () => {
+    const { room } = await joinRoom()
+    const peer1 = await introducePeer(room, 'peer-1')
+    const peer2 = await introducePeer(room, 'peer-2')
+    await manager.placeCall('peer-1', 'audio')
+    // Same peer and any other peer both refuse while the ring is live.
+    await expect(manager.placeCall('peer-1', 'audio')).resolves.toEqual({
+      ok: false,
+      reason: 'in-call',
+    })
+    await expect(manager.placeCall(peer2.id, 'audio')).resolves.toEqual({
+      ok: false,
+      reason: 'in-call',
+    })
+    expect(room.action('call-invite').sends).toHaveLength(1)
+    void peer1
+  })
+
+  it('refuses with no-peer when the peer shares no connection', async () => {
+    await joinRoom()
+    await expect(manager.placeCall('unknown-peer', 'audio')).resolves.toEqual({
+      ok: false,
+      reason: 'no-peer',
+    })
+  })
+
+  it('refuses with media-unavailable on a rejected capture (nothing sent, no session)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    failMedia = true
+    await expect(manager.placeCall('peer-1', 'av')).resolves.toEqual({
+      ok: false,
+      reason: 'media-unavailable',
+    })
+    expect(room.action('call-invite').sends).toHaveLength(0)
+    expect(snapshot().sessions['peer-1']).toBeUndefined()
+    expect(snapshot().livePeerId).toBeNull()
+  })
+
+  it('fires the 30 s ring timeout: call-cancel on the wire, honest timeout hint, ended row', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const { callId } = await establishActiveCallSetup(room)
+    // Still ringing one millisecond before the deadline.
+    await vi.advanceTimersByTimeAsync(RING_TIMEOUT_MS - 1)
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-out')
+    expect(room.action('call-cancel').sends).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(lastSend(room, 'call-cancel')).toMatchObject({
+      data: { callId },
+      options: { target: 'peer-1' },
+    })
+    const session = snapshot().sessions['peer-1']
+    expect(session?.phase).toBe('ended')
+    expect(session?.endReason).toBe('timeout')
+    expect(snapshot().hints['peer-1']).toBe('timeout')
+    expect(snapshot().livePeerId).toBeNull()
+  })
+
+  /** Places the call without the accept handshake (ring-out only). */
+  async function establishActiveCallSetup(room: FakeTrysteroRoom): Promise<{ callId: string }> {
+    const outcome = await manager.placeCall('peer-1', 'av')
+    expect(outcome).toEqual({ ok: true })
+    const invite = lastSend(room, 'call-invite')
+    return { callId: (invite.data as { callId: string }).callId }
+  }
+})
+
+// ---------------------------------------------------------------------------
+// Accept and the media lifecycle
+// ---------------------------------------------------------------------------
+
+describe('accept and media lifecycle (issue #320, task 2)', () => {
+  it('attaches the local stream only AFTER the accept, targeted with the call metadata (R6)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const rtc = makeFakeRtcConnection()
+    room.setPeerConnection('peer-1', rtc)
+    await manager.placeCall('peer-1', 'av')
+    const invite = lastSend(room, 'call-invite')
+    const callId = (invite.data as { callId: string }).callId
+    // Before the accept: no media negotiation ever started.
+    expect(room.streamAdds).toHaveLength(0)
+    room.receive('call-accept', { callId, media: 'av' }, 'peer-1')
+    expect(room.streamAdds).toHaveLength(1)
+    expect(room.streamAdds[0]?.options).toEqual({
+      target: 'peer-1',
+      metadata: { callId, kind: 'call' },
+    })
+    expect(room.streamAdds[0]?.stream).toBe(producedStreams[0])
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+    // The remote leg goes active on both directions' attachment.
+    room.peerStream(makeFakeStream(['audio', 'video']), 'peer-1', { callId, kind: 'call' })
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    expect(snapshot().sessions['peer-1']?.grantedMedia).toBe('av')
+  })
+
+  it('downgrades the granted echo when the capture carries no camera track', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await manager.placeCall('peer-1', 'av')
+    const invite = lastSend(room, 'call-invite')
+    const callId = (invite.data as { callId: string }).callId
+    // The callee granted audio only (its own capture had no camera).
+    room.receive('call-accept', { callId, media: 'audio' }, 'peer-1')
+    const session = snapshot().sessions['peer-1']
+    expect(session?.phase).toBe('connecting')
+    expect(session?.grantedMedia).toBe('audio')
+    // The ladder opened at the audio-only tier for a granted-audio call.
+    room.peerStream(makeFakeStream(['audio']), 'peer-1', { callId, kind: 'call' })
+    expect(snapshot().quality['peer-1']?.tier).toBe('audio-only')
+    expect(snapshot().quality['peer-1']?.parked).toBe(false)
+  })
+
+  it('acceptCall (callee side) captures at the tap, echoes the grant and attaches', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-a', media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-in')
+    expect(snapshot().livePeerId).toBe('peer-1')
+    const accepted = await manager.acceptCall('peer-1')
+    expect(accepted).toBe(true)
+    expect(producedStreams).toHaveLength(1)
+    const accept = lastSend(room, 'call-accept')
+    expect(accept.data).toEqual({ callId: 'call-a', media: 'av' })
+    expect(accept.options).toEqual({ target: 'peer-1' })
+    expect(room.streamAdds).toHaveLength(1)
+    expect(room.streamAdds[0]?.options).toMatchObject({ target: 'peer-1' })
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+    // The remote leg completes the handshake.
+    room.peerStream(makeFakeStream(['audio', 'video']), 'peer-1', { callId: 'call-a', kind: 'call' })
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+  })
+
+  it('acceptCall with a failing capture declines unsupported honestly and clears the card', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-a', media: 'av' }, 'peer-1')
+    failMedia = true
+    const accepted = await manager.acceptCall('peer-1')
+    expect(accepted).toBe(false)
+    expect(lastSend(room, 'call-decline')).toMatchObject({
+      data: { callId: 'call-a', reason: 'unsupported' },
+      options: { target: 'peer-1' },
+    })
+    expect(snapshot().sessions['peer-1']).toBeUndefined()
+    // The refusal latches the cooldown: the peer's next invite is dropped.
+    room.receive('call-invite', { callId: 'call-b', media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']).toBeUndefined()
+    expect(room.action('call-decline').sends).toHaveLength(1)
+  })
+
+  it('ignores a remote stream whose metadata matches no live call (R7)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await manager.placeCall('peer-1', 'av')
+    const invite = lastSend(room, 'call-invite')
+    const callId = (invite.data as { callId: string }).callId
+    room.receive('call-accept', { callId, media: 'av' }, 'peer-1')
+    // Wrong callId: ignored, still connecting.
+    room.peerStream(makeFakeStream(['audio', 'video']), 'peer-1', { callId: 'other', kind: 'call' })
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+    expect(snapshot().media['peer-1']?.remote).toBeNull()
+    // No metadata at all: ignored too.
+    room.peerStream(makeFakeStream(['audio', 'video']), 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+    // The matching one lands.
+    room.peerStream(makeFakeStream(['audio', 'video']), 'peer-1', { callId, kind: 'call' })
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+  })
+
+  it('drops call-accept for another callId and re-folds a duplicate invite silently', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await manager.placeCall('peer-1', 'av')
+    const invite = lastSend(room, 'call-invite')
+    const callId = (invite.data as { callId: string }).callId
+    room.receive('call-accept', { callId: 'stale-call', media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-out')
+    // A re-delivered invite with the SAME callId while ringing: silent no-op.
+    room.receive('call-invite', { callId, media: 'av' }, 'peer-1')
+    expect(room.action('call-decline').sends).toHaveLength(0)
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-out')
+  })
+
+  it('toggles the live call tracks and refuses without one', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    expect(manager.toggleCamera('peer-1')).toBe(false)
+    expect(manager.toggleMicrophone('peer-1')).toBe(false)
+    await establishActiveCall(room)
+    expect(manager.toggleCamera('peer-1')).toBe(true)
+    expect(liveVideoTrack('peer-1').enabled).toBe(false)
+    expect(manager.toggleCamera('peer-1')).toBe(true)
+    expect(liveVideoTrack('peer-1').enabled).toBe(true)
+    expect(manager.toggleMicrophone('peer-1')).toBe(true)
+    const audio = (snapshot().media['peer-1']?.local as unknown as FakeStream).getAudioTracks()[0]
+    expect(audio?.enabled).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The ~2 s stats loop and the quality ladder
+// ---------------------------------------------------------------------------
+
+describe('quality ladder (issue #320, task 2; start tier per task 5)', () => {
+  it('applies the starting tier at active and keeps it under good reports', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const rtc = makeFakeRtcConnection({ stats: GOOD_REPORT })
+    const { rtc: connection } = await establishActiveCall(room, 'peer-1', 'av', rtc)
+    // The first application caps the video sender at the STARTING tier's
+    // ceiling — issue #320 open decision 4: an av call's ladder opens at
+    // 'medium' (the confirmed default starting tier), never 'high'.
+    expect(connection.parameterCalls[0]?.encodings[0]?.maxBitrate).toBe(
+      CALL_TIERS.medium.maxVideoBitrate,
+    )
+    expect(snapshot().quality['peer-1']?.tier).toBe('medium')
+    expect(liveVideoTrack('peer-1').enabled).toBe(true)
+    await tick(3)
+    expect(connection.parameterCalls).toHaveLength(1)
+    expect(snapshot().quality['peer-1']?.verdict).toBe('good')
+  })
+
+  it('walks the tier down on sustained bad reports and parks at audio-only', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const rtc = makeFakeRtcConnection()
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    rtc.stats = BAD_REPORT
+    await tick(2) // ≈ 4 s of bad evidence → one drop (medium → low)
+    expect(rtc.parameterCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.low.maxVideoBitrate)
+    await tick(2)
+    // audio-only: zero bandwidth, no renegotiation — the video track stops.
+    expect(liveVideoTrack('peer-1').enabled).toBe(false)
+    expect(rtc.parameterCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.low.maxVideoBitrate)
+    const quality = snapshot().quality['peer-1']
+    expect(quality?.tier).toBe('audio-only')
+    expect(quality?.parked).toBe(true)
+    // The audio track was never touched (R9 — audio never drops).
+    const audio = (snapshot().media['peer-1']?.local as unknown as FakeStream).getAudioTracks()[0]
+    expect(audio?.enabled).toBe(true)
+  })
+
+  it('recovers one step after 10 s of clean evidence from the floor', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const rtc = makeFakeRtcConnection()
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    rtc.stats = BAD_REPORT
+    await tick(4) // medium → low → audio-only
+    expect(snapshot().quality['peer-1']?.tier).toBe('audio-only')
+    rtc.stats = GOOD_REPORT
+    await tick(6) // the clean run + dwell both need ≥ 10 s
+    expect(snapshot().quality['peer-1']?.tier).toBe('low')
+    expect(liveVideoTrack('peer-1').enabled).toBe(true)
+    expect(rtc.parameterCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.low.maxVideoBitrate)
+  })
+
+  it('sends the directed call-q nudge on sustained bad evidence', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const rtc = makeFakeRtcConnection()
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    rtc.stats = BAD_REPORT
+    await tick(1)
+    expect(room.action('call-q').sends).toHaveLength(0) // one bad sample is not sustained
+    await tick(1)
+    const nudge = lastSend(room, 'call-q')
+    expect(nudge.data).toMatchObject({ tier: 'audio-only' }) // one below the just-applied 'low'
+    expect(nudge.options).toEqual({ target: 'peer-1' })
+  })
+
+  it('clamps the applied tier to the nudged ceiling and lifts it on a higher nudge', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const rtc = makeFakeRtcConnection({ stats: GOOD_REPORT })
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    room.receive('call-q', { callId: snapshot().sessions['peer-1']?.callId, tier: 'low' }, 'peer-1')
+    expect(rtc.parameterCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.low.maxVideoBitrate)
+    expect(snapshot().quality['peer-1']?.tier).toBe('low')
+    expect(snapshot().quality['peer-1']?.nudged).toBe(true)
+    // A higher later nudge lifts the clamp (latest wins).
+    room.receive(
+      'call-q',
+      { callId: snapshot().sessions['peer-1']?.callId, tier: 'medium' },
+      'peer-1',
+    )
+    expect(rtc.parameterCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.medium.maxVideoBitrate)
+    expect(snapshot().quality['peer-1']?.tier).toBe('medium')
+  })
+
+  it('yields no decision without a peer connection (the offline tick, R7)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const rtc = makeFakeRtcConnection({ stats: BAD_REPORT })
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    const applied = rtc.parameterCalls.length
+    // The RTC leg is gone (offline); the loop keeps ticking, decides nothing.
+    room.setPeerConnection('peer-1', null)
+    await tick(3)
+    expect(rtc.parameterCalls).toHaveLength(applied)
+    expect(snapshot().quality['peer-1']?.verdict).toBeNull()
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+  })
+
+  it('pins the manual quality preference over the ladder', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const rtc = makeFakeRtcConnection({ stats: GOOD_REPORT })
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    manager.setQualityPref('low')
+    expect(rtc.parameterCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.low.maxVideoBitrate)
+    expect(snapshot().quality['peer-1']?.tier).toBe('low')
+    expect(snapshot().quality['peer-1']?.pref).toBe('low')
+    manager.setQualityPref('auto')
+    expect(snapshot().quality['peer-1']?.pref).toBe('auto')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Receive gates: mute, validators, caps
+// ---------------------------------------------------------------------------
+
+describe('call receive gates (issue #320, task 2)', () => {
+  it('drops malformed payloads whole, silently (each validator)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-a', media: 'video' }, 'peer-1') // bad literal
+    room.receive('call-invite', { callId: ' call-a', media: 'av' }, 'peer-1') // padded id
+    room.receive('call-invite', { callId: 'a'.repeat(65), media: 'av' }, 'peer-1') // over the cap
+    room.receive('call-invite', 'not-an-object', 'peer-1')
+    room.receive('call-accept', { callId: 'call-a', media: 'video' }, 'peer-1')
+    room.receive('call-decline', { callId: 'call-a', reason: 'whatever' }, 'peer-1')
+    room.receive('call-hangup', { callId: '' }, 'peer-1')
+    room.receive('call-q', { callId: 'call-a', tier: 'ultra' }, 'peer-1')
+    expect(snapshot().sessions).toEqual({})
+    expect(room.action('call-decline').sends).toHaveLength(0)
+  })
+
+  it('drops the 5th invite in a rolling minute (the 4/min/peer cap)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-1', media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-in')
+    // The card accepts → connecting; further invites meet the busy answer.
+    await manager.acceptCall('peer-1')
+    expect(room.action('call-decline').sends).toHaveLength(0)
+    room.receive('call-invite', { callId: 'call-2', media: 'av' }, 'peer-1')
+    room.receive('call-invite', { callId: 'call-3', media: 'av' }, 'peer-1')
+    room.receive('call-invite', { callId: 'call-4', media: 'av' }, 'peer-1')
+    expect(room.action('call-decline').sends).toHaveLength(3) // busy × 3
+    expect(room.action('call-decline').sends.every((send) => send.options?.target === 'peer-1')).toBe(
+      true,
+    )
+    // The 5th invite is over the cap: dropped before any decision.
+    room.receive('call-invite', { callId: 'call-5', media: 'av' }, 'peer-1')
+    expect(room.action('call-decline').sends).toHaveLength(3)
+  })
+
+  it('drops a muted peer call traffic before any parsing (issue #95 parity)', async () => {
+    const { room } = await joinRoom()
+    const peer = await introducePeer(room)
+    useSettingsStore.getState().muteFingerprint(peer.fingerprint, 'peer')
+    room.receive('call-invite', { callId: 'call-a', media: 'av' }, peer.id)
+    expect(snapshot().sessions[peer.id]).toBeUndefined()
+    expect(room.action('call-decline').sends).toHaveLength(0)
+    expect(manager.declineCall(peer.id, 'declined')).toBe(false)
+  })
+
+  it('auto-declines busy an invite arriving during another peer\'s live call', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room, 'peer-1')
+    await introducePeer(room, 'peer-2')
+    await manager.placeCall('peer-1', 'audio')
+    room.receive('call-invite', { callId: 'call-x', media: 'av' }, 'peer-2')
+    expect(lastSend(room, 'call-decline')).toMatchObject({
+      data: { callId: 'call-x', reason: 'busy' },
+      options: { target: 'peer-2' },
+    })
+    expect(snapshot().sessions['peer-2']).toBeUndefined()
+    expect(snapshot().livePeerId).toBe('peer-1')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Endings and cooldowns
+// ---------------------------------------------------------------------------
+
+describe('call endings (issue #320, task 2)', () => {
+  it('ends on decline with the payload reason and latches the cooldown', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await manager.placeCall('peer-1', 'audio')
+    const invite = lastSend(room, 'call-invite')
+    const callId = (invite.data as { callId: string }).callId
+    room.receive('call-decline', { callId, reason: 'declined' }, 'peer-1')
+    const session = snapshot().sessions['peer-1']
+    expect(session?.phase).toBe('ended')
+    expect(session?.endReason).toBe('declined')
+    expect(snapshot().livePeerId).toBeNull()
+    // The cooldown buys the peer real quiet.
+    await expect(manager.placeCall('peer-1', 'audio')).resolves.toEqual({
+      ok: false,
+      reason: 'cooldown',
+    })
+    expect(room.action('call-invite').sends).toHaveLength(1)
+    // ...until the 60 s latch expires.
+    await vi.advanceTimersByTimeAsync(DECLINE_COOLDOWN_MS)
+    await expect(manager.placeCall('peer-1', 'audio')).resolves.toEqual({ ok: true })
+    expect(room.action('call-invite').sends).toHaveLength(2)
+  })
+
+  it('silently drops invites during the cooldown after MY decline-sent', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-1', media: 'av' }, 'peer-1')
+    expect(manager.declineCall('peer-1', 'declined')).toBe(true)
+    expect(lastSend(room, 'call-decline')).toMatchObject({
+      data: { callId: 'call-1', reason: 'declined' },
+      options: { target: 'peer-1' },
+    })
+    expect(snapshot().sessions['peer-1']).toBeUndefined()
+    room.receive('call-invite', { callId: 'call-2', media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']).toBeUndefined()
+    expect(room.action('call-decline').sends).toHaveLength(1) // no new busy answer
+    expect(snapshot().hints['peer-1']).toBeUndefined()
+  })
+
+  it('dismisses the ringing card at the 30 s callee expiry without a trace', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-1', media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-in')
+    await vi.advanceTimersByTimeAsync(RING_TIMEOUT_MS)
+    expect(snapshot().sessions['peer-1']).toBeUndefined()
+    expect(room.action('call-decline').sends).toHaveLength(0)
+  })
+
+  it('removes the card on call-cancel leaving no session behind', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-1', media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-in')
+    room.receive('call-cancel', { callId: 'other' }, 'peer-1') // stale: another call
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-in')
+    room.receive('call-cancel', { callId: 'call-1' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']).toBeUndefined()
+    expect(snapshot().livePeerId).toBeNull()
+  })
+
+  it('hangs up: call-hangup targeted, removeStream, every track stopped, loop cleared', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const rtc = makeFakeRtcConnection({ stats: BAD_REPORT })
+    const { callId, localStream } = await establishActiveCall(room, 'peer-1', 'av', rtc)
+    const remoteStream = snapshot().media['peer-1']?.remote as unknown as FakeStream
+    await tick(3)
+    const ticksBefore = rtc.parameterCalls.length
+    expect(manager.hangupCall('peer-1')).toBe(true)
+    expect(lastSend(room, 'call-hangup')).toMatchObject({
+      data: { callId },
+      options: { target: 'peer-1' },
+    })
+    expect(room.streamRemoves).toHaveLength(1)
+    expect(room.streamRemoves[0]?.stream).toBe(producedStreams[0])
+    for (const track of [...localStream.tracks, ...remoteStream.tracks]) {
+      expect(track.stop).toHaveBeenCalled()
+    }
+    const session = snapshot().sessions['peer-1']
+    expect(session?.phase).toBe('ended')
+    expect(session?.endReason).toBe('hung-up')
+    expect(snapshot().media['peer-1']).toBeUndefined()
+    expect(snapshot().livePeerId).toBeNull()
+    await tick(3)
+    expect(rtc.parameterCalls).toHaveLength(ticksBefore) // the loop died
+  })
+
+  it('treats a peer hangup as the idempotent terminator (even after a local end)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await manager.placeCall('peer-1', 'audio')
+    const callId = (lastSend(room, 'call-invite').data as { callId: string }).callId
+    room.receive('call-decline', { callId, reason: 'declined' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ended')
+    room.receive('call-hangup', { callId }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.endReason).toBe('declined') // no re-fold
+    // A hangup for ANOTHER callId is ignored entirely.
+    room.receive('call-hangup', { callId: 'other' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.callId).toBe(callId)
+  })
+
+  it('fails the call honestly when the peer leaves mid-call (no packets)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const { localStream } = await establishActiveCall(room)
+    const remoteStream = snapshot().media['peer-1']?.remote as unknown as FakeStream
+    room.peerLeave('peer-1')
+    const session = snapshot().sessions['peer-1']
+    expect(session?.phase).toBe('ended')
+    expect(session?.endReason).toBe('failed')
+    expect(room.action('call-hangup').sends).toHaveLength(0)
+    for (const track of [...localStream.tracks, ...remoteStream.tracks]) {
+      expect(track.stop).toHaveBeenCalled()
+    }
+    expect(snapshot().media['peer-1']).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The three sweep passes
+// ---------------------------------------------------------------------------
+
+describe('call sweeps (issue #320, task 2)', () => {
+  it('teardownConnection (room leave) ends the calls bound to that connection', async () => {
+    const { room, roomId } = await joinRoom()
+    await introducePeer(room)
+    const { localStream } = await establishActiveCall(room)
+    const remoteStream = snapshot().media['peer-1']?.remote as unknown as FakeStream
+    await manager.leaveRoom(roomId)
+    const session = snapshot().sessions['peer-1']
+    expect(session?.phase).toBe('ended')
+    expect(session?.endReason).toBe('failed')
+    expect(room.action('call-hangup').sends).toHaveLength(0) // sweeps send nothing
+    expect(room.streamRemoves).toHaveLength(1)
+    for (const track of [...localStream.tracks, ...remoteStream.tracks]) {
+      expect(track.stop).toHaveBeenCalled()
+    }
+    expect(snapshot().media).toEqual({})
+    expect(snapshot().quality).toEqual({})
+  })
+
+  it('abortAllRooms (the panic wipe) kills every call and clears the maps', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const { localStream } = await establishActiveCall(room)
+    const remoteStream = snapshot().media['peer-1']?.remote as unknown as FakeStream
+    manager.abortAllRooms()
+    expect(snapshot().sessions).toEqual({})
+    expect(snapshot().media).toEqual({})
+    expect(snapshot().hints).toEqual({})
+    for (const track of [...localStream.tracks, ...remoteStream.tracks]) {
+      expect(track.stop).toHaveBeenCalled()
+    }
+    expect(manager.toggleCamera('peer-1')).toBe(false)
+  })
+
+  it('identity regeneration ends every call with zero tracks left', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await manager.placeCall('peer-1', 'audio')
+    expect(snapshot().livePeerId).toBe('peer-1')
+    const localStream = producedStreams.at(-1)
+    if (localStream === undefined) throw new Error('no captured stream')
+    await manager.regenerateSessionIdentity()
+    expect(snapshot().sessions).toEqual({})
+    expect(snapshot().livePeerId).toBeNull()
+    expect(room.action('call-hangup').sends).toHaveLength(0) // sweeps send nothing
+    expect(room.streamRemoves).toHaveLength(1) // the local media detaches best-effort
+    for (const track of localStream.tracks) expect(track.stop).toHaveBeenCalled()
+    expect(snapshot().hints).toEqual({})
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The snapshot seam
+// ---------------------------------------------------------------------------
+
+describe('call snapshot seam (issue #320, task 2)', () => {
+  it('rebuilds a plain-data snapshot and notifies on every engine change', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const changes: number[] = []
+    const unsubscribe = manager.onCallChange(() => changes.push(changes.length + 1))
+    expect(snapshot().livePeerId).toBeNull()
+    expect(snapshot().micEnabled).toBeNull()
+    expect(snapshot().cameraEnabled).toBeNull()
+    await manager.placeCall('peer-1', 'av')
+    expect(changes.length).toBeGreaterThan(0)
+    const before = changes.length
+    expect(snapshot().micEnabled).toBe(true)
+    expect(snapshot().cameraEnabled).toBe(true)
+    manager.toggleMicrophone('peer-1')
+    expect(changes.length).toBe(before + 1)
+    expect(snapshot().micEnabled).toBe(false)
+    unsubscribe()
+    manager.toggleMicrophone('peer-1')
+    expect(changes.length).toBe(before + 1)
+  })
+
+  it('keeps exactly one ended row per peer, replaced by the next invite', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await manager.placeCall('peer-1', 'audio')
+    const callId = (lastSend(room, 'call-invite').data as { callId: string }).callId
+    room.receive('call-decline', { callId, reason: 'declined' }, 'peer-1')
+    expect(Object.keys(snapshot().sessions)).toEqual(['peer-1'])
+    await vi.advanceTimersByTimeAsync(DECLINE_COOLDOWN_MS)
+    await manager.placeCall('peer-1', 'audio')
+    const secondCallId = (room.action('call-invite').sends[1]?.data as { callId: string }).callId
+    expect(snapshot().sessions['peer-1']?.callId).toBe(secondCallId)
+    expect(snapshot().hints['peer-1']).toBeUndefined() // the stale hint died with the new invite
+    void callId
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The camera upgrade (issue #320, task 4's ONE engine touch): an audio-only
+// call's flip-ON captures a video track mid-call, joins the live local
+// stream and re-attaches it with the SAME call metadata; every failure
+// rolls back with the engine state untouched.
+// ---------------------------------------------------------------------------
+
+/** A fake stream that also supports the addTrack/removeTrack list edits. */
+function makeFakeEditableStream(kinds: ('audio' | 'video')[]): FakeStream & {
+  addTrack: (track: FakeTrack) => void
+  removeTrack: (track: FakeTrack) => void
+} {
+  const stream = makeFakeStream(kinds) as FakeStream & {
+    addTrack: (track: FakeTrack) => void
+    removeTrack: (track: FakeTrack) => void
+  }
+  stream.addTrack = (track) => {
+    stream.tracks.push(track)
+  }
+  stream.removeTrack = (track) => {
+    const index = stream.tracks.indexOf(track)
+    if (index !== -1) stream.tracks.splice(index, 1)
+  }
+  return stream
+}
+
+describe('toggleCamera mid-call upgrade (issue #320, task 4)', () => {
+  /** Installs an editable-stream factory (the upgrade mutates the track list). */
+  function installEditableMediaFactory(): ReturnType<typeof vi.fn> {
+    const factory = vi.fn(async (constraints: { audio: boolean; video: boolean }) => {
+      if (failMedia) throw new Error('fake capture denied')
+      const kinds: ('audio' | 'video')[] = []
+      if (constraints.audio) kinds.push('audio')
+      if (constraints.video) kinds.push('video')
+      const stream = makeFakeEditableStream(kinds)
+      producedStreams.push(stream)
+      return stream
+    })
+    manager.setCallMediaStreamFactory(factory as unknown as manager.CallMediaStreamFactory)
+    return factory
+  }
+
+  it('upgrade captures a video track, joins the local stream and re-attaches it with the same callId', async () => {
+    const editableFactory = installEditableMediaFactory()
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    // An audio-only call: no camera track was captured, so the snapshot's
+    // cameraEnabled is honestly null and the toggle means UPGRADE.
+    await establishActiveCall(room, 'peer-1', 'audio')
+    const editableLocal = snapshot().media['peer-1']?.local as unknown as ReturnType<
+      typeof makeFakeEditableStream
+    >
+    expect(editableLocal.getVideoTracks()).toHaveLength(0)
+    expect(snapshot().cameraEnabled).toBeNull()
+
+    // The upgrade factory call captures video-only media.
+    failMedia = false
+    const addsBefore = room.streamAdds.length
+    expect(await manager.toggleCamera('peer-1')).toBe(true)
+
+    // The factory got the audio:false / video:true ask.
+    expect(editableFactory).toHaveBeenLastCalledWith({ audio: false, video: true })
+    // The live local stream now carries the camera track, enabled.
+    const videoTrack = editableLocal.getVideoTracks()[0]
+    expect(videoTrack).toBeDefined()
+    expect(videoTrack?.enabled).toBe(true)
+    // The stream re-attached targeted with the SAME call metadata.
+    expect(room.streamAdds.length).toBe(addsBefore + 1)
+    const lastAdd = room.streamAdds.at(-1)
+    expect(lastAdd?.options?.target).toBe('peer-1')
+    expect(lastAdd?.options?.metadata).toEqual({
+      callId: snapshot().sessions['peer-1']?.callId,
+      kind: 'call',
+    })
+    // The snapshot's tri-state camera reads honestly ON now.
+    expect(snapshot().cameraEnabled).toBe(true)
+  })
+
+  it('factory failure rolls the upgrade back: no track, no stream add, false', async () => {
+    const editableFactory = installEditableMediaFactory()
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await establishActiveCall(room, 'peer-1', 'audio')
+    const local = snapshot().media['peer-1']?.local as unknown as ReturnType<
+      typeof makeFakeEditableStream
+    >
+    const addsBefore = room.streamAdds.length
+    failMedia = true
+    expect(await manager.toggleCamera('peer-1')).toBe(false)
+    // The upgrade still ASKED the factory for the camera (the capture was
+    // denied — that is the honest failure being pinned).
+    expect(editableFactory).toHaveBeenLastCalledWith({ audio: false, video: true })
+    // Engine state unchanged: no camera track, no re-attach, session live.
+    expect(local.getVideoTracks()).toHaveLength(0)
+    expect(room.streamAdds.length).toBe(addsBefore)
+    expect(snapshot().livePeerId).toBe('peer-1')
+    expect(snapshot().cameraEnabled).toBeNull()
+  })
+
+  it('flip-off stays the zero-bandwidth enabled flip and the audio twin is untouched', async () => {
+    const editableFactory = installEditableMediaFactory()
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await establishActiveCall(room, 'peer-1', 'av')
+    const local = snapshot().media['peer-1']?.local as unknown as ReturnType<
+      typeof makeFakeEditableStream
+    >
+    expect(snapshot().cameraEnabled).toBe(true)
+    // Flip OFF: plain enabled=false (zero bandwidth), no factory call, no re-add.
+    const addsBefore = room.streamAdds.length
+    const factoryCallsBefore = editableFactory.mock.calls.length
+    expect(manager.toggleCamera('peer-1')).toBe(true)
+    expect(local.getVideoTracks()[0]?.enabled).toBe(false)
+    expect(snapshot().cameraEnabled).toBe(false)
+    expect(editableFactory.mock.calls.length).toBe(factoryCallsBefore)
+    expect(room.streamAdds.length).toBe(addsBefore)
+    // Flip back ON with a track present: still the plain flip, not an upgrade.
+    expect(manager.toggleCamera('peer-1')).toBe(true)
+    expect(local.getVideoTracks()[0]?.enabled).toBe(true)
+    // The audio twin never upgrades: a stream without an audio track refuses.
+    for (const track of local.getAudioTracks()) local.removeTrack(track)
+    expect(manager.toggleMicrophone('peer-1')).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The netWatch call branch (issue #320, task 5): the live call's honest
+// offline degradation, the online one-tick re-judge, and the no-auto-rering
+// rule on recovery. The transitions arrive through the injectable netWatch
+// seam (the statsEngine.test.ts mold); the pure policy is untouched here.
+// ---------------------------------------------------------------------------
+
+/** Installs a netWatch navigator seam whose listeners tests fire directly. */
+function installNetWatchSeam(): { fire: (type: 'online' | 'offline') => void } {
+  const listeners = new Map<string, Set<() => void>>()
+  manager.setNetWatchNavigator({
+    addListener(type, handler) {
+      const set = listeners.get(type) ?? new Set()
+      set.add(handler)
+      listeners.set(type, set)
+    },
+    removeListener(type, handler) {
+      listeners.get(type)?.delete(handler)
+    },
+    isDocumentVisible: () => true,
+  })
+  return {
+    fire(type) {
+      for (const handler of [...(listeners.get(type) ?? [])]) handler()
+    },
+  }
+}
+
+describe('netWatch call branch (issue #320, task 5)', () => {
+  it('offline marks the live call with the honest offline hint and notifies; nothing auto-cancels', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const seam = installNetWatchSeam()
+    const rtc = makeFakeRtcConnection({ stats: GOOD_REPORT })
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    const changes: number[] = []
+    const unsubscribe = manager.onCallChange(() => changes.push(changes.length + 1))
+
+    seam.fire('offline')
+    expect(snapshot().hints['peer-1']).toBe('offline')
+    expect(changes.length).toBeGreaterThan(0) // the UI is told (the visible hint)
+    // Honest degradation only: the session stays live, no wire apology, and
+    // the stats loop keeps its cadence (a tick without evidence decides
+    // nothing — the call is never dropped from the offline fact).
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    expect(room.action('call-cancel').sends).toHaveLength(0)
+    expect(room.action('call-hangup').sends).toHaveLength(0)
+    await tick(2)
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    unsubscribe()
+  })
+
+  it('the offline hint covers the ringing phases too, and recovery clears it across phases', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const seam = installNetWatchSeam()
+    await manager.placeCall('peer-1', 'av') // ringing-out
+    seam.fire('offline')
+    expect(snapshot().hints['peer-1']).toBe('offline')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-out')
+    // The peer accepts mid-outage: the call proceeds honestly (still hinted).
+    const callId = (lastSend(room, 'call-invite').data as { callId: string }).callId
+    room.receive('call-accept', { callId, media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+    expect(snapshot().hints['peer-1']).toBe('offline')
+    // Recovery: the hint comes down on the still-live call.
+    seam.fire('online')
+    expect(snapshot().hints['peer-1']).toBeUndefined()
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+    room.peerStream(makeFakeStream(['audio', 'video']), 'peer-1', { callId, kind: 'call' })
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+  })
+
+  it('online clears the hint and forces ONE immediate stats tick (no 2 s wait, no ladder reset)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const seam = installNetWatchSeam()
+    const rtc = makeFakeRtcConnection()
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    // Downgrade to 'low' first (a real ladder state to preserve).
+    rtc.stats = BAD_REPORT
+    await tick(2)
+    expect(snapshot().quality['peer-1']?.tier).toBe('low')
+    expect(snapshot().quality['peer-1']?.verdict).toBe('bad')
+    rtc.stats = GOOD_REPORT
+    // Count the samples: exactly ONE forced tick lands without advancing the
+    // 2 s cadence (flushing microtasks only — the forced tick is event-driven
+    // and samples synchronously inside the transition pass).
+    let samples = 0
+    const sample = rtc.getStats
+    rtc.getStats = async () => {
+      samples += 1
+      return sample.call(rtc)
+    }
+    seam.fire('offline')
+    seam.fire('online')
+    expect(snapshot().hints['peer-1']).toBeUndefined()
+    await flushMicrotasks()
+    expect(samples).toBe(1)
+    // The forced re-judge judged the good evidence...
+    expect(snapshot().quality['peer-1']?.verdict).toBe('good')
+    // ...but did NOT reset the ladder: the tier stays 'low' (a rise needs
+    // the 10 s dwell — the hysteresis windows continue undisturbed).
+    expect(snapshot().quality['peer-1']?.tier).toBe('low')
+  })
+
+  it('no auto-re-ring after offline → online → peer-gone: one failed end, never a new invite', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const seam = installNetWatchSeam()
+    await establishActiveCall(room, 'peer-1', 'av')
+    seam.fire('offline')
+    expect(snapshot().hints['peer-1']).toBe('offline')
+    seam.fire('online')
+    expect(snapshot().hints['peer-1']).toBeUndefined()
+    // The peer truly vanished during the outage: the honest terminator.
+    room.peerLeave('peer-1')
+    const session = snapshot().sessions['peer-1']
+    expect(session?.phase).toBe('ended')
+    expect(session?.endReason).toBe('failed')
+    expect(snapshot().livePeerId).toBeNull()
+    expect(snapshot().media['peer-1']).toBeUndefined()
+    // Exactly ONE invite was ever sent (the original one); the engine never
+    // re-rings on its own — no cancel, no fresh invite, no retry loop.
+    expect(room.action('call-invite').sends).toHaveLength(1)
+    expect(room.action('call-cancel').sends).toHaveLength(0)
+    await tick(3)
+    expect(room.action('call-invite').sends).toHaveLength(1)
+  })
+})
