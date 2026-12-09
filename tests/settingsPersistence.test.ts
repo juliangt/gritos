@@ -233,6 +233,29 @@ describe('settings persistence (spec §8.2)', () => {
     expect(freshStore.getState().settings.showSuggestedRooms).toBe(false)
   })
 
+  it('persists and rehydrates the stats HUD toggle (issue #321)', async () => {
+    // Off by default; the flag rides `gritos:settings` (no sixth
+    // `gritos:*` key — the HUD's own counters stay memory-only, 12.9 R2).
+    expect(useSettingsStore.getState().settings.statsHud).toBe(false)
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { statsHud: boolean })
+        .statsHud,
+    ).toBe(false)
+
+    // The Network tab's write is ONE setSettings call — same single-key
+    // record as every other field.
+    useSettingsStore.getState().setSettings({ statsHud: true })
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { statsHud: boolean })
+        .statsHud,
+    ).toBe(true)
+
+    // A reload restores the choice — the task-4 hook then mounts the HUD.
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.statsHud).toBe(true)
+  })
+
   it('persists the chosen-room lobby flip across a reload (issue #292)', async () => {
     // Decision 1b — the enter path's exact write (OnboardingScreen.enter):
     // choosing a room flips `autoJoinLobby` off ONCE, before any join. No

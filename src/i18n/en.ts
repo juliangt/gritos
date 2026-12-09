@@ -476,6 +476,19 @@ export const en = {
   'settings.handshakeFailuresCountOne': '{count} handshake failure',
   'settings.handshakeFailuresCountOther': '{count} handshake failures',
 
+  /**
+   * Issue #321 (task 3) — the Settings → Network toggle for the floating
+   * stats HUD, rendered directly above the live-status section (open
+   * decision 1: the HUD is a network diagnostic and that section already
+   * carries half of its data). The hint states the widget honestly: a
+   * local read-out of the session's own statistics — counts and sizes,
+   * never message content — with zero network effect; off means off
+   * (no timers, no sampling, R4).
+   */
+  'settings.statsHudLabel': 'Floating stats HUD',
+  'settings.statsHudHint':
+    "Shows a small on-screen panel with this session's live statistics: relays, peers, latency, messages, files and bytes. Local read-out only — it sends nothing and shows counts, never message content.",
+
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
    * and the per-row accessible names live here. */

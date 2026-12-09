@@ -143,6 +143,21 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     )
   })
 
+  it('defaults statsHud to off and coerces it by type only (issue #321)', () => {
+    // Absent or hostile → the documented default: false (the floating
+    // stats HUD is a pure local diagnostic — it never runs silently; off
+    // means zero timers/sampling/counters, R4).
+    expect(DEFAULT_SETTINGS.statsHud).toBe(false)
+    expect(normalizeSettings({}, FALLBACK).statsHud).toBe(false)
+    expect(normalizeSettings({ statsHud: 1 }, FALLBACK).statsHud).toBe(false)
+    expect(normalizeSettings({ statsHud: 'yes' }, FALLBACK).statsHud).toBe(false)
+    expect(normalizeSettings({ statsHud: null }, FALLBACK).statsHud).toBe(false)
+    expect(normalizeSettings({ statsHud: undefined }, FALLBACK).statsHud).toBe(false)
+    // Only a real boolean survives, in either direction.
+    expect(normalizeSettings({ statsHud: true }, FALLBACK).statsHud).toBe(true)
+    expect(normalizeSettings({ statsHud: false }, FALLBACK).statsHud).toBe(false)
+  })
+
   it('allows only the real theme enum', () => {
     expect(normalizeSettings({ theme: 'purple' }, FALLBACK).theme).toBe('system')
     expect(normalizeSettings({ theme: 42 }, FALLBACK).theme).toBe('system')
@@ -312,6 +327,7 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
       textSize: 's',
       composerEnter: 'newline',
       showSuggestedRooms: false,
+      statsHud: true,
     }
     expect(normalizeSettings(valid, FALLBACK)).toEqual(valid)
   })
