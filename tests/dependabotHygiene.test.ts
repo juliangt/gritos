@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import dependabot from '../.github/dependabot.yml?raw'
 import ciWorkflow from '../.github/workflows/ci.yml?raw'
 import auditWorkflow from '../.github/workflows/audit.yml?raw'
+import deployWorkflow from '../.github/workflows/deploy-pages.yml?raw'
 import pkgJson from '../package.json?raw'
 import security from '../docs/security.md?raw'
 
@@ -17,9 +18,9 @@ import security from '../docs/security.md?raw'
  *     direct dependency (an ignore may only sit BELOW the installed pin,
  *     waiting on a migration that has not landed yet),
  *  2. the ignore-lifecycle convention is written in the file itself,
- *  3. both workflows declare least-privilege `permissions: contents: read`
- *     and keep their triggers untouched (CI manual-only per AGENTS.md;
- *     audit keeps its weekly schedule),
+ *  3. every workflow declares least-privilege `permissions: contents: read`
+ *     and keeps its triggers untouched (CI and the Pages deploy are
+ *     manual-only per AGENTS.md; audit keeps its weekly schedule),
  *  4. every `actions/*` step is pinned to a full commit SHA with the
  *     release version in a comment, and the `github-actions` Dependabot
  *     ecosystem that keeps those pins current stays configured,
@@ -124,13 +125,20 @@ function triggerBlock(raw: string): string {
 /** The actions this repo consumes, with the release each pinned SHA is. */
 const PINNED_ACTIONS: Record<string, { sha: string; version: string }> = {
   'actions/checkout': { sha: '3d3c42e5aac5ba805825da76410c181273ba90b1', version: 'v7.0.1' },
+  'actions/configure-pages': { sha: '45bfe0192ca1faeb007ade9deae92b16b8254a0d', version: 'v6.0.0' },
+  'actions/deploy-pages': { sha: '368f82528645a54fb793d4d04e342629a3f51346', version: 'v5.0.1' },
   'actions/setup-node': { sha: '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', version: 'v7.2.0' },
   'actions/upload-artifact': { sha: 'cf430e030ddbb5b0abf93d22962f4752f3646cd9', version: 'v7.0.2' },
+  'actions/upload-pages-artifact': {
+    sha: 'fc324d3547104276b827a68afc52ff2a11cc49c9',
+    version: 'v5.0.0',
+  },
 }
 
 const WORKFLOWS: Array<[string, string]> = [
   ['.github/workflows/ci.yml', ciWorkflow],
   ['.github/workflows/audit.yml', auditWorkflow],
+  ['.github/workflows/deploy-pages.yml', deployWorkflow],
 ]
 
 describe('dependabot hygiene (issue #156)', () => {
@@ -165,7 +173,7 @@ describe('dependabot hygiene (issue #156)', () => {
 })
 
 describe('workflow least privilege and pinning (issue #156)', () => {
-  it('declares workflow-level permissions: contents: read in both workflows', () => {
+  it('declares workflow-level permissions: contents: read in every workflow', () => {
     for (const [name, raw] of WORKFLOWS) {
       expect(raw, `${name} must declare a permissions block`).toMatch(
         /^permissions:\n  contents: read$/m,
@@ -173,7 +181,21 @@ describe('workflow least privilege and pinning (issue #156)', () => {
     }
   })
 
-  it('keeps the triggers exactly as they are (CI manual-only; audit weekly + manual)', () => {
+  it('caps the Pages deploy job at pages: write + id-token: write, never contents: write', () => {
+    expect(
+      deployWorkflow,
+      'the deploy job must keep its job-level permissions block exactly `contents: read` + ' +
+        '`pages: write` + `id-token: write` — the Pages deployment API publishes only with the ' +
+        'pages scope and authenticates the deployment through the id-token (OIDC) exchange',
+    ).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}pages: write\n {6}id-token: write$/m)
+    expect(
+      deployWorkflow,
+      'deploy-pages must never gain `contents: write` — running a deploy needs no write access ' +
+        'to repository contents, and granting it would let a compromised action rewrite the repo',
+    ).not.toMatch(/contents:\s*write/m)
+  })
+
+  it('keeps the triggers as they are (CI + Pages manual-only; audit weekly + manual)', () => {
     const ci = triggerBlock(ciWorkflow)
     expect(ci).toMatch(/^\s+workflow_dispatch:\s*$/m)
     expect(ci).not.toMatch(/^\s+(push|pull_request|schedule):\s*$/m)
@@ -182,21 +204,29 @@ describe('workflow least privilege and pinning (issue #156)', () => {
     expect(audit).toMatch(/^\s+schedule:\s*$/m)
     expect(audit).toMatch(/^\s+workflow_dispatch:\s*$/m)
     expect(audit).not.toMatch(/^\s+(push|pull_request):\s*$/m)
+
+    const deploy = triggerBlock(deployWorkflow)
+    expect(deploy).toMatch(/^\s+workflow_dispatch:\s*$/m)
+    expect(deploy).not.toMatch(/^\s+(push|pull_request|schedule):\s*$/m)
   })
 
   it('pins every actions/* step to the exact release SHA, with the version in a comment', () => {
     for (const [name, raw] of WORKFLOWS) {
       const allUses = [...raw.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1])
       expect(allUses.length, `${name} must still reference actions`).toBeGreaterThan(0)
+      // Counted per occurrence, not per unique action: a workflow may run the
+      // same action in several jobs (deploy-pages.yml checks out once per
+      // job), and a Map would let the second pin hide behind the first.
+      const pinnedMatches = [
+        ...raw.matchAll(/uses:\s*(actions\/[\w.-]+)@([0-9a-f]{40})\s*#\s*(v[\d.]+)/g),
+      ]
       const pinned = new Map(
-        [...raw.matchAll(/uses:\s*(actions\/[\w.-]+)@([0-9a-f]{40})\s*#\s*(v[\d.]+)/g)].map(
-          (match) => [match[1], { sha: match[2], version: match[3] }],
-        ),
+        pinnedMatches.map((match) => [match[1], { sha: match[2], version: match[3] }]),
       )
       expect(
-        pinned.size,
+        pinnedMatches.length,
         `${name}: every uses must be pinned to a full commit SHA with a "# vX.Y.Z" comment, ` +
-          `found ${pinned.size} of ${allUses.length} pinned (${allUses.join(', ')})`,
+          `found ${pinnedMatches.length} of ${allUses.length} pinned (${allUses.join(', ')})`,
       ).toBe(allUses.length)
       for (const ref of allUses) {
         const action = ref.split('@')[0]!
