@@ -1,0 +1,112 @@
+name: Deploy to GitHub Pages
+
+# Manual-only by policy, like CI. A dispatch deploys the newest vX.Y.Z tag
+# (never main HEAD), gated on the full test suite, and serves a shields.io
+# endpoint badge JSON with the deployed build's passed-test count. Do NOT
+# re-add push/pull_request/schedule triggers. See AGENTS.md at the repo root.
+on:
+  workflow_dispatch:
+
+# Least privilege: the workflow only reads the repository. The deploy job
+# widens to pages: write + id-token: write — what the Pages deployment API
+# requires — and nothing more.
+permissions:
+  contents: read
+
+# One Pages deployment at a time; never run two deploys concurrently.
+concurrency:
+  group: pages
+
+jobs:
+  resolve:
+    name: resolve the newest vX.Y.Z tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      # Actions are pinned to the full commit SHA of the release the major
+      # tag points at; the github-actions Dependabot ecosystem keeps the
+      # pins current. Keep the `# vX.Y.Z` comment in sync with the SHA.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve the newest semver tag
+        id: tag
+        run: |
+          tag="$(git ls-remote --tags --refs origin 'v[0-9]*' | cut -f2 | sed 's|refs/tags/||' | sort -V | tail -1)"
+          if [ -z "$tag" ]; then
+            echo "::error::no v* tag found — release one first (issue #337, task 1)"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "deploying $tag"
+
+  deploy:
+    name: test, build and deploy the resolved tag
+    needs: resolve
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      # Actions are pinned to the full commit SHA of the release the major
+      # tag points at; the github-actions Dependabot ecosystem keeps the
+      # pins current. Keep the `# vX.Y.Z` comment in sync with the SHA.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Both reporters: default keeps the console log readable, json feeds
+      # the badge below. A red suite fails this step and aborts the deploy.
+      - name: Test (gates the deploy)
+        run: npx vitest run --reporter=default --reporter=json --outputFile=tests-report.json
+
+      - name: Extract the passed-test count
+        id: tests
+        run: |
+          count="$(jq '.numPassedTests' tests-report.json)"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "tests passed: $count"
+
+      - name: Guard the Trystero appId
+        env:
+          APP_ID: ${{ vars.VITE_TRYSTERO_APP_ID }}
+        run: |
+          if [ -z "${APP_ID:-}" ]; then
+            echo "::error::the VITE_TRYSTERO_APP_ID repository variable is not set — set it under Settings → Secrets and variables → Actions → Variables (issue #337 prerequisite)"
+            exit 1
+          fi
+
+      - name: Build
+        run: npm run build
+        env:
+          VITE_TRYSTERO_APP_ID: ${{ vars.VITE_TRYSTERO_APP_ID }}
+
+      - name: Write the tests badge JSON
+        env:
+          TESTS_PASSED: ${{ steps.tests.outputs.count }}
+        run: |
+          mkdir -p dist/badges
+          jq -n --arg count "$TESTS_PASSED" '{schemaVersion: 1, label: "tests", message: ($count + " passing"), color: "brightgreen"}' > dist/badges/tests.json
+
+      # No inputs: Pages enablement needs admin scope the GITHUB_TOKEN does
+      # not have — it is a documented manual prerequisite.
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dist
+
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

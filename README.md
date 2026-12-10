@@ -11,6 +11,7 @@ Messages travel browser-to-browser over WebRTC data channels — peers find each
 other through public Nostr relays — and disappear when the tabs do.
 
 [![Stable release](https://img.shields.io/github/v/tag/juliangt/gritos?label=stable&sort=semver)](https://github.com/juliangt/gritos/releases)
+[![Tests](https://img.shields.io/endpoint?url=https://juliangt.github.io/gritos/badges/tests.json&logo=vitest&logoColor=yellow)](https://github.com/juliangt/gritos/actions/workflows/deploy-pages.yml)
 [![License: MIT](https://img.shields.io/github/license/juliangt/gritos)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
@@ -143,6 +144,8 @@ The appId is the namespace Trystero uses to introduce peers: **only builds shari
 The build is a plain static site: serve `dist/` over **HTTPS** from any host — GitHub Pages, Netlify, nginx, you name it. The relative base means the same build works at a domain root or a project subpath; a service worker ships an offline shell and the strict CSP ships inside `index.html`.
 
 Host recipes, recommended security headers and the iOS caveat: **[docs/deployment.md](docs/deployment.md)**.
+
+For this repository, deployment to https://juliangt.github.io/gritos/ is automated by the **Deploy to GitHub Pages** workflow (`.github/workflows/deploy-pages.yml`), dispatched manually from the Actions tab (`workflow_dispatch` only, per the repo's manual-only CI policy). Each run resolves the **newest `vX.Y.Z` tag** (never main HEAD), gates on the full test suite, builds with the `VITE_TRYSTERO_APP_ID` repository variable, publishes the site and serves `badges/tests.json` with the deployed build's passed-test count — the JSON behind the README "Tests" badge. One-time prerequisites: Settings → Pages → Source "GitHub Actions", and the `VITE_TRYSTERO_APP_ID` repository variable (Settings → Secrets and variables → Actions → Variables).
 
 ## Limitations
 

@@ -31,11 +31,9 @@ grep -rl 'gritos-app-v1' dist/assets/              # must find nothing: the fixt
 
 **GitHub Pages**
 
-```bash
-npm run build
-# publish dist/ (e.g. via Actions with actions/upload-pages-artifact +
-# actions/deploy-pages, or push dist/ to a gh-pages branch)
-```
+For this repository, deployment is automated by the **Deploy to GitHub Pages** workflow (`.github/workflows/deploy-pages.yml`): dispatch it from the Actions tab and it resolves the newest `vX.Y.Z` tag (never main HEAD), gates on the full test suite, builds with the `VITE_TRYSTERO_APP_ID` repository variable and publishes via `actions/upload-pages-artifact` + `actions/deploy-pages`. The deploy also serves `badges/tests.json` next to the app — a shields.io endpoint JSON with the deployed build's passed-test count, consumed by the README "Tests" badge. One-time prerequisites: Settings → Pages → Source "GitHub Actions", and the `VITE_TRYSTERO_APP_ID` repository variable (Settings → Secrets and variables → Actions → Variables).
+
+Building by hand (forks, self-hosters)? Any static host works: `npm run build`, then publish `dist/` — the relative base (`base: './'`) makes the same build work at a domain root or a project subpath.
 
 **Netlify**
 
