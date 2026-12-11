@@ -888,6 +888,26 @@ export const en = {
   'chat.enterNewlineHint': 'Ctrl/Cmd+Enter sends · Shift+Enter adds a line break',
 
   /**
+   * Issue #346 (task 2) — the composer's floating Markdown help: the helper
+   * bar's toggle (accessible name and tooltip are the same phrase) and the
+   * non-modal cheat-sheet panel's accessible label. The eight row keys
+   * translate ONLY the effect descriptions — the syntax column stays literal
+   * markdown text (it is the thing being taught) and is rendered by
+   * ChatInput straight from its row table. Calm register; the panel lists
+   * exactly the parser's subset (src/lib/markdown/parse.ts), nothing more.
+   */
+  'chat.markdownHelpToggle': 'Markdown help',
+  'chat.markdownHelpPanelLabel': 'Markdown formatting',
+  'chat.markdownHelpBold': 'Bold text',
+  'chat.markdownHelpItalic': 'Italic text',
+  'chat.markdownHelpCode': 'Inline code',
+  'chat.markdownHelpFence': 'Code block, kept verbatim',
+  'chat.markdownHelpLink': 'Link (http/https only)',
+  'chat.markdownHelpAutolink': 'A bare URL becomes a link',
+  'chat.markdownHelpMention': 'Highlights that person',
+  'chat.markdownHelpBreak': 'Starts a new line',
+
+  /**
    * Audit D13 — accessible name of the composer's @-mention popup (the
    * second inline listbox: the slash-popup pattern over the conversation
    * roster — the room's peers or the DM peer; never the user's own nick).

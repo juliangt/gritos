@@ -233,4 +233,22 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
       getContextSpy.mockRestore()
     }
   })
+
+  it('opens the markdown help panel upward, bounded to the composer bar, and keeps typing (issue #346)', async () => {
+    await renderMobileApp()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown help' }))
+
+    const panel = screen.getByRole('group', { name: 'Markdown formatting' })
+    // The #335 lesson pinned on the compact shell: the cheat sheet anchors
+    // above the bar and never exceeds its width, so a ~375 px phone keeps it
+    // inside the viewport and off the textarea.
+    expect(panel).toHaveClass('absolute', 'bottom-full', 'left-0', 'w-full', 'max-w-md')
+
+    // Non-modal: the composer stays typable with the panel open.
+    const composer = screen.getByLabelText('Write a message') as HTMLTextAreaElement
+    fireEvent.change(composer, { target: { value: '**hola**' } })
+    expect(composer.value).toBe('**hola**')
+    expect(screen.getByRole('group', { name: 'Markdown formatting' })).toBeInTheDocument()
+  })
 })

@@ -960,6 +960,135 @@ describe('ChatInput plain placeholder (issue #346)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Issue #346 (task 2) — the composer's floating Markdown help panel: the
+// helper bar's leading ghost toggle opens a NON-MODAL cheat sheet above the
+// bar listing exactly the parser's subset (src/lib/markdown/parse.ts). The
+// contract pinned here: the toggle rests with aria-expanded false and a
+// localized accessible name + tooltip; opening flips aria-expanded true,
+// wires aria-controls and renders the eight `syntax → effect` rows; toggle
+// click, Esc (focus returns to the toggle) and an outside pointer-down
+// close it; the composer keeps typing underneath; and the panel carries the
+// popups' upward-anchored, bar-bounded class contract (never covers the
+// textarea, never wider than the shell — the #335 phone lesson).
+// ---------------------------------------------------------------------------
+
+describe('ChatInput markdown help panel (issue #346, task 2)', () => {
+  const TOGGLE_NAME = en['chat.markdownHelpToggle']
+  const PANEL_LABEL = en['chat.markdownHelpPanelLabel']
+
+  const openPanel = () => {
+    const toggle = screen.getByRole('button', { name: TOGGLE_NAME })
+    fireEvent.click(toggle)
+    return { toggle, panel: screen.getByRole('group', { name: PANEL_LABEL }) }
+  }
+
+  it('rests as a ghost toggle: aria-expanded false, tooltip, ≥40 px hit area', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const toggle = screen.getByRole('button', { name: TOGGLE_NAME })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveAttribute('title', TOGGLE_NAME)
+    expect(toggle).toHaveClass('min-h-10') // ACTION_AREA (audit A5)
+    expect(toggle).toHaveClass('hover:bg-bg') // the ghost variant (audit C4)
+    expect(screen.queryByRole('group', { name: PANEL_LABEL })).not.toBeInTheDocument()
+  })
+
+  it('opens the full parse.ts subset as `syntax → effect` rows and flips aria-expanded true', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const { toggle, panel } = openPanel()
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle).toHaveAttribute('aria-controls', panel.id)
+
+    // Eight rows, one per parser feature; several distinctive pairs pinned
+    // truthfully against parse.ts: bold, the http/https-only explicit link,
+    // the autolinked bare URL and the roster mention.
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(8)
+    expect(within(panel).getByText('**text**')).toBeInTheDocument()
+    expect(within(panel).getByText('Bold text')).toBeInTheDocument()
+    expect(within(panel).getByText('[text](https://…)')).toBeInTheDocument()
+    expect(within(panel).getByText('Link (http/https only)')).toBeInTheDocument()
+    expect(within(panel).getByText('https://…')).toBeInTheDocument()
+    expect(within(panel).getByText('A bare URL becomes a link')).toBeInTheDocument()
+    expect(within(panel).getByText('@nickname')).toBeInTheDocument()
+    expect(within(panel).getByText('Highlights that person')).toBeInTheDocument()
+    // The `syntax → effect` contract: the syntax column is monospace.
+    expect(within(panel).getByText('**text**')).toHaveClass('font-mono')
+  })
+
+  it('closes on a second toggle click, and a pointer-down on the toggle never outside-closes first', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const toggle = screen.getByRole('button', { name: TOGGLE_NAME })
+    fireEvent.click(toggle)
+    // The toggle counts as inside: pressing it while open is the toggle
+    // path, not an outside dismissal.
+    fireEvent.mouseDown(toggle)
+    expect(screen.getByRole('group', { name: PANEL_LABEL })).toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(screen.queryByRole('group', { name: PANEL_LABEL })).not.toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).not.toHaveAttribute('aria-controls')
+  })
+
+  it('Esc closes the panel and returns focus to the toggle', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const { toggle } = openPanel()
+    textarea().focus()
+    fireEvent.keyDown(textarea(), { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: PANEL_LABEL })).not.toBeInTheDocument()
+    expect(toggle).toHaveFocus()
+  })
+
+  it('a pointer-down outside the panel closes it without stealing focus', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const { toggle } = openPanel()
+    toggle.focus()
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.queryByRole('group', { name: PANEL_LABEL })).not.toBeInTheDocument()
+    // The shared-hook contract: close, but never yank the focus.
+    expect(toggle).toHaveFocus()
+  })
+
+  it('the composer stays typable with the panel open (non-modal, no close-on-typing)', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    openPanel()
+    fireEvent.change(textarea(), { target: { value: '**hola**' } })
+    expect(textarea().value).toBe('**hola**')
+    expect(screen.getByRole('group', { name: PANEL_LABEL })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: TOGGLE_NAME })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+  })
+
+  it('opens upward above the bar, bounded to it — never covering the textarea (class contract)', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const { panel } = openPanel()
+    // Anchored above the whole composer wrapper (textarea included), in the
+    // slash/mention popups' positioning spot inside the centered column.
+    expect(panel).toHaveClass('absolute', 'bottom-full', 'left-0')
+    expect(textarea().parentElement).toContainElement(panel)
+    // Bounded to the bar's width, so a ~375 px phone keeps it in-viewport.
+    expect(panel).toHaveClass('w-full', 'max-w-md')
+    // Height bounded with internal scroll on short screens; C2 elevation.
+    expect(panel).toHaveClass('max-h-64', 'overflow-y-auto')
+    expect(panel).toHaveClass(
+      'z-20',
+      'rounded-lg',
+      'border-border-strong',
+      'bg-surface',
+      'shadow-elevated-md',
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Audit D15 — the composer's persisted Enter-mode preference
 // (`composerEnter`, Settings → Appearance). 'send' (the default) is the
 // untouched behavior: plain Enter sends. 'newline' serves the Shift-less
@@ -1078,9 +1207,7 @@ describe('ChatInput Enter-mode preference (audit D15)', () => {
     render(<ChatInput room={makeRoom()} />)
     // The newline-mode hint names the send paths in the same `hidden
     // sm:inline` slot (phones keep the Send button as the affordance).
-    const newlineHint = screen.getByText(
-      'Ctrl/Cmd+Enter sends · Shift+Enter adds a line break',
-    )
+    const newlineHint = screen.getByText('Ctrl/Cmd+Enter sends · Shift+Enter adds a line break')
     expect(newlineHint).toHaveClass('hidden', 'sm:inline')
   })
 
@@ -1275,7 +1402,12 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
       queries.push(query)
       const base = realMatchMedia(query)
       if (query !== COMPACT_TEXTAREA_QUERY) return base
-      return { ...base, get matches() { return compactMatches } }
+      return {
+        ...base,
+        get matches() {
+          return compactMatches
+        },
+      }
     })
 
     const compactView = render(<ChatInput room={makeRoom()} />)

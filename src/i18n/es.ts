@@ -688,6 +688,25 @@ export const es: Translations = {
   // always-on Markdown hint was removed).
   'chat.enterNewlineHint': 'Ctrl/Cmd+Intro envía · Mayús+Intro añade un salto de línea',
 
+  // Issue #346 (tarea 2) — la ayuda flotante de Markdown del compositor: el
+  // botón de la barra auxiliar (nombre accesible y tooltip con la misma
+  // frase) y la etiqueta accesible del panel (no modal). Las ocho claves de
+  // fila traducen SOLO la descripción del efecto: la columna de sintaxis se
+  // queda como texto markdown literal (es justamente lo que se enseña) y la
+  // pinta ChatInput desde su tabla de filas. Registro tranquilo; el panel
+  // lista exactamente el subconjunto del parser (src/lib/markdown/parse.ts),
+  // nada más.
+  'chat.markdownHelpToggle': 'Ayuda de Markdown',
+  'chat.markdownHelpPanelLabel': 'Formato Markdown',
+  'chat.markdownHelpBold': 'Texto en negrita',
+  'chat.markdownHelpItalic': 'Texto en cursiva',
+  'chat.markdownHelpCode': 'Código en línea',
+  'chat.markdownHelpFence': 'Bloque de código, literal',
+  'chat.markdownHelpLink': 'Enlace (solo http/https)',
+  'chat.markdownHelpAutolink': 'Una URL suelta se vuelve enlace',
+  'chat.markdownHelpMention': 'Resalta a esa persona',
+  'chat.markdownHelpBreak': 'Empieza una línea nueva',
+
   // Auditoría D13 — nombre accesible del popup de menciones del compositor
   // (el segundo listbox en línea: el patrón del popup de comandos sobre el
   // roster de la conversación — los pares de la sala o el par del DM; nunca
