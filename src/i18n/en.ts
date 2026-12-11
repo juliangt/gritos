@@ -1199,19 +1199,27 @@ export const en = {
   'dm.incompatiblePeer':
     'This peer runs an outdated app that cannot open our DMs — ask them to reload or update.',
 
-  /** RF-04 — TOFU verification notice shown under the peer's fingerprint. */
-  'dm.verifyNotice': 'Compare it with your contact to verify their identity',
-
   /**
-   * Audit G2 (issue #267) — the verified state of a fingerprint: the check
-   * mark rides the fingerprint row and this notice replaces the compare
-   * nudge above for that peer. The `dm.keyChangedWarning` ALWAYS outranks
-   * it (a verified pin whose live key rotated still shows only the
-   * warning).
+   * Audit G2 (issue #267) — the verified state of a fingerprint; since
+   * issue #348 it is the ✓ mark's TOOLTIP on the fingerprint row, not a
+   * rendered line (the string is unchanged). The `dm.keyChangedWarning`
+   * ALWAYS outranks it (a verified pin whose live key rotated still shows
+   * only the warning).
    */
   'dm.verifiedNotice': 'You marked this fingerprint as verified',
-  /** Audit G2 — the "Mark as verified" control (DM header, under the notice). */
+  /**
+   * Audit G2 — the "Mark as verified" control (DM header). Since issue #348
+   * it is the icon-only ✓ riding the fingerprint row: this key stays the
+   * control's accessible name (the action), while the compare guidance
+   * lives in `dm.markVerifiedHint`, the tooltip.
+   */
   'dm.markVerified': 'Mark as verified',
+  /**
+   * Issue #348 (task 1, RF-04) — the verify control's tooltip: the compare
+   * guidance that used to be an always-visible notice line, rendered since
+   * task 2 on the icon-only ✓ control riding the fingerprint row.
+   */
+  'dm.markVerifiedHint': 'Mark this fingerprint as verified after comparing it with your contact.',
   /** Audit G2 — accessible name of the ✓ mark on the fingerprint row. */
   'dm.verifiedAria': 'Fingerprint verified',
   /**

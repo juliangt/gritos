@@ -18,9 +18,11 @@ import { installFakeTrystero } from './fakeTrystero'
 
 /**
  * M3 UI (RF-04/§10.1): the DM view reuses the chat shell — feed, typing
- * bar, composer — under a fingerprint header with the exact TOFU notice,
- * the unread-cleared DmList entry in the sidebar and the hard-blocked
- * composer once the peer leaves every shared room.
+ * bar, composer — under a fingerprint header with the in-place TOFU
+ * verification (the #348 single-line header: the compare guidance rides the
+ * verify control's tooltip, there is no always-visible notice line), the
+ * unread-cleared DmList entry in the sidebar and the hard-blocked composer
+ * once the peer leaves every shared room.
  */
 
 const { sendDm, sendDmTyping, openDm } = vi.hoisted(() => ({
@@ -117,13 +119,19 @@ afterEach(() => {
 })
 
 describe('DM view (RF-04)', () => {
-  it('renders the fingerprint header with the exact verification notice', () => {
+  it('renders the single-line fingerprint header with the verify control and its tooltip', () => {
     render(<ChatLayout />)
     expect(screen.getByRole('heading', { level: 1, name: 'zorro-bravo' })).toBeInTheDocument()
     expect(screen.getByText(/A31F 09BC 77D2 4E5A/)).toBeInTheDocument()
+    // Issue #348 — no always-visible notice line: the RF-04 compare guidance
+    // rides the verify control's tooltip (`dm.markVerifiedHint`).
+    expect(screen.getByRole('button', { name: 'Mark as verified' })).toHaveAttribute(
+      'title',
+      'Mark this fingerprint as verified after comparing it with your contact.',
+    )
     expect(
-      screen.getByText('Compare it with your contact to verify their identity'),
-    ).toBeInTheDocument()
+      screen.queryByText('Compare it with your contact to verify their identity'),
+    ).not.toBeInTheDocument()
     // Issue #22 — a clean channel shows no TOFU divergence warning.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     // Available: the header mirrors the room peer count.
@@ -224,20 +232,20 @@ describe('DM view (RF-04)', () => {
     expect(screen.getByLabelText('peer disconnected')).toBeInTheDocument()
   })
 
-  // Audit G2 (issue #267) — a verified fingerprint suppresses the compare
-  // nudge in favor of the verified notice; the mark lives in the existing
-  // `gritos:tofu` record.
-  it('shows the verified state instead of the compare nudge once the pin is marked verified', () => {
+  // Audit G2 (issue #267) — a verified fingerprint swaps the verify control
+  // for the ✓ mark (whose tooltip is the verified notice since #348); the
+  // mark lives in the existing `gritos:tofu` record.
+  it('shows the verified ✓ mark instead of the verify control once the pin is marked verified', () => {
     const store = useAppStore.getState()
     pinTofuFingerprint('peer-9', 'A31F 09BC 77D2 4E5A')
     store.setDmVerified('peer-9', true)
     render(<ChatLayout />)
 
-    expect(screen.getByText('You marked this fingerprint as verified')).toBeInTheDocument()
+    const mark = screen.getByRole('img', { name: 'Fingerprint verified' })
+    expect(mark).toHaveAttribute('title', 'You marked this fingerprint as verified')
     expect(
       screen.queryByText('Compare it with your contact to verify their identity'),
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Fingerprint verified' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Mark as verified' })).not.toBeInTheDocument()
     // No divergence: no warning either.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -247,8 +255,7 @@ describe('DM view (RF-04)', () => {
     pinTofuFingerprint('peer-9', 'A31F 09BC 77D2 4E5A')
     render(<ChatLayout />)
 
-    expect(screen.getByText('Compare it with your contact to verify their identity'))
-      .toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mark as verified' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Mark as verified' }))
 
     // Same storage key, same record — the mark rides inside it.
@@ -256,11 +263,10 @@ describe('DM view (RF-04)', () => {
       'peer-9': { fingerprint: 'A31F 09BC 77D2 4E5A', verified: true },
     })
     expect(useAppStore.getState().dms['peer-9']?.verified).toBe(true)
-    // The header flips without a remount.
-    expect(screen.getByText('You marked this fingerprint as verified')).toBeInTheDocument()
-    expect(
-      screen.queryByText('Compare it with your contact to verify their identity'),
-    ).not.toBeInTheDocument()
+    // The header flips without a remount: the ✓ mark replaces the control.
+    const mark = screen.getByRole('img', { name: 'Fingerprint verified' })
+    expect(mark).toHaveAttribute('title', 'You marked this fingerprint as verified')
+    expect(screen.queryByRole('button', { name: 'Mark as verified' })).not.toBeInTheDocument()
   })
 
   // Issue #93 (spec §12.1): a connected peer running a legacy build (no

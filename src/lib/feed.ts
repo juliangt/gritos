@@ -368,8 +368,10 @@ export const DM_DISCONNECTED_TEXT = t('dm.peerDisconnected')
 export const DM_LEGACY_PEER_TEXT = t('dm.legacyPeer')
 
 /**
- * Typing indicator note: the DM-header TOFU texts (`dm.verifyNotice`,
- * `dm.keyChangedWarning`, `dm.keyChangedHint`) moved to i18n with no shims —
+ * Typing indicator note: the DM-header TOFU texts (`dm.keyChangedWarning`,
+ * `dm.keyChangedHint` — and since issue #348 the verify control's tooltip
+ * `dm.markVerifiedHint`, which carries the compare guidance the old
+ * always-visible notice line used to render) moved to i18n with no shims —
  * their only consumer is the DmHeader component, which resolves the keys
  * through `useT()` at render time.
  */

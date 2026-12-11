@@ -908,12 +908,20 @@ export const es: Translations = {
   // (reload or update). Tuteo, per docs/copy-style.md rule 8.
   'dm.incompatiblePeer':
     'Este par usa una app desactualizada que no puede abrir nuestros DMs: pídele que recargue o actualice.',
-  'dm.verifyNotice': 'Compárala con tu contacto para verificar su identidad',
-
-  // Auditoría G2 (#267) — la huella verificada: la marca sustituye al
-  // aviso de comparación; el aviso de clave cambiada siempre gana.
+  // Auditoría G2 (#267) — la huella verificada; desde #348 es el TOOLTIP
+  // de la marca ✓ en la fila de la huella, no una línea renderizada (la
+  // cadena no cambia). El aviso de clave cambiada siempre gana.
   'dm.verifiedNotice': 'Marcaste esta huella como verificada',
+  // Auditoría G2 (#267) — el control «Marcar como verificada» (cabecera DM).
+  // Desde #348 es la ✓ de icono en la fila de la huella: esta clave sigue
+  // siendo el nombre accesible del control (la acción), mientras que la
+  // guía de comparación vive en `dm.markVerifiedHint`, su tooltip.
   'dm.markVerified': 'Marcar como verificada',
+  // Issue #348 (tarea 1, RF-04) — el tooltip del control de verificación:
+  // la guía de comparación que era una línea de aviso siempre visible,
+  // renderizada desde la tarea 2 en la ✓ de icono de la fila de la huella.
+  // Tuteo, per docs/copy-style.md rule 8.
+  'dm.markVerifiedHint': 'Marca esta huella como verificada tras compararla con la de tu contacto.',
   'dm.verifiedAria': 'Huella verificada',
   'dm.disconnectedHint':
     'Ahora mismo no compartes ninguna sala con este par. Reabre esta conversación cuando los dos estéis otra vez en una sala compartida, o inicia un DM manual.',

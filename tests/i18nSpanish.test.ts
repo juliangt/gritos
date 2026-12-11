@@ -102,6 +102,19 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     expect(es['dm.manualDmAction']).toBe('Iniciar un DM manual')
   })
 
+  it('pins the verify-control tooltip that carries the compare guidance (issue #348, task 1)', () => {
+    // RF-04 single-line header: the always-visible compare notice retires
+    // and its guidance moves INTO the verify control's tooltip
+    // (`dm.markVerifiedHint`). The verified ✓ keeps `dm.verifiedNotice` as
+    // its tooltip, unchanged.
+    expect(en['dm.markVerifiedHint']).toBe(
+      'Mark this fingerprint as verified after comparing it with your contact.',
+    )
+    expect(es['dm.markVerifiedHint']).toBe(
+      'Marca esta huella como verificada tras compararla con la de tu contacto.',
+    )
+  })
+
   it('pins the file-encryption honesty lines (#103, §12.4; plain-language since audit I4)', () => {
     expect(es['files.encWarningPublic']).toBe(
       'Sala pública: este archivo no viajará protegido de extremo a extremo. Solo viaja con el cifrado estándar de la conexión (DTLS).',

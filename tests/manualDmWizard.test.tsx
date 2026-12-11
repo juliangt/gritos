@@ -559,13 +559,11 @@ describe('manual DM wizard (issue #97, spec §12.2)', () => {
 
     render(<ChatLayout />)
 
-    // DmHeader works unchanged: nick, fingerprint and the TOFU notice before
-    // the first message.
+    // DmHeader works unchanged: nick, fingerprint and the verify control
+    // (the #348 single-line header) before the first message.
     expect(screen.getByRole('heading', { level: 1, name: 'zorro-b' })).toBeInTheDocument()
     expect(screen.getByText(sessionB.identity.fingerprint)).toBeInTheDocument()
-    expect(
-      screen.getByText('Compare it with your contact to verify their identity'),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mark as verified' })).toBeInTheDocument()
     expect(screen.getByText('1 peer')).toBeInTheDocument()
 
     // The DmList entry carries the manual marker (audit I3: the chain-link
