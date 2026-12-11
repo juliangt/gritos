@@ -131,6 +131,10 @@ Requires Node.js ≥ 26 and npm ≥ 11 (an `.nvmrc` pins the version for `nvm us
 | `npm run lint`    | ESLint (flat config, typescript-eslint + react plugins)    |
 | `npm run format`  | Prettier over the repository                               |
 
+## Branching & releases
+
+Feature branches target **`develop`** (the default branch); **`main`** mirrors production and only ever receives release merges. Releases are cut by the **Release** workflow (`.github/workflows/release.yml`): one dispatch bumps the version, merges `develop → main`, tags, publishes the GitHub Release and deploys the new tag to Pages automatically — gates on the full test suite at every step. The full runbook (including rollback, hotfixes and the agent-operated flow any coding agent can execute): **[docs/release.md](docs/release.md)**.
+
 ## Configuration
 
 | Variable               | Default in `.env.example`                         | What it does                                                              |
@@ -145,7 +149,7 @@ The build is a plain static site: serve `dist/` over **HTTPS** from any host —
 
 Host recipes, recommended security headers and the iOS caveat: **[docs/deployment.md](docs/deployment.md)**.
 
-For this repository, deployment to https://juliangt.github.io/gritos/ is automated by the **Deploy to GitHub Pages** workflow (`.github/workflows/deploy-pages.yml`), dispatched manually from the Actions tab (`workflow_dispatch` only, per the repo's manual-only CI policy). Each run resolves the **newest `vX.Y.Z` tag** (never main HEAD), gates on the full test suite, builds with the `VITE_TRYSTERO_APP_ID` repository variable, publishes the site and serves `badges/tests.json` with the deployed build's passed-test count — the JSON behind the README "Tests" badge. One-time prerequisites: Settings → Pages → Source "GitHub Actions", and the `VITE_TRYSTERO_APP_ID` repository variable (Settings → Secrets and variables → Actions → Variables).
+For this repository, deployment to https://juliangt.github.io/gritos/ is automated by the **Deploy to GitHub Pages** workflow (`.github/workflows/deploy-pages.yml`): it ships an explicit `vX.Y.Z` tag (never a branch) — dispatched by hand it deploys the newest tag (or the `tag` input's tag, the rollback path), and the **Release** workflow (`release.yml`) invokes it with the exact tag it just cut as the final step of a release (issue #361). Each run gates on the full test suite, builds with the `VITE_TRYSTERO_APP_ID` repository variable, publishes the site and serves `badges/tests.json` with the deployed build's passed-test count — the JSON behind the README "Tests" badge. Releases are cut from `develop`; the runbook is **[docs/release.md](docs/release.md)**. One-time prerequisites: Settings → Pages → Source "GitHub Actions", and the `VITE_TRYSTERO_APP_ID` repository variable (Settings → Secrets and variables → Actions → Variables).
 
 ## Limitations
 
