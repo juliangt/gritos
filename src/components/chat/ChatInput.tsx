@@ -47,15 +47,6 @@ const COMPACT_TEXTAREA_HEIGHT_PX = 96
 const COMPACT_TEXTAREA_QUERY = '(max-width: 960px), (max-height: 500px)'
 
 /**
- * Audit D14 — the JS twin of the composer hint span's `hidden sm:inline`
- * (Tailwind's 640 px `sm` edge, the B-batch responsive vocabulary). The
- * hint disappears under it, so the placeholder switches there too: keep
- * this query and the span's classes in sync (the truthfulness contract is
- * pinned in tests/chatInput.test.tsx).
- */
-const MARKDOWN_HINT_QUERY = '(min-width: 640px)'
-
-/**
  * Issue #96 — per-message expiry choices (seconds). The edges track the
  * protocol bounds; the middle choice is the only free one. Labels are NOT
  * stored here: they resolve through `t` at render time (issue #119 — a
@@ -238,18 +229,6 @@ export function ChatInput(props: {
   // button as the send paths. Read live: flipping the preference applies
   // to the very next keystroke, no reload.
   const composerEnter = useSettingsStore((state) => state.settings.composerEnter)
-  // Audit D14 — placeholder truthfulness: the Markdown hint below the input
-  // is `hidden sm:inline`, so on viewports under the 640 px `sm` edge it is
-  // invisible and the placeholder must not advertise Markdown either — it
-  // never advertises what the screen does not show (see MARKDOWN_HINT_QUERY
-  // for the sync contract). `useMediaQuery`'s jsdom/SSR fallback (false)
-  // lands on the honest plain copy. Markdown itself still renders on
-  // phones — only the hint is gone — so the wide placeholder keeps the
-  // advertising. Audit D15 — the same span is the one that swaps to the
-  // newline-mode send hint, so the advertising keys on the Markdown hint
-  // being the content actually rendered, not merely on the viewport.
-  const markdownHintVisible = useMediaQuery(MARKDOWN_HINT_QUERY)
-  const markdownHintShown = markdownHintVisible && composerEnter === 'send'
   const compactTextarea = useMediaQuery(COMPACT_TEXTAREA_QUERY)
   const maxTextareaHeightPx = compactTextarea ? COMPACT_TEXTAREA_HEIGHT_PX : MAX_TEXTAREA_HEIGHT_PX
   const [value, setValue] = useState('')
@@ -676,12 +655,10 @@ export function ChatInput(props: {
             ref={textareaRef}
             rows={1}
             aria-label={t('chat.messageAria')}
-            // Audit D14 — the placeholder matches what the device shows: the
-            // «(Markdown)» advertising only while the Markdown hint span is
-            // visible (≥640 px) AND is the content actually rendered (audit
-            // D15: in newline mode the span swaps to the send hint, so the
-            // plain copy runs there too); the plain copy under it.
-            placeholder={t(markdownHintShown ? 'chat.messagePlaceholder' : 'chat.messagePlaceholderPlain')}
+            // Issue #346 — the plain copy everywhere: the composer no longer
+            // advertises Markdown in the placeholder (the always-on hint
+            // span this advertising used to match is gone).
+            placeholder={t('chat.messagePlaceholder')}
             value={value}
             disabled={blocked}
             // Issue #99 — ARIA combobox pattern for the slash popup: the
@@ -824,18 +801,16 @@ export function ChatInput(props: {
               the TTL select down to its bare chevron. At ≥640 px the bar is
               the untouched single row. */}
           <div className="col-start-1 col-end-3 row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted max-sm:flex-wrap sm:col-end-2 sm:gap-3">
-            {/* Audit D15 — the helper line swaps its copy with the Enter-mode
-                pick: 'send' keeps the Markdown tips; 'newline' names the send
-                paths (Ctrl/Cmd+Enter, and the always-visible Send button)
-                instead — without it a newline-mode composer would give no
-                visible clue of how to send. The span keeps its `hidden
-                sm:inline` scoping (phones keep the Send button as the always
-                visible affordance), so the placeholder's D14 advertising keys
-                on the CONTENT rendered (markdownHintShown), not the viewport
-                alone. */}
-            <span className="hidden sm:inline">
-              {composerEnter === 'send' ? t('chat.markdownHint') : t('chat.enterNewlineHint')}
-            </span>
+            {/* Audit D15 — the newline-mode helper line: names the send paths
+                (Ctrl/Cmd+Enter, and the always-visible Send button) that
+                replace plain Enter — without it a newline-mode composer would
+                give no visible clue of how to send. Issue #346 — 'send' mode
+                renders nothing here (the always-on Markdown tips are gone).
+                The span keeps its `hidden sm:inline` scoping: phones keep the
+                Send button as the always visible affordance. */}
+            {composerEnter === 'newline' && (
+              <span className="hidden sm:inline">{t('chat.enterNewlineHint')}</span>
+            )}
             {/* Issue #96 — native select (keyboard-operable by construction);
               hard-blocked together with the composer on a disconnected or
               compat-blocked DM peer, still usable while a room is queueing.

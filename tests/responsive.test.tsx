@@ -110,8 +110,6 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     const textarea = screen.getByLabelText('Write a message')
     expect(textarea).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
-    // Markdown help is hidden on small screens (hidden sm:inline).
-    expect(screen.getByText('**bold** · *italic* · `code`')).toHaveClass('hidden')
     // Compact header: room name plus the settings entry stay available.
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
     // Audit B1 — the room header on a phone: the status group owns a

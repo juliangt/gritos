@@ -942,49 +942,20 @@ describe('ChatInput hit areas (audit A5)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Audit D14 — honest placeholder: the composer's Markdown hint span is
-// `hidden sm:inline` (Tailwind's 640 px `sm` edge, the B-batch responsive
-// vocabulary), so the placeholder advertises «(Markdown)» only where the
-// hint is actually visible; under the edge it drops the advertising — the
-// placeholder never advertises what the screen does not show. The JS side
-// is the breakpoint-matched useMediaQuery subscription; these tests pin
-// BOTH sides of the sync contract (the query string the hook subscribes to
-// and the span's classes) plus the resulting copy per viewport.
+// Issue #346 — the composer's placeholder is the plain copy everywhere. The
+// old audit D14 contract (advertise «(Markdown)» only where the always-on
+// hint span is visible, synced to the 640 px `sm` edge through the
+// breakpoint-matched useMediaQuery subscription) died with the hint span:
+// no viewport switches, no advertising, ever.
 // ---------------------------------------------------------------------------
 
-describe('ChatInput honest placeholder (audit D14)', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
-  it('advertises Markdown at ≥640 px, where the hint span is visible', () => {
-    const realMatchMedia = window.matchMedia.bind(window)
-    const queries: string[] = []
-    vi.stubGlobal('matchMedia', (query: string) => {
-      queries.push(query)
-      return { ...realMatchMedia(query), matches: query === '(min-width: 640px)' }
-    })
-    render(<ChatInput room={makeRoom()} />)
-
-    // The JS twin subscribes to EXACTLY the hint's breakpoint — the sync
-    // contract with the span's `hidden sm:inline` below.
-    expect(queries).toContain('(min-width: 640px)')
-    expect(textarea()).toHaveAttribute('placeholder', 'Message (Markdown)…')
-  })
-
-  it('under 640 px the placeholder drops the Markdown advertising', () => {
-    // dom-setup's stub answers matches:false for every query — the narrow
-    // path (useMediaQuery's jsdom/SSR fallback lands on the same copy).
+describe('ChatInput plain placeholder (issue #346)', () => {
+  it('the placeholder is the plain copy — no Markdown advertising anywhere', () => {
     render(<ChatInput room={makeRoom()} />)
 
     const placeholder = textarea().getAttribute('placeholder')
     expect(placeholder).toBe('Message…')
     expect(placeholder).not.toContain('Markdown')
-  })
-
-  it('the hint span itself stays scoped to ≥640 px (hidden sm:inline)', () => {
-    render(<ChatInput room={makeRoom()} />)
-    expect(screen.getByText('**bold** · *italic* · `code`')).toHaveClass('hidden', 'sm:inline')
   })
 })
 
@@ -997,9 +968,9 @@ describe('ChatInput honest placeholder (audit D14)', () => {
 // Ctrl/Cmd+Enter or the Send button. Every other binding is
 // mode-invariant: Shift+Enter breaks the line in both modes and an open
 // slash/mention popup keeps picking on Enter (the D13/A12 gating wins over
-// the mode). The helper line swaps its copy with the pick (the Markdown
-// tips for the send paths), and the placeholder keys its «(Markdown)»
-// advertising on the Markdown tips being the content actually rendered.
+// the mode). Issue #346 — the helper slot only renders in 'newline' mode
+// (the always-on Markdown tips are gone) and the placeholder stays the
+// plain copy in both modes.
 // ---------------------------------------------------------------------------
 
 describe('ChatInput Enter-mode preference (audit D15)', () => {
@@ -1009,7 +980,6 @@ describe('ChatInput Enter-mode preference (audit D15)', () => {
 
   afterEach(() => {
     useSettingsStore.getState().resetSettings()
-    vi.unstubAllGlobals()
   })
 
   it("the default 'send' mode keeps the pre-D15 behavior: plain Enter sends (and prevents the native break)", () => {
@@ -1094,39 +1064,30 @@ describe('ChatInput Enter-mode preference (audit D15)', () => {
     expect(sendChat).not.toHaveBeenCalled()
   })
 
-  it("the helper line swaps its copy with the pick, same span and scoping", () => {
+  it("the helper slot: 'send' mode shows no hint (the Markdown tips are gone), 'newline' keeps the send-paths hint", () => {
     const sendView = render(<ChatInput room={makeRoom()} />)
-    const markdownHint = screen.getByText('**bold** · *italic* · `code`')
-    expect(markdownHint).toHaveClass('hidden', 'sm:inline')
+    // Issue #346 — the always-on Markdown tips are gone, and 'send' mode
+    // renders nothing in the helper slot.
+    expect(screen.queryByText('**bold** · *italic* · `code`')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Ctrl/Cmd+Enter sends · Shift+Enter adds a line break'),
+    ).not.toBeInTheDocument()
     sendView.unmount()
 
     useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
     render(<ChatInput room={makeRoom()} />)
-    // The newline-mode hint names the send paths; the Markdown tips are gone.
+    // The newline-mode hint names the send paths in the same `hidden
+    // sm:inline` slot (phones keep the Send button as the affordance).
     const newlineHint = screen.getByText(
       'Ctrl/Cmd+Enter sends · Shift+Enter adds a line break',
     )
     expect(newlineHint).toHaveClass('hidden', 'sm:inline')
-    expect(screen.queryByText('**bold** · *italic* · `code`')).not.toBeInTheDocument()
   })
 
-  it("the placeholder drops the Markdown advertising in 'newline' mode even where the hint span is visible", () => {
-    const realMatchMedia = window.matchMedia.bind(window)
-    vi.stubGlobal('matchMedia', (query: string) => {
-      return { ...realMatchMedia(query), matches: query === '(min-width: 640px)' }
-    })
-
-    // ≥640 px + 'send': the Markdown hint is the content shown, the
-    // placeholder advertises (D14's contract).
-    const sendView = render(<ChatInput room={makeRoom()} />)
-    expect(textarea()).toHaveAttribute('placeholder', 'Message (Markdown)…')
-    sendView.unmount()
-
-    // ≥640 px + 'newline': the span now shows the send hint, so the
-    // placeholder must not advertise Markdown — it never advertises what
-    // the screen does not show.
+  it("the placeholder stays the plain copy in 'newline' mode too (no Markdown advertising in any mode)", () => {
     useSettingsStore.getState().setSettings({ composerEnter: 'newline' })
     render(<ChatInput room={makeRoom()} />)
+
     const placeholder = textarea().getAttribute('placeholder')
     expect(placeholder).toBe('Message…')
     expect(placeholder).not.toContain('Markdown')

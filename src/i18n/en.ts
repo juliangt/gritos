@@ -864,32 +864,26 @@ export const en = {
    */
   'chat.statusErrorShort': 'Connection problem',
 
-  /** Composer (RF-03): form/textarea accessible names and the markdown
-   * hint; the counter (`{length}/{cap}`) stays literal data. Audit D12 —
+  /** Composer (RF-03): form/textarea accessible names; the counter
+   * (`{length}/{cap}`) stays literal data. Audit D12 —
    * `chat.queuedHint` ('Queued until connected…') was removed together with
    * its render: one static note had to cover a healthy empty room, the
    * connecting-with-peers handshake and a real network error, and read as a
    * permanent error in the first. The state already lives in the header
    * status line, the feed's empty-state narrative (D11) and the per-row
-   * queued markers (D9); the DM disconnected/legacy hints keep their accent. */
+   * queued markers (D9); the DM disconnected/legacy hints keep their accent.
+   * Issue #346 — `chat.markdownHint` and the «(Markdown)» placeholder
+   * advertising (`chat.messagePlaceholderPlain`) were removed with their
+   * render: the placeholder is the plain copy everywhere. */
   'chat.composerLabel': 'Message',
   'chat.messageAria': 'Write a message',
-  'chat.messagePlaceholder': 'Message (Markdown)…',
-  /**
-   * Audit D14 — the narrow-viewport placeholder: under Tailwind's 640 px
-   * `sm` edge the composer's Markdown hint span is hidden (`hidden
-   * sm:inline`), so the placeholder must not advertise Markdown there
-   * either — it never advertises what the screen does not show. ChatInput
-   * switches between this and `chat.messagePlaceholder` through the
-   * breakpoint-matched useMediaQuery hook.
-   */
-  'chat.messagePlaceholderPlain': 'Message…',
-  'chat.markdownHint': '**bold** · *italic* · `code`',
+  'chat.messagePlaceholder': 'Message…',
   /**
    * Audit D15 — the composer's helper line in the 'newline' Enter mode:
    * names the send paths (Ctrl/Cmd+Enter, plus the always-visible Send
-   * button) that replace plain Enter. Rendered in the same `hidden
-   * sm:inline` span that normally shows `chat.markdownHint`.
+   * button) that replace plain Enter. Issue #346 — it is the only helper
+   * text the bar renders: in 'send' mode the slot stays empty (the
+   * always-on Markdown hint was removed).
    */
   'chat.enterNewlineHint': 'Ctrl/Cmd+Enter sends · Shift+Enter adds a line break',
 
