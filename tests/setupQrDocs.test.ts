@@ -32,6 +32,10 @@ import { en } from '../src/i18n/en'
  *  5. the generator UI (fixed scan surface, char/version counter, PNG
  *     filename, share fallback, the same-deployment disclosure).
  *
+ * Since issue #341 the generator mounts from the room QR dialog's
+ * "Configure QR" step (no longer Settings → Network); the docs' entry-point
+ * wording is pinned verbatim and the stale home phrase pinned absent.
+ *
  * The features reference, the README and the manual QA matrix (QA-279-1..8)
  * are pinned alongside, with the load-bearing strings quoted verbatim from
  * `en.ts` so a copy change is a visible test change. All four markdown files
@@ -57,6 +61,12 @@ describe('Setup QR documentation (issue #279)', () => {
     // Lockstep with the shipped hash parameter name.
     expect(SETUP_HASH_PARAM).toBe('setup=')
     expect(spec).toContain(`\`${SETUP_HASH_PARAM.replace('=', '')}\``)
+    // Issue #341 — the generator's home is the invite popover's in-dialog
+    // "Configure QR" step, never Settings → Network (stale phrase pinned
+    // absent).
+    expect(spec).toContain('opens as an in-dialog step of that popover itself')
+    expect(spec).toContain('a secondary "Configure QR" button next to "Download PNG"')
+    expect(spec).not.toContain('generator in Settings → Network')
   })
 
   it('pins the v:1 payload schema and the size caps in lockstep with the shipped constants', () => {
@@ -112,6 +122,11 @@ describe('Setup QR documentation (issue #279)', () => {
   it('pins the generator UI: fixed scan surface, counter, PNG filename, share, scope note', () => {
     expect(spec).toContain('**Generator UI.**')
     expect(spec).toContain('`SetupQrSection`')
+    // Issue #341 — the generator mounts from the QR dialog's "Configure QR"
+    // step (pinned verbatim); the stale Settings → Network section phrasing
+    // is pinned absent.
+    expect(spec).toContain('**Generator UI.** The QR dialog\'s "Configure QR" step (`SetupQrSection`)')
+    expect(spec).not.toContain('Settings → Network section (`SetupQrSection`)')
     expect(spec).toContain('near-black-on-white')
     expect(spec).toContain('integer, DPR-aware scaling')
     expect(spec).toContain('audit G5')
@@ -138,6 +153,17 @@ describe('Setup QR documentation (issue #279)', () => {
     expect(features).toContain('`gritos-setup-<room>.png`')
     expect(features).toContain('origin-locked')
     expect(features).toContain('stops working if the domain moves')
+    // Issue #341 — the generator left Settings: the entry point is the room
+    // QR dialog's "Configure QR" step (pinned verbatim on the bullet), and
+    // the stale home phrase is pinned ABSENT from that bullet.
+    const setupQrBullet = features
+      .split('\n')
+      .find((line) => line.startsWith('- **Setup QR (issue #279)**'))
+    expect(setupQrBullet).toBeDefined()
+    expect(setupQrBullet).toContain('launches from the room QR dialog\'s "Configure QR" step')
+    expect(setupQrBullet).toContain('titled "Setup QR"')
+    expect(setupQrBullet).toContain('"Back to QR"')
+    expect(setupQrBullet).not.toContain('Settings → Network generator')
   })
 
   it('carries the concise feature bullet in the README with the origin-locked caveat', () => {
@@ -149,6 +175,10 @@ describe('Setup QR documentation (issue #279)', () => {
     expect(readme).toContain('PNG download + native share')
     expect(readme).toContain('origin-locked to the deployment')
     expect(readme).toContain('a printed code stops working if the domain moves')
+    // Issue #341 — the QR dialog's "Configure QR" button is the entry point
+    // (the stale Settings → Network generator phrasing is pinned absent).
+    expect(readme).toContain('"Configure QR" button switches the same dialog to a generator')
+    expect(readme).not.toContain('Settings → Network generator')
   })
 
   it('ships the manual Setup QR matrix in docs/qa-checklist.md', () => {
@@ -175,6 +205,9 @@ describe('Setup QR documentation (issue #279)', () => {
       '`gritos:settings`',
       'five `gritos:*` keys',
       '"Link copied"',
+      // Issue #341 — the matrix reaches the generator through the room QR
+      // dialog's "Configure QR" button instead of Settings → Network.
+      '"Configure QR"',
     ]) {
       expect(qaChecklist).toContain(needle)
     }
