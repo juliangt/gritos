@@ -1550,6 +1550,12 @@ export const es: Translations = {
   'board.clear': 'Borrar mis trazos',
   'board.undoShort': 'Deshacer',
   'board.clearShort': 'Borrar',
+  /** Issue #345 (task 2) — el botón de descarga PNG de la fila de
+   * herramientas: la etiqueta visible compacta («PNG» en ambas lenguas —
+   * un nombre de formato de archivo, nunca se traduce) va junto al nombre
+   * accesible descriptivo completo. */
+  'board.download': 'Descargar la pizarra como imagen PNG',
+  'board.downloadShort': 'PNG',
   'board.close': 'Cerrar la pizarra',
   'board.hint': '{n} trazos · solo en memoria — se pierde al cerrar la pestaña',
   'board.open': 'Pizarra de dibujo',

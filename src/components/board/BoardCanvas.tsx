@@ -6,7 +6,7 @@ import {
   type Stroke,
   type Tool,
 } from '../../lib/p2p/board'
-import { paintBoardStroke } from '../../lib/boardExport'
+import { downloadBoardPng, paintBoardStroke } from '../../lib/boardExport'
 import { useBoard, type BoardConversation } from '../../hooks/useBoard'
 import { BoardTools } from './BoardTools'
 
@@ -319,6 +319,14 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
             if (ids.length > 0) board.undoStrokes(ids)
           }}
           onClear={() => board.clearOwn()}
+          // Issue #345 (task 2) — the exporter takes only the COMMITTED
+          // snapshot strokes (never the in-progress accumulator, which lives
+          // outside any snapshot) plus the conversation descriptor, whose
+          // kind union is exactly the exporter's BoardPngKind.
+          onDownload={() => {
+            const strokes = board.snapshot?.strokes ?? []
+            downloadBoardPng(strokes, conversation.kind, conversation.id)
+          }}
           onClose={onClose}
         />
         <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">

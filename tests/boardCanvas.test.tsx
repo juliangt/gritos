@@ -7,6 +7,7 @@ import { BoardPanel } from '../src/components/board/BoardCanvas'
 import * as manager from '../src/lib/p2p/roomManager'
 import { getBoardSnapshot } from '../src/lib/p2p/roomManager'
 import { BOARD_PICKER_COLORS } from '../src/lib/p2p/board'
+import { downloadBoardPng } from '../src/lib/boardExport'
 import { installFakeTrystero, type FakeTrysteroRoom } from './fakeTrystero'
 import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
 
@@ -24,9 +25,26 @@ import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
  * picker position (clicks emit the underlying palette index), 40×40 px
  * swatches in an overflow-safe radiogroup, and the compact undo/clear
  * visible labels behind their full accessible names.
+ * Issue #345 (task 2) — the tools-row PNG download button: only the
+ * `downloadBoardPng` entry point is mocked (everything else in the exporter
+ * stays real via `...actual`, so `paintBoardStroke` and the sheet geometry
+ * keep their pinned behavior above); the tests pin the accessible name, the
+ * compact "PNG" label, the hit-area floor, the honest empty-board disabled
+ * state and the committed-snapshot-only handoff (kind/id included — never
+ * the in-progress stroke).
  * jsdom: a recording canvas context, a stubbed canvas rect and a recording
  * ResizeObserver.
  */
+
+const { downloadBoardPngMock } = vi.hoisted(() => ({ downloadBoardPngMock: vi.fn() }))
+
+vi.mock('../src/lib/boardExport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/boardExport')>()
+  return { ...actual, downloadBoardPng: downloadBoardPngMock }
+})
+
+/** The mocked exporter entry point (typed assertion surface). */
+const downloadPng = vi.mocked(downloadBoardPng)
 
 let fake: ReturnType<typeof installFakeTrystero>
 
@@ -514,5 +532,112 @@ describe('board tools compact picker and labels (issue #318, task 4)', () => {
     expect(clear).toHaveAttribute('aria-label', 'Clear my strokes')
     expect(clear).toHaveTextContent('Clear')
     expect(clear.textContent).not.toContain('my strokes')
+  })
+})
+
+describe('board PNG download button (issue #345, task 2)', () => {
+  beforeEach(() => {
+    downloadPng.mockClear()
+  })
+
+  it('renders grouped with undo/clear: the full accessible name, the compact PNG label and the hit-area floor', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+
+    // aria-label wins the accessible name; the visible label stays compact.
+    const download = screen.getByRole('button', { name: 'Download the board as a PNG image' })
+    expect(download).toHaveAttribute('aria-label', 'Download the board as a PNG image')
+    expect(download).toHaveAttribute('title', 'Download the board as a PNG image')
+    expect(download).toHaveTextContent('PNG')
+    expect(download.textContent).not.toContain('Download the board')
+    // The shared ACTION_AREA hit-area floor, exactly like undo/clear.
+    expect(download.className).toContain('inline-flex')
+    expect(download.className).toContain('min-h-10')
+    expect(download.className).toContain('items-center')
+    // Same secondary styling family as the undo/clear group it sits with;
+    // nothing renders calls the exporter — only a click does (pinned below).
+    expect(downloadPng).not.toHaveBeenCalled()
+  })
+
+  it('is honestly disabled on an empty board and enables once strokes commit', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+    const download = screen.getByRole('button', { name: 'Download the board as a PNG image' })
+    // Nothing committed = nothing to export.
+    expect(screen.getByRole('status')).toHaveTextContent('0 strokes')
+    expect(download).toBeDisabled()
+
+    // Commit one stroke through the real pointer pipeline.
+    const canvas = screen.getByRole('img', { name: 'Shared board' })
+    stubRect(canvas)
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, clientX: 100, clientY: 80 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, isPrimary: true, clientX: 160, clientY: 120 })
+    await Promise.resolve()
+
+    expect(getBoardSnapshot(roomId)?.strokes).toHaveLength(1)
+    expect(screen.getByRole('status')).toHaveTextContent('1 strokes')
+    expect(download).toBeEnabled()
+  })
+
+  it('hands the exporter exactly the committed snapshot strokes plus the kind/id — never the in-progress stroke', async () => {
+    const { roomId } = await joinRoomWithCanvas()
+    render(
+      <BoardPanel
+        conversation={{ kind: 'room', id: roomId }}
+        ariaLabel="Shared board"
+        open={true}
+        onClose={() => {}}
+      />,
+    )
+    const canvas = screen.getByRole('img', { name: 'Shared board' })
+    stubRect(canvas)
+
+    // Commit one stroke through the real pointer pipeline.
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, clientX: 100, clientY: 80 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, isPrimary: true, clientX: 160, clientY: 120 })
+    await Promise.resolve()
+
+    // Start a second stroke and leave it IN PROGRESS (pointerdown without
+    // pointerup — the local accumulator, outside any snapshot).
+    fireEvent.pointerDown(canvas, { pointerId: 1, isPrimary: true, clientX: 300, clientY: 200 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download the board as a PNG image' }))
+    expect(downloadPng).toHaveBeenCalledTimes(1)
+
+    // EXACTLY the committed snapshot: same length and contents as the
+    // engine's snapshot — the in-progress accumulator never rides along.
+    const snapshot = getBoardSnapshot(roomId)
+    expect(snapshot?.strokes).toHaveLength(1)
+    const [strokes, kind, id] = downloadPng.mock.calls[0] ?? []
+    expect(strokes).toEqual(snapshot?.strokes)
+    expect(strokes).toHaveLength(1)
+    // The stroke fixture matches the committed one (an authored, done
+    // upsert), not the pending gesture.
+    expect(strokes?.[0]).toMatchObject({
+      author: manager.getSelfPeerId(),
+      done: true,
+    })
+    expect(strokes?.[0]?.id).toBe(snapshot?.strokes[0]?.id)
+    // The conversation descriptor passes straight through (the kind unions
+    // are the identical four-member table — tsc pins the mapping).
+    expect(kind).toBe('room')
+    expect(id).toBe(roomId)
+
+    // Only the click downloads — the draws and renders never touch the exporter.
+    expect(downloadPng).toHaveBeenCalledTimes(1)
   })
 })
