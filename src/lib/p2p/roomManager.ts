@@ -6537,6 +6537,104 @@ function resolveCallTransportHost(peerId: string): CallTransportHost | null {
 }
 
 // ---------------------------------------------------------------------------
+// Call counters in the stats engine (issue #342, task 3) — event-driven
+// observation at the EXISTING call folds (R2/R4/R5: memory-only counters in
+// the conversation folds, gated by the HUD switch, zero wire additions)
+// ---------------------------------------------------------------------------
+
+/**
+ * The stats fold a call's transitions attribute to (issue #342): the room
+ * adapter's `room:<roomId>` host id maps to the room's fold key; every
+ * other host id (the signal swarm registers `'signal'`) IS a fold key.
+ */
+function callStatsFoldKey(host: CallTransportHost): string {
+  return host.id.startsWith('room:') ? host.id.slice('room:'.length) : host.id
+}
+
+/**
+ * Folds one call-stats event into the transport conversation's counters.
+ * The R4 gate (HUD off → a boolean check, nothing else) lives inside
+ * `noteStatsWireEvent`; R5 — pure observation, nothing here touches the
+ * wire.
+ */
+function noteCallStatsEvent(host: CallTransportHost | undefined, event: StatsEvent): void {
+  if (host === undefined) return
+  noteStatsWireEvent(callStatsFoldKey(host), event)
+}
+
+/**
+ * Folds one call END into the stats counters (issue #342, task 3). The
+ * end-reason → counter mapping below follows the engine's OWN transition
+ * folds as ground truth (the CallBar end-reason switch renders exactly
+ * these buckets):
+ *
+ * - a fold that ends an ACTIVE session adds ONLY its measured talk time
+ *   (`endedAt − activeAt`, both stamps exist or nothing is emitted — R3):
+ *   the double-count guard — an answered call that later drops counts as
+ *   answered + talk time, never failed; a completed call's hang-up adds no
+ *   outcome counter on top.
+ * - endReason `'failed'` from a pre-active phase (ring/connect: peer
+ *   departure, transport teardown, ICE failure) → the failed counter.
+ * - endReason `'timeout'` → missed: the engine stamps it ONLY on the
+ *   caller's unanswered ring (`fireRingTimeout` — the one producer of the
+ *   `'timeout'` end reason).
+ * - endReason `'declined' | 'busy' | 'unsupported'` → declined: these are
+ *   the `call-decline` payload literals, so the engine can PROVE the
+ *   explicit remote refusal of our outbound ring — all three count as the
+ *   declines they are.
+ * - endReason `'hung-up'` (or none) from a pre-active phase: the local user
+ *   hung up their own ring / the handshake — no refusal, no unanswered
+ *   inbound ring, no engine failure, so NO outcome counter (the engine's
+ *   `'cancelled'` vocabulary is deliberately never an end reason; the
+ *   callee's side of that same abort counts the missed half). A
+ *   never-active call adds no talk time either.
+ *
+ * Placement/answer transitions are NOT endings and count separately:
+ * `call-placed` at placeCall's invite fold, `call-answered` at the
+ * media-established fold of an inbound session. Engine-automatic answers
+ * (the cross-peer busy sweep, the cooldown drop) and refused placements
+ * (`'no-peer'`/`'media-unavailable'`/`'in-call'`/`'cooldown'`) fold no
+ * session and count nothing — the local user made no measurable call
+ * decision.
+ */
+function noteCallStatsSessionEnd(
+  host: CallTransportHost | undefined,
+  before: CallSession,
+  after: CallSession,
+): void {
+  // Only a fold that actually ENDED a live session counts — a no-op fold
+  // (a stale or late payload the reducer ignored) is not a transition.
+  if (!isLiveCallPhase(before.phase) || after.phase !== 'ended') return
+  if (before.phase === 'active') {
+    const { activeAt } = before
+    const { endedAt } = after
+    // Both stamps or nothing: a live call contributes no time until it
+    // ends, and a call without its stamps contributes no guess (R3).
+    if (activeAt === null || endedAt === null) return
+    noteCallStatsEvent(host, { kind: 'call-ended', talkMs: endedAt - activeAt })
+    return
+  }
+  switch (after.endReason) {
+    case 'failed':
+      noteCallStatsEvent(host, { kind: 'call-failed' })
+      break
+    case 'timeout':
+      // The engine's one 'timeout' producer is the caller's unanswered ring.
+      noteCallStatsEvent(host, { kind: 'call-missed' })
+      break
+    case 'declined':
+    case 'busy':
+    case 'unsupported':
+      // The payload reason IS the end reason — a proven explicit refusal.
+      noteCallStatsEvent(host, { kind: 'call-declined' })
+      break
+    default:
+      // 'hung-up' before media established — no outcome bucket (see above).
+      break
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Engine API — the send-side seams the UI (task 5) consumes
 // ---------------------------------------------------------------------------
 
@@ -6592,6 +6690,9 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
   callMedia.set(peerId, { local, remote: null, videoSender: null })
   callHints.delete(peerId)
   host.sendCallAction('call-invite', { callId, media } satisfies CallInvitePayload, peerId)
+  // Issue #342 (task 3) — the placed counter: the invite folded AND crossed
+  // the wire (a refused placement folds no session and counts nothing).
+  noteCallStatsEvent(host, { kind: 'call-placed' })
   callTimers.set(
     peerId,
     setTimeout(() => {
@@ -6609,7 +6710,12 @@ function fireRingTimeout(peerId: string, callId: string): void {
   if (session === undefined || session.callId !== callId || session.phase !== 'ringing-out') return
   const now = Date.now()
   const next = reduceCallSession(session, { kind: 'ring-timeout', at: now }, now)
-  if (next !== null && next !== session) callSessions.set(peerId, next)
+  if (next !== null && next !== session) {
+    callSessions.set(peerId, next)
+    // Issue #342 (task 3) — the caller's unanswered ring: the engine's one
+    // 'timeout' end reason maps to the missed counter.
+    noteCallStatsSessionEnd(callConnections.get(peerId), session, next)
+  }
   // The stale ring is dismissed honestly: `call-cancel` rides the wire (the
   // callee's card disappears even on a build without its own ring expiry)
   // and the hint is recorded for the caller's UI — task 4 renders the
@@ -6652,6 +6758,10 @@ export async function acceptCall(peerId: string): Promise<boolean> {
       { callId: session.callId, reason: 'unsupported' } satisfies CallDeclinePayload,
       peerId,
     )
+    // Issue #342 (task 3) — a decline-sent is a decline (the engine's own
+    // rule for this path): the capture failure counts as the explicit
+    // 'unsupported' refusal it just sent, not as a missed or failed call.
+    noteCallStatsEvent(host, { kind: 'call-declined' })
     callCooldowns.set(peerId, noteDecline(callCooldowns.get(peerId) ?? null, now))
     clearCallTimersAndMedia(peerId)
     callSessions.delete(peerId)
@@ -6697,6 +6807,8 @@ export function declineCall(peerId: string, reason: CallDeclineReason): boolean 
     { callId: session.callId, reason } satisfies CallDeclinePayload,
     peerId,
   )
+  // Issue #342 (task 3) — the local user's explicit refusal of an inbound ring.
+  noteCallStatsEvent(host, { kind: 'call-declined' })
   callCooldowns.set(peerId, noteDecline(callCooldowns.get(peerId) ?? null, now))
   clearCallTimersAndMedia(peerId)
   callSessions.delete(peerId)
@@ -6989,6 +7101,10 @@ function fireInboundRingExpiry(peerId: string, callId: string): void {
   callTimers.delete(peerId)
   const session = callSessions.get(peerId)
   if (session === undefined || session.callId !== callId || session.phase !== 'ringing-in') return
+  // Issue #342 (task 3) — the inbound ring expired unanswered: the card
+  // disappears without a trace, so the missed counter is the one honest
+  // trace the stats keep of it.
+  noteCallStatsEvent(callConnections.get(peerId), { kind: 'call-missed' })
   callSessions.delete(peerId)
   callConnections.delete(peerId)
   notifyCallListeners()
@@ -7056,6 +7172,10 @@ function foldCallDecline(peerId: string, payload: CallDeclinePayload): void {
   )
   if (next === null || next === current) return
   callSessions.set(peerId, next)
+  // Issue #342 (task 3) — the remote's explicit refusal of our outbound ring:
+  // the payload reason ('declined' | 'busy' | 'unsupported') IS the end
+  // reason, so the engine can prove the decline.
+  noteCallStatsSessionEnd(callConnections.get(peerId), current, next)
   callCooldowns.set(peerId, noteDecline(callCooldowns.get(peerId) ?? null, now))
   clearCallTimersAndMedia(peerId)
   notifyCallListeners()
@@ -7083,6 +7203,10 @@ function foldCallCancel(peerId: string, payload: CallCancelPayload): void {
   const now = Date.now()
   const next = reduceCallSession(current, { kind: 'cancel-received', at: now }, now)
   if (next === current) return
+  // Issue #342 (task 3) — the caller aborted before an answer: the callee's
+  // honest view of that ring is a missed call (a cancelled ring leaves no
+  // session, so the event carries the whole fact).
+  noteCallStatsEvent(callConnections.get(peerId), { kind: 'call-missed' })
   clearCallTimersAndMedia(peerId)
   callSessions.delete(peerId)
   notifyCallListeners()
@@ -7108,7 +7232,12 @@ function foldCallHangup(peerId: string, payload: CallHangupPayload): void {
   if (current === undefined || current.callId !== payload.callId) return
   const now = Date.now()
   const next = reduceCallSession(current, { kind: 'hangup-received', at: now }, now)
-  if (next !== null && next !== current) callSessions.set(peerId, next)
+  if (next !== null && next !== current) {
+    callSessions.set(peerId, next)
+    // Issue #342 (task 3) — an active call ended by the peer's hang-up adds
+    // its measured talk time; a pre-active hang-up adds nothing.
+    noteCallStatsSessionEnd(callConnections.get(peerId), current, next)
+  }
   clearCallTimersAndMedia(peerId)
   notifyCallListeners()
 }
@@ -7307,6 +7436,13 @@ function tryFoldCallMediaEstablished(peerId: string): void {
   const next = reduceCallSession(session, { kind: 'media-established', at: now }, now)
   if (next === null || next === session) return
   callSessions.set(peerId, next)
+  // Issue #342 (task 3) — the honest "answered": media established both
+  // ways on an INBOUND call. An accept whose media never establishes is not
+  // an answer (it counts as failed if it dies connecting); the outbound
+  // half of the handshake counts as placed at the invite.
+  if (next.direction === 'in') {
+    noteCallStatsEvent(callConnections.get(peerId), { kind: 'call-answered' })
+  }
   ensureCallLadder(peerId, next.grantedMedia)
   startCallStatsLoop(peerId)
   applyEffectiveCallTier(peerId)
@@ -7570,7 +7706,13 @@ function endCallLocally(peerId: string, fold: 'local-hangup' | 'call-failed' | n
     if (session !== undefined) {
       const now = Date.now()
       const next = reduceCallSession(session, { kind: fold, at: now }, now)
-      if (next !== null && next !== session) callSessions.set(peerId, next)
+      if (next !== null && next !== session) {
+        callSessions.set(peerId, next)
+        // Issue #342 (task 3) — an active call adds its measured talk time
+        // on ANY later end (a mid-call drop is an ended conversation, not a
+        // second outcome); a pre-active 'call-failed' counts the failed row.
+        noteCallStatsSessionEnd(callConnections.get(peerId), session, next)
+      }
     }
   }
   clearCallTimersAndMedia(peerId)
@@ -7722,9 +7864,6 @@ function teardownConnection(connection: RoomInternals): void {
   // connection and its active transfers fail locally (no file-abort: the
   // channels are going away).
   roomTornDown(connection.roomId)
-  // Issue #321 (task 2, R2) — the room's stats fold (counters + per-peer
-  // wire readings) dies with the conversation in the same sweep.
-  statsRoomTornDown(connection.roomId)
   // Issue #300 (spec §12.7, R2) — the board is memory-only per conversation:
   // it dies with the connection here (leave, the panic wipe, test reset all
   // run this pass), joining the same sweep as the file-transfer host. The
@@ -7763,6 +7902,13 @@ function teardownConnection(connection: RoomInternals): void {
   // packets to a departing transport. The room's inbound-stream subscription
   // detaches too.
   endCallsBoundToConnection(connection)
+  // Issue #321 (task 2, R2) — the room's stats fold (counters + per-peer
+  // wire readings) dies with the conversation in the same sweep. Issue #342
+  // (task 3) — AFTER the bound calls' 'call-failed'/talk-time folds above,
+  // so the endings land in the dying fold instead of resurrecting a deleted
+  // one (the file-transfer host's ending-first order at the top of this
+  // pass).
+  statsRoomTornDown(connection.roomId)
   // Issue #142 — 0.27 subscriptions detach through their handles (the old
   // null-assignable listener properties are gone). Issue #295 — the room's
   // onError subscription detaches the same way: no diagnostics fire for a

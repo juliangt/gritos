@@ -34,6 +34,13 @@
  * event-driven facts: zero after no events is honest. Wire bytes are the
  * opposite: they need a determinable selected candidate pair, and no
  * reading at all is omitted rather than rendered as a zero.
+ *
+ * Issue #342 (task 3) extends the union with the session CALL counters,
+ * folded where the engine already folds call transitions (roomManager's
+ * shared call folds): one outcome event per call end at most (placed /
+ * answered are the placement/answer transitions, not endings), and talk
+ * time is summed ONLY over calls that were active, as the measured
+ * `endedAt − activeAt` — no stamps, no fact (R3; never a guess).
  */
 
 import { formatFileSize } from '../fileSize'
@@ -67,6 +74,27 @@ export type StatsEvent =
   | { readonly kind: 'file-aborted' }
   /** One file transfer ended in a failure (crypto, size, stall, ...). */
   | { readonly kind: 'file-failed' }
+  // Issue #342 (task 3) — the session call counters. Each event is ONE call
+  // transition the engine already folds; the outcome events are mutually
+  // exclusive per call end (the engine's mapping comment in roomManager is
+  // the ground truth), and `call-ended` carries the measured talk time.
+  /** One call placed by this peer (the outbound invite folded and sent). */
+  | { readonly kind: 'call-placed' }
+  /** One inbound call actually ANSWERED — media established both ways. */
+  | { readonly kind: 'call-answered' }
+  /** One call explicitly declined (the local user's refusal, or the remote's explicit refusal of our outbound ring). */
+  | { readonly kind: 'call-declined' }
+  /** One unanswered ring (an inbound ring expired or was cancelled before an answer; the caller's own ring timing out). */
+  | { readonly kind: 'call-missed' }
+  /** One call that ended in the engine's failure bucket before media established. */
+  | { readonly kind: 'call-failed' }
+  /**
+   * One call that had been ACTIVE ended, with its measured talk time in
+   * milliseconds (`endedAt − activeAt`, the same unit as the snapshot's
+   * `uptimeMs`). A talk time that is not a real non-negative integer drops
+   * the event whole — half a measurement is not a fact.
+   */
+  | { readonly kind: 'call-ended'; readonly talkMs: number }
 
 /**
  * The session's counters, as a plain snapshot (never a store row, never
@@ -76,6 +104,17 @@ export type StatsEvent =
  * COMPLETED transfers only — aborted/failed transfers are counted as
  * transfers and contribute no bytes (a partial byte attribution would be a
  * guess).
+ *
+ * Issue #342 (task 3) — the call counters follow the same event-driven-fact
+ * discipline: `callsPlaced`/`callsAnswered` count the placement/answer
+ * transitions, `callsDeclined`/`callsMissed`/`callsFailed` are mutually
+ * exclusive outcome buckets (exactly one per call end — the engine's
+ * end-reason mapping in roomManager documents the proven cases), and
+ * `callsTalkMs` sums `endedAt − activeAt` over calls that reached the
+ * active phase, in the same millisecond unit the snapshot's `uptimeMs`
+ * uses. A call still live contributes nothing until it ends, and a call
+ * that never stamped `activeAt` contributes no talk time (R3 — measured
+ * honesty, no guesses).
  */
 export interface StatsCounters {
   readonly messagesIn: number
@@ -90,6 +129,12 @@ export interface StatsCounters {
   readonly fileBytesReceived: number
   readonly filesAborted: number
   readonly filesFailed: number
+  readonly callsPlaced: number
+  readonly callsAnswered: number
+  readonly callsDeclined: number
+  readonly callsMissed: number
+  readonly callsFailed: number
+  readonly callsTalkMs: number
 }
 
 /** The zero counters a session starts from — zeros are facts, not guesses. */
@@ -107,6 +152,12 @@ export function emptyStatsCounters(): StatsCounters {
     fileBytesReceived: 0,
     filesAborted: 0,
     filesFailed: 0,
+    callsPlaced: 0,
+    callsAnswered: 0,
+    callsDeclined: 0,
+    callsMissed: 0,
+    callsFailed: 0,
+    callsTalkMs: 0,
   }
 }
 
@@ -114,8 +165,9 @@ export function emptyStatsCounters(): StatsCounters {
  * Folds one event into the counters and returns a NEW plain snapshot (pure
  * fold — the input is never mutated, the engine decides where snapshots
  * live). A malformed event — non-object, unknown kind, non-boolean `dm`,
- * bytes that are not a real byte count — drops WHOLE and the counters come
- * back unchanged: a count without its measured bytes would be a half-fact.
+ * bytes or talk milliseconds that are not a real counted unit — drops WHOLE
+ * and the counters come back unchanged: a count without its measured bytes
+ * (or a talk time without its measurement) would be a half-fact.
  */
 export function reduceStats(counters: StatsCounters, event: StatsEvent): StatsCounters {
   if (event === null || typeof event !== 'object') return counters
@@ -141,7 +193,7 @@ export function reduceStats(counters: StatsCounters, event: StatsEvent): StatsCo
     case 'control-out':
       return { ...counters, controlOut: counters.controlOut + 1 }
     case 'file-sent': {
-      if (!isValidByteCount(event.bytes)) return counters
+      if (!isValidCount(event.bytes)) return counters
       return {
         ...counters,
         filesSent: counters.filesSent + 1,
@@ -149,7 +201,7 @@ export function reduceStats(counters: StatsCounters, event: StatsEvent): StatsCo
       }
     }
     case 'file-received': {
-      if (!isValidByteCount(event.bytes)) return counters
+      if (!isValidCount(event.bytes)) return counters
       return {
         ...counters,
         filesReceived: counters.filesReceived + 1,
@@ -160,6 +212,25 @@ export function reduceStats(counters: StatsCounters, event: StatsEvent): StatsCo
       return { ...counters, filesAborted: counters.filesAborted + 1 }
     case 'file-failed':
       return { ...counters, filesFailed: counters.filesFailed + 1 }
+    // Issue #342 (task 3) — the call counters. The four outcome events are
+    // bare facts (the engine emits at most one per call end); the talk-time
+    // event validates its measurement whole — a talk time that is not a
+    // real non-negative integer drops the event (no count, no time), the
+    // same never-a-half-fact rule as the byte counters.
+    case 'call-placed':
+      return { ...counters, callsPlaced: counters.callsPlaced + 1 }
+    case 'call-answered':
+      return { ...counters, callsAnswered: counters.callsAnswered + 1 }
+    case 'call-declined':
+      return { ...counters, callsDeclined: counters.callsDeclined + 1 }
+    case 'call-missed':
+      return { ...counters, callsMissed: counters.callsMissed + 1 }
+    case 'call-failed':
+      return { ...counters, callsFailed: counters.callsFailed + 1 }
+    case 'call-ended': {
+      if (!isValidCount(event.talkMs)) return counters
+      return { ...counters, callsTalkMs: counters.callsTalkMs + event.talkMs }
+    }
     default:
       return counters
   }
@@ -181,6 +252,12 @@ export function summarizeCounters(counterSets: Iterable<StatsCounters>): StatsCo
     total.fileBytesReceived += set.fileBytesReceived
     total.filesAborted += set.filesAborted
     total.filesFailed += set.filesFailed
+    total.callsPlaced += set.callsPlaced
+    total.callsAnswered += set.callsAnswered
+    total.callsDeclined += set.callsDeclined
+    total.callsMissed += set.callsMissed
+    total.callsFailed += set.callsFailed
+    total.callsTalkMs += set.callsTalkMs
   }
   return total
 }
@@ -212,8 +289,8 @@ export interface WireBytesSummary {
   readonly reset: boolean
 }
 
-/** A real byte count: an integer ≥ 0 (`Number.isInteger` excludes NaN/∞). */
-function isValidByteCount(value: unknown): value is number {
+/** A real counted unit (bytes, talk milliseconds): an integer ≥ 0 (`Number.isInteger` excludes NaN/∞). */
+function isValidCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
@@ -306,12 +383,12 @@ export function parseWireBytes(
   }
   if (pair === undefined) return undefined
   const { bytesSent, bytesReceived } = pair.entry
-  if (!isValidByteCount(bytesSent) || !isValidByteCount(bytesReceived)) return undefined
+  if (!isValidCount(bytesSent) || !isValidCount(bytesReceived)) return undefined
   const hasPrevious =
     previous !== null &&
     previous !== undefined &&
-    isValidByteCount(previous.bytesSent) &&
-    isValidByteCount(previous.bytesReceived)
+    isValidCount(previous.bytesSent) &&
+    isValidCount(previous.bytesReceived)
   if (hasPrevious && (bytesSent < previous.bytesSent || bytesReceived < previous.bytesReceived)) {
     return { bytesSent, bytesReceived, reset: true }
   }
@@ -334,7 +411,7 @@ export function summarizeWireBytes(
   let reset = false
   for (const sample of samples) {
     if (sample === null || sample === undefined) continue
-    if (!isValidByteCount(sample.bytesSent) || !isValidByteCount(sample.bytesReceived)) continue
+    if (!isValidCount(sample.bytesSent) || !isValidCount(sample.bytesReceived)) continue
     bytesSent += sample.bytesSent
     bytesReceived += sample.bytesReceived
     counted = true
@@ -464,6 +541,6 @@ export function aggregateStats(
  * `undefined` so the UI omits the fact instead of rendering a guessed `0 B`.
  */
 export function formatByteCount(bytes: unknown): string | undefined {
-  if (!isValidByteCount(bytes)) return undefined
+  if (!isValidCount(bytes)) return undefined
   return formatFileSize(bytes)
 }

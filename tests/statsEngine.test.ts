@@ -3,6 +3,7 @@ import type { PeerInfo } from '@trystero-p2p/nostr'
 import * as manager from '../src/lib/p2p/roomManager'
 import * as files from '../src/lib/p2p/fileTransfer'
 import type { FileMeta } from '../src/lib/p2p/fileTransfer'
+import { RING_TIMEOUT_MS } from '../src/lib/p2p/call'
 import {
   isSignalChannelJoined,
   resetSignalChannelForTests,
@@ -21,6 +22,7 @@ import {
   type FakeTrysteroRoom,
 } from './fakeTrystero'
 import { emptyStatsCounters } from '../src/lib/p2p/statsHud'
+import { useAppStore } from '../src/stores/useAppStore'
 
 /**
  * Issue #321 (task 2) — the engine instrumentation, driven over the fake
@@ -513,6 +515,348 @@ describe('file counters (issue #321 task 2, the §12.4 records)', () => {
     // conversation, so nothing lingers in the totals either.
     expect(s.rooms[roomId]).toBeUndefined()
     expect(s.counters.filesFailed).toBe(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Call counters (issue #342, task 3 — the call-transition folds)
+// ---------------------------------------------------------------------------
+
+/**
+ * The call half of the stats engine, driven over the fakeTrystero mesh + a
+ * fake media factory (the callEngine suite's mold, fake timers so the ring
+ * timeouts fire on the mocked clock and the talk-time stamps are exact):
+ * every transition class lands EXACTLY ONE call counter with the others at
+ * zero, a completed call adds exactly `endedAt − activeAt` of talk time, a
+ * call that never reached active adds none, the HUD-off gate keeps every
+ * call transition silent, and the sweep passes drop the call counters with
+ * the fold they live in (R2 — no counter outlives its conversation).
+ */
+
+/** The six call counters, read out of a stats snapshot for exact rows. */
+function callCounters(): {
+  callsPlaced: number
+  callsAnswered: number
+  callsDeclined: number
+  callsMissed: number
+  callsFailed: number
+  callsTalkMs: number
+} {
+  const { counters } = manager.getStatsSnapshot()
+  return {
+    callsPlaced: counters.callsPlaced,
+    callsAnswered: counters.callsAnswered,
+    callsDeclined: counters.callsDeclined,
+    callsMissed: counters.callsMissed,
+    callsFailed: counters.callsFailed,
+    callsTalkMs: counters.callsTalkMs,
+  }
+}
+
+const ZERO_CALL_COUNTERS = {
+  callsPlaced: 0,
+  callsAnswered: 0,
+  callsDeclined: 0,
+  callsMissed: 0,
+  callsFailed: 0,
+  callsTalkMs: 0,
+}
+
+interface FakeCallTrack {
+  kind: 'audio' | 'video'
+  enabled: boolean
+  stop: ReturnType<typeof vi.fn>
+}
+
+/** A structural MediaStream fake covering the surface the engine touches. */
+function makeFakeCallStream(kinds: ('audio' | 'video')[]): MediaStream {
+  const tracks: FakeCallTrack[] = kinds.map((kind) => ({ kind, enabled: true, stop: vi.fn() }))
+  const byKind = (kind: 'audio' | 'video') => tracks.filter((track) => track.kind === kind)
+  return {
+    getTracks: () => [...tracks],
+    getAudioTracks: () => byKind('audio'),
+    getVideoTracks: () => byKind('video'),
+    addTrack: () => {},
+    removeTrack: () => {},
+  } as unknown as MediaStream
+}
+
+/** Installs the fake capture factory (the R8 gesture seam). */
+function installFakeCallMedia(): void {
+  manager.setCallMediaStreamFactory((async (constraints: { audio: boolean; video: boolean }) => {
+    const kinds: ('audio' | 'video')[] = []
+    if (constraints.audio) kinds.push('audio')
+    if (constraints.video) kinds.push('video')
+    return makeFakeCallStream(kinds)
+  }) as unknown as manager.CallMediaStreamFactory)
+}
+
+/** Places a call and refuses everything else, so rows read as facts. */
+async function placeCallOk(room: FakeTrysteroRoom, peerId: string): Promise<string> {
+  const outcome = await manager.placeCall(peerId, 'audio')
+  if (!outcome.ok) throw new Error(`placeCall refused: ${outcome.reason}`)
+  const sends = room.action('call-invite').sends
+  const last = sends[sends.length - 1]
+  if (last === undefined) throw new Error('no call-invite send recorded')
+  return (last.data as { callId: string }).callId
+}
+
+/** Joins a room with peer A introduced (keys landed) and the gate ON. */
+async function joinReady(
+  name = 'lobby',
+): Promise<{ roomId: string; room: FakeTrysteroRoom; peerId: string }> {
+  const connection = await manager.joinRoom(name)
+  const room = lastRoom()
+  await fakePeerJoins(room, A, { nick: 'zorro-bravo' })
+  // The keys landing signal is the store row (the callEngine suite's mold):
+  // vi.waitFor pumps the fake-timer clock while the real crypto tail lands.
+  await vi.waitFor(
+    () =>
+      expect(
+        Object.values(useAppStore.getState().rooms)
+          .flatMap((roomState) => roomState.peers)
+          .find((stored) => stored.id === A.id)?.fingerprint,
+      ).toBe(A.fingerprint),
+    { timeout: 5_000 },
+  )
+  manager.setStatsHudEnabled(true)
+  return { roomId: connection.roomId, room, peerId: A.id }
+}
+
+/** Drives an INBOUND call all the way to the active phase. */
+async function establishInboundActiveCall(
+  room: FakeTrysteroRoom,
+  peerId: string,
+  callId: string,
+): Promise<void> {
+  room.receive('call-invite', { callId, media: 'audio' }, peerId)
+  expect(await manager.acceptCall(peerId)).toBe(true)
+  room.peerStream(makeFakeCallStream(['audio']), peerId, { callId, kind: 'call' })
+  expect(manager.getCallSnapshot().sessions[peerId]?.phase).toBe('active')
+}
+
+describe('call counters (issue #342, task 3)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    installFakeCallMedia()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** One transition class per row — exactly one counter, others at zero. */
+  const transitions: {
+    name: string
+    drive: (room: FakeTrysteroRoom, peerId: string) => Promise<void>
+    expected: Partial<ReturnType<typeof callCounters>>
+  }[] = [
+    {
+      name: 'placing an outbound call counts placed (only)',
+      drive: async (room, peerId) => {
+        await placeCallOk(room, peerId)
+      },
+      expected: { callsPlaced: 1 },
+    },
+    {
+      name: 'the remote declining the outbound ring counts declined on top of placed',
+      drive: async (room, peerId) => {
+        const callId = await placeCallOk(room, peerId)
+        room.receive('call-decline', { callId, reason: 'declined' }, peerId)
+      },
+      expected: { callsPlaced: 1, callsDeclined: 1 },
+    },
+    {
+      name: 'my decline of an inbound ring counts declined (only)',
+      drive: async (room, peerId) => {
+        room.receive('call-invite', { callId: 'call-in-1', media: 'audio' }, peerId)
+        expect(manager.declineCall(peerId, 'declined')).toBe(true)
+      },
+      expected: { callsDeclined: 1 },
+    },
+    {
+      name: 'the caller cancelling an inbound ring before an answer counts missed (only)',
+      drive: async (room, peerId) => {
+        room.receive('call-invite', { callId: 'call-in-2', media: 'audio' }, peerId)
+        room.receive('call-cancel', { callId: 'call-in-2' }, peerId)
+      },
+      expected: { callsMissed: 1 },
+    },
+    {
+      name: 'the caller-side ring timeout counts missed on top of placed',
+      drive: async (room, peerId) => {
+        await placeCallOk(room, peerId)
+        await vi.advanceTimersByTimeAsync(RING_TIMEOUT_MS)
+        expect(manager.getCallSnapshot().sessions[peerId]?.endReason).toBe('timeout')
+      },
+      expected: { callsPlaced: 1, callsMissed: 1 },
+    },
+    {
+      name: 'the callee-side ring expiry counts missed (only)',
+      drive: async (room, peerId) => {
+        room.receive('call-invite', { callId: 'call-in-3', media: 'audio' }, peerId)
+        await vi.advanceTimersByTimeAsync(RING_TIMEOUT_MS)
+        expect(manager.getCallSnapshot().sessions[peerId]).toBeUndefined()
+      },
+      expected: { callsMissed: 1 },
+    },
+    {
+      name: 'a peer departing mid-ring counts failed on top of placed',
+      drive: async (room, peerId) => {
+        await placeCallOk(room, peerId)
+        room.peerLeave(peerId)
+        expect(manager.getCallSnapshot().sessions[peerId]?.endReason).toBe('failed')
+      },
+      expected: { callsPlaced: 1, callsFailed: 1 },
+    },
+  ]
+
+  it.each(transitions)('$name', async ({ drive, expected }) => {
+    const { room, peerId } = await joinReady()
+    await drive(room, peerId)
+    expect(callCounters()).toEqual({ ...ZERO_CALL_COUNTERS, ...expected })
+    // The counters are not message counts — no chat traffic crossed here
+    // beyond the call payloads' control rows.
+    expect(manager.getStatsSnapshot().counters.messagesIn).toBe(0)
+    expect(manager.getStatsSnapshot().counters.messagesOut).toBe(0)
+  })
+
+  it('an inbound call answered and completed counts answered plus its exact talk time', async () => {
+    const { room, roomId, peerId } = await joinReady()
+    await establishInboundActiveCall(room, peerId, 'call-answer')
+    expect(callCounters().callsAnswered).toBe(1)
+    expect(callCounters().callsPlaced).toBe(0)
+    await vi.advanceTimersByTimeAsync(7_000)
+    expect(manager.hangupCall(peerId)).toBe(true)
+    expect(callCounters()).toEqual({
+      callsPlaced: 0,
+      callsAnswered: 1,
+      callsDeclined: 0,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 7_000,
+    })
+    // The room fold mirrors the session totals (same fold, one conversation).
+    expect(manager.getStatsSnapshot().rooms[roomId]?.counters.callsTalkMs).toBe(7_000)
+  })
+
+  it('a completed OUTBOUND call counts placed + talk time, never answered', async () => {
+    const { room, peerId } = await joinReady()
+    const callId = await placeCallOk(room, peerId)
+    room.receive('call-accept', { callId, media: 'audio' }, peerId)
+    room.peerStream(makeFakeCallStream(['audio']), peerId, { callId, kind: 'call' })
+    expect(manager.getCallSnapshot().sessions[peerId]?.phase).toBe('active')
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(manager.hangupCall(peerId)).toBe(true)
+    expect(callCounters()).toEqual({
+      callsPlaced: 1,
+      callsAnswered: 0,
+      callsDeclined: 0,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 4_000,
+    })
+  })
+
+  it('an answered call that later drops counts answered + talk time, never failed', async () => {
+    const { room, peerId } = await joinReady()
+    await establishInboundActiveCall(room, peerId, 'call-drop')
+    await vi.advanceTimersByTimeAsync(3_000)
+    room.peerLeave(peerId) // the mid-call drop folds 'failed' FROM active
+    expect(manager.getCallSnapshot().sessions[peerId]?.endReason).toBe('failed')
+    expect(callCounters()).toEqual({
+      callsPlaced: 0,
+      callsAnswered: 1,
+      callsDeclined: 0,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 3_000,
+    })
+  })
+
+  it('a call that never reached active adds no talk time; the zero stays a fact', async () => {
+    const { room, peerId } = await joinReady()
+    room.receive('call-invite', { callId: 'call-never', media: 'audio' }, peerId)
+    expect(manager.declineCall(peerId, 'declined')).toBe(true)
+    expect(callCounters()).toEqual({
+      callsPlaced: 0,
+      callsAnswered: 0,
+      callsDeclined: 1,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 0,
+    })
+  })
+
+  it('a zero-length active call renders 0 talk time as the fact it is', async () => {
+    const { room, peerId } = await joinReady()
+    await establishInboundActiveCall(room, peerId, 'call-instant')
+    expect(manager.hangupCall(peerId)).toBe(true)
+    expect(callCounters().callsTalkMs).toBe(0)
+    expect(callCounters().callsAnswered).toBe(1)
+  })
+
+  it('HUD off: every call transition folds nothing (no rows, no counters)', async () => {
+    await manager.joinRoom('lobby')
+    const room = lastRoom()
+    await fakePeerJoins(room, A, { nick: 'zorro-bravo' })
+    await vi.waitFor(
+      () =>
+        expect(
+          Object.values(useAppStore.getState().rooms)
+            .flatMap((roomState) => roomState.peers)
+            .find((stored) => stored.id === A.id)?.fingerprint,
+        ).toBe(A.fingerprint),
+      { timeout: 5_000 },
+    )
+    // The gate stays OFF (its default) for this whole test.
+    const callId = await placeCallOk(room, A.id) // placed
+    room.receive('call-decline', { callId, reason: 'declined' }, A.id) // declined
+    expect(manager.getCallSnapshot().sessions[A.id]?.endReason).toBe('declined')
+    await vi.advanceTimersByTimeAsync(60_001) // the decline cooldown lapses
+    room.receive('call-invite', { callId: 'call-off-2', media: 'audio' }, A.id)
+    room.receive('call-cancel', { callId: 'call-off-2' }, A.id) // missed
+    expect(manager.getCallSnapshot().sessions[A.id]).toBeUndefined()
+    const s = manager.getStatsSnapshot()
+    expect(s.counters).toEqual(emptyStatsCounters())
+    expect(s.rooms).toStrictEqual({})
+  })
+
+  it('room leave drops the call counters with the fold — even the teardown-induced ending (R2)', async () => {
+    const { roomId, room, peerId } = await joinReady()
+    await placeCallOk(room, peerId)
+    expect(callCounters().callsPlaced).toBe(1)
+    await manager.leaveRoom(roomId) // the bound call ends 'failed' locally
+    const s = manager.getStatsSnapshot()
+    // The fold is the unit of death: the teardown's 'call-failed' ending
+    // landed in the dying fold, so nothing resurrects afterwards.
+    expect(s.rooms).toStrictEqual({})
+    expect(s.counters.callsPlaced).toBe(0)
+    expect(s.counters.callsFailed).toBe(0)
+  })
+
+  it('the panic wipe clears the call counters with everything else (R2)', async () => {
+    const { room, peerId } = await joinReady()
+    await establishInboundActiveCall(room, peerId, 'call-panic')
+    expect(callCounters().callsAnswered).toBe(1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    manager.abortAllRooms()
+    const s = manager.getStatsSnapshot()
+    expect(s.rooms).toStrictEqual({})
+    expect(s.counters).toEqual(emptyStatsCounters())
+  })
+
+  it('identity regeneration clears the call counters and keeps the gate on (R2)', async () => {
+    const { room, peerId } = await joinReady()
+    await placeCallOk(room, peerId)
+    expect(callCounters().callsPlaced).toBe(1)
+    const regenerated = await manager.regenerateSessionIdentity()
+    expect(regenerated).not.toBeNull()
+    expect(manager.getStatsSnapshot().rooms).toStrictEqual({})
+    expect(callCounters().callsPlaced).toBe(0)
+    // The gate is a settings concern: regeneration is not one.
+    await placeCallOk(room, peerId)
+    expect(callCounters().callsPlaced).toBe(1)
   })
 })
 

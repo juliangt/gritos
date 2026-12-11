@@ -149,6 +149,99 @@ const counterCases: { name: string; events: StatsEvent[]; expected: Partial<Stat
     events: [{ kind: 'file-failed' }],
     expected: { filesFailed: 1, filesSent: 0, filesReceived: 0, filesAborted: 0 },
   },
+  // Issue #342 (task 3) — every call transition class lands exactly ONE
+  // counter, the others staying at zero (the outcome buckets are mutually
+  // exclusive per call end).
+  {
+    name: 'a placed call counts the placed counter only',
+    events: [{ kind: 'call-placed' }],
+    expected: {
+      callsPlaced: 1,
+      callsAnswered: 0,
+      callsDeclined: 0,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 0,
+    },
+  },
+  {
+    name: 'an answered call counts the answered counter only',
+    events: [{ kind: 'call-answered' }],
+    expected: {
+      callsPlaced: 0,
+      callsAnswered: 1,
+      callsDeclined: 0,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 0,
+    },
+  },
+  {
+    name: 'a declined call counts the declined counter only',
+    events: [{ kind: 'call-declined' }],
+    expected: {
+      callsPlaced: 0,
+      callsAnswered: 0,
+      callsDeclined: 1,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 0,
+    },
+  },
+  {
+    name: 'a missed call counts the missed counter only',
+    events: [{ kind: 'call-missed' }],
+    expected: {
+      callsPlaced: 0,
+      callsAnswered: 0,
+      callsDeclined: 0,
+      callsMissed: 1,
+      callsFailed: 0,
+      callsTalkMs: 0,
+    },
+  },
+  {
+    name: 'a failed call counts the failed counter only',
+    events: [{ kind: 'call-failed' }],
+    expected: {
+      callsPlaced: 0,
+      callsAnswered: 0,
+      callsDeclined: 0,
+      callsMissed: 0,
+      callsFailed: 1,
+      callsTalkMs: 0,
+    },
+  },
+  {
+    name: 'a completed call adds exactly its measured talk time (and no outcome counter)',
+    events: [{ kind: 'call-ended', talkMs: 30_000 }],
+    expected: {
+      callsPlaced: 0,
+      callsAnswered: 0,
+      callsDeclined: 0,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 30_000,
+    },
+  },
+  {
+    name: 'several completed calls sum their talk time',
+    events: [
+      { kind: 'call-ended', talkMs: 1_500 },
+      { kind: 'call-ended', talkMs: 500 },
+    ],
+    expected: { callsTalkMs: 2_000 },
+  },
+  {
+    name: 'a zero talk time renders as the fact it is (the field exists at 0)',
+    events: [{ kind: 'call-ended', talkMs: 0 }],
+    expected: { callsTalkMs: 0 },
+  },
+  {
+    name: 'call counters and message counters fold side by side without mixing',
+    events: [{ kind: 'call-placed' }, { kind: 'message-in', dm: false }, { kind: 'call-ended', talkMs: 10 }],
+    expected: { messagesIn: 1, callsPlaced: 1, callsTalkMs: 10 },
+  },
   {
     name: 'malformed dm flag drops the whole event (no count, no split)',
     events: [{ kind: 'message-in', dm: 'yes' } as unknown as StatsEvent],
@@ -185,6 +278,31 @@ const counterCases: { name: string; events: StatsEvent[]; expected: Partial<Stat
     expected: { filesSent: 0, fileBytesSent: 0 },
   },
   {
+    name: 'NaN talk time drops the call-ended event whole (no time, no count)',
+    events: [{ kind: 'call-ended', talkMs: Number.NaN } as unknown as StatsEvent],
+    expected: { callsTalkMs: 0 },
+  },
+  {
+    name: 'negative talk time drops the call-ended event whole',
+    events: [{ kind: 'call-ended', talkMs: -5 } as unknown as StatsEvent],
+    expected: { callsTalkMs: 0 },
+  },
+  {
+    name: 'fractional talk time drops the call-ended event whole',
+    events: [{ kind: 'call-ended', talkMs: 1.5 } as unknown as StatsEvent],
+    expected: { callsTalkMs: 0 },
+  },
+  {
+    name: 'string talk time drops the call-ended event whole',
+    events: [{ kind: 'call-ended', talkMs: '100' } as unknown as StatsEvent],
+    expected: { callsTalkMs: 0 },
+  },
+  {
+    name: 'missing talk time drops the call-ended event whole',
+    events: [{ kind: 'call-ended' } as unknown as StatsEvent],
+    expected: { callsTalkMs: 0 },
+  },
+  {
     name: 'unknown kind drops whole (the §7.3 discipline — never a partial accept)',
     events: [{ kind: 'mystery' } as unknown as StatsEvent],
     expected: { messagesIn: 0, controlIn: 0, filesSent: 0 },
@@ -215,6 +333,12 @@ describe('reduceStats (issue #321 task 1: event-driven counter fold)', () => {
       fileBytesReceived: 0,
       filesAborted: 0,
       filesFailed: 0,
+      callsPlaced: 0,
+      callsAnswered: 0,
+      callsDeclined: 0,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 0,
     })
   })
 
@@ -446,6 +570,12 @@ describe('summarizeCounters (issue #321: sum over rooms)', () => {
         fold({ kind: 'message-in', dm: false }, { kind: 'message-out', dm: false }),
         fold({ kind: 'control-out' }, { kind: 'file-sent', bytes: 300 }, { kind: 'file-aborted' }),
         fold({ kind: 'file-received', bytes: 700 }, { kind: 'file-failed' }),
+        fold(
+          { kind: 'call-placed' },
+          { kind: 'call-answered' },
+          { kind: 'call-ended', talkMs: 4_000 },
+        ),
+        fold({ kind: 'call-declined' }, { kind: 'call-missed' }, { kind: 'call-ended', talkMs: 1_000 }),
       ]),
     ).toEqual({
       messagesIn: 3,
@@ -460,6 +590,12 @@ describe('summarizeCounters (issue #321: sum over rooms)', () => {
       fileBytesReceived: 700,
       filesAborted: 1,
       filesFailed: 1,
+      callsPlaced: 1,
+      callsAnswered: 1,
+      callsDeclined: 1,
+      callsMissed: 1,
+      callsFailed: 0,
+      callsTalkMs: 5_000,
     })
   })
 
@@ -501,6 +637,12 @@ describe('aggregateStats (issue #321 task 1: the snapshot the HUD will read)', (
       fileBytesReceived: 0,
       filesAborted: 0,
       filesFailed: 0,
+      callsPlaced: 0,
+      callsAnswered: 0,
+      callsDeclined: 0,
+      callsMissed: 0,
+      callsFailed: 0,
+      callsTalkMs: 0,
     })
     expect(snapshot.rooms).toStrictEqual({
       'room-a': {
