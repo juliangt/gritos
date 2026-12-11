@@ -2033,8 +2033,13 @@ onHistRequest(respondToHistoryRequest)
  *
  * Returns whether the ask was accepted (dispatched or parked) — false for
  * an unknown room, an out-of-bounds `n` (parseHistReq is the single gate,
- * and a rejected ask consumes no budget) or an exhausted budget. Never
- * throws.
+ * and a rejected ask consumes no budget) or an exhausted budget. The ask
+ * itself stays fire-and-forget on the wire (no ack), but issue #347 (task
+ * 3) makes this boolean the UI's only feedback trigger: the ask card arms
+ * its transient "Asking the room for recent messages…" line exactly when
+ * this returns true, so a rejected ask — unknown room, out-of-bounds `n`
+ * or exhausted budget — leaves the card's slot with no line to show.
+ * Never throws.
  */
 export function requestHistory(roomId: string, n: number = MAX_HISTORY_REQUEST): boolean {
   const connection = connections.get(roomId)

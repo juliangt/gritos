@@ -9,12 +9,15 @@ import {
   MAX_HISTORY_REQUEST,
 } from '../src/lib/p2p/protocol'
 import {
+  HISTORY_ASK_RATE_CAP,
+  HISTORY_ASK_RATE_WINDOW_MS,
   HISTORY_RATE_CAP,
   HISTORY_REQ_RATE_CAP,
   MAX_RECOVERED_PER_JOIN,
 } from '../src/lib/p2p/roomManager'
 import { RECOVERED_SEPARATOR_TEXT } from '../src/lib/feed'
 import { HISTORY_ASK_TEXT, SHARE_HISTORY_LABEL } from '../src/components/settings/messages'
+import { en } from '../src/i18n/en'
 
 /**
  * Release guard for issue #102 (opt-in history gossip: late joiners request
@@ -40,7 +43,16 @@ import { HISTORY_ASK_TEXT, SHARE_HISTORY_LABEL } from '../src/components/setting
  *     `Message.recovered`, `Room.recoveredCount`/`historyAskDismissed`),
  *  6. spec §12 marks roadmap item 2 implemented and §9.5 folds forged
  *     history into the unauthenticated control plane, and
- *  7. the manual QA matrix ships in `docs/qa-checklist.md` (QA-102-1..11).
+ *  7. the manual QA matrix ships in `docs/qa-checklist.md` (QA-102-1..17).
+ *
+ * Issue #347 (docs phase, task 4) extends the pins to the new ask-card
+ * contract: the degraded-aware offer (a live, non-degraded peer is
+ * required — the card hides live when the last live peer degrades and
+ * re-offers on recovery), the receiver-side per-ask consent card (Share
+ * once / Always share / Ignore; the standing toggle untouched and still
+ * default-off; nothing is ever auto-answered) and the asker's honest
+ * feedback lines (asking… → recovered flow, "Nobody shared" after 10 s),
+ * with the consent default and every rate cap unchanged.
  *
  * The markdown files are read through vite's `?raw` transform (no `node:fs`
  * — the project deliberately ships no Node types), so the assertions run
@@ -150,14 +162,79 @@ describe('history gossip documentation (issue #102)', () => {
     expect(spec).toContain('labels provenance, not veracity')
   })
 
+  it('documents the degraded-aware offer: the ask card requires a live peer (issue #347)', () => {
+    expect(features).toContain('at least one LIVE peer')
+    // The D10 base stands, now tightened to liveness.
+    expect(features).toContain('a peerless room shows no card, since nobody could answer it')
+    expect(features).toContain('neither does a room whose every peer has degraded')
+    expect(features).toContain('marks a peer degraded after ~15 s of unanswered pings')
+    // Hide live on the last live peer's degradation; (re)offer on recovery.
+    expect(features).toContain('hides live when the last live peer degrades')
+    expect(features).toContain('re-offers when a degraded one recovers or a fresh live peer joins')
+  })
+
+  it('documents the receiver-side per-ask consent card with all three actions (issue #347)', () => {
+    // The prompt and the three buttons, quoted from the en dictionary.
+    expect(features).toContain(en['settings.historyShareAskText'])
+    expect(features).toContain(en['settings.historyShareAskOnce'])
+    expect(features).toContain(en['settings.historyShareAskAlways'])
+    expect(features).toContain(en['settings.historyShareAskIgnore'])
+    // Share once: answers that ask only, the standing toggle untouched.
+    expect(features).toContain('answers exactly that request, the setting untouched')
+    // Always share: flips the standing toggle on AND answers this ask.
+    expect(features).toContain('flips the standing toggle on AND answers this ask')
+    // Ignore: clears the card, answers nothing.
+    expect(features).toContain('clears the card, answers nothing')
+    // Nothing is ever auto-answered; the standing default is unchanged.
+    expect(features).toContain('nothing is ever auto-answered')
+    expect(features).toContain('the default is unchanged')
+  })
+
+  it('documents the asker feedback lines with the exact en dictionary copy (issue #347)', () => {
+    expect(features).toContain(en['settings.historyAskAsking'])
+    expect(features).toContain(en['settings.historyAskNobodyShared'])
+    // A recovered delivery collapses the line into the separator flow.
+    expect(features).toContain('collapses into the recovered-separator flow')
+    // 10 s of silence swaps it for the honest outcome, auto-clearing.
+    expect(features).toContain('10 s of silence swaps it for')
+    expect(features).toContain('auto-clearing 5 s later')
+    // A budget-blocked ask arms nothing.
+    expect(features).toContain('an ask blocked by the 1/min budget arms nothing')
+  })
+
+  it('keeps the consent default and every rate cap unchanged (issue #347)', () => {
+    expect(features).toContain('off by default')
+    // Ask-side politeness budget: 1 hist-req/min per room.
+    expect(HISTORY_ASK_RATE_CAP).toBe(1)
+    expect(HISTORY_ASK_RATE_WINDOW_MS).toBe(60_000)
+    // Receiver-side caps untouched: 1 req/min/peer, 6 batches/min/peer.
+    expect(HISTORY_REQ_RATE_CAP).toBe(1)
+    expect(HISTORY_RATE_CAP).toBe(6)
+    expect(spec).toContain(`${HISTORY_REQ_RATE_CAP} request/minute`)
+    expect(spec).toContain(`${HISTORY_RATE_CAP} batches per peer per minute`)
+    // The 50-caps survive untouched.
+    expect(features).toContain('at most the last 50 chat messages')
+    expect(features).toContain('capped at 50 per join session')
+    // The QA matrix still pins the ask-side budget wording.
+    expect(qaChecklist).toContain('1 `hist-req`/min per room on the ask side')
+  })
+
   it('ships the manual history-gossip matrix in docs/qa-checklist.md', () => {
     expect(qaChecklist).toContain('## Issue #102 — history gossip')
-    expect(qaChecklist.match(/QA-102-\d+/g) ?? []).toHaveLength(11)
-    for (let n = 1; n <= 11; n += 1) {
+    expect(qaChecklist.match(/QA-102-\d+/g) ?? []).toHaveLength(17)
+    for (let n = 1; n <= 17; n += 1) {
       expect(qaChecklist).toContain(`QA-102-${n}`)
     }
     expect(qaChecklist).toContain(RECOVERED_SEPARATOR_TEXT)
     expect(qaChecklist).toContain(HISTORY_ASK_TEXT)
     expect(qaChecklist).toContain(SHARE_HISTORY_LABEL)
+    // Issue #347 rows: the live-peer gate, the consent card with its three
+    // buttons, and both asker feedback lines, quoted from the dictionary.
+    expect(qaChecklist).toContain('NON-degraded (live) peer')
+    expect(qaChecklist).toContain(en['settings.historyShareAskText'])
+    expect(qaChecklist).toContain('[Share once] [Always share] [Ignore]')
+    expect(qaChecklist).toContain(en['settings.historyAskAsking'])
+    expect(qaChecklist).toContain(en['settings.historyAskNobodyShared'])
+    expect(qaChecklist).toContain('answering once is not consenting always')
   })
 })
