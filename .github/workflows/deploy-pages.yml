@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry_1.outputs.page_url || steps.deployment_retry_2.outputs.page_url || steps.deployment_retry_3.outputs.page_url }}
     permissions:
       contents: read
       pages: write
@@ -149,5 +149,41 @@ jobs:
         with:
           path: dist
 
+      # actions/deploy-pages resolves the artifact exactly once and can lose
+      # a race against the just-finished upload (actions/deploy-pages#451:
+      # its metadata API desyncs from the artifact REST API, so polling the
+      # REST API cannot help). Retry only the deploy, with growing sleeps;
+      # never re-upload — a second upload breaks the lookup with two
+      # artifacts. Temporary until deploy-pages#455 ships in a release.
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        continue-on-error: true
+
+      - name: Wait 5s — deploy-pages artifact race, attempt 2
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 5
+      - id: deployment_retry_1
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        continue-on-error: true
+
+      - name: Wait 20s — attempt 3
+        if: steps.deployment_retry_1.outcome == 'failure'
+        run: sleep 20
+      - id: deployment_retry_2
+        if: steps.deployment_retry_1.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        continue-on-error: true
+
+      - name: Wait 60s — attempt 4
+        if: steps.deployment_retry_2.outcome == 'failure'
+        run: sleep 60
+      - id: deployment_retry_3
+        if: steps.deployment_retry_2.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      - name: Fail if every deploy attempt lost the artifact race
+        if: steps.deployment_retry_3.outcome != 'success'
+        run: |
+          echo "::error::deploy-pages failed after 4 attempts — the artifact lookup race (actions/deploy-pages#451) outlasted the retries"
+          exit 1

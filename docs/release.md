@@ -21,6 +21,8 @@ The run summary links the release PR, the merge commit, the tag and the GitHub R
 
 - Default branch: `develop` (Settings → Branches). New PRs and Dependabot base flip automatically; the weekly Audit runs against `develop`.
 - Branch protection on `main` (Settings → Branches → Add rule): require a pull request before merging, required approvals **0**, enforce for administrators, no force pushes, no deletions. Zero approvals is what lets the pipeline merge its own release PR; enforced-for-admins is what makes the release PR the only door for everyone.
+- Actions PR permission (Settings → Actions → General → Workflow permissions): **"Allow GitHub Actions to create and approve pull requests"** ✅ — without it the pipeline's `gh pr create` fails with "GitHub Actions is not permitted to create or approve pull requests". Keep the default workflow token permission at **read**; the release pipeline scopes its own writes.
+- Pages environment policy (Settings → Environments → github-pages → Deployment branches and tags): include **`develop`** (branch) alongside `main` and the `v*` tag pattern — the release pipeline deploys from the `develop` ref, and a policy without it fails the deploy job at startup with no steps.
 - No required status checks anywhere: CI is manual (`workflow_dispatch` only), so there is nothing to require.
 - Pages and the `VITE_TRYSTERO_APP_ID` repository variable: the #337 prerequisites (Settings → Pages → Source "GitHub Actions"; Settings → Secrets and variables → Actions → Variables).
 
@@ -72,6 +74,15 @@ gh workflow run deploy-pages.yml -f tag=v1.2.0
 
 The `tag` input is validated (`^v[0-9]+\.[0-9]+\.[0-9]+$`) and must exist. Empty input deploys the newest tag. When an agent operates the release, it proposes the rollback and executes it only after explicit user confirmation — production is never rolled back silently.
 
+## Mid-run failure recovery
+
+The pipeline is atomic in phases: everything before the bump (pre-flight, suite) mutates nothing, and everything from the bump onward is recoverable. If a run dies between the bump and the deploy, the repository is left with a **half-cut release** — the version bump on `develop` (and, past the merge, on `main` with the tag/Release possibly missing). Two documented ways out, both used for real during the issue #361 dry-runs:
+
+- **Finish by hand** (when the tag and GitHub Release are missing but `main` already carries the release merge): tag the merge commit (`git tag -a vX.Y.Z <merge-sha> && git push origin vX.Y.Z`), publish the notes (`gh release create vX.Y.Z --target <merge-sha> --generate-notes`), and dispatch the deploy (`gh workflow run deploy-pages.yml -f tag=vX.Y.Z`). This is exactly the rollback path doing double duty.
+- **Revert and re-dispatch** (when the bump is orphaned on `develop` and nothing is merged): restore the two version files from `main` on a branch, PR into `develop`, merge, then dispatch the release again. The revert travels by PR like any other change — direct pushes to the default branch carry the verified-signature ruleset (see Design notes).
+
+Diagnose which state you are in from the run's step list: pre-flight red → nothing happened, just re-dispatch; bump red → nothing happened; PR/merge red → the bump is orphaned on `develop`; tag/release red → `main` already carries the merge; deploy red → everything is cut, only the deploy is missing.
+
 ## Hotfixes
 
 The one exception to "everything merges to develop" — the *branch* starts at `main`:
@@ -93,3 +104,5 @@ The final `main → develop` merge is not optional: without it, the next pipelin
 - **Serialization**: `release.yml` runs under `concurrency: release` (one release at a time); `deploy-pages.yml` keeps `concurrency: pages` (one deploy at a time — direct dispatches included; pipeline deploys are serialized transitively).
 - **Permissions**: the pipeline's `contents: write` covers the bump commit and the tag push, `pull-requests: write` opens and merges the release PR, and `pages: write` + `id-token: write` exist only because a caller's permissions are the ceiling for a `workflow_call` callee. The hygiene test (`tests/dependabotHygiene.test.ts`) pins all of this.
 - **Pre-flight vs deploy gate**: the suite runs on `develop` before the cut and again on the tag at the deploy. The only delta between the two runs is the version bump, so a green pre-flight makes the deploy gate green too — the second run is belt and braces, and it is the one that feeds `badges/tests.json`.
+- **The deploy-pages artifact race**: `actions/deploy-pages` resolves the artifact exactly once and can lose a race against the just-finished upload ([actions/deploy-pages#451](https://github.com/actions/deploy-pages/issues/451) — hit for real on the first pipeline-driven deploy, CI run 48892809281). The deploy job retries up to four times with growing sleeps and never re-uploads (a second upload breaks the lookup); remove the retries once deploy-pages ships the upstream fix.
+- **DM test flake**: `tests/roomManagerDm.test.ts`'s `until()` helper has been undershot repeatedly in CI (issue #339 raised it to 15 s, then 45 s; two more undershoots during these dry-runs raised it to 75 s) — the pipeline runs the suite twice per release, doubling the exposure. A deterministic fake-timer rewrite of the resend-engine tests is the real fix and is a separate concern.
