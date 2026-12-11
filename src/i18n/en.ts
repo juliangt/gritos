@@ -2258,7 +2258,7 @@ export const en = {
   'call.reason.unsupported': 'Their device could not share audio or video',
   'call.reason.failed': 'Call failed',
   /** The ring-timeout hint's line (the engine's recorded 'timeout' hint). */
-  'call.reason.timeout': 'Invite timed out — they may be on an older build',
+  'call.reason.timeout': 'No answer — the call was not accepted',
   /** The quality indicator: the tier label plus, only on measured evidence,
    * the honest reason. The 3-segment glyph is the shape; this text is the
    * label — never color alone. */

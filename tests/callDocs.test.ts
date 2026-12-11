@@ -119,11 +119,9 @@ describe('call documentation (issue #320, task 4 guard)', () => {
     // The ended line and the timeout hint are the two strings §12.8 names
     // for the UI; both dictionaries carry them (tuteo for es).
     expect(en['call.ended.duration']).toContain('Call ended')
-    expect(en['call.reason.timeout']).toBe('Invite timed out — they may be on an older build')
+    expect(en['call.reason.timeout']).toBe('No answer — the call was not accepted')
     expect(es['call.ended.duration']).toBe('Llamada terminada · {duration}')
-    expect(es['call.reason.timeout']).toBe(
-      'La invitación agotó el tiempo — puede que el par use una versión antigua',
-    )
+    expect(es['call.reason.timeout']).toBe('Sin respuesta — la llamada no fue aceptada')
     expect(es['call.quality.weakConnection']).toContain('solo audio')
   })
 })

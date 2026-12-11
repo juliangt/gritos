@@ -1702,7 +1702,7 @@ export const es: Translations = {
   'call.reason.unsupported': 'El dispositivo del par no pudo compartir audio ni video',
   'call.reason.failed': 'Llamada fallida',
   /** La línea de la pista de timeout de la invitación (grabada por el motor). */
-  'call.reason.timeout': 'La invitación agotó el tiempo — puede que el par use una versión antigua',
+  'call.reason.timeout': 'Sin respuesta — la llamada no fue aceptada',
   /** El indicador de calidad: la etiqueta del nivel y, solo con evidencia
    * medida, el motivo honesto. El glifo de 3 segmentos es la forma; este
    * texto es la etiqueta — nunca solo color. */

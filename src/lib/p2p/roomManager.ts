@@ -6719,7 +6719,7 @@ function fireRingTimeout(peerId: string, callId: string): void {
   // The stale ring is dismissed honestly: `call-cancel` rides the wire (the
   // callee's card disappears even on a build without its own ring expiry)
   // and the hint is recorded for the caller's UI — task 4 renders the
-  // "may be running an older build" line.
+  // "no answer" line.
   const host = callConnections.get(peerId)
   if (host !== undefined) {
     host.sendCallAction('call-cancel', { callId } satisfies CallCancelPayload, peerId)
@@ -7772,7 +7772,7 @@ export interface CallEngineSnapshot {
     >
   >
   /**
-   * The honest call hints (task 4 renders the "older build" line; task 5
+   * The honest call hints (task 4 renders the "no answer" line; task 5
    * adds the live-call `'offline'` outage warning).
    */
   readonly hints: Readonly<Record<string, 'timeout' | 'offline' | null>>
