@@ -1589,6 +1589,13 @@ export const en = {
    * spec §10.8 / QA-100-7, updated in the same commit). */
   'qr.scanNote':
     "Point another phone's camera at this code to open the room. It only works within this same app.",
+  /** Issue #341 (task 1) — the standard QR view's secondary entry to the
+   * setup step: opens the Setup QR form in place of the scan view, inside
+   * the same dialog. */
+  'qr.configureButton': 'Configure QR',
+  /** Issue #341 (task 1) — the setup step's visible back control, returning
+   * to the standard QR view inside the same dialog. */
+  'qr.backToQr': 'Back to QR',
 
   // -------------------------------------------------------------------------
   // setupQr — Settings → Network setup-link & QR generator (issue #279).
