@@ -214,6 +214,18 @@ export const es: Translations = {
   'settings.historyAskConfirm': 'Pedir',
   'settings.historyAskDismiss': 'Rechazar',
 
+  // Issue #347 (tarea 3) — las líneas transitorias del lado que pide, sobre
+  // una petición aceptada, en el hueco de la tarjeta descartada: la línea
+  // de petición en curso (puntos suspensivos, docs/copy-style.md regla 6) y
+  // el resultado honesto cuando ningún par respondió dentro de la ventana
+  // local de 10 s (la línea se limpia sola, la disciplina del toast
+  // compartido). Presentación puramente local — sin cambios de protocolo,
+  // el presupuesto de 1/min intacto.
+  /** La línea en curso, mientras la petición espera filas recuperadas. */
+  'settings.historyAskAsking': 'Pidiendo a la sala los últimos mensajes…',
+  /** El resultado honesto del tiempo de espera: nadie compartió. */
+  'settings.historyAskNobodyShared': 'Nadie compartió los últimos mensajes',
+
   // Issue #347 (tarea 2) — la tarjeta de consentimiento del lado receptor,
   // en el mismo hueco del historial que la tarjeta de petición de arriba:
   // un `hist-req` validado que llegó con el interruptor shareHistory

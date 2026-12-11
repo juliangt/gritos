@@ -319,6 +319,20 @@ export const en = {
   'settings.historyAskDismiss': 'Decline',
 
   /**
+   * Issue #347 (task 3) — the asker's transient feedback lines over an
+   * accepted ask, rendered in the dismissed request card's slot: the
+   * in-flight line announces the ask (ellipsis per docs/copy-style.md
+   * rule 6), and the honest outcome replaces it when no peer answered
+   * within the local 10 s window (the line then clears itself, the shared
+   * toast discipline). Purely local presentation — no protocol change, the
+   * 1/min ask budget untouched.
+   */
+  /** In-flight line shown while the ask waits for recovered rows. */
+  'settings.historyAskAsking': 'Asking the room for recent messages…',
+  /** The honest timeout outcome: no consenting peer answered in time. */
+  'settings.historyAskNobodyShared': 'Nobody shared recent messages',
+
+  /**
    * Issue #347 (task 2) — the receiver-side consent card, same in-feed slot
    * and geometry as the request card above: a peer's validated hist-req that
    * arrived while the standing shareHistory toggle was off (the default).

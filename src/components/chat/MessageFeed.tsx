@@ -30,7 +30,11 @@ import { useMentionCandidates } from '../../hooks/useMentionCandidates'
  * seam) and —
  * rooms only, via the optional `historyAsk` prop — the one-tap card that
  * offers to ask the room for its recent messages (issue #102 phase 3:
- * nothing automatic, dismissed by either button). `role="log"` + the
+ * nothing automatic, dismissed by either button). Issue #347 (task 3) —
+ * the asker's side gains the `historyAskFeedback` line: the transient
+ * in-flight line that replaces the dismissed card after an accepted ask,
+ * resolved by the caller into the recovered-separator flow or swapped for
+ * the honest timeout outcome. `role="log"` + the
  * polite live region announce arrivals to assistive tech without stealing
  * focus (RNF-05).
  *
@@ -112,6 +116,17 @@ export function MessageFeed(props: {
     onAlwaysShare: () => void
     onIgnore: () => void
   }
+  /**
+   * Issue #347 (task 3) — when defined, the asker's transient feedback line
+   * renders in the request card's slot (rooms only; DM feeds never pass it):
+   * `phase: 'asking'` is the in-flight line an accepted [Ask] announces, and
+   * `'nobodyShared'` is the honest outcome after no recovered row landed
+   * within the caller's local window. Whichever phase, this component only
+   * presents the line — the resolution (recovered rows collapsing it into
+   * the normal separator flow), the swap and the auto-clear timers are all
+   * the caller's policy.
+   */
+  historyAskFeedback?: { phase: 'asking' | 'nobodyShared' }
 }) {
   const t = useT()
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -263,6 +278,22 @@ export function MessageFeed(props: {
               </div>
             )
           ) : null}
+          {/* Issue #347 (task 3) — the asker's transient feedback line, the
+              request card's slot (the caller only passes it after an
+              accepted [Ask], which dismisses the card): the same muted
+              centered presentation as the feed's separator lines, with
+              role="status" so the phase change announces politely without
+              stealing focus (the empty-state line's contract). The asking
+              phase collapses into the recovered-separator flow when rows
+              land; the honest phase reports the silence and lets the
+              caller's timer clear it. */}
+          {props.historyAskFeedback !== undefined && (
+            <p role="status" className="my-1 text-center text-xs text-muted">
+              {props.historyAskFeedback.phase === 'asking'
+                ? t('settings.historyAskAsking')
+                : t('settings.historyAskNobodyShared')}
+            </p>
+          )}
           {props.historyAsk !== undefined && (
             <section
               aria-label={t('settings.historyAskLabel')}

@@ -504,3 +504,264 @@ describe('Issue #347 task 2 — receiver-side history-share consent card (integr
     expect(screen.queryByRole('region', { name: SHARE_ASK_REGION })).not.toBeInTheDocument()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #347 (task 3) — the ASKER's feedback for the ask outcome over the
+// real chat shell: an accepted [Ask] (the manager's requestHistory boolean
+// contract — the 1/min budget untouched) arms a transient system-styled
+// line in the dismissed card's slot («Asking the room for recent
+// messages…»). Resolution is purely local, no protocol change: a recovered
+// `hist` delivery drops the record in the same store write that lands the
+// rows and bumps the recovered-separator counter (no residue), while 10 s
+// of silence swaps it for the honest outcome («Nobody shared recent
+// messages»), which clears itself after the shared toast linger. A leave
+// tears the line and its timers down — no stray updates.
+// ---------------------------------------------------------------------------
+
+const ASKING_LINE = 'Asking the room for recent messages…'
+const NOBODY_LINE = 'Nobody shared recent messages'
+const RECOVERED_SEPARATOR = '— messages recovered from peers —'
+
+describe('Issue #347 task 3 — asker feedback for the ask outcome (integration)', () => {
+  async function renderLobby(): Promise<{ roomId: string; room: FakeTrysteroRoom }> {
+    useAppStore.getState().setIdentity(IDENTITY)
+    render(<App />)
+    const lobbyRoomId = await deriveRoomId('lobby')
+    await waitFor(() => {
+      expect(useAppStore.getState().rooms[lobbyRoomId]).toBeDefined()
+    })
+    // The LIVE lobby connection rides the LAST fake room created for that
+    // roomId (the documented drain race in the phase-3 helper above).
+    const index = fake.configs.map((entry) => entry.roomId).lastIndexOf(lobbyRoomId)
+    const room = fake.rooms[index]
+    expect(room).toBeDefined()
+    return { roomId: lobbyRoomId, room }
+  }
+
+  /**
+   * Arms one accepted ask over the connected lobby: the peer join satisfies
+   * the card's live-peer gate, the tap dispatches one broadcast hist-req and
+   * arms the asking line. Runs under whichever timer mode the caller needs
+   * (everything here is synchronous).
+   */
+  function armAsk(room: FakeTrysteroRoom): void {
+    act(() => {
+      room.peerJoin('peer-1')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    expect(room.action('hist-req').sends).toHaveLength(1)
+  }
+
+  /** One wire-valid replayed chat envelope (the phase-1 shape gate). */
+  function recoveredEnvelope(overrides: { id?: string; body?: string } = {}): Record<string, unknown> {
+    return {
+      v: 1,
+      id: overrides.id ?? `recovered-${crypto.randomUUID()}`,
+      ts: Date.now(),
+      from: 'peer-1',
+      nick: 'luna-cauta',
+      kind: 'chat',
+      enc: false,
+      iv: null,
+      body: overrides.body ?? 'hola recuperada',
+    }
+  }
+
+  it('[Ask] arms the transient asking line in the dismissed card’s slot', async () => {
+    const { roomId, room } = await renderLobby()
+    act(() => {
+      room.peerJoin('peer-1')
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    await waitFor(() => {
+      expect(room.action('hist-req').sends).toHaveLength(1)
+    })
+    // The card is consumed and the muted asking line stands in its slot,
+    // politely announcing the in-flight ask (the role="status" contract).
+    expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
+    expect(useAppStore.getState().rooms[roomId]?.historyAskDismissed).toBe(true)
+    expect(screen.getByText(ASKING_LINE)).toBeInTheDocument()
+    expect(screen.getByText(ASKING_LINE)).toHaveAttribute('role', 'status')
+    // No honest outcome yet: the ask is still in flight.
+    expect(screen.queryByText(NOBODY_LINE)).not.toBeInTheDocument()
+    expect(useAppStore.getState().rooms[roomId]?.recoveredCount).toBe(0)
+  })
+
+  it('a recovered delivery collapses the asking line into the recovered-separator flow (no residue)', async () => {
+    const { room } = await renderLobby()
+    armAsk(room)
+    expect(screen.getByText(ASKING_LINE)).toBeInTheDocument()
+    expect(screen.queryByText(RECOVERED_SEPARATOR)).not.toBeInTheDocument()
+
+    // One peer answers through the real validated receive path (shape gate
+    // → per-peer budget → dedup → recovered seam → store counter).
+    act(() => {
+      room.receive('hist', { batch: [recoveredEnvelope()] }, 'peer-1')
+    })
+    // The normal flow renders: the separator and the recovered row itself.
+    await waitFor(() => {
+      expect(screen.getByText(RECOVERED_SEPARATOR)).toBeInTheDocument()
+    })
+    expect(screen.getByText('hola recuperada')).toBeInTheDocument()
+    // No residue: the asking line is gone, the outcome never showed.
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+    expect(screen.queryByText(NOBODY_LINE)).not.toBeInTheDocument()
+  })
+
+  it('a late delivery resolves even the honest-outcome phase into the separator flow', async () => {
+    const { roomId, room } = await renderLobby()
+    // Fake timers must already run when the ask arms (the phase timer
+    // schedules on window.setTimeout).
+    vi.useFakeTimers()
+    armAsk(room)
+    // 10 s of silence → the honest outcome; the room record stays put.
+    act(() => {
+      vi.advanceTimersByTime(10_000)
+    })
+    expect(screen.getByText(NOBODY_LINE)).toBeInTheDocument()
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+
+    // The sharer was merely slow: the batch lands past the deadline and the
+    // line still collapses into the normal flow — no contradictory pair.
+    act(() => {
+      room.receive('hist', { batch: [recoveredEnvelope()] }, 'peer-1')
+    })
+    // The recovered-append chain settles in microtasks (a plaintext batch
+    // in a keyless room does no crypto): one fake-clock microtask flush
+    // (the roomManager suite's flushMicrotasks discipline) lands it.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getByText(RECOVERED_SEPARATOR)).toBeInTheDocument()
+    expect(screen.queryByText(NOBODY_LINE)).not.toBeInTheDocument()
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+    expect(useAppStore.getState().rooms[roomId]?.recoveredCount).toBe(1)
+  })
+
+  it('10 s without a delivery swaps the line for the honest outcome', async () => {
+    const { room } = await renderLobby()
+    // Fake timers must already be running when the ask arms (the phase
+    // timer schedules on window.setTimeout) — the window edge is exact.
+    vi.useFakeTimers()
+    armAsk(room)
+    expect(screen.getByText(ASKING_LINE)).toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(9_999)
+    })
+    expect(screen.getByText(ASKING_LINE)).toBeInTheDocument()
+    expect(screen.queryByText(NOBODY_LINE)).not.toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(screen.getByText(NOBODY_LINE)).toBeInTheDocument()
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+    // Honest but not forever: the outcome line lingers before clearing
+    // (pinned by its own test below).
+  })
+
+  it('the honest outcome clears itself after the toast-length linger', async () => {
+    const { room } = await renderLobby()
+    vi.useFakeTimers()
+    armAsk(room)
+    act(() => {
+      vi.advanceTimersByTime(10_000)
+    })
+    expect(screen.getByText(NOBODY_LINE)).toBeInTheDocument()
+
+    // The shared toast discipline (toastStore's ~5 s): one tick short it
+    // still stands, the next it is gone.
+    act(() => {
+      vi.advanceTimersByTime(4_999)
+    })
+    expect(screen.getByText(NOBODY_LINE)).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(screen.queryByText(NOBODY_LINE)).not.toBeInTheDocument()
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+  })
+
+  it('a budget-blocked ask dismisses the card and arms no line', async () => {
+    const { roomId, room } = await renderLobby()
+    act(() => {
+      room.peerJoin('peer-1')
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
+    // An earlier ask through the manager's public seam has consumed this
+    // join's 1/min budget; the card's latch is untouched, so the offer
+    // still stands.
+    act(() => {
+      expect(manager.requestHistory(roomId)).toBe(true)
+    })
+    await waitFor(() => {
+      expect(room.action('hist-req').sends).toHaveLength(1)
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
+
+    // The tap dispatches nothing (the budget rejects it) and — the contract
+    // under test — arms NO line: a blocked repeat ask has nothing to show.
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    expect(room.action('hist-req').sends).toHaveLength(1)
+    expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+    expect(useAppStore.getState().rooms[roomId]?.historyAskDismissed).toBe(true)
+  })
+
+  it('DM views and non-ask rooms never show either line', async () => {
+    const { room } = await renderLobby()
+    armAsk(room)
+    expect(screen.getByText(ASKING_LINE)).toBeInTheDocument()
+
+    // A different, non-ask room joined later: its own empty feed offers the
+    // card, but neither feedback line exists there — and the lobby's line
+    // does not bleed across the view switch (each view renders its own
+    // room's record).
+    const dev = await manager.joinRoom('dev')
+    act(() => {
+      useAppStore.getState().setActiveView({ kind: 'room', id: dev.roomId })
+    })
+    const devRoom = fake.rooms[fake.configs.map((entry) => entry.roomId).lastIndexOf(dev.roomId)]
+    act(() => {
+      devRoom.peerJoin('peer-1')
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+    expect(screen.queryByText(NOBODY_LINE)).not.toBeInTheDocument()
+
+    // The DM view has no ask card and no feedback line at all.
+    act(() => {
+      useAppStore.getState().ensureDmChannel('peer-1', 'luna-cauta', 'FAKE-FP')
+      useAppStore.getState().setDmAvailable('peer-1', true)
+      useAppStore.getState().setActiveView({ kind: 'dm', peerId: 'peer-1' })
+    })
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+    expect(screen.queryByText(NOBODY_LINE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ask' })).not.toBeInTheDocument()
+  })
+
+  it('leaving the room clears the line and its timer (no stray updates after leave)', async () => {
+    const { roomId, room } = await renderLobby()
+    // Fake timers before the ask arms: a live pending phase timer is part
+    // of the scenario the leave must clean up.
+    vi.useFakeTimers()
+    armAsk(room)
+    expect(screen.getByText(ASKING_LINE)).toBeInTheDocument()
+
+    await act(async () => {
+      await manager.leaveRoom(roomId)
+    })
+    expect(useAppStore.getState().rooms[roomId]).toBeUndefined()
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+
+    // Far past both deadlines (the 10 s swap and the 5 s linger): no stray
+    // phase timer survived the leave — neither line can surface again.
+    act(() => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(screen.queryByText(ASKING_LINE)).not.toBeInTheDocument()
+    expect(screen.queryByText(NOBODY_LINE)).not.toBeInTheDocument()
+  })
+})
