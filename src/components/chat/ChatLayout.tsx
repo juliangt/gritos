@@ -56,8 +56,9 @@ import {
   setupPayloadToSettingsPatch,
   type SetupPayload,
 } from '../../lib/setupLinks'
-import { joinRoom, requestHistory } from '../../lib/p2p/roomManager'
+import { joinRoom, requestHistory, answerHistoryRequest } from '../../lib/p2p/roomManager'
 import { dmFeedLabel } from '../../lib/feed'
+import { disambiguatedNickname } from '../../lib/nickname'
 import {
   SUGGESTED_ROOMS,
   sealedWrongPassphraseHintVisible,
@@ -801,6 +802,50 @@ export function ChatLayout() {
       }
     : undefined
 
+  // Issue #347 (task 2) — the receiver-side consent policy for the ACTIVE
+  // room: a validated `hist-req` that arrived while `shareHistory` was off
+  // leaves a pending `historyShareAsk` record (replace-in-place, written by
+  // the manager's consent wiring — this component only reads it), rendered
+  // as the request card's sibling below the feed's top slot. The asker's
+  // display name resolves from the room's peer list — the entry's announced
+  // nickname (RF-06 disambiguation, the MessageItem rule) — falling back to
+  // the truncated peer id for a peer whose announce has not landed. The
+  // three buttons: [Share once] answers exactly this request through the
+  // manager's `answerHistoryRequest` WITHOUT touching the setting;
+  // [Always share] flips the Privacy tab's standing toggle AND answers;
+  // [Ignore] only clears the record. Every button clears the card; nothing
+  // auto-answers. The record cannot exist while the standing consent is ON
+  // (the consent layer answers silently and clears stale ones), so no extra
+  // visibility gate is needed here.
+  const pendingShareAsk = activeRoom?.historyShareAsk
+  const historyShareAsk =
+    activeRoom !== null && pendingShareAsk !== undefined
+      ? (() => {
+          const roomId = activeRoom.id
+          const { peerId, n } = pendingShareAsk
+          const peer = activeRoom.peers.find((entry) => entry.id === peerId)
+          const nickname = disambiguatedNickname(
+            peer?.nickname ?? peerId.slice(0, 8),
+            peerId,
+            activeRoom.peers,
+          )
+          const clearAsk = () => useAppStore.getState().clearHistoryShareAsk(roomId)
+          return {
+            nickname,
+            onShareOnce: () => {
+              answerHistoryRequest(roomId, n)
+              clearAsk()
+            },
+            onAlwaysShare: () => {
+              useSettingsStore.getState().setSettings({ shareHistory: true })
+              answerHistoryRequest(roomId, n)
+              clearAsk()
+            },
+            onIgnore: clearAsk,
+          }
+        })()
+      : undefined
+
   const desktopAsideVisible = !isMobile && !sidebarCollapsed
 
   return (
@@ -1107,6 +1152,7 @@ export function ChatLayout() {
               // header's share/QR buttons (the hook instance above).
               emptyActions={{ onShare: roomShare.shareRoom, onShowQr: roomShare.openQr }}
               historyAsk={historyAsk}
+              historyShareAsk={historyShareAsk}
             />
             {/* Issue #103 phase 4 — the transfer strip of the room view: the
                 room's swarm minus the DM-kind sends (those stay scoped to

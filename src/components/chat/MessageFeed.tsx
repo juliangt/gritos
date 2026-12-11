@@ -96,6 +96,22 @@ export function MessageFeed(props: {
    * buttons hand the decision back and the caller dismisses the card.
    */
   historyAsk?: { onAsk: () => void; onDismiss: () => void }
+  /**
+   * Issue #347 (task 2) — when defined, the receiver-side consent card
+   * renders in the same slot and geometry as the request card above (rooms
+   * only; DM feeds never pass it). Visibility is the caller's policy (the
+   * active room's pending `historyShareAsk` record); `nickname` arrives
+   * resolved (peer-list nickname, truncated peerId fallback) and the three
+   * buttons hand the decision back — [Share once] / [Always share] answer
+   * through the caller, [Ignore] only clears. The card itself never
+   * answers.
+   */
+  historyShareAsk?: {
+    nickname: string
+    onShareOnce: () => void
+    onAlwaysShare: () => void
+    onIgnore: () => void
+  }
 }) {
   const t = useT()
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -269,6 +285,49 @@ export function MessageFeed(props: {
                   className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
                 >
                   {t('settings.historyAskDismiss')}
+                </button>
+              </div>
+            </section>
+          )}
+          {/* Issue #347 (task 2) — the receiver-side consent card, the request
+              card's exact slot and geometry (rooms only; the caller only
+              passes it for the active room's pending ask): «nick asks for the
+              recent messages», with the calm three-way answer. Share once
+              answers exactly this request; Always share adopts the standing
+              Privacy consent and answers; Ignore answers nothing. Nothing
+              here fires without a tap — the card never pre-answers. */}
+          {props.historyShareAsk !== undefined && (
+            <section
+              aria-label={t('settings.historyShareAskLabel')}
+              className="mx-auto my-2 w-full max-w-sm rounded-lg border border-border bg-surface px-3 py-2 text-center"
+            >
+              <p className="text-sm">
+                {t('settings.historyShareAskText', { nickname: props.historyShareAsk.nickname })}
+              </p>
+              <div className="mt-2 flex flex-wrap justify-center gap-2">
+                {/* Audit A5 — every consent button carries a ≥40 px hit
+                    area. Audit C4 — all from the shared variants; `flex-wrap`
+                    keeps the third button honest on narrow panes. */}
+                <button
+                  type="button"
+                  onClick={props.historyShareAsk.onShareOnce}
+                  className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+                >
+                  {t('settings.historyShareAskOnce')}
+                </button>
+                <button
+                  type="button"
+                  onClick={props.historyShareAsk.onAlwaysShare}
+                  className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+                >
+                  {t('settings.historyShareAskAlways')}
+                </button>
+                <button
+                  type="button"
+                  onClick={props.historyShareAsk.onIgnore}
+                  className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+                >
+                  {t('settings.historyShareAskIgnore')}
                 </button>
               </div>
             </section>

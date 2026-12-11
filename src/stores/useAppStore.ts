@@ -347,6 +347,27 @@ export interface Room {
    */
   historyAskDismissed: boolean
   /**
+   * Issue #347 (task 2) — the RECEIVER-side pending consent ask: a validated
+   * `hist-req` that arrived while `shareHistory` was off (default), surfaced
+   * as the in-feed consent card. The roomManager's consent wiring writes it
+   * (`offerHistoryShare`), the card's three buttons clear it
+   * (`clearHistoryShareAsk`); `removePeer` clears it when the ASKER leaves
+   * (their request dies with them) and it dies with the room record on
+   * leave/teardown like every Room field. REPLACE-IN-PLACE by contract: one
+   * scalar per room, so a new ask overwrites the standing one — prompts never
+   * stack (the transport's 1/min `hist-req` budget bounds the churn).
+   * Memory-only (never persisted, never notified). With the standing consent
+   * ON there is never a record: the consent layer answers silently and clears
+   * any stale one, so the field can only exist while the setting is off.
+   * `n` is the requester's own bound (1..50, parseHistReq-validated): the
+   * [Share once] / [Always share] buttons answer EXACTLY this request
+   * (`answerHistoryRequest` replays at most that slice). `peerId` keys the
+   * asker's nickname resolution from this room's peer list at render time
+   * (the entry starts as the truncated peerId and refreshes with the
+   * announced nickname, so a late `presence` announce shows up live).
+   */
+  historyShareAsk?: { peerId: string; n: number }
+  /**
    * Issue #125 — latched hint that the §10.3 error heuristic expired while
    * the trackers were REACHABLE and the room had no peers (a genuinely empty
    * room stays `searching` instead of erroring): ChatHeader shows the
@@ -971,6 +992,21 @@ export interface AppActions {
    */
   dismissHistoryAsk: (roomId: string) => void
   /**
+   * Issue #347 (task 2) — records (replacing any standing one) the room's
+   * pending inbound history-share ask: the consent card in that room's feed
+   * subscribes to this field. Fed by the roomManager's consent wiring for a
+   * VALIDATED `hist-req` that arrived while `shareHistory` was off; unknown
+   * roomId no-ops.
+   */
+  offerHistoryShare: (roomId: string, peerId: string, n: number) => void
+  /**
+   * Issue #347 (task 2) — clears the room's pending history-share ask (the
+   * three card buttons all end here; `removePeer` and the room teardown
+   * cover the peer-leave and leave paths). Unknown roomId or no pending ask
+   * no-ops state-untouched.
+   */
+  clearHistoryShareAsk: (roomId: string) => void
+  /**
    * Issue #99 — wipes one room's local feed (the /clear command, behind
    * its confirmation): messages: [] and unread: 0, while the room keeps its
    * CONNECTION and its identity in the store — this is a view clear, never a
@@ -1315,8 +1351,23 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       const room = state.rooms[roomId]
       if (!room) return state
       const peers = room.peers.filter((peer) => peer.id !== peerId)
-      if (peers.length === room.peers.length) return state
-      return { rooms: { ...state.rooms, [roomId]: { ...room, peers } } }
+      // Issue #347 (task 2) — the asker leaving retires their pending share
+      // ask: the card names THEM (their nickname), and answering a departed
+      // peer's request shares history with a swarm that no longer holds the
+      // asker. One combined write keeps the feed consistent.
+      const askIsLeavers =
+        room.historyShareAsk !== undefined && room.historyShareAsk.peerId === peerId
+      if (peers.length === room.peers.length && !askIsLeavers) return state
+      return {
+        rooms: {
+          ...state.rooms,
+          [roomId]: {
+            ...room,
+            peers,
+            ...(askIsLeavers ? { historyShareAsk: undefined } : {}),
+          },
+        },
+      }
     }),
 
   appendMessage: (roomId, message) =>
@@ -1401,6 +1452,30 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       const room = state.rooms[roomId]
       if (!room || room.historyAskDismissed) return state
       return { rooms: { ...state.rooms, [roomId]: { ...room, historyAskDismissed: true } } }
+    }),
+
+  // Issue #347 (task 2) — the receiver-side consent ask, replace-in-place:
+  // one scalar per room, so a newer validated ask simply overwrites the
+  // standing record (prompts never stack; the transport's per-peer 1/min
+  // hist-req budget bounds how often this can churn). Guarded against
+  // identical rewrites so a repeat ask for the same peer/slice does not
+  // churn subscriptions.
+  offerHistoryShare: (roomId, peerId, n) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room) return state
+      const pending = room.historyShareAsk
+      if (pending !== undefined && pending.peerId === peerId && pending.n === n) return state
+      return { rooms: { ...state.rooms, [roomId]: { ...room, historyShareAsk: { peerId, n } } } }
+    }),
+
+  clearHistoryShareAsk: (roomId) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room || room.historyShareAsk === undefined) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, historyShareAsk: undefined } },
+      }
     }),
 
   clearRoomFeed: (roomId) =>

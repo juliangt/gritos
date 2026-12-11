@@ -318,6 +318,29 @@ export const en = {
    * (docs/copy-style.md rule 2). */
   'settings.historyAskDismiss': 'Decline',
 
+  /**
+   * Issue #347 (task 2) — the receiver-side consent card, same in-feed slot
+   * and geometry as the request card above: a peer's validated hist-req that
+   * arrived while the standing shareHistory toggle was off (the default).
+   * Three actions — answer exactly this request once, adopt the standing
+   * consent (the Privacy-tab toggle) and answer, or ignore (answers
+   * nothing); the card never pre-answers and nothing is ever shared
+   * automatically.
+   */
+  /** Accessible name of the inline card region. */
+  'settings.historyShareAskLabel': 'Incoming request for recent messages',
+  /** The prompt line; {nickname} resolves from the room's peer list,
+   * falling back to the truncated peer id. */
+  'settings.historyShareAskText': '{nickname} asks for the recent messages',
+  /** Button: answers exactly this request once via the ordinary share path;
+   * the setting stays untouched. */
+  'settings.historyShareAskOnce': 'Share once',
+  /** Button: flips shareHistory on (the Privacy tab's standing toggle) AND
+   * answers this request. */
+  'settings.historyShareAskAlways': 'Always share',
+  /** Button: clears the card, answers nothing (the default silence stands). */
+  'settings.historyShareAskIgnore': 'Ignore',
+
   /** Join form (RF-02/RF-05): inline validation, the encrypted-room hint
    * (issue #31: a password room's name is never saved in this browser) and
    * the empty-password error. Issue #313, task 7 — this hint is the ONE

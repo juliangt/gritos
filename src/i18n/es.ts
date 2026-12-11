@@ -214,6 +214,28 @@ export const es: Translations = {
   'settings.historyAskConfirm': 'Pedir',
   'settings.historyAskDismiss': 'Rechazar',
 
+  // Issue #347 (tarea 2) — la tarjeta de consentimiento del lado receptor,
+  // en el mismo hueco del historial que la tarjeta de petición de arriba:
+  // un `hist-req` validado que llegó con el interruptor shareHistory
+  // apagado (el valor por defecto). Tres acciones — responder solo a esta
+  // petición, adoptar el consentimiento permanente (el interruptor de
+  // Privacidad) y responder, o ignorar (no responde nada); la tarjeta nunca
+  // responde por su cuenta ni comparte nada automáticamente.
+  /** Nombre accesible de la región de la tarjeta. */
+  'settings.historyShareAskLabel': 'Petición entrante de mensajes recientes',
+  /** La línea de la petición; {nickname} se resuelve con la lista de pares
+   * de la sala, con la forma corta del peerId como respaldo. */
+  'settings.historyShareAskText': '{nickname} pide los últimos mensajes',
+  /** Botón: responde exactamente a esta petición por la vía ordinaria de
+   * compartición; el ajuste queda como está. */
+  'settings.historyShareAskOnce': 'Compartir una vez',
+  /** Botón: activa shareHistory (el interruptor permanente de Privacidad) Y
+   * responde a esta petición. */
+  'settings.historyShareAskAlways': 'Compartir siempre',
+  /** Botón: descarta la tarjeta sin responder (sigue el silencio por
+   * defecto). */
+  'settings.historyShareAskIgnore': 'Ignorar',
+
   'settings.invalidRoomName':
     'Solo letras minúsculas, números, guiones y guiones bajos (1–32 caracteres)',
   // Issue #313, task 7 — the ONE Private statement, single-sourced: the join
