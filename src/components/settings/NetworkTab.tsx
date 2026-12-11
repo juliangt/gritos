@@ -20,11 +20,13 @@ import { relayEntryErrorText } from './messages'
 import { Toggle } from './Toggle'
 
 /**
- * Network tab (RF-07): auto-join, custom Nostr relays (wss:// — persisted in
+ * Network tab (RF-07): custom Nostr relays (wss:// — persisted in
  * the legacy `trackers` settings field, see lib/validateSettings.ts), ICE
  * servers (stun:/turn: with TURN credentials), the 1–6 active-room cap and
  * the "Reconnect all" note + button that applies the settings via
- * reconnectAll(). Valid values persist instantly; invalid ones show the
+ * reconnectAll(). (Issue #342 task 1: the auto-join toggle and the stats
+ * HUD toggle moved to the new first tab, GeneralTab — this tab keeps every
+ * network-related control.) Valid values persist instantly; invalid ones show the
  * inline (locale-live) error and are not saved. Issue #30: a toggle decides
  * whether TURN credentials persist in this browser — off keeps them
  * session-only (memory), and both states carry a disclosure. Audit F3: the
@@ -133,13 +135,10 @@ const LINK_SUMMARY_KEYS: Partial<Record<LinkSummary, TranslationKey>> = {
  * empty pool it reuses the relay group's defaults note verbatim (the
  * library's default Nostr relays are exactly what would pool on the next
  * join); with configured relays but no pooled sockets it renders nothing
- * beyond the heading — there is no honest live fact yet. Issue #321
- * (task 3): the floating stats HUD's only settings entry sits directly
- * above that section (open decision 1 — the HUD is a network diagnostic
- * and the Live status rows already carry half of its data), persisting the
- * `statsHud` flag through the same instant `setSettings` path as every
- * toggle here; the HUD's engine seam is bridged by its own hook (task 4),
- * never from this tab.
+ * beyond the heading — there is no honest live fact yet. (The floating
+ * stats HUD's settings entry used to sit directly above this section —
+ * issue #321 (task 3) — but issue #342 (task 1) moved it to the General
+ * tab, leaving this one display-only up top.)
  */
 function LiveStatusSection() {
   const t = useT()
@@ -412,12 +411,6 @@ export function NetworkTab() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Toggle
-        label={t('settings.autoJoinLobbyLabel')}
-        checked={settings.autoJoinLobby}
-        onChange={(autoJoinLobby) => setSettings({ autoJoinLobby })}
-      />
-
       <fieldset className="flex flex-col gap-1">
         <legend className="text-sm font-medium">{t('settings.customTrackersHeading')}</legend>
         {trackerDraft.length === 0 && (
@@ -484,20 +477,6 @@ export function NetworkTab() {
         checked={directMode}
         hint={t('settings.directModeHint')}
         onChange={setDirectMode}
-      />
-
-      {/* Issue #321 (task 3) — the floating stats HUD's only settings
-          entry, directly above the Live status section (open decision 1:
-          the HUD is a network diagnostic and that section already carries
-          half of its data). Persistence only: the flag rides the existing
-          `setSettings` path into `gritos:settings` (spec §8.2, no sixth
-          key) — the engine's setStatsHudEnabled seam is bridged by the
-          task-4 hook, never wired from here. */}
-      <Toggle
-        label={t('settings.statsHudLabel')}
-        checked={settings.statsHud}
-        hint={t('settings.statsHudHint')}
-        onChange={(statsHud) => setSettings({ statsHud })}
       />
 
       {/* Issue #295 (task 5) — the live-status section, directly below the

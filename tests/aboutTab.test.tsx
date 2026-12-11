@@ -17,8 +17,9 @@ import { installFakeTrystero } from './fakeTrystero'
  * Issue #289, task 3 — the About tab. Pins, against the settings modal that
  * hosts it:
  *
- *  1. the shell: four tabs, About selected on `initialTab='about'` and
- *     labelling the single tabpanel (the audit A6 pattern, four-tab edition);
+ *  1. the shell: five tabs (issue #342 task 1 added General), About selected
+ *     on `initialTab='about'` and labelling the single tabpanel (the audit
+ *     A6 pattern, five-tab edition);
  *  2. the library tables: EVERY runtime-scope catalogue entry renders in the
  *     "In the app" table and EVERY build-scope entry in the "Build and
  *     development" one (names, versions, roles — filtered from
@@ -65,10 +66,10 @@ function aboutPanel(): HTMLElement {
 }
 
 describe('About tab shell (issue #289)', () => {
-  it('opens selected among the four tabs and labels the tabpanel', () => {
+  it('opens selected among the five tabs and labels the tabpanel', () => {
     renderAbout()
 
-    expect(screen.getAllByRole('tab')).toHaveLength(4)
+    expect(screen.getAllByRole('tab')).toHaveLength(5)
     const about = screen.getByRole('tab', { name: 'About' })
     expect(about).toHaveAttribute('id', 'settings-tab-about')
     expect(about).toHaveAttribute('aria-selected', 'true')

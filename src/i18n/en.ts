@@ -331,9 +331,10 @@ export const en = {
   'settings.emptyRoomPassword': 'Write a password for the encrypted room',
 
   /**
-   * Phase 3 — the inline literals of the modal itself and its four tabs
-   * (issue #289 added the fourth, About). The modal label/heading render
-   * the shared `common.settings` wording.
+   * Phase 3 — the inline literals of the modal itself and its tabs
+   * (issue #289 added About; issue #342 task 1 added the FIRST tab,
+   * General). The modal label/heading render the shared `common.settings`
+   * wording.
    */
 
   /** Modal chrome: the ✕ control and the tabs. The nickname editor moved
@@ -344,6 +345,7 @@ export const en = {
   'settings.changeNicknameLabel': 'Change nickname',
   'settings.saveNickname': 'Save nickname',
   'settings.sectionsAria': 'Settings sections',
+  'settings.tabGeneral': 'General',
   'settings.tabNetwork': 'Network',
   'settings.tabPrivacy': 'Privacy',
   'settings.tabAppearance': 'Appearance',

@@ -47,11 +47,12 @@ import { installFakeTrystero } from './fakeTrystero'
 import { installFakeIndexedDB } from './fakeIndexedDB'
 
 /**
- * M5 (RF-07/RF-08/RF-10): the settings modal with the Network / Privacy /
- * Appearance / About tabs — exact English control wording, instant
- * persistence to the stores, inline validation errors, the permission flow,
- * identity regeneration, the panic double confirmation and the nickname
- * change with persistence + presence re-announce.
+ * M5 (RF-07/RF-08/RF-10): the settings modal with the General / Network /
+ * Privacy / Appearance / About tabs (issue #342 task 1 added General, the
+ * new default) — exact English control wording, instant persistence to the
+ * stores, inline validation errors, the permission flow, identity
+ * regeneration, the panic double confirmation and the nickname change with
+ * persistence + presence re-announce.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -96,6 +97,14 @@ function renderModal(): void {
   render(<SettingsModal open onClose={() => {}} />)
 }
 
+/** Opens the modal straight on the Network tab — the same `initialTab`
+ * deep-link entry the error banners use (issue #342 task 1: General is the
+ * opening default now, and the Network-content suites address that tab
+ * directly instead of walking to it). */
+function renderNetworkModal(): void {
+  render(<SettingsModal open onClose={() => {}} initialTab="network" />)
+}
+
 function openTab(label: string): void {
   fireEvent.click(screen.getByRole('tab', { name: label }))
 }
@@ -120,16 +129,26 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
     )
   }
 
-  it('opens from the header gear (shared settings seam) and shows the four tabs', () => {
+  it('opens from the header gear (shared settings seam) and shows the five tabs', () => {
     render(<HeaderWithSharedSettings />)
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
 
     expect(useUiStore.getState().settingsOpen).toBe(true)
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Network' })).toHaveAttribute('aria-selected', 'true')
+    // Issue #342 (task 1) — General is the FIRST tab and opens by default.
+    expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Network' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Privacy' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Appearance' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'About' })).toBeInTheDocument()
+    // The tab order: General · Network · Privacy · Appearance · About.
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'General',
+      'Network',
+      'Privacy',
+      'Appearance',
+      'About',
+    ])
     // Audit F2 — the nickname editor is no longer a strip above the tabs:
     // it only renders inside the Appearance tabpanel (see the Profile suite).
     expect(screen.queryByLabelText('Your nickname')).not.toBeInTheDocument()
@@ -152,6 +171,8 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
 
   it('switching tabs shows each tab panel', () => {
     renderModal()
+    // Issue #342 (task 1) — the modal opens on General, whose two toggles
+    // (auto-join, stats HUD) render in the first panel.
     expect(screen.getByText('Auto-join #lobby on start')).toBeInTheDocument()
 
     openTab('Privacy')
@@ -165,7 +186,10 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
     expect(screen.getByText(en['about.philosophyHeading'])).toBeInTheDocument()
 
     openTab('Network')
-    expect(screen.getByText('Auto-join #lobby on start')).toBeInTheDocument()
+    // Issue #342 (task 1) — Network keeps only the network controls; the
+    // auto-join and stats-HUD toggles moved to General.
+    expect(screen.getByText('Custom relays')).toBeInTheDocument()
+    expect(screen.queryByText('Auto-join #lobby on start')).not.toBeInTheDocument()
   })
 
   it('reserves a scroll gutter on the tabpanel scroller (issue #341, task 3)', () => {
@@ -187,6 +211,7 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
 })
 
 describe('Tabs pattern — APG (audit A6)', () => {
+  const GENERAL_ID = 'settings-tab-general'
   const NETWORK_ID = 'settings-tab-network'
   const PRIVACY_ID = 'settings-tab-privacy'
   const APPEARANCE_ID = 'settings-tab-appearance'
@@ -200,23 +225,28 @@ describe('Tabs pattern — APG (audit A6)', () => {
   it('tabs carry ids, aria-controls, aria-selected and the roving tabindex', () => {
     renderModal()
 
+    const general = tab('General')
     const network = tab('Network')
     const privacy = tab('Privacy')
     const appearance = tab('Appearance')
     const about = tab('About')
 
     // Stable per-tab ids, every tab wired to the single panel.
+    expect(general).toHaveAttribute('id', GENERAL_ID)
     expect(network).toHaveAttribute('id', NETWORK_ID)
     expect(privacy).toHaveAttribute('id', PRIVACY_ID)
     expect(appearance).toHaveAttribute('id', APPEARANCE_ID)
     expect(about).toHaveAttribute('id', ABOUT_ID)
-    for (const element of [network, privacy, appearance, about]) {
+    for (const element of [general, network, privacy, appearance, about]) {
       expect(element).toHaveAttribute('aria-controls', PANEL_ID)
     }
 
     // Roving tabindex: the selected tab joins the Tab order, the rest −1.
-    expect(network).toHaveAttribute('aria-selected', 'true')
-    expect(network).toHaveAttribute('tabindex', '0')
+    // Issue #342 (task 1) — General is the default selection.
+    expect(general).toHaveAttribute('aria-selected', 'true')
+    expect(general).toHaveAttribute('tabindex', '0')
+    expect(network).toHaveAttribute('aria-selected', 'false')
+    expect(network).toHaveAttribute('tabindex', '-1')
     expect(privacy).toHaveAttribute('aria-selected', 'false')
     expect(privacy).toHaveAttribute('tabindex', '-1')
     expect(appearance).toHaveAttribute('aria-selected', 'false')
@@ -230,10 +260,13 @@ describe('Tabs pattern — APG (audit A6)', () => {
 
     const panel = screen.getByRole('tabpanel')
     expect(panel).toHaveAttribute('id', PANEL_ID)
-    expect(panel).toHaveAttribute('aria-labelledby', NETWORK_ID)
+    expect(panel).toHaveAttribute('aria-labelledby', GENERAL_ID)
     expect(panel).toHaveAttribute('tabindex', '0')
 
     // The label follows the selection (aria-labelledby → the active tab id).
+    openTab('Network')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', NETWORK_ID)
+
     openTab('Privacy')
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', PRIVACY_ID)
 
@@ -244,22 +277,27 @@ describe('Tabs pattern — APG (audit A6)', () => {
 
   it('ArrowRight/ArrowLeft move selection AND focus together, with wrap-around', () => {
     renderModal()
-    const network = tab('Network')
-    network.focus()
+    const general = tab('General')
+    general.focus()
 
-    fireEvent.keyDown(network, { key: 'ArrowRight' })
+    fireEvent.keyDown(general, { key: 'ArrowRight' })
+    expect(tab('Network')).toHaveFocus()
+    expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('Network')).toHaveAttribute('tabindex', '0')
+    expect(general).toHaveAttribute('tabindex', '-1')
+    // Automatic activation: the panel content swaps in the same keystroke.
+    expect(screen.getByText('Custom relays')).toBeInTheDocument()
+
+    fireEvent.keyDown(tab('Network'), { key: 'ArrowRight' })
     expect(tab('Privacy')).toHaveFocus()
     expect(tab('Privacy')).toHaveAttribute('aria-selected', 'true')
-    expect(tab('Privacy')).toHaveAttribute('tabindex', '0')
-    expect(network).toHaveAttribute('tabindex', '-1')
-    // Automatic activation: the panel content swaps in the same keystroke.
     expect(screen.getByText('Desktop notifications')).toBeInTheDocument()
 
+    // Issue #342 (task 1) — the walk traverses all five tabs.
     fireEvent.keyDown(tab('Privacy'), { key: 'ArrowRight' })
     expect(tab('Appearance')).toHaveFocus()
     expect(tab('Appearance')).toHaveAttribute('aria-selected', 'true')
 
-    // Issue #289 — the walk now traverses the fourth tab too.
     fireEvent.keyDown(tab('Appearance'), { key: 'ArrowRight' })
     expect(tab('About')).toHaveFocus()
     expect(tab('About')).toHaveAttribute('aria-selected', 'true')
@@ -268,38 +306,40 @@ describe('Tabs pattern — APG (audit A6)', () => {
 
     // Wraps: Right on the last tab returns to the first.
     fireEvent.keyDown(tab('About'), { key: 'ArrowRight' })
-    expect(tab('Network')).toHaveFocus()
-    expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('General')).toHaveFocus()
+    expect(tab('General')).toHaveAttribute('aria-selected', 'true')
 
     // And Left on the first tab wraps to the last.
-    fireEvent.keyDown(tab('Network'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(tab('General'), { key: 'ArrowLeft' })
     expect(tab('About')).toHaveFocus()
     expect(tab('About')).toHaveAttribute('aria-selected', 'true')
   })
 
   it('arrows never scroll (preventDefault) and Home/End jump to the ends', () => {
     renderModal()
-    const network = tab('Network')
-    network.focus()
+    const general = tab('General')
+    general.focus()
 
     // The arrows must not scroll the modal's inner overflow panel.
-    const right = createEvent.keyDown(network, { key: 'ArrowRight' })
-    fireEvent(network, right)
+    const right = createEvent.keyDown(general, { key: 'ArrowRight' })
+    fireEvent(general, right)
     expect(right.defaultPrevented).toBe(true)
 
-    fireEvent.keyDown(tab('Privacy'), { key: 'End' })
+    fireEvent.keyDown(tab('Network'), { key: 'End' })
     expect(tab('About')).toHaveFocus()
     expect(tab('About')).toHaveAttribute('aria-selected', 'true')
 
     fireEvent.keyDown(tab('About'), { key: 'Home' })
-    expect(tab('Network')).toHaveFocus()
-    expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('General')).toHaveFocus()
+    expect(tab('General')).toHaveAttribute('aria-selected', 'true')
   })
 
   it('the NetworkErrorBanner deep link still lands on the Network tab', () => {
     // The banner's "Open settings" shortcut (RF-07) mounts its own
     // SettingsModal with initialTab="network" — the A6 pattern must not
-    // disturb which tab it opens nor leave the roving tabindex inconsistent.
+    // disturb which tab it opens nor leave the roving tabindex inconsistent
+    // (issue #342 task 1: even with General as the default, the deep link
+    // contract stays Network).
     const errorRoom: Room = {
       id: 'r1',
       name: 'lobby',
@@ -323,21 +363,39 @@ describe('Tabs pattern — APG (audit A6)', () => {
 
     expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
     expect(tab('Network')).toHaveAttribute('tabindex', '0')
+    expect(tab('General')).toHaveAttribute('tabindex', '-1')
     expect(tab('Privacy')).toHaveAttribute('tabindex', '-1')
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', NETWORK_ID)
   })
 })
 
-describe('Red tab (RF-07)', () => {
+describe('General tab (issue #342, task 1)', () => {
+  it('hosts the moved auto-join and stats-HUD toggles; Network no longer renders them', () => {
+    renderModal()
+    // The two moved toggles are the General tab's content (auto-join is on
+    // by default, the HUD off) with the HUD hint beside its label.
+    expect(screen.getByRole('checkbox', { name: 'Auto-join #lobby on start' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: en['settings.statsHudLabel'] })).not.toBeChecked()
+    expect(screen.getByText(en['settings.statsHudHint'])).toBeInTheDocument()
+
+    openTab('Network')
+    expect(screen.queryByRole('checkbox', { name: 'Auto-join #lobby on start' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('checkbox', { name: en['settings.statsHudLabel'] }),
+    ).not.toBeInTheDocument()
+  })
+
   it('persists autoJoinLobby instantly to the store and gritos:settings', () => {
     renderModal()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Auto-join #lobby on start' }))
     expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(false)
     expect(rawSettings().autoJoinLobby).toBe(false)
   })
+})
 
+describe('Red tab (RF-07)', () => {
   it('shows the defaults hint and validates the wss:// scheme on trackers', () => {
-    renderModal()
+    renderNetworkModal()
     // Issue #295 (task 5): the live-status section reuses the exact key, so
     // with an empty list the wording renders twice (relay group + live
     // section) — both instances pinned, the group's own one first.
@@ -359,7 +417,7 @@ describe('Red tab (RF-07)', () => {
 
   it('removes tracker rows and the list returns to defaults (empty)', () => {
     useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
-    renderModal()
+    renderNetworkModal()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove relay 1' }))
     expect(useSettingsStore.getState().settings.trackers).toEqual([])
@@ -369,7 +427,7 @@ describe('Red tab (RF-07)', () => {
   })
 
   it('adds STUN and TURN ICE servers with credentials', () => {
-    renderModal()
+    renderNetworkModal()
     expect(
       screen.getByText('Empty list: Trystero’s default ICE configuration is used.'),
     ).toBeInTheDocument()
@@ -402,7 +460,7 @@ describe('Red tab (RF-07)', () => {
 
   it('keeps typed TURN credentials memory-only when remembering is off (issue #30)', () => {
     useSettingsStore.getState().setSettings({ rememberTurnCredentials: false })
-    renderModal()
+    renderNetworkModal()
 
     fireEvent.click(screen.getByRole('button', { name: 'Add ICE server' }))
     fireEvent.change(screen.getByLabelText('ICE server type 1'), {
@@ -430,7 +488,7 @@ describe('Red tab (RF-07)', () => {
     useSettingsStore.getState().setSettings({
       iceServers: [{ urls: 'turn:turn.ejemplo:3478', username: 'ana', credential: 'secreta' }],
     })
-    renderModal()
+    renderNetworkModal()
     const toggle = screen.getByRole('checkbox', {
       name: 'Remember TURN credentials in this browser',
     })
@@ -449,7 +507,7 @@ describe('Red tab (RF-07)', () => {
 
   it('rejects a wrong ICE scheme with the inline error and keeps the store clean', () => {
     useSettingsStore.getState().setSettings({ iceServers: [{ urls: 'stun:ok.ejemplo' }] })
-    renderModal()
+    renderNetworkModal()
 
     fireEvent.change(screen.getByLabelText('ICE server URL 1'), {
       target: { value: 'http:' },
@@ -460,7 +518,7 @@ describe('Red tab (RF-07)', () => {
   })
 
   it('clamps the room limit to 1–6 and reports out-of-range values', () => {
-    renderModal()
+    renderNetworkModal()
     const input = screen.getByLabelText('Active room limit')
 
     fireEvent.change(input, { target: { value: '9' } })
@@ -484,7 +542,7 @@ describe('Red tab (RF-07)', () => {
     expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
 
     useSettingsStore.getState().setSettings({ trackers: ['wss://nuevo.ejemplo'] })
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect all' }))
 
     await waitFor(() => expect(fake.joinRoomFn).toHaveBeenCalledTimes(2))
@@ -504,7 +562,7 @@ describe('Network tab — shared relay gate (issue #288)', () => {
   }
 
   it('accepts an uppercase WSS:// spelling and saves it verbatim', () => {
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
     fireEvent.change(screen.getByLabelText('Relay 1'), {
       target: { value: 'WSS://Relay.Example' },
@@ -518,7 +576,7 @@ describe('Network tab — shared relay gate (issue #288)', () => {
   })
 
   it('refuses a URL with a space (unparseable host) with the wss:// message and saves nothing', () => {
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
     fireEvent.change(screen.getByLabelText('Relay 1'), {
       target: { value: 'wss://relay example' },
@@ -532,7 +590,7 @@ describe('Network tab — shared relay gate (issue #288)', () => {
     useSettingsStore.getState().setSettings({
       trackers: ['wss://uno.ejemplo', 'wss://dos.ejemplo'],
     })
-    renderModal()
+    renderNetworkModal()
 
     // Editing relay 1 INTO relay 2's spelling (any equivalent casing) is a
     // duplicate of ROW 2 — while the row's own previous spelling is excluded
@@ -550,7 +608,7 @@ describe('Network tab — shared relay gate (issue #288)', () => {
 
   it('commits an in-place edit to a new valid relay (the update path never self-duplicates)', () => {
     useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
-    renderModal()
+    renderNetworkModal()
 
     fireEvent.change(screen.getByLabelText('Relay 1'), {
       target: { value: 'wss://dos.ejemplo' },
@@ -561,7 +619,7 @@ describe('Network tab — shared relay gate (issue #288)', () => {
   })
 
   it('refuses a #fragment URL with the not-allowed message and saves nothing', () => {
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
     fireEvent.change(screen.getByLabelText('Relay 1'), {
       target: { value: 'wss://relay.example/#frag' },
@@ -572,7 +630,7 @@ describe('Network tab — shared relay gate (issue #288)', () => {
   })
 
   it('refuses a user:password URL with the not-allowed message and saves nothing', () => {
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
     fireEvent.change(screen.getByLabelText('Relay 1'), {
       target: { value: 'wss://user:pass@relay.example' },
@@ -583,7 +641,7 @@ describe('Network tab — shared relay gate (issue #288)', () => {
   })
 
   it('refuses a legacy WebTorrent tracker with the legacy message and saves nothing', () => {
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
     fireEvent.change(screen.getByLabelText('Relay 1'), {
       target: { value: LEGACY_WEBTORRENT_TRACKERS[0] },
@@ -595,7 +653,7 @@ describe('Network tab — shared relay gate (issue #288)', () => {
 
   it('at the MAX_RELAYS cap Add relay disables with the cap hint, and removing a row re-enables it', () => {
     useSettingsStore.getState().setSettings({ trackers: capRelays() })
-    renderModal()
+    renderNetworkModal()
 
     const addButton = screen.getByRole('button', { name: 'Add relay' })
     expect(addButton).toBeDisabled()
@@ -621,7 +679,7 @@ describe('Network tab — direct mode switch + locked controls (issue #291, task
   }
 
   it('renders the switch with its hint under the relay list, off and enabled by default', () => {
-    renderModal()
+    renderNetworkModal()
 
     const switchInput = directSwitch()
     expect(switchInput).not.toBeChecked()
@@ -648,7 +706,7 @@ describe('Network tab — direct mode switch + locked controls (issue #291, task
   })
 
   it('toggling acts immediately through the store action and the roomManager seam flips with it', () => {
-    renderModal()
+    renderNetworkModal()
     expect(useAppStore.getState().directMode).toBe(false)
     expect(manager.isDirectMode()).toBe(false)
 
@@ -667,7 +725,7 @@ describe('Network tab — direct mode switch + locked controls (issue #291, task
 
   it('while on: the relay editor locks with the hint and the saved list stays readable', () => {
     useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
-    renderModal()
+    renderNetworkModal()
 
     fireEvent.click(directSwitch())
 
@@ -692,7 +750,7 @@ describe('Network tab — direct mode switch + locked controls (issue #291, task
   it('while on: the reconnect/apply control locks with the same reason and no sweep can start', async () => {
     await manager.joinRoom('lobby')
     const firstRoom = fake.rooms[0]
-    renderModal()
+    renderNetworkModal()
 
     fireEvent.click(directSwitch())
 
@@ -714,7 +772,7 @@ describe('Network tab — direct mode switch + locked controls (issue #291, task
 
   it('the switch itself never locks — toggling off is the recovery path and unlocks everything', () => {
     useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
-    renderModal()
+    renderNetworkModal()
 
     fireEvent.click(directSwitch())
     expect(directSwitch()).not.toBeDisabled()
@@ -735,7 +793,7 @@ describe('Network tab — direct mode switch + locked controls (issue #291, task
   it('is locale-live (es): the label, the hint and the locked reason flip with the locale', () => {
     useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
     setLocale('es')
-    renderModal()
+    renderNetworkModal()
 
     // The switch speaks Spanish and still drives the single-truth path.
     const esSwitch = screen.getByRole('checkbox', { name: es['settings.directModeLabel'] })
@@ -777,7 +835,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
   })
 
   it('renders the section between the direct-mode switch and the ICE group', () => {
-    renderModal()
+    renderNetworkModal()
     const heading = screen.getByRole('heading', { name: en['settings.liveStatusTitle'] })
     const directSwitch = screen.getByRole('checkbox', { name: en['settings.directModeLabel'] })
     const iceFieldset = screen.getByText('ICE servers (STUN/TURN)').closest('fieldset')
@@ -799,7 +857,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
       'wss://zeta.example': { readyState: 1 },
       'wss://alpha.example': { readyState: 3 },
     }))
-    renderModal()
+    renderNetworkModal()
 
     const section = liveSection()
     // Deterministic order (by url), the url verbatim, the state text beside it.
@@ -825,7 +883,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
   })
 
   it('no relays configured and an empty pool → the muted defaults note (reused verbatim)', () => {
-    renderModal()
+    renderNetworkModal()
     const section = liveSection()
     // No live rows yet (nothing has pooled) and the exact
     // `settings.emptyTrackersHint` wording — no new key.
@@ -835,7 +893,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
 
   it('configured relays but an empty pool → no rows and no defaults note (nothing honest yet)', () => {
     useSettingsStore.getState().setSettings({ trackers: ['wss://uno.ejemplo'] })
-    renderModal()
+    renderNetworkModal()
     const section = liveSection()
     // The defaults note would be a lie here — the configured relays are
     // what will pool — so the section holds just the heading.
@@ -850,7 +908,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
         r2: seedRoom({ id: 'r2', name: 'dev', linkSummary: 'mixed' }),
       },
     })
-    renderModal()
+    renderNetworkModal()
 
     const lobbyRow = screen.getByText('#lobby').closest('div') as HTMLElement
     expect(within(lobbyRow).getByText(en['chat.linkDirect'])).toBeInTheDocument()
@@ -871,7 +929,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
         r3: seedRoom({ id: 'r3', name: 'priv', handshakeFailures: 1 }),
       },
     })
-    renderModal()
+    renderNetworkModal()
 
     const section = liveSection()
     expect(within(section).queryByText(en['chat.linkDirect'])).not.toBeInTheDocument()
@@ -888,7 +946,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
     manager.setRelaySocketsProvider(() => ({
       'wss://parked.example': { readyState: 3 },
     }))
-    renderModal()
+    renderNetworkModal()
 
     const parkedRow = screen.getByText('wss://parked.example').closest('div') as HTMLElement
     expect(within(parkedRow).getByText(en['settings.relayRowClosed'])).toBeInTheDocument()
@@ -898,7 +956,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
   it('the section is display-only diagnostics: no interactive element at all', () => {
     manager.setRelaySocketsProvider(() => ({ 'wss://relay.example': { readyState: 1 } }))
     useAppStore.setState({ rooms: { r1: seedRoom({ handshakeFailures: 1 }) } })
-    renderModal()
+    renderNetworkModal()
     const section = liveSection()
     expect(within(section).queryByRole('button')).not.toBeInTheDocument()
     expect(within(section).queryByRole('checkbox')).not.toBeInTheDocument()
@@ -913,7 +971,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
         'wss://relay.example': { readyState: 1 },
       }
       manager.setRelaySocketsProvider(() => sockets)
-      renderModal()
+      renderNetworkModal()
       const section = liveSection()
       expect(within(section).getByText(en['settings.relayRowOpen'])).toBeInTheDocument()
 
@@ -941,7 +999,7 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
       },
     })
     setLocale('es')
-    renderModal()
+    renderNetworkModal()
 
     const section = liveSection(es['settings.liveStatusTitle'])
     expect(within(section).getByText(es['settings.liveStatusTitle'])).toBeInTheDocument()
@@ -952,22 +1010,23 @@ describe('Network tab — live status section (issue #295, task 5)', () => {
   })
 })
 
-describe('Network tab — stats HUD toggle (issue #321, task 3)', () => {
-  it('renders above the Live status section, off by default, hint beside the label', () => {
+describe('General tab — stats HUD toggle (issue #321, task 3; General home by #342 task 1)', () => {
+  it('renders in the General tab, off by default, hint beside the label', () => {
     renderModal()
     const toggle = screen.getByRole('checkbox', { name: en['settings.statsHudLabel'] })
     expect(toggle).not.toBeChecked()
     expect(screen.getByText(en['settings.statsHudHint'])).toBeInTheDocument()
 
-    // Open decision 1's slot: directly above the "Live status" heading
-    // (between the direct-mode switch and the section).
+    // The old slot (directly above the "Live status" heading, between the
+    // direct-mode switch and the section) is gone with the move: Network
+    // keeps the section without any HUD toggle above it, and the HUD
+    // control only exists on General.
+    openTab('Network')
+    expect(screen.queryByRole('checkbox', { name: en['settings.statsHudLabel'] })).not.toBeInTheDocument()
     const heading = screen.getByRole('heading', { name: en['settings.liveStatusTitle'] })
     const directSwitch = screen.getByRole('checkbox', { name: en['settings.directModeLabel'] })
     expect(
-      directSwitch.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-    expect(
-      toggle.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      directSwitch.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
   })
 
@@ -999,7 +1058,7 @@ describe('Network tab — stats HUD toggle (issue #321, task 3)', () => {
 
 describe('Network tab — call quality picker (issue #320, task 5)', () => {
   it('renders the labeled picker with the five honest options, auto by default', () => {
-    renderModal()
+    renderNetworkModal()
     const picker = screen.getByLabelText(en['settings.callQualityLabel'])
     expect(picker).toHaveValue('auto')
     expect(screen.getByText(en['settings.callQualityHelp'])).toBeInTheDocument()
@@ -1025,7 +1084,7 @@ describe('Network tab — call quality picker (issue #320, task 5)', () => {
   })
 
   it('changing it persists instantly and reaches the engine (the setQualityPref wiring)', () => {
-    renderModal()
+    renderNetworkModal()
     const changes: number[] = []
     const unsubscribe = manager.onCallChange(() => changes.push(changes.length + 1))
     const picker = screen.getByLabelText(en['settings.callQualityLabel'])
@@ -1047,7 +1106,7 @@ describe('Network tab — call quality picker (issue #320, task 5)', () => {
 
   it('is locale-live (es): the label, the helper and the option labels flip with the locale', () => {
     setLocale('es')
-    renderModal()
+    renderNetworkModal()
     const picker = screen.getByLabelText(es['settings.callQualityLabel'])
     expect(screen.getByText(es['settings.callQualityHelp'])).toBeInTheDocument()
     const options = within(picker).getAllByRole('option')
@@ -1073,7 +1132,7 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
   }
 
   it('renders Reconnect all with the shared secondary variant (C4/F3 styling pin)', () => {
-    renderModal()
+    renderNetworkModal()
     const button = screen.getByRole('button', { name: 'Reconnect all' })
     expect(button).toHaveClass('bg-surface', 'border-border-strong')
     expect(button).not.toHaveClass('bg-accent')
@@ -1084,7 +1143,7 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
     const firstRoom = fake.rooms[0]
     expect(useAppStore.getState().rooms[connection.roomId]?.status).toBe('searching')
 
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect all' }))
 
     expect(screen.queryByRole('dialog', { name: 'Reconnect all' })).not.toBeInTheDocument()
@@ -1096,7 +1155,7 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
     await joinConnectedRoom()
     const firstRoom = fake.rooms[0]
 
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect all' }))
 
     // The exact F3 copy, inside a dialog; nothing has dropped before the
@@ -1120,7 +1179,7 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
     await joinConnectedRoom()
     const firstRoom = fake.rooms[0]
 
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect all' }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
@@ -1132,7 +1191,7 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
   it('shows the pending-changes notice while connected with uncommitted draft edits', async () => {
     await joinConnectedRoom()
 
-    renderModal()
+    renderNetworkModal()
     expect(screen.queryByText(en['settings.pendingChangesNotice'])).not.toBeInTheDocument()
 
     // An in-flight invalid edit: the draft differs from the saved store.
@@ -1148,7 +1207,7 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
   it('retires the notice once the draft commits (valid edits save instantly)', async () => {
     await joinConnectedRoom()
 
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
     const input = screen.getByLabelText('Relay 1')
     fireEvent.change(input, { target: { value: 'http://no' } })
@@ -1162,7 +1221,7 @@ describe('Network tab — reconnect confirmation + pending notice (audit F3)', (
   })
 
   it('shows no notice for edited drafts while nothing is connected', () => {
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Add relay' }))
     fireEvent.change(screen.getByLabelText('Relay 1'), { target: { value: 'http://no' } })
 
@@ -1174,7 +1233,7 @@ describe('ICE editor traps (audit F4)', () => {
   const TURN_TOGGLE_LABEL = 'Remember TURN credentials in this browser'
 
   it('switching the type select swaps only the scheme and keeps the typed URL', () => {
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Add ICE server' }))
     const url = screen.getByLabelText('ICE server URL 1')
     fireEvent.change(url, { target: { value: 'stun:my.server.example:3478' } })
@@ -1196,7 +1255,7 @@ describe('ICE editor traps (audit F4)', () => {
   })
 
   it('switching the type on a URL-less row leaves it empty', () => {
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Add ICE server' }))
     const url = screen.getByLabelText('ICE server URL 1')
     fireEvent.change(url, { target: { value: '' } })
@@ -1215,7 +1274,7 @@ describe('ICE editor traps (audit F4)', () => {
     useSettingsStore.getState().setSettings({
       iceServers: [{ urls: 'turns:turn.ejemplo:5349', username: 'ana' }],
     })
-    renderModal()
+    renderNetworkModal()
     const url = screen.getByLabelText('ICE server URL 1')
     expect(url).toHaveValue('turns:turn.ejemplo:5349')
 
@@ -1227,7 +1286,7 @@ describe('ICE editor traps (audit F4)', () => {
   })
 
   it('shows the credentials toggle only while a TURN row exists', () => {
-    renderModal()
+    renderNetworkModal()
     // No ICE rows at all: hidden.
     expect(screen.queryByRole('checkbox', { name: TURN_TOGGLE_LABEL })).not.toBeInTheDocument()
 
@@ -1248,7 +1307,7 @@ describe('ICE editor traps (audit F4)', () => {
   it('the hidden toggle never mutates the stored setting', () => {
     // The flag defaults to true; with no TURN rows the toggle is absent, so
     // nothing in the ICE editor may write it — including a STUN commit.
-    renderModal()
+    renderNetworkModal()
     expect(screen.queryByRole('checkbox', { name: TURN_TOGGLE_LABEL })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Add ICE server' }))
@@ -2058,7 +2117,7 @@ describe('Busy states on long actions (audit H5)', () => {
     })
     firstRoom.leave.mockImplementationOnce(() => gate)
 
-    renderModal()
+    renderNetworkModal()
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect all' }))
     // Something is live: the F3 consent dialog comes first.
     fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))

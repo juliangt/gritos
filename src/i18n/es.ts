@@ -222,14 +222,16 @@ export const es: Translations = {
     'Solo las personas con la contraseña encuentran esta sala; los mensajes viajan cifrados y su nombre nunca se guarda en este navegador.',
   'settings.emptyRoomPassword': 'Escribe una contraseña para la sala cifrada',
 
-  // Phase 3 — the inline literals of the modal itself and its four tabs
-  // (issue #289 added the fourth, Acerca de). The modal label/heading render
-  // the shared `common.settings` wording.
+  // Phase 3 — the inline literals of the modal itself and its tabs
+  // (issue #289 added Acerca de; issue #342 task 1 added the FIRST tab,
+  // General). The modal label/heading render the shared `common.settings`
+  // wording.
 
   'settings.closeAria': 'Cerrar los ajustes',
   'settings.changeNicknameLabel': 'Cambiar el apodo',
   'settings.saveNickname': 'Guardar el apodo',
   'settings.sectionsAria': 'Secciones de ajustes',
+  'settings.tabGeneral': 'General',
   'settings.tabNetwork': 'Red',
   'settings.tabPrivacy': 'Privacidad',
   'settings.tabAppearance': 'Apariencia',
