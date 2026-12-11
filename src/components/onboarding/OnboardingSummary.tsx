@@ -101,7 +101,7 @@ export function OnboardingSummary({
       aria-label={t('onboarding.summaryHeading')}
       className="w-full max-w-sm rounded-lg border border-border bg-surface px-4 py-3 md:w-72 md:shrink-0 lg:w-80"
     >
-      <h2 className="mb-2.5 text-xs font-medium text-muted">
+      <h2 className="mb-2.5 text-xs font-bold text-muted">
         {t('onboarding.summaryHeading')}
       </h2>
       <dl className="flex flex-col gap-2 text-xs">

@@ -1300,4 +1300,19 @@ describe('OnboardingScreen configuration summary (issue #313, task 14)', () => {
     expect(roomValue).toHaveClass('break-all')
     expect(roomValue).not.toHaveClass('truncate')
   })
+
+  it('bolds the summary heading without losing the rest of its classes (issue #350)', () => {
+    render(<OnboardingScreen />)
+    const summary = within(summaryAside())
+
+    const heading = summary.getByRole('heading', {
+      level: 2,
+      name: en['onboarding.summaryHeading'],
+    })
+    expect(heading).toHaveClass('font-bold')
+    expect(heading).not.toHaveClass('font-medium')
+    expect(heading).toHaveClass('mb-2.5')
+    expect(heading).toHaveClass('text-xs')
+    expect(heading).toHaveClass('text-muted')
+  })
 })
