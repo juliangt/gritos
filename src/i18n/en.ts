@@ -2116,6 +2116,11 @@ export const en = {
   'board.clear': 'Clear my strokes',
   'board.undoShort': 'Undo',
   'board.clearShort': 'Clear',
+  /** Issue #345 (task 2) — the tools-row PNG download button: the compact
+   * visible label ('PNG' in both locales — a file-format name, never
+   * translated) rides next to the full descriptive accessible name. */
+  'board.download': 'Download the board as a PNG image',
+  'board.downloadShort': 'PNG',
   'board.close': 'Close the board',
   'board.hint': '{n} strokes · memory-only — lost when the tab closes',
   'board.open': 'Drawing board',

@@ -20,6 +20,12 @@ import { useT } from '../../i18n/index'
  * selection are radio groups (keyboard-accessible, state visible as
  * aria-checked — never color alone: the selected swatch also carries the
  * ✓ glyph).
+ *
+ * Issue #345 (task 2) — the PNG download button joins the undo/clear group:
+ * the same secondary styling and hit-area floor, the compact visible label
+ * (board.downloadShort) behind the full descriptive accessible name, and an
+ * honest disabled state on an empty board (nothing committed = nothing to
+ * export).
  */
 
 export interface BoardToolsProps {
@@ -33,6 +39,7 @@ export interface BoardToolsProps {
   canUndo: boolean
   onUndo: () => void
   onClear: () => void
+  onDownload: () => void
   onClose: () => void
 }
 
@@ -47,6 +54,7 @@ export function BoardTools({
   canUndo,
   onUndo,
   onClear,
+  onDownload,
   onClose,
 }: BoardToolsProps) {
   const t = useT()
@@ -145,6 +153,19 @@ export function BoardTools({
         className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
       >
         {t('board.clearShort')}
+      </button>
+      {/* Issue #345 — the PNG download rides the committed snapshot (the
+          exporter takes nothing else), so it is honestly disabled until at
+          least one stroke has committed. */}
+      <button
+        type="button"
+        onClick={onDownload}
+        disabled={strokeCount === 0}
+        aria-label={t('board.download')}
+        title={t('board.download')}
+        className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
+      >
+        {t('board.downloadShort')}
       </button>
 
       <span className="ml-auto text-xs text-muted" role="status">

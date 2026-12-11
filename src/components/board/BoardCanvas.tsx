@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BOARD_PICKER_COLORS,
-  decodeBoardPoint,
   encodeBoardPoint,
   fitBoardSize,
   type Stroke,
   type Tool,
 } from '../../lib/p2p/board'
+import { downloadBoardPng, paintBoardStroke } from '../../lib/boardExport'
 import { useBoard, type BoardConversation } from '../../hooks/useBoard'
 import { BoardTools } from './BoardTools'
 
@@ -42,6 +42,9 @@ import { BoardTools } from './BoardTools'
  * is local; the geometry of the stroke centers is what the fixed space
  * pins), floored at 1 px. The eraser is an ordinary order-sensitive stroke
  * composited `destination-out` — replay fidelity holds at any window size.
+ * The per-stroke painting routine is `paintBoardStroke` in `lib/boardExport`
+ * (issue #345) — the ONE painter, shared verbatim with the board PNG
+ * exporter so the download can never drift from the live canvas.
  *
  * Pointer pipeline (mouse/touch/pen — keyboard drawing is a documented
  * non-goal, like the file cards): pointerdown starts an in-progress stroke,
@@ -58,24 +61,6 @@ const UPSERT_INTERVAL_MS = 120
 
 /** The wire cap on one stroke's point count (spec §12.7, pinned in board.ts). */
 const STROKE_MAX_POINTS = 512
-
-/** The palette resolved for CANVAS paint (real colors, not var() tokens).
- * `getComputedStyle` resolves the live theme (light/dark); the fallbacks
- * mirror the §10.4 token values for jsdom/no-CSS contexts. */
-const FALLBACK_PALETTE = [
-  '#c92b2b', '#975c20', '#6d6d17', '#477619', '#1a7a1a', '#1a7949',
-  '#197575', '#266cb2', '#5757db', '#8c42d7', '#b426b4', '#c22975',
-]
-
-/** Resolves a palette index to a paint-ready CSS color (theme-aware). */
-function boardPaintColor(color: number): string {
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return FALLBACK_PALETTE[color] ?? FALLBACK_PALETTE[0]
-  }
-  const scope = document.querySelector('.dark') ?? document.documentElement
-  const raw = getComputedStyle(scope).getPropertyValue(`--gritos-author-${color}`).trim()
-  return raw !== '' ? raw : (FALLBACK_PALETTE[color] ?? FALLBACK_PALETTE[0])
-}
 
 interface InProgressStroke {
   readonly id: string
@@ -161,36 +146,14 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
     if (ctx === null) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, cssWidth, cssHeight)
-    // One uniform stroke scale on the 10:7 sheet (width/1000 == height/700).
-    const lineWidthScale = cssWidth / 1000
 
-    const paintStroke = (stroke: Stroke): void => {
-      const pts = stroke.pts
-      if (pts.length < 4) return
-      ctx.globalCompositeOperation = stroke.tool === 'eraser' ? 'destination-out' : 'source-over'
-      ctx.strokeStyle = boardPaintColor(stroke.color)
-      ctx.lineWidth = Math.max(1, stroke.size * lineWidthScale)
-      ctx.lineCap = 'round'
-      ctx.lineJoin = 'round'
-      ctx.beginPath()
-      let started = false
-      for (let i = 0; i + 1 < pts.length; i += 2) {
-        const point = decodeBoardPoint(pts[i] ?? 0, pts[i + 1] ?? 0, cssWidth, cssHeight)
-        if (point === null) continue
-        if (!started) {
-          ctx.moveTo(point.x, point.y)
-          started = true
-        } else {
-          ctx.lineTo(point.x, point.y)
-        }
-      }
-      ctx.stroke()
-      ctx.globalCompositeOperation = 'source-over'
+    // The ONE painter (issue #345 — shared with the PNG exporter): replay
+    // the committed board, then the local in-progress stroke on top.
+    for (const stroke of board.snapshot?.strokes ?? []) {
+      paintBoardStroke(ctx, stroke, cssWidth, cssHeight)
     }
-
-    for (const stroke of board.snapshot?.strokes ?? []) paintStroke(stroke)
     const progress = inProgress.current
-    if (progress !== null) paintStroke(progress as Stroke)
+    if (progress !== null) paintBoardStroke(ctx, progress as Stroke, cssWidth, cssHeight)
   }, [board.snapshot])
 
   // Repaint on every committed snapshot, on open transitions and on resize (DPR-aware).
@@ -356,6 +319,14 @@ export function BoardPanel({ conversation, ariaLabel, open, onClose }: BoardPane
             if (ids.length > 0) board.undoStrokes(ids)
           }}
           onClear={() => board.clearOwn()}
+          // Issue #345 (task 2) — the exporter takes only the COMMITTED
+          // snapshot strokes (never the in-progress accumulator, which lives
+          // outside any snapshot) plus the conversation descriptor, whose
+          // kind union is exactly the exporter's BoardPngKind.
+          onDownload={() => {
+            const strokes = board.snapshot?.strokes ?? []
+            downloadBoardPng(strokes, conversation.kind, conversation.id)
+          }}
           onClose={onClose}
         />
         <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
