@@ -280,11 +280,14 @@ describe('release pipeline hygiene (issue #361)', () => {
   it('carries the write scopes the pipeline and its deploy callee need — exactly those', () => {
     expect(
       releaseWorkflow,
-      'release.yml must declare exactly contents: write + pages: write + id-token: write — ' +
-        'contents: write cuts the bump commit, merges the release PR and pushes the tag; ' +
-        'pages: write + id-token: write exist only because the caller permissions are the ' +
-        'ceiling for a workflow_call callee (deploy-pages.yml needs them). Nothing more.',
-    ).toMatch(/^permissions:\n  contents: write\n  pages: write\n  id-token: write$/m)
+      'release.yml must declare exactly contents: write + pull-requests: write + pages: write + ' +
+        'id-token: write — contents: write cuts the bump commit and pushes the tag; pull-requests: ' +
+        'write opens and merges the release PR; pages: write + id-token: write exist only because ' +
+        'the caller permissions are the ceiling for a workflow_call callee (deploy-pages.yml needs ' +
+        'them). Anything not listed is none.',
+    ).toMatch(
+      /^permissions:\n  contents: write\n  pull-requests: write\n  pages: write\n  id-token: write$/m,
+    )
   })
 
   it('serializes releases and invokes the deploy with the exact cut tag', () => {
