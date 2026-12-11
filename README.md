@@ -131,6 +131,10 @@ Requires Node.js ≥ 26 and npm ≥ 11 (an `.nvmrc` pins the version for `nvm us
 | `npm run lint`    | ESLint (flat config, typescript-eslint + react plugins)    |
 | `npm run format`  | Prettier over the repository                               |
 
+## Branching & releases
+
+Feature branches target **`develop`** (the default branch); **`main`** mirrors production and only ever receives release merges. Releases are cut by the **Release** workflow (`.github/workflows/release.yml`): one dispatch bumps the version, merges `develop → main`, tags, publishes the GitHub Release and deploys the new tag to Pages automatically — gates on the full test suite at every step. The full runbook (including rollback, hotfixes and the agent-operated flow any coding agent can execute): **[docs/release.md](docs/release.md)**.
+
 ## Configuration
 
 | Variable               | Default in `.env.example`                         | What it does                                                              |
