@@ -6,12 +6,14 @@ import { CloseIcon } from '../common/icons'
 import { useT, type TranslationKey } from '../../i18n/index'
 import { AboutTab } from '../about/AboutTab'
 import { AppearanceTab } from './AppearanceTab'
+import { GeneralTab } from './GeneralTab'
 import { NetworkTab } from './NetworkTab'
 import { PrivacyTab } from './PrivacyTab'
 
 /**
- * Settings modal (RF-07, RNF-05): four tabs — Network / Privacy /
- * Appearance / About (issue #289) — inside a focus-trapped modal that closes
+ * Settings modal (RF-07, RNF-05): five tabs — General / Network / Privacy /
+ * Appearance / About (issue #289 added About; issue #342 task 1 added
+ * General, the new default) — inside a focus-trapped modal that closes
  * with Esc, the ✕ button or a backdrop click, and restores focus to the
  * opener. Every
  * change persists to its store instantly (spec: "All changes are
@@ -33,11 +35,11 @@ import { PrivacyTab } from './PrivacyTab'
  * preference is traded for trap stability here.
  */
 
-type SettingsTab = 'network' | 'privacy' | 'appearance' | 'about'
+type SettingsTab = 'general' | 'network' | 'privacy' | 'appearance' | 'about'
 
 export type { SettingsTab }
 
-/** Stable DOM ids wiring the tabs pattern together (audit A6): all four
+/** Stable DOM ids wiring the tabs pattern together (audit A6): all five
  * tabs control the ONE panel, whose content swaps with the selection. */
 const TAB_PANEL_ID = 'settings-tabpanel'
 
@@ -46,6 +48,7 @@ const tabId = (id: SettingsTab): string => `settings-tab-${id}`
 /** Labels are dictionary KEYS: they resolve through `t` at render time, so
  * a tab row is never frozen at module-load locale (issue #119). */
 const TABS: { id: SettingsTab; labelKey: TranslationKey }[] = [
+  { id: 'general', labelKey: 'settings.tabGeneral' },
   { id: 'network', labelKey: 'settings.tabNetwork' },
   { id: 'privacy', labelKey: 'settings.tabPrivacy' },
   { id: 'appearance', labelKey: 'settings.tabAppearance' },
@@ -55,7 +58,9 @@ const TABS: { id: SettingsTab; labelKey: TranslationKey }[] = [
 export function SettingsModal(props: {
   open: boolean
   onClose: () => void
-  /** Tab shown on open (defaults to Network — the network-error banner shortcut). */
+  /** Tab shown on open (defaults to General — issue #342 task 1). The
+   * network-error / ICE-blocked banner shortcuts still deep-link to
+   * Network by passing initialTab="network" explicitly. */
   initialTab?: SettingsTab
 }) {
   const t = useT()
@@ -84,7 +89,7 @@ export function SettingsModal(props: {
       // gutter is reserved on the tabpanel (below), not by touching Modal.
       className="flex w-full max-w-md flex-col rounded-lg border border-border-strong bg-surface p-4 outline-none"
     >
-      <SettingsModalContent initialTab={props.initialTab ?? 'network'} onClose={props.onClose} />
+      <SettingsModalContent initialTab={props.initialTab ?? 'general'} onClose={props.onClose} />
     </Modal>
   )
 }
@@ -144,11 +149,19 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
         </button>
       </div>
 
+      {/* Issue #342 (task 1) — the fifth tab outgrows narrow viewports: five
+          text-sm labels with the A5 padding total ~400 px while the max-w-md
+          panel only offers ~296 px at a 360 px screen, so the strip scrolls
+          horizontally (overflow-x-auto) and each tab is shrink-0 to keep its
+          full label and ≥40 px hit area instead of being squeezed. The A6
+          keyboard pattern is untouched — arrows/Home/End still walk the TABS
+          array, preventDefault keeps the keystrokes from scrolling this
+          scroller, and focus() brings an off-screen tab into view. */}
       <div
         role="tablist"
         aria-label={t('settings.sectionsAria')}
         onKeyDown={onTablistKeyDown}
-        className="mt-3 flex gap-1 border-b border-border"
+        className="mt-3 flex gap-1 overflow-x-auto border-b border-border"
       >
         {TABS.map((tab) => {
           const selected = activeTab === tab.id
@@ -169,11 +182,13 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
               tabIndex={selected ? 0 : -1}
               onClick={() => setActiveTab(tab.id)}
               // Audit A5 — the ~32 px tab rows grow a ≥40 px hit area; the
-              // underline and label styling are untouched.
+              // underline and label styling are untouched. Issue #342 (task
+              // 1) — shrink-0 keeps the label at its natural width inside the
+              // now-scrollable strip (see the tablist comment above).
               className={
                 selected
-                  ? `rounded-t-md border-b-2 border-accent px-3 py-1.5 text-sm font-semibold ${ACTION_AREA}`
-                  : `rounded-t-md border-b-2 border-transparent px-3 py-1.5 text-sm text-muted hover:text-text ${ACTION_AREA}`
+                  ? `shrink-0 rounded-t-md border-b-2 border-accent px-3 py-1.5 text-sm font-semibold ${ACTION_AREA}`
+                  : `shrink-0 rounded-t-md border-b-2 border-transparent px-3 py-1.5 text-sm text-muted hover:text-text ${ACTION_AREA}`
               }
             >
               {t(tab.labelKey)}
@@ -205,6 +220,7 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
         tabIndex={0}
         className="mt-3 min-h-0 flex-1 overflow-y-auto pr-3 [scrollbar-gutter:stable]"
       >
+        {activeTab === 'general' && <GeneralTab />}
         {activeTab === 'network' && <NetworkTab />}
         {activeTab === 'privacy' && <PrivacyTab />}
         {activeTab === 'appearance' && <AppearanceTab />}

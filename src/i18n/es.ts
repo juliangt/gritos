@@ -222,14 +222,16 @@ export const es: Translations = {
     'Solo las personas con la contraseña encuentran esta sala; los mensajes viajan cifrados y su nombre nunca se guarda en este navegador.',
   'settings.emptyRoomPassword': 'Escribe una contraseña para la sala cifrada',
 
-  // Phase 3 — the inline literals of the modal itself and its four tabs
-  // (issue #289 added the fourth, Acerca de). The modal label/heading render
-  // the shared `common.settings` wording.
+  // Phase 3 — the inline literals of the modal itself and its tabs
+  // (issue #289 added Acerca de; issue #342 task 1 added the FIRST tab,
+  // General). The modal label/heading render the shared `common.settings`
+  // wording.
 
   'settings.closeAria': 'Cerrar los ajustes',
   'settings.changeNicknameLabel': 'Cambiar el apodo',
   'settings.saveNickname': 'Guardar el apodo',
   'settings.sectionsAria': 'Secciones de ajustes',
+  'settings.tabGeneral': 'General',
   'settings.tabNetwork': 'Red',
   'settings.tabPrivacy': 'Privacidad',
   'settings.tabAppearance': 'Apariencia',
@@ -344,14 +346,15 @@ export const es: Translations = {
   'settings.handshakeFailuresCountOne': '{count} fallo de handshake',
   'settings.handshakeFailuresCountOther': '{count} fallos de handshake',
 
-  // Issue #321 (task 3) — el interruptor del panel flotante de estadísticas
-  // de Ajustes → Red, justo encima de la sección «Estado en vivo» (decisión
-  // abierta 1: el panel es un diagnóstico de red y esa sección ya muestra la
-  // mitad de sus datos). La ayuda describe el widget con honestidad: una
-  // lectura local de las estadísticas de la propia sesión — recuentos y
-  // tamaños, nunca contenido de mensajes — sin ningún efecto de red; apagado
-  // significa apagado (sin temporizadores ni sondeos, R4).
-  'settings.statsHudLabel': 'Panel flotante de estadísticas',
+  // Issue #321 (task 3) — el interruptor del panel flotante de estadísticas,
+  // en Ajustes → General desde la tarea 1 de #342 (empezó en lo alto de
+  // Ajustes → Red, justo encima de la sección «Estado en vivo»). La etiqueta
+  // es la simple «Estadísticas» desde la tarea 2 de #342. La ayuda describe
+  // el widget con honestidad: una lectura local de las estadísticas de la
+  // propia sesión — recuentos y tamaños, nunca contenido de mensajes — sin
+  // ningún efecto de red; apagado significa apagado (sin temporizadores ni
+  // sondeos, R4).
+  'settings.statsHudLabel': 'Estadísticas',
   'settings.statsHudHint':
     'Muestra un pequeño panel en pantalla con las estadísticas en vivo de esta sesión: relays, pares, latencia, mensajes, archivos y bytes. Es solo una lectura local: no envía nada y muestra recuentos, nunca contenido de mensajes.',
 
@@ -1563,7 +1566,11 @@ export const es: Translations = {
   // `settings.handshakeFailuresCount` y las filas de relays reutilizan
   // `settings.relayRowOpen`/`relayRowClosed` + `settings.emptyTrackersHint`.
   // El tiempo de sesión se muestra con unidades literales `d/h/m/s` (el
-  // precedente HH:MM del feed — formato numérico, no prosa).
+  // precedente HH:MM del feed — formato numérico, no prosa). Issue #342
+  // (tarea 4): contadores de llamada y sección de llamada en curso — los
+  // VALORES de medio y calidad reutilizan el vocabulario `call.*` tal cual
+  // (el nombre de CallBar, sin bifurcaciones); solo las etiquetas nuevas
+  // viven aquí.
   // -------------------------------------------------------------------------
 
   /** La pastilla plegada: texto visible y base de su nombre accesible. */
@@ -1606,6 +1613,30 @@ export const es: Translations = {
   'stats.filesReceivedLabel': 'Archivos recibidos',
   'stats.filesAbortedLabel': 'Transferencias abortadas',
   'stats.filesFailedLabel': 'Transferencias fallidas',
+  /** Contadores de llamadas (issue #342, tarea 4): las transiciones de
+   * llamada de la sesión. A diferencia de los finales de archivo (solo
+   * recuento por encima de cero), estos se muestran también en cero: los
+   * ceros son hechos para contadores guiados por eventos. */
+  'stats.callPlacedLabel': 'Llamadas realizadas',
+  'stats.callAnsweredLabel': 'Llamadas contestadas',
+  'stats.callDeclinedLabel': 'Llamadas rechazadas',
+  'stats.callMissedLabel': 'Llamadas perdidas',
+  'stats.callFailedLabel': 'Llamadas fallidas',
+  /** La suma medida por el motor del tiempo en llamadas ACTIVAS, mostrada
+   * en el formato del tiempo de sesión (unidades `d/h/m/s` — sin prosa). */
+  'stats.callTalkLabel': 'Tiempo total en llamadas',
+  /** La sección de llamada en curso (solo mientras hay una llamada activa).
+   * El valor de medio reutiliza `call.action.voiceCall`/`call.action.videoCall`
+   * tal cual (el nombre de CallBar — sin bifurcaciones) y el valor de
+   * calidad reutiliza las etiquetas de nivel `call.quality.*`; las palabras
+   * de dirección son propias de la sección. */
+  'stats.callLiveHeading': 'Llamada en curso',
+  'stats.callDirectionLabel': 'Dirección',
+  'stats.callDirectionOut': 'Saliente',
+  'stats.callDirectionIn': 'Entrante',
+  'stats.callMediaLabel': 'Medio',
+  'stats.callDurationLabel': 'Duración',
+  'stats.callQualityLabel': 'Calidad',
   /** La sección de bytes de cable (totales a nivel ICE, con su sobrecoste
    * incluido a la honesta); la sección entera no se muestra cuando no hay
    * lectura determinable, y la nota de reinicio aparece cuando la última

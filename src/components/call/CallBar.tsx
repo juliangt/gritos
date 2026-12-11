@@ -5,7 +5,7 @@ import type { CallTier } from '../../lib/p2p/call'
 import { useAppStore } from '../../stores/useAppStore'
 import { useUiStore } from '../../stores/useUiStore'
 import { CallControls, CallExpandButton } from './CallControls'
-import { resolveCallPeerIdentity } from './callPeer'
+import { resolveCallPeerIdentity, TIER_LABEL_KEYS } from './callPeer'
 
 /**
  * Issue #320 (task 4) — the per-conversation call strip (the transfer-strip
@@ -51,14 +51,6 @@ const TIER_SEGMENTS: Record<CallTier, number> = {
   low: 1,
   medium: 2,
   high: 3,
-}
-
-/** The tier's label key (the glyph rides along; never color alone). */
-const TIER_LABEL_KEYS: Record<CallTier, 'call.quality.high' | 'call.quality.medium' | 'call.quality.low' | 'call.quality.audioOnly'> = {
-  high: 'call.quality.high',
-  medium: 'call.quality.medium',
-  low: 'call.quality.low',
-  'audio-only': 'call.quality.audioOnly',
 }
 
 /**

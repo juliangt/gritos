@@ -331,9 +331,10 @@ export const en = {
   'settings.emptyRoomPassword': 'Write a password for the encrypted room',
 
   /**
-   * Phase 3 — the inline literals of the modal itself and its four tabs
-   * (issue #289 added the fourth, About). The modal label/heading render
-   * the shared `common.settings` wording.
+   * Phase 3 — the inline literals of the modal itself and its tabs
+   * (issue #289 added About; issue #342 task 1 added the FIRST tab,
+   * General). The modal label/heading render the shared `common.settings`
+   * wording.
    */
 
   /** Modal chrome: the ✕ control and the tabs. The nickname editor moved
@@ -344,6 +345,7 @@ export const en = {
   'settings.changeNicknameLabel': 'Change nickname',
   'settings.saveNickname': 'Save nickname',
   'settings.sectionsAria': 'Settings sections',
+  'settings.tabGeneral': 'General',
   'settings.tabNetwork': 'Network',
   'settings.tabPrivacy': 'Privacy',
   'settings.tabAppearance': 'Appearance',
@@ -478,15 +480,16 @@ export const en = {
   'settings.handshakeFailuresCountOther': '{count} handshake failures',
 
   /**
-   * Issue #321 (task 3) — the Settings → Network toggle for the floating
-   * stats HUD, rendered directly above the live-status section (open
-   * decision 1: the HUD is a network diagnostic and that section already
-   * carries half of its data). The hint states the widget honestly: a
-   * local read-out of the session's own statistics — counts and sizes,
-   * never message content — with zero network effect; off means off
+   * Issue #321 (task 3) — the floating stats HUD's settings toggle, living
+   * in Settings → General since issue #342 task 1 (it started at the top of
+   * Network, directly above the live-status section). The label is the plain
+   * "Statistics" since issue #342 task 2 — the widget itself keeps the
+   * "floating stats HUD" name internally. The hint states the widget
+   * honestly: a local read-out of the session's own statistics — counts and
+   * sizes, never message content — with zero network effect; off means off
    * (no timers, no sampling, R4).
    */
-  'settings.statsHudLabel': 'Floating stats HUD',
+  'settings.statsHudLabel': 'Statistics',
   'settings.statsHudHint':
     "Shows a small on-screen panel with this session's live statistics: relays, peers, latency, messages, files and bytes. Local read-out only — it sends nothing and shows counts, never message content.",
 
@@ -2129,6 +2132,9 @@ export const en = {
   // rows reuse `settings.relayRowOpen`/`relayRowClosed` +
   // `settings.emptyTrackersHint`. Uptime is rendered as literal `d/h/m/s`
   // units (the feed's HH:MM precedent — numeric formatting, not prose).
+  // Issue #342 (task 4): the call counters and the live-call section — the
+  // media and quality VALUES reuse the `call.*` vocabulary verbatim
+  // (CallBar's naming, no forks); only the genuinely new labels live here.
   // -------------------------------------------------------------------------
 
   /** The collapsed chip: visible text and the base of its accessible name. */
@@ -2168,6 +2174,29 @@ export const en = {
   'stats.filesReceivedLabel': 'Files received',
   'stats.filesAbortedLabel': 'Transfers aborted',
   'stats.filesFailedLabel': 'Transfers failed',
+  /** Call counters (issue #342 task 4): the session's call transitions.
+   * Unlike the count-only file endings these render at zero too — zeros are
+   * facts for event-driven counters. */
+  'stats.callPlacedLabel': 'Calls placed',
+  'stats.callAnsweredLabel': 'Calls answered',
+  'stats.callDeclinedLabel': 'Calls declined',
+  'stats.callMissedLabel': 'Calls missed',
+  'stats.callFailedLabel': 'Calls failed',
+  /** The engine's measured talk-time sum over ACTIVE calls, rendered in the
+   * uptime format (`d/h/m/s` units — no prose round-trip). */
+  'stats.callTalkLabel': 'Total talk time',
+  /** The live-call section (rendered only while a call is live). The media
+   * value reuses `call.action.voiceCall`/`call.action.videoCall` verbatim
+   * (CallBar's naming — no fork) and the quality value reuses the
+   * `call.quality.*` tier labels; the direction words are the section's
+   * own. */
+  'stats.callLiveHeading': 'Live call',
+  'stats.callDirectionLabel': 'Direction',
+  'stats.callDirectionOut': 'Outgoing',
+  'stats.callDirectionIn': 'Incoming',
+  'stats.callMediaLabel': 'Media',
+  'stats.callDurationLabel': 'Duration',
+  'stats.callQualityLabel': 'Quality',
   /** The wire-byte section (ICE-level totals, overhead honestly included);
    * the whole section renders nothing when no reading is determinable, and
    * the reset note renders when any peer's latest reading is a post-reset

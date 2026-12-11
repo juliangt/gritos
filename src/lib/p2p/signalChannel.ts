@@ -1673,9 +1673,6 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
   swarmNetRecovering = false
   swarm.pendingReceipts.clear()
   swarm.unackedDms.clear()
-  // Issue #321 (task 2, R2) — the swarm's stats fold (its DM-transport
-  // counters) dies with the swarm in the same sweep.
-  resetSignalStatsFold()
   // Issue #300 (task 3, R2) — the DM boards die with the swarm teardown in
   // the same stroke (the toggle-off AND panic passes both come through
   // here), their change subscribers with them.
@@ -1696,6 +1693,11 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
   swarm.callInviteTimes.clear()
   swarm.callQTimes.clear()
   unregisterCallTransportHost(SIGNAL_CALL_HOST_ID)
+  // Issue #321 (task 2, R2) — the swarm's stats fold (its DM-transport
+  // counters) dies with the swarm in the same sweep. Issue #342 (task 3) —
+  // AFTER the unregister pass above, so a live call's 'call-failed' ending
+  // folds into the dying fold instead of resurrecting a deleted one.
+  resetSignalStatsFold()
   signalBoardChangeListeners.clear()
   if (markDisconnected) {
     const state = useAppStore.getState()

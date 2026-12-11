@@ -9,9 +9,12 @@ import {
   STATS_SAMPLE_INTERVAL_MS,
   createStatsHudReader,
   type StatsHudDeps,
+  type StatsHudState,
 } from '../src/hooks/useStatsHud'
 import { StatsHud } from '../src/components/stats/StatsHud'
 import * as manager from '../src/lib/p2p/roomManager'
+import type { CallEngineSnapshot } from '../src/lib/p2p/roomManager'
+import type { CallSession } from '../src/lib/p2p/call'
 import {
   aggregateStats,
   emptyStatsCounters,
@@ -47,10 +50,16 @@ import { installFakeTrystero } from './fakeTrystero'
  *    `signal` pseudo-room never a room row, offline note, handshake
  *    failures above zero), Esc + focus return, the hit-area floor and the
  *    a11y wiring (aria-expanded/aria-controls, no aria-live);
+ *  - issue #342 (task 4): the call counters and the live-call section ride
+ *    the same pattern over the call seam (getCallSnapshot/onCallChange, the
+ *    second pair of mock seams): counters render at zero, talk time in the
+ *    uptime format, the live section appears/disappears with the call, and
+ *    the honesty rules (granted media never the request, duration only
+ *    from activeAt, the tier label alone on an unknown verdict);
  *  - the reader tests drive `createStatsHudReader` with plain fake deps
  *    (no React) and pin the bridge, the immediate first read, the
- *    coalescing ≤ 1 Hz throttle, the 10 s sampling cadence and the total
- *    stop;
+ *    coalescing ≤ 1 Hz throttle (both seams through it), the 10 s sampling
+ *    cadence and the total stop;
  *  - the i18n tests pin the en/es `stats.*` keys (parity + verbatim
  *    tuteo pins, the i18nSpanish mold).
  */
@@ -63,6 +72,10 @@ vi.mock('../src/lib/p2p/roomManager', async (importOriginal) => {
     sampleStatsWireBytes: vi.fn(async () => {}),
     getStatsSnapshot: vi.fn(),
     onStatsChange: vi.fn(() => () => {}),
+    // Issue #342 (task 4): the call seam rides the same bridge, so the
+    // component tests drive it through the same mock seams.
+    getCallSnapshot: vi.fn(),
+    onCallChange: vi.fn(() => () => {}),
   }
 })
 
@@ -70,6 +83,8 @@ const setStatsHudEnabled = vi.mocked(manager.setStatsHudEnabled)
 const sampleStatsWireBytes = vi.mocked(manager.sampleStatsWireBytes)
 const getStatsSnapshot = vi.mocked(manager.getStatsSnapshot)
 const onStatsChange = vi.mocked(manager.onStatsChange)
+const getCallSnapshot = vi.mocked(manager.getCallSnapshot)
+const onCallChange = vi.mocked(manager.onCallChange)
 
 const IDENTITY: Identity = {
   nickname: 'zorro-bravo',
@@ -78,6 +93,7 @@ const IDENTITY: Identity = {
 }
 
 let notifyStats: (() => void) | null = null
+let notifyCall: (() => void) | null = null
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -93,10 +109,20 @@ beforeEach(() => {
       notifyStats = null
     }
   })
+  currentCallSnapshot = emptyCallSnapshot()
+  getCallSnapshot.mockImplementation(() => currentCallSnapshot)
+  onCallChange.mockImplementation((listener) => {
+    notifyCall = listener
+    return () => {
+      notifyCall = null
+    }
+  })
   setStatsHudEnabled.mockClear()
   sampleStatsWireBytes.mockClear()
   getStatsSnapshot.mockClear()
   onStatsChange.mockClear()
+  getCallSnapshot.mockClear()
+  onCallChange.mockClear()
 })
 
 afterEach(() => {
@@ -135,6 +161,49 @@ function snapshotWith(
     ...aggregateStats(1_000, 61_000, rooms),
     ...overrides,
   }
+}
+
+// Issue #342 (task 4) — the call seam's controlled fixtures (the same
+// pattern as the stats snapshot: the mock seams deliver plain data).
+
+let currentCallSnapshot: CallEngineSnapshot
+
+/** A quiet call engine: no sessions, no live call. */
+function emptyCallSnapshot(): CallEngineSnapshot {
+  return {
+    sessions: {},
+    livePeerId: null,
+    media: {},
+    micEnabled: null,
+    cameraEnabled: null,
+    quality: {},
+    hints: {},
+  }
+}
+
+/** One session row; the fixture defaults model an ACTIVE granted-'av' call. */
+function sessionWith(overrides: Partial<CallSession>): CallSession {
+  return {
+    callId: 'call-1',
+    peerId: 'p1',
+    direction: 'out',
+    requestedMedia: 'av',
+    grantedMedia: 'av',
+    phase: 'active',
+    endReason: null,
+    ringStartedAt: 1_000,
+    activeAt: 1_000,
+    endedAt: null,
+    ...overrides,
+  }
+}
+
+function callSnapshotWith(
+  sessions: Record<string, CallSession>,
+  livePeerId: string | null,
+  quality: CallEngineSnapshot['quality'] = {},
+): CallEngineSnapshot {
+  return { ...emptyCallSnapshot(), sessions, livePeerId, quality }
 }
 
 function peer(id: string, nickname: string, latencyMs: number | null = null, degraded = false): Peer {
@@ -425,6 +494,139 @@ describe('stats HUD chip and panel (issue #321 task 4)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Call counters + the live-call section (issue #342 task 4)
+// ---------------------------------------------------------------------------
+
+describe('stats HUD call counters and live call (issue #342 task 4)', () => {
+  it('the call counter rows render at all zero (zeros are facts, like every counter)', () => {
+    render(<StatsHud />)
+    expandPanel()
+    const panel = screen.getByRole('region', { name: 'Session statistics' })
+    expect(within(panel).getByText('Calls placed')).toBeInTheDocument()
+    expect(within(panel).getByText('Calls answered')).toBeInTheDocument()
+    expect(within(panel).getByText('Calls declined')).toBeInTheDocument()
+    expect(within(panel).getByText('Calls missed')).toBeInTheDocument()
+    expect(within(panel).getByText('Calls failed')).toBeInTheDocument()
+    expect(within(panel).getByText('Total talk time')).toBeInTheDocument()
+  })
+
+  it('the call counters render their measured values; talk time in the uptime format', () => {
+    currentSnapshot = snapshotWith({
+      counters: {
+        ...emptyStatsCounters(),
+        callsPlaced: 3,
+        callsAnswered: 5,
+        callsDeclined: 1,
+        callsMissed: 2,
+        callsFailed: 4,
+        callsTalkMs: 95_000,
+      },
+    })
+    render(<StatsHud />)
+    expandPanel()
+    const panel = screen.getByRole('region', { name: 'Session statistics' })
+    expect(within(panel).getByText('3')).toBeInTheDocument()
+    expect(within(panel).getByText('5')).toBeInTheDocument()
+    expect(within(panel).getByText('1')).toBeInTheDocument()
+    expect(within(panel).getByText('2')).toBeInTheDocument()
+    expect(within(panel).getByText('4')).toBeInTheDocument()
+    // 95 000 ms renders like the uptime row (two most significant units).
+    expect(within(panel).getByText('1m 35s')).toBeInTheDocument()
+  })
+
+  it('the live section renders granted media, duration and the tier label while active', () => {
+    vi.setSystemTime(61_000)
+    currentCallSnapshot = callSnapshotWith(
+      { p1: sessionWith({ requestedMedia: 'av', grantedMedia: 'audio', activeAt: 55_000 }) },
+      'p1',
+      { p1: { tier: 'medium', pref: 'auto', verdict: 'unknown', parked: false, nudged: false } },
+    )
+    const { container } = render(<StatsHud />)
+    expandPanel()
+    const panel = screen.getByRole('region', { name: 'Session statistics' })
+    expect(within(panel).getByText('Live call')).toBeInTheDocument()
+    expect(within(panel).getByText('Direction')).toBeInTheDocument()
+    expect(within(panel).getByText('Outgoing')).toBeInTheDocument()
+    // Honesty: the GRANTED media is the truth — an audio grant on an 'av'
+    // invite renders Voice call, never the invite's request.
+    expect(within(panel).getByText('Media')).toBeInTheDocument()
+    expect(within(panel).getByText('Voice call')).toBeInTheDocument()
+    expect(within(panel).queryByText('Video call')).not.toBeInTheDocument()
+    // Duration computed from activeAt at the read instant (61 000 − 55 000).
+    expect(within(panel).getByText('Duration')).toBeInTheDocument()
+    expect(within(panel).getByText('6s')).toBeInTheDocument()
+    // The applied tier with CallBar's exact label; an 'unknown' verdict
+    // renders the tier ALONE — no verdict line is fabricated.
+    expect(within(panel).getByText('Quality')).toBeInTheDocument()
+    expect(within(panel).getByText('Medium')).toBeInTheDocument()
+    expect(within(panel).queryByText('High packet loss or latency')).not.toBeInTheDocument()
+    expect(
+      within(panel).queryByText('Their connection is weak — switched to audio-only'),
+    ).not.toBeInTheDocument()
+    // a11y: plain rows — the live section adds no aria-live/status churn.
+    expect(container.querySelector('[aria-live]')).toBeNull()
+    expect(container.querySelector('[role="status"]')).toBeNull()
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('an inbound ring renders the direction only — media and duration wait for measured facts', () => {
+    currentCallSnapshot = callSnapshotWith(
+      { p1: sessionWith({ direction: 'in', phase: 'ringing-in', grantedMedia: null, activeAt: null }) },
+      'p1',
+    )
+    render(<StatsHud />)
+    expandPanel()
+    const panel = screen.getByRole('region', { name: 'Session statistics' })
+    expect(within(panel).getByText('Live call')).toBeInTheDocument()
+    expect(within(panel).getByText('Incoming')).toBeInTheDocument()
+    // grantedMedia is null before an accept — no media row, never the
+    // invite's request.
+    expect(within(panel).queryByText('Media')).not.toBeInTheDocument()
+    expect(within(panel).queryByText('Voice call')).not.toBeInTheDocument()
+    expect(within(panel).queryByText('Video call')).not.toBeInTheDocument()
+    // No activeAt stamp — no duration row (duration only from activeAt).
+    expect(within(panel).queryByText('Duration')).not.toBeInTheDocument()
+    // The ladder opens at accept — no quality evidence, no tier row.
+    expect(within(panel).queryByText('Quality')).not.toBeInTheDocument()
+  })
+
+  it('the live section appears with the call and disappears when it ends', async () => {
+    vi.setSystemTime(61_000)
+    render(<StatsHud />)
+    expandPanel()
+    expect(screen.queryByText('Live call')).not.toBeInTheDocument()
+
+    // A call goes live: the call seam notifies, the SAME throttle delivers
+    // one read, the section appears.
+    currentCallSnapshot = callSnapshotWith(
+      { p1: sessionWith({ activeAt: 55_000 }) },
+      'p1',
+      { p1: { tier: 'low', pref: 'auto', verdict: null, parked: false, nudged: false } },
+    )
+    act(() => {
+      notifyCall?.()
+    })
+    await act(() => vi.advanceTimersByTimeAsync(STATS_READ_THROTTLE_MS))
+    expect(screen.getByText('Live call')).toBeInTheDocument()
+    expect(screen.getByText('Low')).toBeInTheDocument()
+    // A null verdict renders the tier label alone — nothing fabricated.
+    expect(screen.queryByText('High packet loss or latency')).not.toBeInTheDocument()
+
+    // The call ends (the engine keeps the ended row, the live peer is gone):
+    // the section disappears with the call.
+    currentCallSnapshot = callSnapshotWith(
+      { p1: sessionWith({ phase: 'ended', endReason: 'hung-up', endedAt: 61_000 }) },
+      null,
+    )
+    act(() => {
+      notifyCall?.()
+    })
+    await act(() => vi.advanceTimersByTimeAsync(STATS_READ_THROTTLE_MS))
+    expect(screen.queryByText('Live call')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
 // a11y: disclosure wiring, Esc + focus return, hit area, no aria-live churn
 // ---------------------------------------------------------------------------
 
@@ -554,15 +756,17 @@ describe('stats HUD a11y (issue #321 R7)', () => {
 // ---------------------------------------------------------------------------
 
 interface ReaderHarness {
-  calls: { enabled: boolean[]; reads: number; samples: number }
+  calls: { enabled: boolean[]; reads: number; callReads: number; samples: number }
   deps: StatsHudDeps
   notify(): void
+  notifyCall(): void
   dropListener(): void
 }
 
 function makeReaderHarness(): ReaderHarness {
-  const calls = { enabled: [] as boolean[], reads: 0, samples: 0 }
+  const calls = { enabled: [] as boolean[], reads: 0, callReads: 0, samples: 0 }
   let listener: (() => void) | null = null
+  let callListener: (() => void) | null = null
   return {
     calls,
     deps: {
@@ -576,14 +780,25 @@ function makeReaderHarness(): ReaderHarness {
         calls.reads += 1
         return currentSnapshot
       },
+      readCall: () => {
+        calls.callReads += 1
+        return currentCallSnapshot
+      },
       onStatsChange: (listener2) => {
         listener = listener2
         return () => {
           listener = null
         }
       },
+      onCallChange: (listener2) => {
+        callListener = listener2
+        return () => {
+          callListener = null
+        }
+      },
     },
     notify: () => listener?.(),
+    notifyCall: () => callListener?.(),
     dropListener: () => {
       listener = null
     },
@@ -594,13 +809,17 @@ describe('createStatsHudReader (issue #321 R4/R6, no React)', () => {
   it('bridges the gate on, reads immediately, subscribes and starts the cadence', async () => {
     const harness = makeReaderHarness()
     const reader = createStatsHudReader(harness.deps)
-    const delivered: StatsHudSnapshot[] = []
-    reader.start((snapshot) => delivered.push(snapshot))
+    const delivered: StatsHudState[] = []
+    reader.start((state) => delivered.push(state))
 
     expect(harness.calls.enabled).toEqual([true])
-    // Immediate first read — the widget never mounts empty.
+    // Immediate first read — the widget never mounts empty, and one read
+    // delivers BOTH plain snapshots beside the read instant.
     expect(harness.calls.reads).toBe(1)
-    expect(delivered).toEqual([currentSnapshot])
+    expect(harness.calls.callReads).toBe(1)
+    expect(delivered).toEqual([
+      { stats: currentSnapshot, call: currentCallSnapshot, readAt: expect.any(Number) },
+    ])
     // Sampling: once on mount...
     expect(harness.calls.samples).toBe(1)
 
@@ -616,8 +835,8 @@ describe('createStatsHudReader (issue #321 R4/R6, no React)', () => {
   it('coalesces a notification storm into one throttled read (≤ 1 Hz, R6)', async () => {
     const harness = makeReaderHarness()
     const reader = createStatsHudReader(harness.deps)
-    const delivered: StatsHudSnapshot[] = []
-    reader.start((snapshot) => delivered.push(snapshot))
+    const delivered: StatsHudState[] = []
+    reader.start((state) => delivered.push(state))
     expect(delivered).toHaveLength(1)
 
     harness.notify()
@@ -630,7 +849,7 @@ describe('createStatsHudReader (issue #321 R4/R6, no React)', () => {
     expect(delivered).toHaveLength(2)
     expect(harness.calls.reads).toBe(2)
 
-    // The next window reads again exactly once, even with more churn.
+    // The next window delivers exactly one more read, even with more churn.
     harness.notify()
     harness.notify()
     await vi.advanceTimersByTimeAsync(STATS_READ_THROTTLE_MS)
@@ -640,11 +859,32 @@ describe('createStatsHudReader (issue #321 R4/R6, no React)', () => {
     reader.stop()
   })
 
+  it('a call-engine notification funnels through the same throttled read (issue #342, one budget)', async () => {
+    const harness = makeReaderHarness()
+    const reader = createStatsHudReader(harness.deps)
+    const delivered: StatsHudState[] = []
+    reader.start((state) => delivered.push(state))
+    expect(delivered).toHaveLength(1)
+
+    // A burst of call folds lands as ONE read inside the window — the call
+    // seam rides the stats seam's throttle, never its own cadence.
+    harness.notifyCall()
+    harness.notifyCall()
+    await vi.advanceTimersByTimeAsync(STATS_READ_THROTTLE_MS - 1)
+    expect(delivered).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(delivered).toHaveLength(2)
+    expect(harness.calls.reads).toBe(2)
+    expect(harness.calls.callReads).toBe(2)
+
+    reader.stop()
+  })
+
   it('stop is total: cadence cleared, pending read cancelled, gate closed', async () => {
     const harness = makeReaderHarness()
     const reader = createStatsHudReader(harness.deps)
-    const delivered: StatsHudSnapshot[] = []
-    reader.start((snapshot) => delivered.push(snapshot))
+    const delivered: StatsHudState[] = []
+    reader.start((state) => delivered.push(state))
 
     // A notification lands, then the HUD unmounts before the trailing read.
     harness.notify()
@@ -699,6 +939,20 @@ describe('stats.* i18n (issue #321 R7)', () => {
     expect(en['stats.dmsCountOther']).toBe('{count} DMs open')
     expect(en['stats.wireOutFragment']).toBe('{bytes} out')
     expect(en['stats.wireInFragment']).toBe('{bytes} in')
+    // Issue #342 (task 4): the call rows and the live-call section.
+    expect(en['stats.callPlacedLabel']).toBe('Calls placed')
+    expect(en['stats.callAnsweredLabel']).toBe('Calls answered')
+    expect(en['stats.callDeclinedLabel']).toBe('Calls declined')
+    expect(en['stats.callMissedLabel']).toBe('Calls missed')
+    expect(en['stats.callFailedLabel']).toBe('Calls failed')
+    expect(en['stats.callTalkLabel']).toBe('Total talk time')
+    expect(en['stats.callLiveHeading']).toBe('Live call')
+    expect(en['stats.callDirectionLabel']).toBe('Direction')
+    expect(en['stats.callDirectionOut']).toBe('Outgoing')
+    expect(en['stats.callDirectionIn']).toBe('Incoming')
+    expect(en['stats.callMediaLabel']).toBe('Media')
+    expect(en['stats.callDurationLabel']).toBe('Duration')
+    expect(en['stats.callQualityLabel']).toBe('Quality')
   })
 
   it('pins the Spanish tuteo verbatim (the i18nSpanish mold)', () => {
@@ -718,6 +972,25 @@ describe('stats.* i18n (issue #321 R7)', () => {
     expect(es['stats.peersHeading']).toBe('Pares')
     expect(es['stats.wireOutFragment']).toBe('{bytes} enviados')
     expect(es['stats.wireInFragment']).toBe('{bytes} recibidos')
+    // Issue #342 (task 4): the call rows and the live-call section (tuteo).
+    expect(es['stats.callPlacedLabel']).toBe('Llamadas realizadas')
+    expect(es['stats.callAnsweredLabel']).toBe('Llamadas contestadas')
+    expect(es['stats.callDeclinedLabel']).toBe('Llamadas rechazadas')
+    expect(es['stats.callMissedLabel']).toBe('Llamadas perdidas')
+    expect(es['stats.callFailedLabel']).toBe('Llamadas fallidas')
+    expect(es['stats.callTalkLabel']).toBe('Tiempo total en llamadas')
+    expect(es['stats.callLiveHeading']).toBe('Llamada en curso')
+    expect(es['stats.callDirectionLabel']).toBe('Dirección')
+    expect(es['stats.callDirectionOut']).toBe('Saliente')
+    expect(es['stats.callDirectionIn']).toBe('Entrante')
+    expect(es['stats.callMediaLabel']).toBe('Medio')
+    expect(es['stats.callDurationLabel']).toBe('Duración')
+    expect(es['stats.callQualityLabel']).toBe('Calidad')
+    // The media and quality VALUES reuse the call.* vocabulary verbatim —
+    // CallBar's naming, never a fork.
+    expect(es['call.action.voiceCall']).toBe('Llamada de voz')
+    expect(es['call.action.videoCall']).toBe('Videollamada')
+    expect(es['call.quality.medium']).toBe('Media')
   })
 
   it('keeps the placeholder tokens through the Spanish reflow', () => {
