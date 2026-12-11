@@ -113,17 +113,18 @@ describe('call documentation (issue #320, task 4 guard)', () => {
     expect(spec).toContain('The engine\'s state is memory-only module state')
     expect(spec).toContain('"Call ended · duration"')
     expect(spec).toContain("the ring-timeout hint (`'timeout'`) is recorded honestly for the caller's UI")
+    // The ring-timeout line §12.8 names, verbatim (issue #344): the honest
+    // no-answer copy replaced the older-build framing.
+    expect(spec).toContain('task 4 renders the no-answer line, "No answer — the call was not accepted"')
   })
 
   it('freezes the task-4 UI copy the docs name, verbatim in both dictionaries', () => {
     // The ended line and the timeout hint are the two strings §12.8 names
     // for the UI; both dictionaries carry them (tuteo for es).
     expect(en['call.ended.duration']).toContain('Call ended')
-    expect(en['call.reason.timeout']).toBe('Invite timed out — they may be on an older build')
+    expect(en['call.reason.timeout']).toBe('No answer — the call was not accepted')
     expect(es['call.ended.duration']).toBe('Llamada terminada · {duration}')
-    expect(es['call.reason.timeout']).toBe(
-      'La invitación agotó el tiempo — puede que el par use una versión antigua',
-    )
+    expect(es['call.reason.timeout']).toBe('Sin respuesta — la llamada no fue aceptada')
     expect(es['call.quality.weakConnection']).toContain('solo audio')
   })
 })
@@ -137,7 +138,7 @@ describe('call documentation (issue #320, task 6 docs sweep)', () => {
     expect(features).toContain('Exactly one live call locally across BOTH swarms')
     expect(features).toContain('**The call surface**')
     expect(features).toContain('"Call ended · duration"')
-    expect(features).toContain('"Invite timed out — they may be on an older build"')
+    expect(features).toContain('"No answer — the call was not accepted"')
     expect(features).toContain('**Measured honesty**')
     expect(features).toContain('shape + text, never color alone')
   })
@@ -216,7 +217,8 @@ describe('call documentation (issue #320, task 6 docs sweep)', () => {
     expect(qaChecklist).toContain(
       'The call fails explicitly ("Call failed") naming the honest cause — no TURN is configured',
     )
-    expect(qaChecklist).toContain('the caller\'s ring times out at 30 s with the older-build hint')
+    expect(qaChecklist).toContain('the caller\'s ring times out at 30 s with the no-answer hint')
+    expect(qaChecklist).toContain('the honest hint "No answer — the call was not accepted"')
     expect(qaChecklist).toContain('Every track stops immediately (camera indicator off)')
     expect(qaChecklist).toContain('medium → low → audio-only')
     expect(qaChecklist).toContain(

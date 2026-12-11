@@ -641,7 +641,7 @@ describe('CallBar (issue #320, task 4)', () => {
     })
     render(<CallBar peerId="peer-9" />)
     expect(
-      screen.getByText('Invite timed out — they may be on an older build'),
+      screen.getByText('No answer — the call was not accepted'),
     ).toBeInTheDocument()
   })
 

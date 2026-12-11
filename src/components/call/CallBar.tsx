@@ -34,7 +34,7 @@ import { resolveCallPeerIdentity, TIER_LABEL_KEYS } from './callPeer'
  *    transport samples) — mixed or unknown evidence renders nothing, and a
  *    signal DM (no room rows) never renders it: omitted, not guessed.
  *  - The ended row renders ONE honest line: the recorded timeout hint
- *    ("older build"), the typed end reason, or the duration line — and the
+ *    ("no answer"), the typed end reason, or the duration line — and the
  *    ended line is session-only (memory-only; the engine replaces it on the
  *    next invite to that peer). An `'offline'` hint never reaches the ended
  *    slot's wording: only `'timeout'` is special-cased there, so an
