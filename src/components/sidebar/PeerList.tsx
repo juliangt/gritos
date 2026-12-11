@@ -82,8 +82,24 @@ const SELECTED_ROW_CLASSES =
  * outside pointer-down, still suspended under a `[data-gritos-overlay]`
  * modal) and the focus-on-open hand live in the local effects below, and
  * the arrow cycling stays row-specific.
+ *
+ * Issue #343 — the actions that leave the sidebar (Direct message, and the
+ * call entries on SUCCESS — a refusal keeps the user here with the warning
+ * toast) fire the optional `onViewOpened` callback: Sidebar feeds it with
+ * the same `onRoomOpened` seam the room/DM rows and the join popover fire,
+ * so the compact-shell drawer (which only closes through that seam today)
+ * closes and the DM view + call strip become visible. Entries that do not
+ * navigate (Copy fingerprint, Mute/Unmute) never fire it — the user stays
+ * in the sidebar. The desktop persistent aside ignores the callback: it
+ * only flips the drawer state, which exists in the compact shell alone.
  */
-export function PeerList({ room }: { room: Room | null }) {
+export function PeerList({
+  room,
+  onViewOpened,
+}: {
+  room: Room | null
+  onViewOpened?: () => void
+}) {
   const t = useT()
   const [menuPeerId, setMenuPeerId] = useState<string | null>(null)
   // Issue #95 — peer waiting for the mute confirmation (open DM channel).
@@ -204,6 +220,10 @@ export function PeerList({ room }: { room: Room | null }) {
   const startDm = (peer: Peer) => {
     setMenuPeerId(null)
     openDm(peer.id)
+    // Issue #343 — the DM view opens out of the sidebar, so the drawer seam
+    // fires with it (the compact shell closes the overlay here; the desktop
+    // aside ignores the callback).
+    onViewOpened?.()
   }
 
   // Issue #320 (task 4, decision 1b) — the peer menu's call entries: a
@@ -217,6 +237,11 @@ export function PeerList({ room }: { room: Room | null }) {
     void placeCall(peer.id, media).then((outcome) => {
       if (outcome.ok) {
         openDm(peer.id)
+        // Issue #343 — success opens the DM view (the call's one surface),
+        // so it fires the same drawer seam `startDm` fires. A refusal keeps
+        // the user in the sidebar with the warning toast: the drawer stays
+        // open.
+        onViewOpened?.()
         return
       }
       showToast({ kind: 'warning', message: placeCallRefusalText(outcome.reason, t) })

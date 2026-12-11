@@ -2,10 +2,10 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
-import { resetManagerForTests } from '../src/lib/p2p/roomManager'
-import { useAppStore, type Identity } from '../src/stores/useAppStore'
+import { placeCall, resetManagerForTests } from '../src/lib/p2p/roomManager'
+import { INITIAL_APP_STATE, useAppStore, type Identity } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { installFakeTrystero } from './fakeTrystero'
 
@@ -19,6 +19,21 @@ import { installFakeTrystero } from './fakeTrystero'
 const TOGGLE_NAME = 'Show or hide the sidebar'
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+// Issue #343 (task 1) — the drawer-close suite below needs a controlled
+// call-placement outcome. The mock replaces ONLY `placeCall` and delegates
+// to the real implementation by default, so the boot joins and every
+// pre-existing test here keep exercising the real manager against the fake
+// swarm.
+vi.mock('../src/lib/p2p/roomManager', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/p2p/roomManager')>()
+  return {
+    ...actual,
+    placeCall: vi.fn(
+      async (...args: Parameters<typeof actual.placeCall>) => actual.placeCall(...args),
+    ),
+  }
+})
 
 beforeEach(() => {
   localStorage.clear()
@@ -231,5 +246,114 @@ describe('Drawer identity footer (audit E4)', () => {
     expect(drawer).toHaveClass('pl-safe', 'pr-safe')
     const trigger = within(drawer).getByRole('button', { name: TRIGGER_NAME })
     expect(trigger.className).not.toMatch(/safe|absolute inset/)
+  })
+})
+
+describe('Drawer closes on view-opening peer-menu actions (issue #343, task 1)', () => {
+  /**
+   * Issue #343 (task 1) — the compact-shell drawer only closed through the
+   * room/DM rows' `onRoomOpened` seam; the peer menu's view-opening actions
+   * left the DM view + call strip rendered underneath the z-30 overlay,
+   * invisible. Sidebar now threads that same callback down to PeerList as
+   * `onViewOpened`, and this block pins the full ChatLayout wiring at the
+   * drawer level: drawer open + a view-opening action ⇒ the drawer is GONE;
+   * a refusal keeps it open. The app store resets per test so the seeded
+   * peer never leaks between renders (the seam-level contract per action is
+   * pinned in tests/sidebar.test.tsx).
+   */
+
+  const PEER_FP = 'A31F 09BC 77D2 4E5A 0F1E 2D3C 4B5A 6978'
+
+  beforeEach(() => {
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+    // Each test resolves its own placement outcome; between tests the mock
+    // goes back to delegating to the real implementation.
+    vi.mocked(placeCall).mockReset()
+  })
+
+  afterEach(() => {
+    vi.mocked(placeCall).mockReset()
+  })
+
+  /** Adds a room peer to the boot-joined lobby, so the drawer's Peers
+      section has a row whose menu the test can act on. */
+  function seedDrawerPeer(): string {
+    const lobby = Object.values(useAppStore.getState().rooms).find(
+      (room) => room.name === 'lobby',
+    )
+    expect(lobby).toBeDefined()
+    act(() => {
+      useAppStore.getState().addPeer(lobby!.id, {
+        id: 'drawer-peer-1',
+        nickname: 'luna-cauta',
+        fingerprint: PEER_FP,
+        latencyMs: null,
+        degraded: false,
+      })
+    })
+    return lobby!.id
+  }
+
+  function openPeerMenuInDrawer(drawer: HTMLElement): void {
+    // Scoped to the Peers section: the DM list carries the same nickname
+    // once a channel has opened.
+    const pares = within(drawer).getByRole('region', { name: 'Peers' })
+    fireEvent.click(within(pares).getByText('luna-cauta').closest('button') as HTMLElement)
+  }
+
+  it('a voice call from the peer menu closes the drawer and opens the DM view', async () => {
+    await renderMobileApp()
+    seedDrawerPeer()
+    vi.mocked(placeCall).mockResolvedValue({ ok: true })
+    const { drawer } = openDrawerFromToggle()
+    openPeerMenuInDrawer(drawer)
+
+    fireEvent.click(within(drawer).getByRole('menuitem', { name: 'Voice call' }))
+    expect(placeCall).toHaveBeenCalledWith('drawer-peer-1', 'audio')
+
+    // The drawer (the z-30 overlay) must not survive the action: the DM
+    // view + call strip it used to hide are visible now.
+    await expectDrawerClosed()
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'drawer-peer-1' })
+  })
+
+  it('a video call from the peer menu closes the drawer the same way', async () => {
+    await renderMobileApp()
+    seedDrawerPeer()
+    vi.mocked(placeCall).mockResolvedValue({ ok: true })
+    const { drawer } = openDrawerFromToggle()
+    openPeerMenuInDrawer(drawer)
+
+    fireEvent.click(within(drawer).getByRole('menuitem', { name: 'Video call' }))
+    await expectDrawerClosed()
+    expect(placeCall).toHaveBeenCalledWith('drawer-peer-1', 'av')
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'drawer-peer-1' })
+  })
+
+  it('Direct message from the peer menu closes the drawer', async () => {
+    await renderMobileApp()
+    seedDrawerPeer()
+    const { drawer } = openDrawerFromToggle()
+    openPeerMenuInDrawer(drawer)
+
+    fireEvent.click(within(drawer).getByRole('menuitem', { name: 'Direct message' }))
+
+    await expectDrawerClosed()
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'drawer-peer-1' })
+  })
+
+  it('a refused call keeps the drawer open with the room view unchanged', async () => {
+    await renderMobileApp()
+    const lobbyId = seedDrawerPeer()
+    vi.mocked(placeCall).mockResolvedValue({ ok: false, reason: 'in-call' })
+    const { drawer } = openDrawerFromToggle()
+    openPeerMenuInDrawer(drawer)
+
+    fireEvent.click(within(drawer).getByRole('menuitem', { name: 'Voice call' }))
+    // Flush the refusal branch (the honest warning toast; nothing navigates).
+    await act(async () => {})
+
+    expect(screen.getByRole('dialog', { name: 'Sidebar' })).toBeInTheDocument()
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: lobbyId })
   })
 })

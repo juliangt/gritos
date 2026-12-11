@@ -741,6 +741,12 @@ export function ChatLayout() {
     [activeDm],
   )
 
+  // Issue #343 — this drawer-close seam also rides one level deeper: Sidebar
+  // feeds the same callback to PeerList as `onViewOpened`, so the peer menu's
+  // view-opening actions (Direct message, Voice/Video call success) close the
+  // compact-shell drawer too. On the desktop persistent aside the callback is
+  // a natural no-op: it only flips `drawerOpen`, and the drawer renders only
+  // under MOBILE_QUERY (`drawerVisible`), so the aside's behavior is unchanged.
   const sidebar = (
     <Sidebar
       onRoomOpened={() => setDrawerOpen(false)}

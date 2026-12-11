@@ -299,7 +299,16 @@ export function Sidebar(props: {
             )}
         </div>
 
-        <PeerList room={activeRoom} />
+        {/* Issue #343 — the peer menu's view-opening actions (Direct message,
+            Voice/Video call success) ride the SAME drawer-close seam the
+            room/DM rows and the join popover fire (`onRoomOpened`): in the
+            compact shell ChatLayout closes the drawer with it, so the DM
+            view + call strip are not left underneath the z-30 overlay.
+            Non-navigating entries (Copy fingerprint, Mute/Unmute) never call
+            it, and the desktop persistent aside is untouched — the callback
+            only flips the drawer state, which exists in the compact shell
+            alone. */}
+        <PeerList room={activeRoom} onViewOpened={props.onRoomOpened} />
 
         <DmList
           channels={dmList}

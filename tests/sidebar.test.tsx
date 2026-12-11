@@ -11,6 +11,7 @@ import { SettingsModal } from '../src/components/settings/SettingsModal'
 import { deriveRoomId } from '../src/lib/crypto/hashes'
 import {
   joinRoom,
+  placeCall,
   resetManagerForTests,
   setJoinRoomFactory,
   type TrysteroJoinRoom,
@@ -25,6 +26,20 @@ import { FakeTrysteroRoom, installFakeTrystero } from './fakeTrystero'
 // Real timers: vitest fake timers swallow Node's webcrypto under jsdom and
 // several flows here create identities/join rooms.
 let fake: ReturnType<typeof installFakeTrystero>
+
+// Issue #343 (task 1) — the peer-menu drawer-close suite needs a controlled
+// call-placement outcome. The mock replaces ONLY `placeCall` and delegates to
+// the real implementation by default, so every other test in this file keeps
+// exercising the real manager against the fake swarm.
+vi.mock('../src/lib/p2p/roomManager', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/p2p/roomManager')>()
+  return {
+    ...actual,
+    placeCall: vi.fn(
+      async (...args: Parameters<typeof actual.placeCall>) => actual.placeCall(...args),
+    ),
+  }
+})
 
 beforeEach(() => {
   localStorage.clear()
@@ -1230,6 +1245,162 @@ describe('PeerList local mute (issue #95)', () => {
     // peer that withholds `keys` (its self-declared presence fp never lands
     // on the entry), so neither affordance can ever key on a declared value.
     expect(screen.getByRole('menuitem', { name: 'Copy fingerprint' })).toBeDisabled()
+  })
+})
+
+describe('Peer-menu drawer-close seam (issue #343, task 1)', () => {
+  /**
+   * Issue #343 (task 1) — in the compact shell (viewport ≤ 960 px wide or
+   * ≤ 500 px tall) the sidebar renders as a modal drawer whose ONLY close
+   * seam was `onRoomOpened`, fired exclusively from the room/DM rows and the
+   * join popover. The peer menu's view-opening actions bypassed it: the DM
+   * view + call strip ended up rendered underneath the z-30 drawer,
+   * invisible. Sidebar now feeds the same callback to PeerList as
+   * `onViewOpened`, and these tests pin the contract through Sidebar's
+   * wiring exactly the way ChatLayout feeds it (one `onRoomOpened` spy on
+   * the sidebar root):
+   * - Direct message and a SUCCESSFUL Voice/Video call fire the seam once
+   *   (the drawer closes and the opened view becomes visible);
+   * - a refused call (the user stays in the sidebar with the warning toast)
+   *   and the non-navigating entries (Copy fingerprint, Mute/Unmute) never
+   *   fire it (the drawer stays open).
+   */
+  const PEER_FP = 'A31F 09BC 77D2 4E5A 0F1E 2D3C 4B5A 6978'
+
+  function seedSeamPeer(): void {
+    const store = useAppStore.getState()
+    store.setActiveView({ kind: 'room', id: 'room-lobby' })
+    store.upsertRoom(
+      room({ peers: [{ ...peer('peer-aaaa3f1', 'luna-cauta'), fingerprint: PEER_FP }] }),
+    )
+  }
+
+  function openSeamMenu(): void {
+    // Scoped to the Pares section: an open DM channel would list the same
+    // nickname under Direct messages.
+    const pares = within(screen.getByRole('region', { name: 'Peers' }))
+    fireEvent.click(pares.getByText('luna-cauta').closest('button') as HTMLElement)
+  }
+
+  beforeEach(() => {
+    // Each test resolves its own placement outcome; between tests the mock
+    // goes back to delegating to the real implementation (mockReset restores
+    // the implementation the vi.fn was created with).
+    vi.mocked(placeCall).mockReset()
+  })
+
+  afterEach(() => {
+    vi.mocked(placeCall).mockReset()
+    Reflect.deleteProperty(window.navigator, 'clipboard')
+  })
+
+  it('Direct message fires the drawer-close seam and focuses the channel', () => {
+    const onRoomOpened = vi.fn()
+    seedSeamPeer()
+    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    openSeamMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Direct message' }))
+
+    // The seam fired exactly once (ChatLayout closes the drawer with it) and
+    // the DM view actually opened underneath.
+    expect(onRoomOpened).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-aaaa3f1' })
+  })
+
+  it('a successful voice call fires the drawer-close seam only once placeCall resolves', async () => {
+    const onRoomOpened = vi.fn()
+    seedSeamPeer()
+    vi.mocked(placeCall).mockResolvedValue({ ok: true })
+    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    openSeamMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Voice call' }))
+    // The seam lives in the SUCCESS branch only: before the placement
+    // resolves nothing has left the sidebar yet.
+    expect(onRoomOpened).not.toHaveBeenCalled()
+    await act(async () => {})
+
+    expect(placeCall).toHaveBeenCalledWith('peer-aaaa3f1', 'audio')
+    expect(onRoomOpened).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-aaaa3f1' })
+  })
+
+  it('a successful video call fires the drawer-close seam the same way', async () => {
+    const onRoomOpened = vi.fn()
+    seedSeamPeer()
+    vi.mocked(placeCall).mockResolvedValue({ ok: true })
+    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    openSeamMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Video call' }))
+    await act(async () => {})
+
+    expect(placeCall).toHaveBeenCalledWith('peer-aaaa3f1', 'av')
+    expect(onRoomOpened).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-aaaa3f1' })
+  })
+
+  it('a refused call keeps the drawer open: the seam never fires', async () => {
+    const onRoomOpened = vi.fn()
+    seedSeamPeer()
+    vi.mocked(placeCall).mockResolvedValue({ ok: false, reason: 'in-call' })
+    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    openSeamMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Voice call' }))
+    await act(async () => {})
+
+    // A refusal keeps the user in the sidebar (the honest warning toast is
+    // the callUi suite's seam) — no navigation, no drawer close.
+    expect(onRoomOpened).not.toHaveBeenCalled()
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: 'room-lobby' })
+  })
+
+  it('Copy fingerprint never fires the seam (the user stays in the sidebar)', async () => {
+    const onRoomOpened = vi.fn()
+    seedSeamPeer()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    openSeamMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy fingerprint' }))
+    await act(async () => {})
+
+    // The copy itself ran (the clipboard stub got the spaced fingerprint);
+    // the seam did not — a non-navigating action keeps the drawer open.
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith(PEER_FP)
+    expect(onRoomOpened).not.toHaveBeenCalled()
+  })
+
+  it('Mute never fires the seam (the drawer stays open)', () => {
+    const onRoomOpened = vi.fn()
+    seedSeamPeer()
+    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    openSeamMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Mute' }))
+
+    expect(useSettingsStore.getState().settings.mutedFingerprints).toHaveLength(1)
+    expect(onRoomOpened).not.toHaveBeenCalled()
+  })
+
+  it('Unmute never fires the seam (the drawer stays open)', () => {
+    const onRoomOpened = vi.fn()
+    seedSeamPeer()
+    expect(useSettingsStore.getState().muteFingerprint(PEER_FP, 'luna-cauta')).toBe(true)
+    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    openSeamMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unmute' }))
+
+    expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([])
+    expect(onRoomOpened).not.toHaveBeenCalled()
   })
 })
 
