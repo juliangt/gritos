@@ -34,6 +34,15 @@ describe('self-destructing messages documentation (issue #96)', () => {
     expect(features).toContain('older builds ignore the field and keep the message for the session')
   })
 
+  it('pins the collapsible helper-bar picker wording (issue #349, task 3)', () => {
+    // The features bullet reflects the #349 control reality: the always-mounted
+    // select is gone — a timer icon reveals it only while the picker is open,
+    // and an armed pick keeps the accent chip beside the icon.
+    expect(features).toContain("collapsible picker on the composer's helper bar (issue #349)")
+    expect(features).toContain('reveals the native select only while the picker is open')
+    expect(features).toContain('visible accent expiry chip beside the icon')
+  })
+
   it('documents the ttl field and its bounds in spec §7.2', () => {
     expect(spec).toContain('"ttl": 300')
     expect(spec).toContain('30–3600 inclusive')
