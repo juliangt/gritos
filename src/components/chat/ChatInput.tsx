@@ -24,7 +24,7 @@ import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { StyledSelect } from '../common/StyledSelect'
 import { FileSendDialog } from './FileSendDialog'
-import { CloseIcon } from '../common/icons'
+import { CloseIcon, PaperclipIcon, PencilIcon } from '../common/icons'
 import {
   SLASH_COMMANDS,
   parseSlashCommand,
@@ -1010,34 +1010,43 @@ export function ChatInput(props: {
               dialog with the file picker, the encryption notice and the
               recipient scope. Blocked with the composer on a disconnected or
               compat-blocked DM peer (a refused transfer teaches nothing new)
-              and hidden on manual channels, whose engine has no file host. */}
+              and hidden on manual channels, whose engine has no file host.
+              Issue #349 (task 1) — icon-only: the paperclip carries the
+              affordance, the localized copy survives as tooltip
+              (files.attachButton) and accessible name (files.attachLabel),
+              and the compact icon padding keeps ACTION_AREA's ≥40 px floor. */}
             {(room !== undefined || dm?.manual !== true) && (
               <button
                 type="button"
                 aria-label={t('files.attachLabel')}
+                title={t('files.attachButton')}
                 disabled={blocked}
                 onClick={() => setFileDialogOpen(true)}
-                className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
+                className={buttonStyle('secondary', 'px-2 py-1.5') + ` ${ACTION_AREA}`}
               >
-                {t('files.attachButton')}
+                <PaperclipIcon />
               </button>
             )}
             {/* Issue #300 (§12.7) — the drawing board toggle (the attachment
-                recipe). aria-pressed carries the open state (shape + text,
-                never color alone); drawing solo is legitimate, so the button
-                ignores the composer's blocked state. */}
+                recipe). Issue #349 (task 1) — icon-only: the pencil glyph with
+                board.open as its tooltip (the key also names ChatLayout's
+                floating board panel). aria-pressed still carries the open
+                state — the non-color signal — and the button still turns
+                primary while the board is open; drawing solo is legitimate,
+                so the button ignores the composer's blocked state. */}
             {props.board !== undefined && (
               <button
                 type="button"
                 aria-label={t('board.openAria')}
+                title={t('board.open')}
                 aria-pressed={props.board.open}
                 onClick={props.board.onToggle}
                 className={
-                  buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1 text-xs') +
+                  buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1.5') +
                   ` ${ACTION_AREA}`
                 }
               >
-                {t('board.open')}
+                <PencilIcon />
               </button>
             )}
             {/* Audit G2 (issue #267) — the disconnected state is no longer a

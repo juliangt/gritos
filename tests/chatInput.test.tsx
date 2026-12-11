@@ -928,7 +928,8 @@ describe('ChatInput hit areas (audit A5)', () => {
       'inline-flex',
       'items-center',
     )
-    // The Attach button is named by its aria-label ('Attach a file').
+    // The Attach button is icon-only since #349 and is still named by its
+    // aria-label ('Attach a file').
     expect(screen.getByRole('button', { name: 'Attach a file' })).toHaveClass(
       'min-h-10',
       'inline-flex',
@@ -1319,6 +1320,47 @@ describe('ChatInput board toggle (issue #300)', () => {
   it('absent board prop renders no toggle', () => {
     render(<ChatInput room={makeRoom()} />)
     expect(screen.queryByRole('button', { name: en['board.openAria'] })).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #349 (task 1) — the composer's attach and board buttons are
+// icon-only: the paperclip/pencil glyphs carry the affordance and the
+// localized copy survives as tooltip (files.attachButton / board.open) plus
+// accessible name (files.attachLabel / board.openAria). The suite pins the
+// icon-only reality — no visible text on either button — and the manual
+// channel's hidden-attach gate, which must survive the rework.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput icon-only composer buttons (issue #349, task 1)', () => {
+  it('the attach button is the paperclip icon: tooltip copy, accessible name, no visible text', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const attach = screen.getByRole('button', { name: en['files.attachLabel'] })
+    expect(attach).toHaveAttribute('title', en['files.attachButton'])
+    expect(attach).toHaveTextContent('')
+    expect(attach.querySelector('svg')).not.toBeNull()
+  })
+
+  it('the board toggle is the pencil icon: board.open as tooltip, no visible text', () => {
+    render(<ChatInput room={makeRoom()} board={{ open: false, onToggle: vi.fn() }} />)
+
+    const toggle = screen.getByRole('button', { name: en['board.openAria'] })
+    expect(toggle).toHaveAttribute('title', en['board.open'])
+    expect(toggle).toHaveTextContent('')
+    expect(toggle.querySelector('svg')).not.toBeNull()
+  })
+
+  it('manual channels still render no attach button while the board toggle stays', () => {
+    render(
+      <ChatInput
+        dm={{ peerId: 'manual:abc', available: true, manual: true }}
+        board={{ open: false, onToggle: vi.fn() }}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: en['files.attachLabel'] })).toBeNull()
+    expect(screen.getByRole('button', { name: en['board.openAria'] })).toBeInTheDocument()
   })
 })
 

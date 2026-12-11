@@ -1494,9 +1494,9 @@ export const en = {
   // terminal-state texts.
   // -------------------------------------------------------------------------
 
-  /** Composer attachment button (accessible name; visible text is 'Attach'). */
+  /** Composer attachment button (accessible name; issue #349 made the button icon-only). */
   'files.attachLabel': 'Attach a file',
-  /** The visible text of that button (phase 3). */
+  /** Tooltip of that icon-only button (issue #349; the name is files.attachLabel). */
   'files.attachButton': 'Attach',
   /** Pre-send dialog accessible name (the Modal label). */
   'files.dialogLabel': 'Send a file',

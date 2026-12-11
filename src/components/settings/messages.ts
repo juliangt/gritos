@@ -375,7 +375,7 @@ export const MENTION_POPUP_LABEL = t('chat.mentionPopupLabel')
 // (the shared Accept/Decline/Cancel verbs live under `common.*`).
 // ---------------------------------------------------------------------------
 
-/** Composer attachment button (accessible name; visible text is 'Attach').
+/** Composer attachment button (accessible name; issue #349 made the button icon-only).
  * Legacy shims (module-load resolution; see the module docblock). */
 export const FILE_ATTACH_LABEL = t('files.attachLabel')
 
