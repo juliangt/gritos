@@ -56,8 +56,9 @@ import {
   setupPayloadToSettingsPatch,
   type SetupPayload,
 } from '../../lib/setupLinks'
-import { joinRoom, requestHistory } from '../../lib/p2p/roomManager'
+import { joinRoom, requestHistory, answerHistoryRequest } from '../../lib/p2p/roomManager'
 import { dmFeedLabel } from '../../lib/feed'
+import { disambiguatedNickname } from '../../lib/nickname'
 import {
   SUGGESTED_ROOMS,
   sealedWrongPassphraseHintVisible,
@@ -345,6 +346,18 @@ function SealedPassphraseHint(props: { room: Room }) {
     </div>
   )
 }
+
+/**
+ * Issue #347 (task 3) — the asker-feedback clock for an accepted history
+ * ask: how long the transient asking line waits for a recovered row before
+ * it honestly reports the silence (a purely local timer — the §7.1 wire
+ * format and the 1/min ask budget are untouched), and how long that honest
+ * outcome lingers before it clears, the shared toast discipline
+ * (toastStore's ~5 s). The record itself lives in the room store state
+ * (`Room.historyAskFeedback`); these constants are this shell's policy.
+ */
+const HISTORY_ASK_FEEDBACK_TIMEOUT_MS = 10_000
+const HISTORY_ASK_OUTCOME_CLEAR_MS = 5_000
 
 /**
  * Chat shell (spec §10.1): collapsible sidebar (persisted collapse state
@@ -741,6 +754,43 @@ export function ChatLayout() {
     [activeDm],
   )
 
+  // Issue #347 (task 3) — the asker's feedback for the ask outcome, purely
+  // local (no protocol change; the 1/min ask budget untouched). The record
+  // lives in the room store state (`room.historyAskFeedback`, armed by the
+  // card's action below ONLY when the manager's requestHistory accepted the
+  // ask — its boolean contract — so a budget-blocked repeat ask simply has
+  // no line to show). Resolution needs no timer of its own: a recovered
+  // delivery clears the record in the SAME store write that lands the rows
+  // and bumps the recovered-separator counter (`appendRecoveredMessage`).
+  // What is left to this component is the HONESTY clock: one effect
+  // schedules the phase timers off the record's phase — 10 s of silence
+  // swaps 'asking' for the honest outcome, the outcome clears itself after
+  // the shared toast linger (the toastStore discipline). The writes go to
+  // the store (an external system), never to component state; the effect's
+  // cleanup cancels the pending timer on every change of its primitive
+  // deps, so a room switch, a view switch to DM, a resolution or the
+  // unmount all leave no stray update behind — and a leave additionally
+  // drops the record with the room record itself (removeRoom). DM views
+  // never arm it (there is no ask card there).
+  const activeRoomId = activeRoom?.id ?? null
+  const historyAskFeedbackPhase = activeRoom?.historyAskFeedback?.phase ?? null
+  useEffect(() => {
+    if (activeRoomId === null || historyAskFeedbackPhase === null) return
+    const handle = window.setTimeout(
+      () => {
+        if (historyAskFeedbackPhase === 'asking') {
+          useAppStore.getState().showHistoryAskOutcome(activeRoomId)
+        } else {
+          useAppStore.getState().clearHistoryAskFeedback(activeRoomId)
+        }
+      },
+      historyAskFeedbackPhase === 'asking'
+        ? HISTORY_ASK_FEEDBACK_TIMEOUT_MS
+        : HISTORY_ASK_OUTCOME_CLEAR_MS,
+    )
+    return () => window.clearTimeout(handle)
+  }, [activeRoomId, historyAskFeedbackPhase])
+
   // Issue #343 — this drawer-close seam also rides one level deeper: Sidebar
   // feeds the same callback to PeerList as `onViewOpened`, so the peer menu's
   // view-opening actions (Direct message, Voice/Video call success) close the
@@ -757,33 +807,48 @@ export function ChatLayout() {
 
   // Issue #102 phase 3 — the history-request card policy for the ACTIVE
   // room: offered only while the feed holds no chat rows yet (system join/
-  // leave lines don't count), at least one peer is connected (audit D10 —
-  // "Ask the room for the latest messages?" is pointless in a 0-peer room:
-  // nobody can answer) and not already dismissed this join. Either button
-  // dismisses (memory-only, per join); [Pedir] routes through the manager's
+  // leave lines don't count), at least one peer can actually answer (audit
+  // D10 — "Ask the room for the latest messages?" is pointless when nobody
+  // is here) and not already dismissed this join. Either button dismisses
+  // (memory-only, per join); [Pedir] routes through the manager's
   // requestHistory, whose per-room ask budget rate-limits repeat joins —
   // the card never asks automatically and disappears on tap.
-  // Audit D10 (supersedes H1's deliberate 0-peer compromise): the peer list
-  // is store state this component already subscribes to, so this derived
-  // condition re-evaluates on every 0→n/n→0 transition — the card is
-  // hidden while the room is peerless and (re)offers on the first peer
-  // join of an empty feed. The one-off latch (`historyAskDismissed`) is
-  // untouched. Consequence, accepted: a tap can only happen with a peer
-  // present, so the manager's parked-`hist-req` path (a request accepted
-  // while the room is still searching, flushed by the first peer join) is
-  // no longer reachable through this UI — the transport keeps it as the
-  // race guard for a peer joining and leaving mid-flight (pinned at the
-  // manager level in roomManager.test.ts).
+  // Audit D10 (supersedes H1's deliberate 0-peer compromise; issue #347
+  // tightens it to liveness): "can answer" means at least one NON-degraded
+  // peer (`peers.some((peer) => !peer.degraded)`) — the RF-06 latency loop
+  // pings every peer every 5 s and marks a peer `degraded` after 3
+  // consecutive misses (~15 s, exactly the stale window in which
+  // leave detection has not fired yet: a peer who closed their window, or
+  // an otherwise silent one, reads as gone to a human), while an
+  // idle-but-live peer still answers pings and stays non-degraded. The
+  // peer list is store state this component already subscribes to, so this
+  // derived condition re-evaluates on every join/leave AND every degraded
+  // flip: the card hides live when the last live peer degrades and
+  // (re)offers when a fresh live peer appears or a degraded one recovers.
+  // The one-off latch (`historyAskDismissed`) is untouched. Consequence,
+  // accepted: a tap can only happen with a peer present, so the manager's
+  // parked-`hist-req` path (a request accepted while the room is still
+  // searching, flushed by the first peer join) is no longer reachable
+  // through this UI — the transport keeps it as the race guard for a peer
+  // joining and leaving mid-flight (pinned at the manager level in
+  // roomManager.test.ts).
   const offerHistoryAsk =
     activeRoom !== null &&
     !activeRoom.historyAskDismissed &&
-    activeRoom.peers.length > 0 &&
+    activeRoom.peers.some((peer) => !peer.degraded) &&
     !activeRoom.messages.some((message) => message.kind !== 'system')
   const historyAsk = offerHistoryAsk
     ? {
         onAsk: () => {
           if (activeRoom === null) return
-          requestHistory(activeRoom.id)
+          // Issue #347 (task 3) — the feedback line arms ONLY on an
+          // accepted ask (requestHistory's boolean contract: dispatched or
+          // parked, never for an unknown room or an exhausted budget — a
+          // blocked repeat ask simply has no line to show). The card
+          // dismisses either way, the per-join latch as before.
+          if (requestHistory(activeRoom.id)) {
+            useAppStore.getState().armHistoryAskFeedback(activeRoom.id)
+          }
           useAppStore.getState().dismissHistoryAsk(activeRoom.id)
         },
         onDismiss: () => {
@@ -792,6 +857,50 @@ export function ChatLayout() {
         },
       }
     : undefined
+
+  // Issue #347 (task 2) — the receiver-side consent policy for the ACTIVE
+  // room: a validated `hist-req` that arrived while `shareHistory` was off
+  // leaves a pending `historyShareAsk` record (replace-in-place, written by
+  // the manager's consent wiring — this component only reads it), rendered
+  // as the request card's sibling below the feed's top slot. The asker's
+  // display name resolves from the room's peer list — the entry's announced
+  // nickname (RF-06 disambiguation, the MessageItem rule) — falling back to
+  // the truncated peer id for a peer whose announce has not landed. The
+  // three buttons: [Share once] answers exactly this request through the
+  // manager's `answerHistoryRequest` WITHOUT touching the setting;
+  // [Always share] flips the Privacy tab's standing toggle AND answers;
+  // [Ignore] only clears the record. Every button clears the card; nothing
+  // auto-answers. The record cannot exist while the standing consent is ON
+  // (the consent layer answers silently and clears stale ones), so no extra
+  // visibility gate is needed here.
+  const pendingShareAsk = activeRoom?.historyShareAsk
+  const historyShareAsk =
+    activeRoom !== null && pendingShareAsk !== undefined
+      ? (() => {
+          const roomId = activeRoom.id
+          const { peerId, n } = pendingShareAsk
+          const peer = activeRoom.peers.find((entry) => entry.id === peerId)
+          const nickname = disambiguatedNickname(
+            peer?.nickname ?? peerId.slice(0, 8),
+            peerId,
+            activeRoom.peers,
+          )
+          const clearAsk = () => useAppStore.getState().clearHistoryShareAsk(roomId)
+          return {
+            nickname,
+            onShareOnce: () => {
+              answerHistoryRequest(roomId, n)
+              clearAsk()
+            },
+            onAlwaysShare: () => {
+              useSettingsStore.getState().setSettings({ shareHistory: true })
+              answerHistoryRequest(roomId, n)
+              clearAsk()
+            },
+            onIgnore: clearAsk,
+          }
+        })()
+      : undefined
 
   const desktopAsideVisible = !isMobile && !sidebarCollapsed
 
@@ -1099,6 +1208,12 @@ export function ChatLayout() {
               // header's share/QR buttons (the hook instance above).
               emptyActions={{ onShare: roomShare.shareRoom, onShowQr: roomShare.openQr }}
               historyAsk={historyAsk}
+              // Issue #347 (task 3) — the transient asker-feedback line,
+              // straight from the active room's record (undefined renders
+              // nothing). DM feeds never receive it — this is the room
+              // branch only.
+              historyAskFeedback={activeRoom.historyAskFeedback}
+              historyShareAsk={historyShareAsk}
             />
             {/* Issue #103 phase 4 — the transfer strip of the room view: the
                 room's swarm minus the DM-kind sends (those stay scoped to

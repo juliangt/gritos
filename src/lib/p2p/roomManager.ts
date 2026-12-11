@@ -1969,9 +1969,36 @@ function shareableFeedEnvelopes(roomId: string, limit: number): Envelope[] {
  * fire-and-forget, broadcast room-wide (the phase-1 sender contract; a
  * share that races a disconnect is simply lost and the peer may ask again).
  * The recovered-envelope append wiring is phase 3's (`appendRecoveredToStore`).
+ *
+ * Issue #347 (task 2) — consent silence is no longer a DEAD END: while the
+ * standing flag is off, a validated ask records the room's pending
+ * `historyShareAsk` (replace-in-place) so the room feed can offer the
+ * per-ask consent card. The record is PURELY a UI surface — this path never
+ * answers anything by itself (never auto-shares), and the card's buttons
+ * come back through `answerHistoryRequest`/the settings store. With the
+ * standing consent ON the phase-2 contract is unchanged — immediate silent
+ * answer — and any stale record is cleared with the answer, so a prompt can
+ * never outlive the consent it was waiting for.
  */
-function respondToHistoryRequest(roomId: string, _peerId: string, n: number): void {
-  if (!useSettingsStore.getState().settings.shareHistory) return
+function respondToHistoryRequest(roomId: string, peerId: string, n: number): void {
+  if (!useSettingsStore.getState().settings.shareHistory) {
+    useAppStore.getState().offerHistoryShare(roomId, peerId, n)
+    return
+  }
+  useAppStore.getState().clearHistoryShareAsk(roomId)
+  void sendHistory(roomId, shareableFeedEnvelopes(roomId, n))
+}
+
+/**
+ * Issue #347 (task 2) — the consent card's answer path for ONE request: the
+ * exact phase-2 share (`sendHistory` over `shareableFeedEnvelopes`) for the
+ * recorded `n`, without consulting or touching the `shareHistory` setting —
+ * answering once is not consenting always. The card clears the pending
+ * record itself (this seam deliberately stays store-blind to which ask is
+ * being answered). Fire-and-forget like every share: a disconnect races the
+ * answer and the peer may ask again.
+ */
+export function answerHistoryRequest(roomId: string, n: number): void {
   void sendHistory(roomId, shareableFeedEnvelopes(roomId, n))
 }
 
@@ -2006,8 +2033,13 @@ onHistRequest(respondToHistoryRequest)
  *
  * Returns whether the ask was accepted (dispatched or parked) — false for
  * an unknown room, an out-of-bounds `n` (parseHistReq is the single gate,
- * and a rejected ask consumes no budget) or an exhausted budget. Never
- * throws.
+ * and a rejected ask consumes no budget) or an exhausted budget. The ask
+ * itself stays fire-and-forget on the wire (no ack), but issue #347 (task
+ * 3) makes this boolean the UI's only feedback trigger: the ask card arms
+ * its transient "Asking the room for recent messages…" line exactly when
+ * this returns true, so a rejected ask — unknown room, out-of-bounds `n`
+ * or exhausted budget — leaves the card's slot with no line to show.
+ * Never throws.
  */
 export function requestHistory(roomId: string, n: number = MAX_HISTORY_REQUEST): boolean {
   const connection = connections.get(roomId)
