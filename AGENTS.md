@@ -8,6 +8,13 @@
 
 If a task seems to require automatic CI runs, flag it to the user instead of silently adding triggers back.
 
+## Branching & releases
+
+- **Branching**: all new work branches off and PRs into **`develop`** (the default branch). **`main`** is the production mirror: it receives only release-merge commits made by the release pipeline (`.github/workflows/release.yml`) and documented hotfixes. Never merge to `main` by hand, never run `npm version` by hand, never create or push release tags by hand.
+- **Releases are agent-operated**: when the user asks for a release, follow **`docs/release.md`** — propose or accept the version, dispatch `release.yml` with it, monitor the run to completion, run its post-deploy validation checklist, and report the PR/tag/release/deployment links. A failing deploy is reported with logs; a rollback (`deploy-pages.yml` with the previous `tag`) is **proposed** and only executed after explicit user confirmation. The procedure is harness-agnostic: this rule plus `docs/release.md` is the whole contract, for any coding agent.
+- **Hotfixes** are the only manual path into `main`: branch from `main`, PR into `main`, deploy via `deploy-pages.yml` with its `tag` input, then immediately merge `main → develop` (see `docs/release.md`).
+- **This section's automation is approved policy.** Automating the deploy and release workflows is deliberate (issue #361) — it does **not** relax the rule above: `ci.yml` stays `workflow_dispatch`-alone.
+
 ## Language: everything user-facing is in English
 
 All written artifacts — issues, PRs (title, description, review comments), commits, code comments, documentation, changelog entries, label names — are written in **English**, regardless of the language used in conversation. Conversations with the user may be in any language; everything that ends up in the repository or on GitHub is English.

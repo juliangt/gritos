@@ -73,10 +73,14 @@ function flushMicrotasks(): Promise<void> {
  * issue #339 — undershot the raised 15 s ceiling itself. The sibling
  * workers run PBKDF2 workloads, so every Web Crypto roundtrip can stall
  * for seconds behind the shared threadpool; a bad scheduling draw makes
- * the whole chain exceed even 15 s. The 45 s budget pairs with the 90 s
- * per-test timeout overrides on the flip tests — slower red, never
- * false-red. */
-function until(cond: () => boolean, timeoutMs = 45_000): Promise<void> {
+ * the whole chain exceed even 15 s. Two more undershoots of the 45 s
+ * default followed during the issue #361 dry-runs (CI runs 48888207333
+ * and 48890165870 — the release pipeline runs the suite twice per
+ * release, doubling the exposure), and two further undershoots of the
+ * 75 s default right after (CI runs 48893636497 and 48894256783), so the
+ * default is now 150 s with the flip tests' per-test timeouts raised to
+ * 300 s to match — slower red, never false-red. */
+function until(cond: () => boolean, timeoutMs = 150_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   return new Promise((resolve, reject) => {
     const tick = (): void => {
@@ -1163,7 +1167,7 @@ describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
     room.receive('receipt', { ids: [queuedRow?.id] }, A.id)
     expect(dmChannel(A.id).messages.find((m) => m.id === queuedRow?.id)?.status).toBe('delivered')
     expect(manager.unackedCountsForTests().dms).toBe(0)
-  }, 90_000)
+  }, 300_000)
 
   it('a sent-but-unacked DM is resent DIRECTED on the availability flip — verbatim, ≤ 3 attempts, then silent', async () => {
     await manager.ensureSessionIdentity()
@@ -1198,7 +1202,7 @@ describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
     expect(dmSends(room)).toHaveLength(3) // exhausted: no further resends
     expect(manager.unackedCountsForTests().dms).toBe(0)
     expect(dmChannel(A.id).messages[0]?.status).toBe('sent') // the honest ✓
-  }, 90_000)
+  }, 300_000)
 
   it('teardown prunes DM entries of peers left unreachable; a peer in another room keeps them', async () => {
     await manager.ensureSessionIdentity()
