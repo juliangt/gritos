@@ -32,12 +32,15 @@ concurrency:
   cancel-in-progress: false
 
 # Least privilege with a deliberate shape: contents: write is what the bump
-# commit, the release-PR merge and the tag push need; pages: write +
-# id-token: write exist only because a caller's permissions are the ceiling
-# for a workflow_call callee — deploy-pages.yml declares exactly those two
-# scopes on its deploy job, and this block must not be narrower than that.
+# commit and the tag push need; pull-requests: write is what opening and
+# merging the release PR needs; pages: write + id-token: write exist only
+# because a caller's permissions are the ceiling for a workflow_call callee
+# — deploy-pages.yml declares exactly those two scopes on its deploy job,
+# and this block must not be narrower than that. Anything not listed here
+# is none (the GITHUB_TOKEN default when a permissions block exists).
 permissions:
   contents: write
+  pull-requests: write
   pages: write
   id-token: write
 
