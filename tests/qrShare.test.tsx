@@ -61,6 +61,10 @@ import { installFakeTrystero } from './fakeTrystero'
  * Esc/✕/backdrop close discipline holds from the step too, and reopening
  * the dialog lands on the standard view again (the popover component stays
  * mounted behind ChatHeader, so the step resets on close).
+ *
+ * Issue #341 (task 3) — the dialog panel (the role="dialog" element)
+ * reserves a scroll gutter for Safari's overlay scrollbars, since the setup
+ * form step can scroll the panel on short viewports.
  */
 
 beforeEach(() => {
@@ -627,5 +631,50 @@ describe('QrSharePopover — Configure QR step (issue #341 task 1)', () => {
     expect(within(reopened).getByRole('button', { name: QR_CONFIGURE_BUTTON })).toBeInTheDocument()
     expect(within(reopened).getByRole('img', { name: qrCanvasLabel('lobby') })).toBeInTheDocument()
     expect(within(reopened).queryByLabelText(t('setupQr.roomLabel'))).not.toBeInTheDocument()
+  })
+})
+
+describe('QrSharePopover — scroll gutter (issue #341 task 3)', () => {
+  it('the dialog panel itself carries the scroll-gutter classes (standard view)', () => {
+    // The panel IS the role="dialog" element (Modal puts the role on the
+    // panel div). The setup form step can scroll this panel on short
+    // viewports through the Modal panel's own overflow, so it reserves the
+    // same gutter as the settings tabpanel: the default `p-4` already
+    // clears the ~10-15 px overlay-scrollbar hit region (the older-Safari
+    // padding fallback) and the literal `[scrollbar-gutter:stable]` class
+    // is the durable fix.
+    const dialog = openQrPopover({ name: 'lobby' })
+    expect(dialog).toHaveClass('p-4', '[scrollbar-gutter:stable]')
+
+    // Passing className makes Modal DROP its default panel styling, so the
+    // string must replicate the default look verbatim; the entrance class,
+    // the 90dvh cap, the internal scroll and the elevation shadow still
+    // come from Modal's shared prefix.
+    expect(dialog).toHaveClass(
+      'w-full',
+      'max-w-sm',
+      'rounded-lg',
+      'border',
+      'border-border-strong',
+      'bg-surface',
+      'outline-none',
+    )
+    expect(dialog).toHaveClass(
+      'gritos-modal-in',
+      'max-h-[90dvh]',
+      'overflow-y-auto',
+      'shadow-elevated-lg',
+    )
+  })
+
+  it('the gutter survives the setup step (the view that can scroll)', () => {
+    // Same dialog node, same panel classes — the step toggle only swaps the
+    // content, and the setup form is the tall content that motivated the
+    // gutter.
+    const dialog = openQrPopover({ name: 'lobby' })
+    fireEvent.click(within(dialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }))
+
+    expect(screen.getByRole('dialog', { name: t('setupQr.heading') })).toBe(dialog)
+    expect(dialog).toHaveClass('p-4', '[scrollbar-gutter:stable]')
   })
 })

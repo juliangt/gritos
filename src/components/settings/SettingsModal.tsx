@@ -73,6 +73,15 @@ export function SettingsModal(props: {
       // scroll region (the panel itself never overflows). Audit C2 — the
       // boundary uses the strong border token; the elevation shadow comes
       // from the same base prefix.
+      //
+      // Issue #341 (task 3) — Modal survey conclusion: the base panel's own
+      // `overflow-y-auto` STAYS. Every default-panel consumer depends on it
+      // for tall content with no inner scroller of its own (/help on small
+      // screens — the case Modal's B9 docblock cites, QuickSwitcher, the DM
+      // wizard and contact flows, the setup-link disclosure), and so do the
+      // custom-className ones (FileSendDialog, the file image viewer). Only
+      // this dialog keeps the tabpanel as the sole inner scroller, so the
+      // gutter is reserved on the tabpanel (below), not by touching Modal.
       className="flex w-full max-w-md flex-col rounded-lg border border-border-strong bg-surface p-4 outline-none"
     >
       <SettingsModalContent initialTab={props.initialTab ?? 'network'} onClose={props.onClose} />
@@ -175,13 +184,26 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
 
       {/* Audit A6 — one panel labelled by the ACTIVE tab (aria-labelledby
           replaces the static aria-label), focusable per the APG so Tab
-          lands inside the panel from the strip. */}
+          lands inside the panel from the strip.
+
+          Issue #341 (task 3) — reserve a scroll gutter under macOS Safari's
+          overlay scrollbars: they take no layout space and are composited
+          OVER this edge, so their ~10-15 px hit region sat on the right end
+          of the full-width option rows (SegmentedControl labels, Toggle
+          glyphs) and swallowed the clicks. `pr-3` (12 px) clears that strip
+          as the fallback for Safari versions without `scrollbar-gutter`;
+          `[scrollbar-gutter:stable]` is the durable fix — the gutter is
+          reserved even while the scrollbar is hidden, so the layout never
+          shifts and no scrollbar ever covers the rows. The scroll contract
+          is otherwise unchanged: `min-h-0 flex-1 overflow-y-auto` keeps this
+          panel the only inner scroller of the flex column (single-scrollbar
+          AC7). */}
       <div
         role="tabpanel"
         id={TAB_PANEL_ID}
         aria-labelledby={tabId(activeTab)}
         tabIndex={0}
-        className="mt-3 min-h-0 flex-1 overflow-y-auto pr-1"
+        className="mt-3 min-h-0 flex-1 overflow-y-auto pr-3 [scrollbar-gutter:stable]"
       >
         {activeTab === 'network' && <NetworkTab />}
         {activeTab === 'privacy' && <PrivacyTab />}

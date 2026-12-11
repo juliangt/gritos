@@ -143,6 +143,19 @@ export function QrSharePopover(props: { room: Room; open: boolean; onClose: () =
       open={props.open}
       onClose={closeFromDialog}
       label={step === 'setup' ? setupHeading : t('qr.dialogLabel')}
+      // Issue #341 (task 3) — the setup form step can run taller than the
+      // viewport on short screens and scrolls through the Modal panel's own
+      // `overflow-y-auto`, so this panel reserves the same scroll gutter as
+      // the settings tabpanel. Passing a className makes Modal DROP its
+      // default panel styling, so this string replicates the default look
+      // verbatim (`w-full max-w-sm rounded-lg border border-border-strong
+      // bg-surface p-4 outline-none` — the entrance class, the 90dvh cap,
+      // the internal scroll and the elevation shadow come from Modal's
+      // shared prefix; same pattern as SettingsModal) and adds the gutter:
+      // the default `p-4` already clears the ~10-15 px overlay-scrollbar
+      // hit region (the older-Safari padding fallback), and the literal
+      // `[scrollbar-gutter:stable]` class is the durable fix.
+      className="w-full max-w-sm rounded-lg border border-border-strong bg-surface p-4 outline-none [scrollbar-gutter:stable]"
     >
       <div className="flex flex-col items-center gap-3">
         {/* Audit G5 — visible title + ✕ close, the SettingsModal header row
