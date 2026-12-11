@@ -45,7 +45,13 @@ import {
  *  8. the mobile usability revision (issue #318): the §12.7 revision
  *     paragraph (`BOARD_PICKER_COLORS`, `fitBoardSize`, the responsive
  *     surface), the features bullet (6-color picker, the 10:7 fit, the
- *     overlay) and the QA-300-3/-8 rows.
+ *     overlay) and the QA-300-3/-8 rows,
+ *  9. the PNG export revision (issue #345): the §12.7 revision paragraph
+ *     (the fixed 10:7 sheet, the shared `paintBoardStroke` painter, the
+ *     transparent-replay-then-composite eraser correctness, the filename
+ *     scheme, the silent no-op) and the features bullet (the secondary PNG
+ *     button, the solid live-theme background, the committed-snapshot
+ *     honesty).
  *
  * The markdown is read through vite's `?raw` transform (no `node:fs` — the
  * project deliberately ships no Node types), so the assertions run against
@@ -212,5 +218,32 @@ describe('board documentation (issue #300, implemented)', () => {
     expect(qaChecklist).toContain('full-viewport overlay')
     expect(qaChecklist).toContain('6 color swatches')
     expect(qaChecklist).toContain('40×40 px')
+  })
+
+  it('documents the PNG export revision (issue #345) in spec and features', () => {
+    // §12.7: the appended revision paragraph, matching the #318 precedent.
+    expect(spec).toContain('**PNG export revision (issue #345).**')
+    expect(spec).toContain('FIXED 2000 × 1400 px sheet')
+    expect(spec).toContain('exact 10:7 aspect')
+    expect(spec).toContain('`paintBoardStroke` routine the live canvas')
+    expect(spec).toContain('TRANSPARENT offscreen canvas first')
+    expect(spec).toContain('composited over a solid fill of the live theme')
+    expect(spec).toContain('`--gritos-bg`')
+    expect(spec).toContain('`#fafaf9`')
+    expect(spec).toContain('`gritos-board-<roomId>.png`')
+    expect(spec).toContain('`gritos-board.png`')
+    expect(spec).toContain('`board.snapshot.strokes`')
+    expect(spec).toContain('no-ops silently instead of throwing')
+    // features: the drawing-board bullet carries the export.
+    expect(features).toContain('secondary **PNG** button')
+    expect(features).toContain('disabled until at least one stroke has committed')
+    expect(features).toContain('fixed 2000 × 1400 px sheet')
+    expect(features).toContain('regardless of window size and device pixel ratio')
+    expect(features).toContain('composited over a solid fill of the live theme background')
+    expect(features).toContain('erased areas show that background instead of transparent holes')
+    expect(features).toContain('`gritos-board-<roomId>.png`')
+    expect(features).toContain('`gritos-board.png`')
+    expect(features).toContain('only the committed snapshot strokes')
+    expect(features).toContain('a stroke still being drawn never reaches the PNG')
   })
 })
