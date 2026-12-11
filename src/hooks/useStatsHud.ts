@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import {
+  getCallSnapshot,
   getStatsSnapshot,
+  onCallChange,
   onStatsChange,
   sampleStatsWireBytes,
   setStatsHudEnabled,
+  type CallEngineSnapshot,
 } from '../lib/p2p/roomManager'
 import type { StatsHudSnapshot } from '../lib/p2p/statsHud'
 import { TRANSPORT_SAMPLE_INTERVAL_MS } from './useTransportSample'
@@ -36,6 +39,16 @@ import { TRANSPORT_SAMPLE_INTERVAL_MS } from './useTransportSample'
  *    The first read is immediate on start, so the widget never mounts
  *    empty.
  *
+ * Issue #342 (task 4) extends the same bridge with the call engine's
+ * plain-data read-out (`getCallSnapshot`/`onCallChange` — the §12.9 R1
+ * parity holds: still no RTC surface for the component): the call seam's
+ * notifications funnel into the SAME coalescing read as the stats seam's
+ * (one throttle, one re-render budget), so the live-call section refreshes
+ * on the panel's existing cadence — the engine's ~2 s quality loop and the
+ * call folds notify it; no new timer anywhere. Each read is stamped with
+ * its `readAt` instant, so the UI derives durations as plain state math
+ * (`readAt − activeAt`) and never calls `Date.now()` mid-render.
+ *
  * `stop()` is total: intervals cleared, the pending throttled read
  * cancelled (a read landing after unmount would be a leaked render), the
  * listener subscription dropped and the engine gate closed. A
@@ -50,6 +63,18 @@ export const STATS_SAMPLE_INTERVAL_MS = TRANSPORT_SAMPLE_INTERVAL_MS
 /** The read throttle: the ≤ 1 Hz re-render budget (R6). */
 export const STATS_READ_THROTTLE_MS = 1_000
 
+/**
+ * What one read delivers (issue #342 task 4): the stats snapshot, the call
+ * engine's plain snapshot beside it, and the read instant — the clock for
+ * the UI's derived durations (never a mid-render `Date.now()`).
+ */
+export interface StatsHudState {
+  readonly stats: StatsHudSnapshot
+  readonly call: CallEngineSnapshot
+  /** Epoch ms when this state was read (timer context, not render context). */
+  readonly readAt: number
+}
+
 /** What the reader needs from the roomManager seam (mockable — the mold). */
 export interface StatsHudDeps {
   /** The engine gate (R4): the only two writers are start/stop below. */
@@ -58,36 +83,50 @@ export interface StatsHudDeps {
   sample(): Promise<void>
   /** One plain-data snapshot read (cheap — folds + store facts, no RTC). */
   read(): StatsHudSnapshot
+  /** One plain-data call-snapshot read (issue #342 task 4; still no RTC). */
+  readCall(): CallEngineSnapshot
   /** Subscribes to engine change notifications; returns the unsubscribe. */
   onStatsChange(listener: () => void): () => void
+  /** Subscribes to call-engine change notifications (same funnel, R6). */
+  onCallChange(listener: () => void): () => void
 }
 
 export interface StatsHudReader {
   /**
-   * Enables the engine, performs the immediate first read, subscribes the
-   * throttled notification reader and starts the 10 s sampling cadence.
-   * The delivered snapshots land through `onSnapshot` (the React wrapper
-   * passes its state setter).
+   * Enables the engine, performs the immediate first read, subscribes BOTH
+   * notification seams (stats + call — one throttled funnel) and starts the
+   * 10 s sampling cadence. The delivered states land through `onSnapshot`
+   * (the React wrapper passes its state setter).
    */
-  start(onSnapshot: (snapshot: StatsHudSnapshot) => void): void
+  start(onSnapshot: (state: StatsHudState) => void): void
   /** Stops everything and closes the engine gate (R4 — HUD off = zero work). */
   stop(): void
 }
 
 export function createStatsHudReader(deps: StatsHudDeps): StatsHudReader {
   let started = false
-  let deliver: ((snapshot: StatsHudSnapshot) => void) | null = null
-  let unsubscribe: (() => void) | null = null
+  let deliver: ((state: StatsHudState) => void) | null = null
+  let unsubscribeStats: (() => void) | null = null
+  let unsubscribeCalls: (() => void) | null = null
   let sampleInterval: ReturnType<typeof setInterval> | null = null
   let readTimer: ReturnType<typeof setTimeout> | null = null
 
+  // One read = both plain snapshots + the read instant (timer context — the
+  // only place a clock is touched, never mid-render).
+  const readState = (): StatsHudState => ({
+    stats: deps.read(),
+    call: deps.readCall(),
+    readAt: Date.now(),
+  })
+
   // The coalescing throttle: one pending timer at most — every notification
-  // inside a window folds into the same trailing read (R6).
+  // inside a window (stats seam OR call seam) folds into the same trailing
+  // read (R6).
   const scheduleRead = (): void => {
     if (!started || readTimer !== null || deliver === null) return
     readTimer = setTimeout(() => {
       readTimer = null
-      if (started && deliver !== null) deliver(deps.read())
+      if (started && deliver !== null) deliver(readState())
     }, STATS_READ_THROTTLE_MS)
   }
 
@@ -101,8 +140,12 @@ export function createStatsHudReader(deps: StatsHudDeps): StatsHudReader {
       // Immediate first read: the widget may mount long after the session
       // began (the liveNetworkStatus initializer precedent — no effect-body
       // setState, no empty first paint).
-      onSnapshot(deps.read())
-      unsubscribe = deps.onStatsChange(scheduleRead)
+      onSnapshot(readState())
+      unsubscribeStats = deps.onStatsChange(scheduleRead)
+      // The call seam rides the SAME funnel (issue #342 task 4): call folds
+      // and the active call's ~2 s quality loop land in the throttle, so
+      // the live-call section refreshes at the panel's cadence — no timer.
+      unsubscribeCalls = deps.onCallChange(scheduleRead)
       // Sampling rides the #295 cadence — once on mount (the hook may mount
       // long after traffic began), then on the interval; each pass's
       // notification lands in the throttle, so the reads stay ≤ 1 Hz however
@@ -121,8 +164,10 @@ export function createStatsHudReader(deps: StatsHudDeps): StatsHudReader {
       sampleInterval = null
       if (readTimer !== null) clearTimeout(readTimer)
       readTimer = null
-      unsubscribe?.()
-      unsubscribe = null
+      unsubscribeStats?.()
+      unsubscribeStats = null
+      unsubscribeCalls?.()
+      unsubscribeCalls = null
       // Bridge down (R4): zero engine work from here on.
       deps.setEnabled(false)
     },
@@ -134,22 +179,28 @@ const REAL_DEPS: StatsHudDeps = {
   setEnabled: setStatsHudEnabled,
   sample: () => sampleStatsWireBytes(),
   read: getStatsSnapshot,
+  readCall: getCallSnapshot,
   onStatsChange,
+  onCallChange,
 }
 
 /**
  * The React read-out (the useTransportSample wrapper mold): one reader per
- * mount, the snapshot in React state. Mounted ONLY while the settings flag
+ * mount, the state in React state. Mounted ONLY while the settings flag
  * is on (App's conditional render is the gate — an unmounted hook holds no
  * timer and holds no subscription, R4). The initializer reads once so the
  * very first paint already carries facts.
  */
-export function useStatsHud(): StatsHudSnapshot {
-  const [snapshot, setSnapshot] = useState<StatsHudSnapshot>(() => getStatsSnapshot())
+export function useStatsHud(): StatsHudState {
+  const [state, setState] = useState<StatsHudState>(() => ({
+    stats: getStatsSnapshot(),
+    call: getCallSnapshot(),
+    readAt: Date.now(),
+  }))
   useEffect(() => {
     const reader = createStatsHudReader(REAL_DEPS)
-    reader.start(setSnapshot)
+    reader.start(setState)
     return () => reader.stop()
   }, [])
-  return snapshot
+  return state
 }

@@ -11,6 +11,7 @@ import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { ChevronDownIcon } from '../common/icons'
 import { LatencyMark } from '../common/LatencyMark'
+import { TIER_LABEL_KEYS } from '../call/callPeer'
 
 /**
  * The floating stats HUD (issue #321, task 4 — spec §12.9): an opt-in
@@ -25,7 +26,10 @@ import { LatencyMark } from '../common/LatencyMark'
  *   Live-status source (`useLiveNetworkStatus` — read-only polling, never
  *   a probe); latency/link facts read what the store ALREADY holds (the
  *   RF-06 loop and the #295 sampler write them). This component never
- *   touches RTC.
+ *   touches RTC. Issue #342 (task 4): the same bridge also delivers the
+ *   call engine's plain snapshot (`getCallSnapshot` — the §12.9 parity,
+ *   no media surface is read) beside the stats snapshot, plus the read
+ *   instant, so the live-call rows derive durations as plain state math.
  * - Counts only, never content: peer labels are the nicknames the app
  *   already shows; no message text, no file names, ever.
  * - Measured honesty (R3 / the #295 discipline): an undeterminable fact
@@ -37,9 +41,15 @@ import { LatencyMark } from '../common/LatencyMark'
  *   continuity, and the snapshot's `signal` pseudo-room fold is never
  *   rendered as a room (its DM traffic already counts inside the totals
  *   and the aggregate wire bytes; room rows come from the STORE's rooms).
+ *   The live-call rows follow the same rule: granted media (the truth)
+ *   renders only once an accept set it — never the invite's request; the
+ *   duration renders only from `activeAt`; the quality row renders the
+ *   applied tier's CallBar label alone (an 'unknown' verdict fabricates no
+ *   verdict line).
  * - Light (R6): the hook throttles reads to ≤ 1 Hz; the widget holds no
  *   timer of its own (the relay poll is `useLiveNetworkStatus`'s existing
- *   5 s cadence, reused as-is).
+ *   5 s cadence, reused as-is; the live call's duration refresh rides the
+ *   engine's own notifications through the same throttle).
  * - a11y: the chip is one keyboard-reachable toggle (≥ 40 px hit area)
  *   with `aria-expanded`/`aria-controls`; `Esc` collapses (yielding to any
  *   modal dialog and to editable fields outside the widget — the #318
@@ -196,7 +206,7 @@ function PeerRow(props: {
  */
 export function StatsHud(): ReactElement {
   const t = useT()
-  const snapshot = useStatsHud()
+  const { stats: snapshot, call, readAt } = useStatsHud()
   const live = useLiveNetworkStatus()
   const rooms = useAppStore((state) => state.rooms)
   const trackers = useSettingsStore((state) => state.settings.trackers)
@@ -276,6 +286,13 @@ export function StatsHud(): ReactElement {
   const wire = snapshot.wireBytes
   const wireSent = wire === undefined ? undefined : formatByteCount(wire.bytesSent)
   const wireReceived = wire === undefined ? undefined : formatByteCount(wire.bytesReceived)
+  // The live call's plain facts (issue #342 task 4): pure reads of the
+  // bridge state — the direction/media/duration come from the session row
+  // (grantedMedia is the truth; the duration is state math against the
+  // read instant, never a mid-render clock) and the tier label reuses the
+  // CallBar vocabulary verbatim. A missing fact omits its row (R3).
+  const liveSession = call.livePeerId !== null ? call.sessions[call.livePeerId] : undefined
+  const liveQuality = call.livePeerId !== null ? call.quality[call.livePeerId] : undefined
 
   return (
     // The wrapper paints nothing and intercepts nothing: pointer-events
@@ -407,6 +424,60 @@ export function StatsHud(): ReactElement {
                 <StatRow label={t('stats.filesFailedLabel')} value={String(counters.filesFailed)} />
               )}
             </div>
+
+            {/* Call counters (issue #342 task 4): the session's call
+                transitions, zeros rendering as the facts they are — a
+                session that placed no calls measured zero (the same
+                event-driven discipline as the message rows above, unlike
+                the count-only file endings). Talk time is the engine's
+                measured sum over ACTIVE calls, in the uptime format (the
+                panel's one duration vocabulary). */}
+            <div className="flex flex-col gap-1">
+              <StatRow label={t('stats.callPlacedLabel')} value={String(counters.callsPlaced)} />
+              <StatRow label={t('stats.callAnsweredLabel')} value={String(counters.callsAnswered)} />
+              <StatRow label={t('stats.callDeclinedLabel')} value={String(counters.callsDeclined)} />
+              <StatRow label={t('stats.callMissedLabel')} value={String(counters.callsMissed)} />
+              <StatRow label={t('stats.callFailedLabel')} value={String(counters.callsFailed)} />
+              <StatRow label={t('stats.callTalkLabel')} value={formatUptime(counters.callsTalkMs)} />
+            </div>
+
+            {/* The live call (issue #342 task 4): rendered only while a
+                call is live — the section appears and disappears with it.
+                Plain rows, no aria-live (the panel reads on focus); every
+                row is a measured fact or omitted: granted media (never the
+                invite's request) only once an accept set it, the duration
+                only from `activeAt` at the bridge's read instant, and the
+                applied tier with CallBar's exact label — an 'unknown'
+                verdict fabricates no verdict line. */}
+            {liveSession !== undefined && (
+              <div className="flex flex-col gap-1">
+                <p className="font-semibold">{t('stats.callLiveHeading')}</p>
+                <StatRow
+                  label={t('stats.callDirectionLabel')}
+                  value={t(liveSession.direction === 'in' ? 'stats.callDirectionIn' : 'stats.callDirectionOut')}
+                />
+                {liveSession.grantedMedia !== null && (
+                  <StatRow
+                    label={t('stats.callMediaLabel')}
+                    value={
+                      t(liveSession.grantedMedia === 'av' ? 'call.action.videoCall' : 'call.action.voiceCall')
+                    }
+                  />
+                )}
+                {liveSession.phase === 'active' && liveSession.activeAt !== null && (
+                  <StatRow
+                    label={t('stats.callDurationLabel')}
+                    value={formatUptime(Math.max(0, readAt - liveSession.activeAt))}
+                  />
+                )}
+                {liveQuality !== undefined && (
+                  <StatRow
+                    label={t('stats.callQualityLabel')}
+                    value={t(TIER_LABEL_KEYS[liveQuality.tier])}
+                  />
+                )}
+              </div>
+            )}
 
             {/* Wire bytes: the whole section renders nothing when no peer
                 reading is determinable (a sum over nothing is not a

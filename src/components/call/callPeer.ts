@@ -1,5 +1,6 @@
 import { displayFingerprint } from '../../lib/crypto/identity'
 import type { TranslationKey } from '../../i18n/index'
+import type { CallTier } from '../../lib/p2p/call'
 import { getSignalPresence, signalDmTransport } from '../../lib/p2p/signalChannel'
 import type { PlaceCallOutcome } from '../../lib/p2p/roomManager'
 import { useAppStore, type DmChannel } from '../../stores/useAppStore'
@@ -31,6 +32,22 @@ export interface CallPeerIdentity {
   nick: string | null
   /** The display (spaced 8×4) fingerprint, null when unresolved. */
   fingerprintDisplay: string | null
+}
+
+/**
+ * The quality tier's label key — the ONE tier naming of the call UI: the
+ * CallBar renders it beside its 3-segment glyph, and the stats HUD's
+ * live-call row reuses it verbatim (issue #342 task 4 — one vocabulary,
+ * never a fork; an 'unknown' verdict renders this label alone).
+ */
+export const TIER_LABEL_KEYS: Record<
+  CallTier,
+  'call.quality.high' | 'call.quality.medium' | 'call.quality.low' | 'call.quality.audioOnly'
+> = {
+  high: 'call.quality.high',
+  medium: 'call.quality.medium',
+  low: 'call.quality.low',
+  'audio-only': 'call.quality.audioOnly',
 }
 
 /**

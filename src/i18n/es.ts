@@ -1566,7 +1566,11 @@ export const es: Translations = {
   // `settings.handshakeFailuresCount` y las filas de relays reutilizan
   // `settings.relayRowOpen`/`relayRowClosed` + `settings.emptyTrackersHint`.
   // El tiempo de sesión se muestra con unidades literales `d/h/m/s` (el
-  // precedente HH:MM del feed — formato numérico, no prosa).
+  // precedente HH:MM del feed — formato numérico, no prosa). Issue #342
+  // (tarea 4): contadores de llamada y sección de llamada en curso — los
+  // VALORES de medio y calidad reutilizan el vocabulario `call.*` tal cual
+  // (el nombre de CallBar, sin bifurcaciones); solo las etiquetas nuevas
+  // viven aquí.
   // -------------------------------------------------------------------------
 
   /** La pastilla plegada: texto visible y base de su nombre accesible. */
@@ -1609,6 +1613,30 @@ export const es: Translations = {
   'stats.filesReceivedLabel': 'Archivos recibidos',
   'stats.filesAbortedLabel': 'Transferencias abortadas',
   'stats.filesFailedLabel': 'Transferencias fallidas',
+  /** Contadores de llamadas (issue #342, tarea 4): las transiciones de
+   * llamada de la sesión. A diferencia de los finales de archivo (solo
+   * recuento por encima de cero), estos se muestran también en cero: los
+   * ceros son hechos para contadores guiados por eventos. */
+  'stats.callPlacedLabel': 'Llamadas realizadas',
+  'stats.callAnsweredLabel': 'Llamadas contestadas',
+  'stats.callDeclinedLabel': 'Llamadas rechazadas',
+  'stats.callMissedLabel': 'Llamadas perdidas',
+  'stats.callFailedLabel': 'Llamadas fallidas',
+  /** La suma medida por el motor del tiempo en llamadas ACTIVAS, mostrada
+   * en el formato del tiempo de sesión (unidades `d/h/m/s` — sin prosa). */
+  'stats.callTalkLabel': 'Tiempo total en llamadas',
+  /** La sección de llamada en curso (solo mientras hay una llamada activa).
+   * El valor de medio reutiliza `call.action.voiceCall`/`call.action.videoCall`
+   * tal cual (el nombre de CallBar — sin bifurcaciones) y el valor de
+   * calidad reutiliza las etiquetas de nivel `call.quality.*`; las palabras
+   * de dirección son propias de la sección. */
+  'stats.callLiveHeading': 'Llamada en curso',
+  'stats.callDirectionLabel': 'Dirección',
+  'stats.callDirectionOut': 'Saliente',
+  'stats.callDirectionIn': 'Entrante',
+  'stats.callMediaLabel': 'Medio',
+  'stats.callDurationLabel': 'Duración',
+  'stats.callQualityLabel': 'Calidad',
   /** La sección de bytes de cable (totales a nivel ICE, con su sobrecoste
    * incluido a la honesta); la sección entera no se muestra cuando no hay
    * lectura determinable, y la nota de reinicio aparece cuando la última

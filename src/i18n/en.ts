@@ -2132,6 +2132,9 @@ export const en = {
   // rows reuse `settings.relayRowOpen`/`relayRowClosed` +
   // `settings.emptyTrackersHint`. Uptime is rendered as literal `d/h/m/s`
   // units (the feed's HH:MM precedent — numeric formatting, not prose).
+  // Issue #342 (task 4): the call counters and the live-call section — the
+  // media and quality VALUES reuse the `call.*` vocabulary verbatim
+  // (CallBar's naming, no forks); only the genuinely new labels live here.
   // -------------------------------------------------------------------------
 
   /** The collapsed chip: visible text and the base of its accessible name. */
@@ -2171,6 +2174,29 @@ export const en = {
   'stats.filesReceivedLabel': 'Files received',
   'stats.filesAbortedLabel': 'Transfers aborted',
   'stats.filesFailedLabel': 'Transfers failed',
+  /** Call counters (issue #342 task 4): the session's call transitions.
+   * Unlike the count-only file endings these render at zero too — zeros are
+   * facts for event-driven counters. */
+  'stats.callPlacedLabel': 'Calls placed',
+  'stats.callAnsweredLabel': 'Calls answered',
+  'stats.callDeclinedLabel': 'Calls declined',
+  'stats.callMissedLabel': 'Calls missed',
+  'stats.callFailedLabel': 'Calls failed',
+  /** The engine's measured talk-time sum over ACTIVE calls, rendered in the
+   * uptime format (`d/h/m/s` units — no prose round-trip). */
+  'stats.callTalkLabel': 'Total talk time',
+  /** The live-call section (rendered only while a call is live). The media
+   * value reuses `call.action.voiceCall`/`call.action.videoCall` verbatim
+   * (CallBar's naming — no fork) and the quality value reuses the
+   * `call.quality.*` tier labels; the direction words are the section's
+   * own. */
+  'stats.callLiveHeading': 'Live call',
+  'stats.callDirectionLabel': 'Direction',
+  'stats.callDirectionOut': 'Outgoing',
+  'stats.callDirectionIn': 'Incoming',
+  'stats.callMediaLabel': 'Media',
+  'stats.callDurationLabel': 'Duration',
+  'stats.callQualityLabel': 'Quality',
   /** The wire-byte section (ICE-level totals, overhead honestly included);
    * the whole section renders nothing when no reading is determinable, and
    * the reset note renders when any peer's latest reading is a post-reset
