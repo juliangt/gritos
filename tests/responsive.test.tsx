@@ -110,8 +110,6 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     const textarea = screen.getByLabelText('Write a message')
     expect(textarea).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
-    // Markdown help is hidden on small screens (hidden sm:inline).
-    expect(screen.getByText('**bold** · *italic* · `code`')).toHaveClass('hidden')
     // Compact header: room name plus the settings entry stay available.
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
     // Audit B1 — the room header on a phone: the status group owns a
@@ -234,5 +232,23 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     } finally {
       getContextSpy.mockRestore()
     }
+  })
+
+  it('opens the markdown help panel upward, bounded to the composer bar, and keeps typing (issue #346)', async () => {
+    await renderMobileApp()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown help' }))
+
+    const panel = screen.getByRole('group', { name: 'Markdown formatting' })
+    // The #335 lesson pinned on the compact shell: the cheat sheet anchors
+    // above the bar and never exceeds its width, so a ~375 px phone keeps it
+    // inside the viewport and off the textarea.
+    expect(panel).toHaveClass('absolute', 'bottom-full', 'left-0', 'w-full', 'max-w-md')
+
+    // Non-modal: the composer stays typable with the panel open.
+    const composer = screen.getByLabelText('Write a message') as HTMLTextAreaElement
+    fireEvent.change(composer, { target: { value: '**hola**' } })
+    expect(composer.value).toBe('**hola**')
+    expect(screen.getByRole('group', { name: 'Markdown formatting' })).toBeInTheDocument()
   })
 })

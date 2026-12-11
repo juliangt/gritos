@@ -675,23 +675,37 @@ export const es: Translations = {
   // its render (see the en dictionary for the full rationale): the room's
   // connection state lives in the header status line, the feed's empty state
   // and the per-row queued markers; the DM hints stay untouched.
+  // Issue #346 — `chat.markdownHint` and the «(Markdown)» placeholder
+  // advertising (`chat.messagePlaceholderPlain`) were removed with their
+  // render: the placeholder is the plain copy everywhere.
   'chat.composerLabel': 'Mensaje',
   'chat.messageAria': 'Escribe un mensaje',
-  'chat.messagePlaceholder': 'Mensaje (Markdown)…',
-  // Audit D14 — the narrow-viewport placeholder: under Tailwind's 640 px
-  // `sm` edge the composer's Markdown hint span is hidden (`hidden
-  // sm:inline`), so the placeholder must not advertise Markdown there
-  // either — it never advertises what the screen does not show. ChatInput
-  // switches between this and `chat.messagePlaceholder` through the
-  // breakpoint-matched useMediaQuery hook.
-  'chat.messagePlaceholderPlain': 'Mensaje…',
-  'chat.markdownHint': '**negrita** · *cursiva* · `código`',
-  // Auditoría D15 — la línea de ayuda del compositor en el modo Intro
-  // «salto de línea»: nombra las vías de envío (Ctrl/Cmd+Intro y el botón
-  // Enviar, siempre visible) que sustituyen a Intro plano. Se renderiza en
-  // el mismo span `hidden sm:inline` que normalmente muestra
-  // `chat.markdownHint`.
+  'chat.messagePlaceholder': 'Mensaje…',
+  // Audit D15 — the composer's helper line in the 'newline' Enter mode:
+  // names the send paths (Ctrl/Cmd+Intro, plus the always-visible Send
+  // button) that replace plain Enter. Issue #346 — it is the only helper
+  // text the bar renders: in 'send' mode the slot stays empty (the
+  // always-on Markdown hint was removed).
   'chat.enterNewlineHint': 'Ctrl/Cmd+Intro envía · Mayús+Intro añade un salto de línea',
+
+  // Issue #346 (tarea 2) — la ayuda flotante de Markdown del compositor: el
+  // botón de la barra auxiliar (nombre accesible y tooltip con la misma
+  // frase) y la etiqueta accesible del panel (no modal). Las ocho claves de
+  // fila traducen SOLO la descripción del efecto: la columna de sintaxis se
+  // queda como texto markdown literal (es justamente lo que se enseña) y la
+  // pinta ChatInput desde su tabla de filas. Registro tranquilo; el panel
+  // lista exactamente el subconjunto del parser (src/lib/markdown/parse.ts),
+  // nada más.
+  'chat.markdownHelpToggle': 'Ayuda de Markdown',
+  'chat.markdownHelpPanelLabel': 'Formato Markdown',
+  'chat.markdownHelpBold': 'Texto en negrita',
+  'chat.markdownHelpItalic': 'Texto en cursiva',
+  'chat.markdownHelpCode': 'Código en línea',
+  'chat.markdownHelpFence': 'Bloque de código, literal',
+  'chat.markdownHelpLink': 'Enlace (solo http/https)',
+  'chat.markdownHelpAutolink': 'Una URL suelta se vuelve enlace',
+  'chat.markdownHelpMention': 'Resalta a esa persona',
+  'chat.markdownHelpBreak': 'Empieza una línea nueva',
 
   // Auditoría D13 — nombre accesible del popup de menciones del compositor
   // (el segundo listbox en línea: el patrón del popup de comandos sobre el

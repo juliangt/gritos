@@ -14,7 +14,7 @@ import {
   MIN_MESSAGE_TTL_S,
   type PeerChannelCompat,
 } from '../../lib/p2p/protocol'
-import { t, useT } from '../../i18n/index'
+import { t, useT, type TranslationKey } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
@@ -45,15 +45,6 @@ const COMPACT_TEXTAREA_HEIGHT_PX = 96
 
 /** JS twin of Tailwind's `compact-shell` variant (src/styles/index.css) and ChatLayout's MOBILE_QUERY. */
 const COMPACT_TEXTAREA_QUERY = '(max-width: 960px), (max-height: 500px)'
-
-/**
- * Audit D14 — the JS twin of the composer hint span's `hidden sm:inline`
- * (Tailwind's 640 px `sm` edge, the B-batch responsive vocabulary). The
- * hint disappears under it, so the placeholder switches there too: keep
- * this query and the span's classes in sync (the truthfulness contract is
- * pinned in tests/chatInput.test.tsx).
- */
-const MARKDOWN_HINT_QUERY = '(min-width: 640px)'
 
 /**
  * Issue #96 — per-message expiry choices (seconds). The edges track the
@@ -89,6 +80,36 @@ const SLASH_OPTION_ID_PREFIX = 'slash-command-option'
  */
 const MENTION_LISTBOX_ID = 'mention-listbox'
 const MENTION_OPTION_ID_PREFIX = 'mention-option'
+
+/**
+ * Issue #346 (task 2) — DOM id of the floating Markdown help panel (the
+ * toggle's aria-controls target, wired only while the panel is open).
+ */
+const MARKDOWN_HELP_PANEL_ID = 'markdown-help-panel'
+
+/**
+ * Issue #346 (task 2) — the cheat-sheet rows: EXACTLY the parser's subset
+ * (src/lib/markdown/parse.ts), each as one `syntax → effect` pair. The
+ * syntax column stays literal markdown text (it is the thing being taught,
+ * never translated); the effect resolves through `t` at render time so a
+ * locale switch relabels the open panel too (issue #119). Truthfulness
+ * notes from parse.ts: explicit links accept http/https only
+ * (isSafeLinkUrl — anything else renders as literal text), bare http(s)
+ * URLs are autolinked through the same gate, @mentions highlight only when
+ * they match someone in the conversation roster, a fenced ``` block keeps
+ * every line verbatim (no inline markup inside), and paragraph '\n's render
+ * as line breaks (Shift+Enter, or plain Enter in the 'newline' mode).
+ */
+const MARKDOWN_HELP_ROWS: ReadonlyArray<{ syntax: string; effectKey: TranslationKey }> = [
+  { syntax: '**text**', effectKey: 'chat.markdownHelpBold' },
+  { syntax: '*text*', effectKey: 'chat.markdownHelpItalic' },
+  { syntax: '`text`', effectKey: 'chat.markdownHelpCode' },
+  { syntax: '```', effectKey: 'chat.markdownHelpFence' },
+  { syntax: '[text](https://…)', effectKey: 'chat.markdownHelpLink' },
+  { syntax: 'https://…', effectKey: 'chat.markdownHelpAutolink' },
+  { syntax: '@nickname', effectKey: 'chat.markdownHelpMention' },
+  { syntax: '⏎', effectKey: 'chat.markdownHelpBreak' },
+]
 
 /**
  * Shape of a value while the verb token is being typed: a leading '/' and
@@ -210,6 +231,16 @@ export interface DmComposerContext {
  * opens nothing. The combobox role rides the same A12 gating as the slash
  * popup: only an actually-open popup (either one) turns the textarea into
  * a combobox naming its listbox.
+ *
+ * Issue #346 (task 2) — the helper bar's leading ghost toggle ('Markdown
+ * help') opens a floating NON-MODAL cheat sheet above the bar listing
+ * exactly the parser's markdown subset (MARKDOWN_HELP_ROWS — the always-on
+ * hint this replaced was dropped in task 1). The panel rides the
+ * slash/mention popups' spot and elevation, never covers the textarea and
+ * never exceeds the bar's width (the #335 phone lesson); it closes on the
+ * toggle click, Esc (focus returns to the toggle) or a pointer-down
+ * outside it and the toggle, and typing underneath keeps working while it
+ * is open.
  */
 export function ChatInput(props: {
   room?: Room
@@ -238,18 +269,6 @@ export function ChatInput(props: {
   // button as the send paths. Read live: flipping the preference applies
   // to the very next keystroke, no reload.
   const composerEnter = useSettingsStore((state) => state.settings.composerEnter)
-  // Audit D14 — placeholder truthfulness: the Markdown hint below the input
-  // is `hidden sm:inline`, so on viewports under the 640 px `sm` edge it is
-  // invisible and the placeholder must not advertise Markdown either — it
-  // never advertises what the screen does not show (see MARKDOWN_HINT_QUERY
-  // for the sync contract). `useMediaQuery`'s jsdom/SSR fallback (false)
-  // lands on the honest plain copy. Markdown itself still renders on
-  // phones — only the hint is gone — so the wide placeholder keeps the
-  // advertising. Audit D15 — the same span is the one that swaps to the
-  // newline-mode send hint, so the advertising keys on the Markdown hint
-  // being the content actually rendered, not merely on the viewport.
-  const markdownHintVisible = useMediaQuery(MARKDOWN_HINT_QUERY)
-  const markdownHintShown = markdownHintVisible && composerEnter === 'send'
   const compactTextarea = useMediaQuery(COMPACT_TEXTAREA_QUERY)
   const maxTextareaHeightPx = compactTextarea ? COMPACT_TEXTAREA_HEIGHT_PX : MAX_TEXTAREA_HEIGHT_PX
   const [value, setValue] = useState('')
@@ -286,6 +305,13 @@ export function ChatInput(props: {
   // engine rides Trystero rooms only). Memory-only component state, like
   // every other composer affordance.
   const [fileDialogOpen, setFileDialogOpen] = useState(false)
+  // Issue #346 (task 2) — the floating Markdown help panel behind the
+  // helper bar's toggle. Memory-only component state, like every other
+  // composer affordance; never auto-closes on typing (the panel is
+  // non-modal — the composer stays usable with it open).
+  const [markdownHelpOpen, setMarkdownHelpOpen] = useState(false)
+  const markdownHelpToggleRef = useRef<HTMLButtonElement>(null)
+  const markdownHelpPanelRef = useRef<HTMLDivElement>(null)
   const fileTransfers = useFileTransfers()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const typingActiveRef = useRef(false)
@@ -436,6 +462,46 @@ export function ChatInput(props: {
 
   // Clean up any pending idle timer when leaving the room/unmounting.
   useEffect(() => stopTypingSignal, [stopTypingSignal])
+
+  /**
+   * Issue #346 (task 2) — the help panel's dismissal contract, following the
+   * shared anchored-popover patterns (hooks/useAnchoredPopover) minus the
+   * parts that do not fit an in-composer surface: the panel anchors IN FLOW
+   * (absolute, bottom-full, inside the composer wrapper — the slash/mention
+   * popup spot), so it can never go stale or clip and there is no
+   * close-on-scroll/resize, and it is read-only (no focusables), so focus
+   * never moves into it. Esc closes AND hands the focus back to the toggle
+   * (audit A7); a pointer-down beyond the panel and its toggle closes
+   * without stealing focus; the toggle counts as inside, so its own click
+   * toggles rather than outside-closes. A modal riding on top (its
+   * `data-gritos-overlay` backdrop) is an in-progress flow whose own Esc /
+   * backdrop contract governs, never an outside dismissal — the same guard
+   * the shared hook keeps.
+   */
+  useEffect(() => {
+    if (!markdownHelpOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMarkdownHelpOpen(false)
+        markdownHelpToggleRef.current?.focus()
+      }
+    }
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      const insidePanel = markdownHelpPanelRef.current?.contains(target) === true
+      const insideToggle = markdownHelpToggleRef.current?.contains(target) === true
+      const insideOverlay =
+        target instanceof Element && target.closest('[data-gritos-overlay]') !== null
+      if (!insidePanel && !insideToggle && !insideOverlay) setMarkdownHelpOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [markdownHelpOpen])
 
   /**
    * Issue #99 — the ONE send path of the composer, used by the plain-text
@@ -672,16 +738,49 @@ export function ChatInput(props: {
               ))}
             </ul>
           )}
+          {markdownHelpOpen && (
+            /* Issue #346 (task 2) — the floating Markdown cheat sheet: the
+               slash/mention popups' rendering spot and C2 elevation, opened
+               UPWARD (bottom-full) above the whole wrapper so it never
+               covers the textarea while open. Bounded to the bar (`w-full
+               max-w-md`, the popup recipe) it stays inside a ~375 px phone
+               viewport — the #335 lesson: never wider than the anchored
+               shell — and `max-h-64 overflow-y-auto` bounds it on short
+               screens like the popups. Non-modal by contract: no focus
+               trap, no focusable content (focus stays wherever it was —
+               usually the composer), typing continues underneath, and only
+               the toggle click, Esc or a pointer-down outside close it. */
+            <div
+              ref={markdownHelpPanelRef}
+              id={MARKDOWN_HELP_PANEL_ID}
+              role="group"
+              aria-label={t('chat.markdownHelpPanelLabel')}
+              className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface p-2 shadow-elevated-md"
+            >
+              <ul className="flex flex-col gap-0.5 py-1">
+                {MARKDOWN_HELP_ROWS.map((row) => (
+                  <li
+                    key={row.syntax}
+                    className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-2 py-1 text-xs"
+                  >
+                    <code className="font-mono text-text">{row.syntax}</code>
+                    <span aria-hidden="true" className="text-muted">
+                      →
+                    </span>
+                    <span className="min-w-0 flex-1 text-muted">{t(row.effectKey)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <textarea
             ref={textareaRef}
             rows={1}
             aria-label={t('chat.messageAria')}
-            // Audit D14 — the placeholder matches what the device shows: the
-            // «(Markdown)» advertising only while the Markdown hint span is
-            // visible (≥640 px) AND is the content actually rendered (audit
-            // D15: in newline mode the span swaps to the send hint, so the
-            // plain copy runs there too); the plain copy under it.
-            placeholder={t(markdownHintShown ? 'chat.messagePlaceholder' : 'chat.messagePlaceholderPlain')}
+            // Issue #346 — the plain copy everywhere: the composer no longer
+            // advertises Markdown in the placeholder (the always-on hint
+            // span this advertising used to match is gone).
+            placeholder={t('chat.messagePlaceholder')}
             value={value}
             disabled={blocked}
             // Issue #99 — ARIA combobox pattern for the slash popup: the
@@ -698,7 +797,7 @@ export function ChatInput(props: {
             // are gated on the same open conditions, so the keyboard contract
             // is unchanged.
             role={slashOpen || mentionOpen ? 'combobox' : undefined}
-            aria-expanded={(slashOpen || mentionOpen) || undefined}
+            aria-expanded={slashOpen || mentionOpen || undefined}
             aria-controls={
               slashOpen ? SLASH_LISTBOX_ID : mentionOpen ? MENTION_LISTBOX_ID : undefined
             }
@@ -824,18 +923,41 @@ export function ChatInput(props: {
               the TTL select down to its bare chevron. At ≥640 px the bar is
               the untouched single row. */}
           <div className="col-start-1 col-end-3 row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted max-sm:flex-wrap sm:col-end-2 sm:gap-3">
-            {/* Audit D15 — the helper line swaps its copy with the Enter-mode
-                pick: 'send' keeps the Markdown tips; 'newline' names the send
-                paths (Ctrl/Cmd+Enter, and the always-visible Send button)
-                instead — without it a newline-mode composer would give no
-                visible clue of how to send. The span keeps its `hidden
-                sm:inline` scoping (phones keep the Send button as the always
-                visible affordance), so the placeholder's D14 advertising keys
-                on the CONTENT rendered (markdownHintShown), not the viewport
-                alone. */}
-            <span className="hidden sm:inline">
-              {composerEnter === 'send' ? t('chat.markdownHint') : t('chat.enterNewlineHint')}
-            </span>
+            {/* Issue #346 (task 2) — the Markdown help toggle, leading the
+                helper row in the slot the always-on hint span vacated: help
+                is now opt-in, one quiet ghost control. Visible in BOTH
+                Enter modes and on phones (no `hidden sm:inline` scoping —
+                help is most needed there), and enabled while the composer
+                is blocked (reading help is passive, the board-toggle
+                precedent). aria-expanded + aria-controls name the open
+                panel; the accessible name and tooltip are the same
+                localized phrase; the visible word stays the proper noun.
+                A5 — the ACTION_AREA box keeps the ≥40 px floor around the
+                `text-xs` label; C4 — the ghost variant, like the chip ✕. */}
+            <button
+              ref={markdownHelpToggleRef}
+              type="button"
+              aria-label={t('chat.markdownHelpToggle')}
+              title={t('chat.markdownHelpToggle')}
+              aria-expanded={markdownHelpOpen}
+              aria-controls={markdownHelpOpen ? MARKDOWN_HELP_PANEL_ID : undefined}
+              onClick={() => setMarkdownHelpOpen((open) => !open)}
+              className={
+                buttonStyle('ghost', 'px-2 text-muted hover:text-text text-xs') + ` ${ACTION_AREA}`
+              }
+            >
+              Markdown
+            </button>
+            {/* Audit D15 — the newline-mode helper line: names the send paths
+                (Ctrl/Cmd+Enter, and the always-visible Send button) that
+                replace plain Enter — without it a newline-mode composer would
+                give no visible clue of how to send. Issue #346 — 'send' mode
+                renders nothing here (the always-on Markdown tips are gone).
+                The span keeps its `hidden sm:inline` scoping: phones keep the
+                Send button as the always visible affordance. */}
+            {composerEnter === 'newline' && (
+              <span className="hidden sm:inline">{t('chat.enterNewlineHint')}</span>
+            )}
             {/* Issue #96 — native select (keyboard-operable by construction);
               hard-blocked together with the composer on a disconnected or
               compat-blocked DM peer, still usable while a room is queueing.
@@ -867,7 +989,9 @@ export function ChatInput(props: {
                  `min-h-10` — the same floor the select already sets — and
                  flex keeps everything on one line (items-center). */
               <span className="inline-flex min-h-10 max-w-full items-center gap-0.5 rounded-full border border-accent py-0.5 pl-2.5 pr-1 text-xs text-accent">
-                <span>{t('common.ttlChipLabel', { choice: ttlChoiceLabel(Number(ttlDraft)) })}</span>
+                <span>
+                  {t('common.ttlChipLabel', { choice: ttlChoiceLabel(Number(ttlDraft)) })}
+                </span>
                 <button
                   type="button"
                   aria-label={t('common.ttlChipDismiss')}
