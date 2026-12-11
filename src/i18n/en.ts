@@ -1199,19 +1199,33 @@ export const en = {
   'dm.incompatiblePeer':
     'This peer runs an outdated app that cannot open our DMs — ask them to reload or update.',
 
-  /** RF-04 — TOFU verification notice shown under the peer's fingerprint. */
+  /**
+   * RF-04 — the old always-visible TOFU compare notice. DEPRECATED since
+   * issue #348 (task 1): the single-line header contract moves the compare
+   * guidance into the verify control's tooltip (`dm.markVerifiedHint`)
+   * and this key is REMOVED in that issue's task 2. It lingers here only
+   * because DmHeader still renders it until the collapse — the typed
+   * dictionary (`TranslationKey = keyof typeof en`) makes an early removal
+   * a compile error.
+   */
   'dm.verifyNotice': 'Compare it with your contact to verify their identity',
 
   /**
-   * Audit G2 (issue #267) — the verified state of a fingerprint: the check
-   * mark rides the fingerprint row and this notice replaces the compare
-   * nudge above for that peer. The `dm.keyChangedWarning` ALWAYS outranks
-   * it (a verified pin whose live key rotated still shows only the
-   * warning).
+   * Audit G2 (issue #267) — the verified state of a fingerprint; since
+   * issue #348 it is the ✓ mark's TOOLTIP on the fingerprint row, not a
+   * rendered line (the string is unchanged). The `dm.keyChangedWarning`
+   * ALWAYS outranks it (a verified pin whose live key rotated still shows
+   * only the warning).
    */
   'dm.verifiedNotice': 'You marked this fingerprint as verified',
   /** Audit G2 — the "Mark as verified" control (DM header, under the notice). */
   'dm.markVerified': 'Mark as verified',
+  /**
+   * Issue #348 (task 1, RF-04) — the verify control's tooltip: the compare
+   * guidance that used to be the always-visible notice line. Task 2 renders
+   * it on the icon-only ✓ riding the fingerprint row.
+   */
+  'dm.markVerifiedHint': 'Mark this fingerprint as verified after comparing it with your contact.',
   /** Audit G2 — accessible name of the ✓ mark on the fingerprint row. */
   'dm.verifiedAria': 'Fingerprint verified',
   /**
