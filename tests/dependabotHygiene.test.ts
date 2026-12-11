@@ -298,7 +298,7 @@ describe('release pipeline hygiene (issue #361)', () => {
         'a tag pushed by GITHUB_TOKEN cannot trigger anything itself, and a multi-job reusable ' +
         'workflow cannot be called from a step (run 48889218102)',
     ).toMatch(
-      / {2}deploy:\n {4}name: deploy the released tag\n {4}needs: release\n {4}uses: \.\/\.github\/workflows\/deploy-pages\.yml\n {6}with:\n {8}tag: \$\{\{ needs\.release\.outputs\.tag \}\}/m,
+      / {2}deploy:\n {4}name: deploy the released tag\n {4}needs: release\n {4}uses: \.\/\.github\/workflows\/deploy-pages\.yml\n {4}with:\n {6}tag: \$\{\{ needs\.release\.outputs\.tag \}\}/m,
     )
   })
 
