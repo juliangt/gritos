@@ -1,25 +1,51 @@
 name: Deploy to GitHub Pages
 
-# Manual-only by policy, like CI. A dispatch deploys the newest vX.Y.Z tag
-# (never main HEAD), gated on the full test suite, and serves a shields.io
-# endpoint badge JSON with the deployed build's passed-test count. Do NOT
-# re-add push/pull_request/schedule triggers. See AGENTS.md at the repo root.
+# Two entry points (issue #361):
+#  - workflow_dispatch (manual): deploys the newest vX.Y.Z tag (never a
+#    branch). The optional `tag` input ships exactly that tag instead — set
+#    it to the previous release to roll back production (docs/release.md).
+#  - workflow_call: invoked by the Release workflow (release.yml) with the
+#    exact tag it just cut, as the final step of a release.
+# Every run gates on the full test suite, builds with the
+# VITE_TRYSTERO_APP_ID repository variable, and serves a shields.io endpoint
+# badge JSON with the deployed build's passed-test count. There are
+# deliberately no push / pull_request / schedule triggers, and release tags
+# are never pushed by hand: events triggered by GITHUB_TOKEN do not start
+# other workflows, so automation invokes this workflow explicitly.
+# See docs/release.md and AGENTS.md.
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'The exact vX.Y.Z tag to deploy (set by release.yml). Empty: newest tag.'
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Deploy exactly this vX.Y.Z tag (rollback). Empty: newest tag.'
+        type: string
+        required: false
+        default: ''
 
 # Least privilege: the workflow only reads the repository. The deploy job
 # widens to pages: write + id-token: write — what the Pages deployment API
-# requires — and nothing more.
+# requires — and nothing more. When this workflow is called via workflow_call,
+# the caller's permissions are the ceiling; release.yml grants the scopes the
+# deploy job declares here.
 permissions:
   contents: read
 
 # One Pages deployment at a time; never run two deploys concurrently.
+# (Pipeline-driven deploys are additionally serialized by release.yml's
+# `release` concurrency group.)
 concurrency:
   group: pages
 
 jobs:
   resolve:
-    name: resolve the newest vX.Y.Z tag
+    name: resolve the tag to deploy
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -29,12 +55,27 @@ jobs:
       # pins current. Keep the `# vX.Y.Z` comment in sync with the SHA.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Resolve the newest semver tag
+      - name: Resolve the requested tag, or the newest semver tag
         id: tag
+        env:
+          REQUESTED: ${{ inputs.tag }}
         run: |
+          if [ -n "${REQUESTED:-}" ]; then
+            if ! [[ "$REQUESTED" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::tag input \"$REQUESTED\" is not a vX.Y.Z semver tag"
+              exit 1
+            fi
+            if ! git ls-remote --exit-code --tags --refs origin "refs/tags/$REQUESTED" >/dev/null 2>&1; then
+              echo "::error::tag $REQUESTED does not exist on origin — nothing to deploy"
+              exit 1
+            fi
+            echo "tag=$REQUESTED" >> "$GITHUB_OUTPUT"
+            echo "deploying $REQUESTED (requested explicitly — rollback or release pipeline)"
+            exit 0
+          fi
           tag="$(git ls-remote --tags --refs origin 'v[0-9]*' | cut -f2 | sed 's|refs/tags/||' | sort -V | tail -1)"
           if [ -z "$tag" ]; then
-            echo "::error::no v* tag found — release one first (issue #337, task 1)"
+            echo "::error::no v* tag found — cut a release first (docs/release.md)"
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

@@ -18,9 +18,11 @@ import security from '../docs/security.md?raw'
  *     direct dependency (an ignore may only sit BELOW the installed pin,
  *     waiting on a migration that has not landed yet),
  *  2. the ignore-lifecycle convention is written in the file itself,
- *  3. every workflow declares least-privilege `permissions: contents: read`
- *     and keeps its triggers untouched (CI and the Pages deploy are
- *     manual-only per AGENTS.md; audit keeps its weekly schedule),
+ *  3. every workflow declares least-privilege permissions and keeps its
+ *     trigger policy (CI manual-only per AGENTS.md; audit weekly + manual;
+ *     the Pages deploy ships only explicit tags — dispatched by hand or
+ *     called by the release pipeline, never push/schedule-driven — and
+ *     release.yml carries the pipeline's write scopes; issue #361),
  *  4. every `actions/*` step is pinned to a full commit SHA with the
  *     release version in a comment, and the `github-actions` Dependabot
  *     ecosystem that keeps those pins current stays configured,
@@ -195,7 +197,7 @@ describe('workflow least privilege and pinning (issue #156)', () => {
     ).not.toMatch(/contents:\s*write/m)
   })
 
-  it('keeps the triggers as they are (CI + Pages manual-only; audit weekly + manual)', () => {
+  it('keeps the trigger policy (CI manual-only; audit weekly + manual; deploy dispatch or release call)', () => {
     const ci = triggerBlock(ciWorkflow)
     expect(ci).toMatch(/^\s+workflow_dispatch:\s*$/m)
     expect(ci).not.toMatch(/^\s+(push|pull_request|schedule):\s*$/m)
@@ -205,9 +207,16 @@ describe('workflow least privilege and pinning (issue #156)', () => {
     expect(audit).toMatch(/^\s+workflow_dispatch:\s*$/m)
     expect(audit).not.toMatch(/^\s+(push|pull_request):\s*$/m)
 
+    // Deploy (issue #361): manual dispatch, or workflow_call from the
+    // release pipeline — never push/pull_request/schedule. The optional
+    // `tag` input, shared by both triggers, is the rollback/release
+    // channel; the resolve job validates it against strict vX.Y.Z.
     const deploy = triggerBlock(deployWorkflow)
+    expect(deploy).toMatch(/^\s+workflow_call:\s*$/m)
     expect(deploy).toMatch(/^\s+workflow_dispatch:\s*$/m)
     expect(deploy).not.toMatch(/^\s+(push|pull_request|schedule):\s*$/m)
+    expect(deploy).toMatch(/^ {6}tag:\s*$/m)
+    expect(deployWorkflow).toContain('[[ "$REQUESTED" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]')
   })
 
   it('pins every actions/* step to the exact release SHA, with the version in a comment', () => {
