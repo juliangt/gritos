@@ -945,6 +945,15 @@ export const en = {
   'chat.markdownHelpBreak': 'Starts a new line',
 
   /**
+   * Issue #349 (task 2) — the composer's collapsible TTL picker: the timer
+   * icon button that reveals the native expiry select (accessible name and
+   * tooltip are the same phrase). The wording reuses the revealed select's
+   * own `common.ttlSelectLabel` vocabulary, so the trigger and the control
+   * it opens can never disagree.
+   */
+  'chat.ttlToggle': 'Message expiry',
+
+  /**
    * Audit D13 — accessible name of the composer's @-mention popup (the
    * second inline listbox: the slash-popup pattern over the conversation
    * roster — the room's peers or the DM peer; never the user's own nick).
@@ -1494,9 +1503,9 @@ export const en = {
   // terminal-state texts.
   // -------------------------------------------------------------------------
 
-  /** Composer attachment button (accessible name; visible text is 'Attach'). */
+  /** Composer attachment button (accessible name; issue #349 made the button icon-only). */
   'files.attachLabel': 'Attach a file',
-  /** The visible text of that button (phase 3). */
+  /** Tooltip of that icon-only button (issue #349; the name is files.attachLabel). */
   'files.attachButton': 'Attach',
   /** Pre-send dialog accessible name (the Modal label). */
   'files.dialogLabel': 'Send a file',

@@ -24,7 +24,7 @@ import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { StyledSelect } from '../common/StyledSelect'
 import { FileSendDialog } from './FileSendDialog'
-import { CloseIcon } from '../common/icons'
+import { CloseIcon, PaperclipIcon, PencilIcon, TimerIcon } from '../common/icons'
 import {
   SLASH_COMMANDS,
   parseSlashCommand,
@@ -187,15 +187,19 @@ export interface DmComposerContext {
  * the state's own hint (issue #93/#298): `dm.legacyPeer` for a `legacy`
  * (pre-#93 v1-build) peer, `dm.incompatiblePeer` — the outdated-app,
  * reload-or-update guidance — for a `formatIncompatible` one.
- * A memory-only TTL selector (issue
+ * A memory-only TTL picker (issue
  * #96) rides every send in both modes: it defaults to 'No expiry' and stays
  * on the picked value across consecutive sends until changed — never
- * persisted, so a reload resets it. Audit D7 (P1) — that armed pick used to
- * be visible only as the small native select's changed option: while an
- * expiry is armed a visible accent chip rides beside the select (the
- * picked option's localized label + an ✕ that resets the select to 'No
- * expiry'), staying on the composer bar's single row. Presentation only —
- * TTL semantics, the sweep hook and the select's options are untouched.
+ * persisted, so a reload resets it. Issue #349 (task 2) — the picker
+ * collapses behind a timer icon button in the helper bar: activating it
+ * reveals the SAME native select (the native select element and its #96
+ * keyboard model are kept, not reimplemented) with the focus moved into it,
+ * picking a value collapses back to the icon, Esc returns the focus to the
+ * trigger and a pointer-down outside closes it. Audit D7 (P1) — while an
+ * expiry is armed a visible accent chip rides beside the icon (the picked
+ * option's localized label + an ✕ that resets the pick to 'No expiry'),
+ * staying on the composer bar's single row. Presentation only — TTL
+ * semantics, the sweep hook and the select's options are untouched.
  *
  * Issue #99 (Phase 3) — slash commands: while the value is a lone '/token'
  * an inline candidate popup (ARIA combobox pattern) lists the verbs from
@@ -312,6 +316,13 @@ export function ChatInput(props: {
   const [markdownHelpOpen, setMarkdownHelpOpen] = useState(false)
   const markdownHelpToggleRef = useRef<HTMLButtonElement>(null)
   const markdownHelpPanelRef = useRef<HTMLDivElement>(null)
+  // Issue #349 (task 2) — the collapsible TTL picker behind the timer icon.
+  // Memory-only component state, like every other composer affordance: the
+  // open flag dies with the tab while the armed pick (ttlDraft) survives
+  // the collapse and the sends.
+  const [ttlPickerOpen, setTtlPickerOpen] = useState(false)
+  const ttlToggleRef = useRef<HTMLButtonElement>(null)
+  const ttlSelectRef = useRef<HTMLSelectElement>(null)
   const fileTransfers = useFileTransfers()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const typingActiveRef = useRef(false)
@@ -502,6 +513,50 @@ export function ChatInput(props: {
       document.removeEventListener('mousedown', onPointerDown)
     }
   }, [markdownHelpOpen])
+
+  // Issue #349 (task 2) — opening the picker MOVES the focus into the
+  // revealed select: the native combobox takes over with the current value
+  // highlighted, so arrows/Enter pick natively (#96's keyboard model) and a
+  // re-open while armed lands on the armed value.
+  useEffect(() => {
+    if (ttlPickerOpen) ttlSelectRef.current?.focus()
+  }, [ttlPickerOpen])
+
+  /**
+   * Issue #349 (task 2) — the picker's dismissal contract, the #346
+   * markdown-help effect pattern (window Esc + document pointer-down)
+   * scoped to an INLINE reveal that stays in the bar's flow, not a floating
+   * panel: Esc closes AND returns the focus to the trigger; a pointer-down
+   * beyond the select and its trigger closes without stealing focus; the
+   * trigger counts as inside, so its own press toggles rather than
+   * outside-closes; and a modal riding on top (its `data-gritos-overlay`
+   * backdrop) is an in-progress flow whose own Esc / backdrop contract
+   * governs, never an outside dismissal.
+   */
+  useEffect(() => {
+    if (!ttlPickerOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTtlPickerOpen(false)
+        ttlToggleRef.current?.focus()
+      }
+    }
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      const insideSelect = ttlSelectRef.current?.contains(target) === true
+      const insideToggle = ttlToggleRef.current?.contains(target) === true
+      const insideOverlay =
+        target instanceof Element && target.closest('[data-gritos-overlay]') !== null
+      if (!insideSelect && !insideToggle && !insideOverlay) setTtlPickerOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [ttlPickerOpen])
 
   /**
    * Issue #99 — the ONE send path of the composer, used by the plain-text
@@ -920,8 +975,10 @@ export function ChatInput(props: {
               (the ~150-char disconnected hint, the compat-blocked notices —
               #93's 62-char legacy line and #298's ~100-char outdated-app one)
               squeezed into a ~140 px column between Attach and Send, clipping
-              the TTL select down to its bare chevron. At ≥640 px the bar is
-              the untouched single row. */}
+              the TTL select down to its bare chevron (the select now mounts
+              only while the TTL picker is open — issue #349, task 2 — and
+              the wrap classes stay). At ≥640 px the bar is the untouched
+              single row. */}
           <div className="col-start-1 col-end-3 row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted max-sm:flex-wrap sm:col-end-2 sm:gap-3">
             {/* Issue #346 (task 2) — the Markdown help toggle, leading the
                 helper row in the slot the always-on hint span vacated: help
@@ -958,33 +1015,71 @@ export function ChatInput(props: {
             {composerEnter === 'newline' && (
               <span className="hidden sm:inline">{t('chat.enterNewlineHint')}</span>
             )}
-            {/* Issue #96 — native select (keyboard-operable by construction);
-              hard-blocked together with the composer on a disconnected or
-              compat-blocked DM peer, still usable while a room is queueing.
-              Audit D16 — the themed StyledSelect chrome (native semantics
-              kept, OS artwork stripped); the text size stays this bar's
-              `text-xs`. */}
-            <StyledSelect
-              aria-label={t('common.ttlSelectLabel')}
-              value={ttlDraft}
+            {/* Issue #349 (task 2) — the TTL picker collapsed behind a timer
+                icon (the task-1 button recipe): the always-mounted ghost
+                trigger reveals the SAME native select on demand — the
+                native select element is kept, not reimplemented, so #96's
+                keyboard model survives — and the focus moves into it on
+                open (the effect above). aria-expanded carries the picker
+                state and the accessible name/tooltip reuse the select's own
+                localized vocabulary (chat.ttlToggle). Picking a value
+                collapses back to the icon with the focus riding along;
+                Esc and an outside pointer-down close through the dismissal
+                effect. Hard-blocked together with the composer on a
+                disconnected or compat-blocked DM peer, still usable while a
+                room is queueing. */}
+            <button
+              ref={ttlToggleRef}
+              type="button"
+              aria-label={t('chat.ttlToggle')}
+              title={t('chat.ttlToggle')}
+              aria-expanded={ttlPickerOpen}
               disabled={blocked}
-              onChange={(event) => setTtlDraft(event.target.value)}
-              className="max-w-full text-xs"
+              onClick={() => setTtlPickerOpen((open) => !open)}
+              className={
+                buttonStyle('ghost', 'px-2 py-1.5 text-muted hover:text-text') + ` ${ACTION_AREA}`
+              }
             >
-              <option value="">{t('common.noExpiryLabel')}</option>
-              {TTL_CHOICES.map((seconds) => (
-                <option key={seconds} value={seconds}>
-                  {ttlChoiceLabel(seconds)}
-                </option>
-              ))}
-            </StyledSelect>
+              <TimerIcon />
+            </button>
+            {ttlPickerOpen && (
+              /* Issue #96 — the native select itself (keyboard-operable by
+                 construction), revealed only while the picker is open: the
+                 exact pre-#349 element. Audit D16 — the themed StyledSelect
+                 chrome (native semantics kept, OS artwork stripped); the
+                 text size stays this bar's `text-xs`. */
+              <StyledSelect
+                ref={ttlSelectRef}
+                aria-label={t('common.ttlSelectLabel')}
+                value={ttlDraft}
+                disabled={blocked}
+                onChange={(event) => {
+                  setTtlDraft(event.target.value)
+                  // Any selection change collapses back to the icon; the
+                  // focus rides to the trigger so the keyboard round trip
+                  // continues from there.
+                  setTtlPickerOpen(false)
+                  ttlToggleRef.current?.focus()
+                }}
+                className="max-w-full text-xs"
+              >
+                <option value="">{t('common.noExpiryLabel')}</option>
+                {TTL_CHOICES.map((seconds) => (
+                  <option key={seconds} value={seconds}>
+                    {ttlChoiceLabel(seconds)}
+                  </option>
+                ))}
+              </StyledSelect>
+            )}
             {ttlDraft !== '' && (
               /* Audit D7 (P1) — the expiry pick silently persisted across
-                 sends, indicated only by this small native select. While an
-                 expiry is armed (non-default), a visible accent chip (the C8
-                 accent border/text vocabulary) rides BESIDE the select: the
+                 sends, indicated only by the small native select's changed
+                 option. While an expiry is armed (non-default), a visible
+                 accent chip (the C8 accent border/text vocabulary) rides
+                 beside the timer icon as the bar's visible armed state (and
+                 beside the revealed select while the picker is open): the
                  localized label reuses the picked option's exact copy, and
-                 the ✕ (C4 ghost + A5 hit area) resets the select to the
+                 the ✕ (C4 ghost + A5 hit area) resets the pick to the
                  default. Layout stays on the bar's single row: the chip is
                  `min-h-10` — the same floor the select already sets — and
                  flex keeps everything on one line (items-center). */
@@ -1010,34 +1105,43 @@ export function ChatInput(props: {
               dialog with the file picker, the encryption notice and the
               recipient scope. Blocked with the composer on a disconnected or
               compat-blocked DM peer (a refused transfer teaches nothing new)
-              and hidden on manual channels, whose engine has no file host. */}
+              and hidden on manual channels, whose engine has no file host.
+              Issue #349 (task 1) — icon-only: the paperclip carries the
+              affordance, the localized copy survives as tooltip
+              (files.attachButton) and accessible name (files.attachLabel),
+              and the compact icon padding keeps ACTION_AREA's ≥40 px floor. */}
             {(room !== undefined || dm?.manual !== true) && (
               <button
                 type="button"
                 aria-label={t('files.attachLabel')}
+                title={t('files.attachButton')}
                 disabled={blocked}
                 onClick={() => setFileDialogOpen(true)}
-                className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
+                className={buttonStyle('secondary', 'px-2 py-1.5') + ` ${ACTION_AREA}`}
               >
-                {t('files.attachButton')}
+                <PaperclipIcon />
               </button>
             )}
             {/* Issue #300 (§12.7) — the drawing board toggle (the attachment
-                recipe). aria-pressed carries the open state (shape + text,
-                never color alone); drawing solo is legitimate, so the button
-                ignores the composer's blocked state. */}
+                recipe). Issue #349 (task 1) — icon-only: the pencil glyph with
+                board.open as its tooltip (the key also names ChatLayout's
+                floating board panel). aria-pressed still carries the open
+                state — the non-color signal — and the button still turns
+                primary while the board is open; drawing solo is legitimate,
+                so the button ignores the composer's blocked state. */}
             {props.board !== undefined && (
               <button
                 type="button"
                 aria-label={t('board.openAria')}
+                title={t('board.open')}
                 aria-pressed={props.board.open}
                 onClick={props.board.onToggle}
                 className={
-                  buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1 text-xs') +
+                  buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1.5') +
                   ` ${ACTION_AREA}`
                 }
               >
-                {t('board.open')}
+                <PencilIcon />
               </button>
             )}
             {/* Audit G2 (issue #267) — the disconnected state is no longer a

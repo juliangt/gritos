@@ -347,3 +347,31 @@ export function VideoIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Composer attach action (issue #349): the paperclip glyph, replacing the
+ * composer's text "Attach" button. Decoration only: the button keeps its
+ * localized accessible name (`files.attachLabel`) and its localized tooltip
+ * (`files.attachButton`).
+ */
+export function PaperclipIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M17.87 10.21l-7.66 7.66a5 5 0 0 1-7.08-7.08l7.66-7.66a3.33 3.33 0 0 1 4.72 4.72l-7.67 7.66a1.67 1.67 0 0 1-2.36-2.36l7.08-7.07" />
+    </IconBase>
+  )
+}
+
+/**
+ * Drawing-board toggle (issue #349): the pencil glyph, replacing the
+ * composer's text "Drawing board" button. Decoration only: the button keeps
+ * its localized accessible name (`board.openAria`) and its localized tooltip
+ * (`board.open`), and `aria-pressed` continues to carry the board-open state.
+ */
+export function PencilIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M14.17 2.5a2.36 2.36 0 1 1 3.33 3.33L6.25 17.08 1.67 18.33l1.25-4.58z" />
+    </IconBase>
+  )
+}

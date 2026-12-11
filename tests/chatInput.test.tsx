@@ -253,32 +253,60 @@ describe('ChatInput DM composer (RF-04, issues #93/#298)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Issue #96 — per-message TTL selector: a memory-only combobox offered in
-// both room and DM modes. 'No expiry' (the default) omits the ttl
+// Issue #96 — per-message TTL picker: a memory-only native combobox offered
+// in both room and DM modes. 'No expiry' (the default) omits the ttl
 // argument entirely; the picks map to whole seconds (30/300/3600) on the
 // sendChat/sendDm seam. The selection survives consecutive sends until
-// changed and resets on remount (never persisted).
+// changed and resets on remount (never persisted). Issue #349 (task 2) —
+// the picker collapsed behind a timer icon: the SAME native select is
+// revealed only while the picker is open, so every pick opens first and
+// the collapsed interaction contract is pinned in the task-2 describe
+// below.
 // ---------------------------------------------------------------------------
 
-const ttlSelect = () => screen.getByRole('combobox', { name: TTL_SELECT_LABEL })
+const TTL_TOGGLE_LABEL = en['chat.ttlToggle']
+const ttlToggle = () => screen.getByRole('button', { name: TTL_TOGGLE_LABEL }) as HTMLButtonElement
+const ttlSelect = () =>
+  screen.getByRole('combobox', { name: TTL_SELECT_LABEL }) as HTMLSelectElement
 
+/** Issue #349 (task 2) — reveals the select through the trigger; the
+ * focus-on-open effect runs, so the select comes back focused. */
+function openTtlPicker(): HTMLSelectElement {
+  fireEvent.click(ttlToggle())
+  return ttlSelect()
+}
+
+/** Issue #349 (task 2) — a pick: open, then change. The change collapses
+ * the picker (close-on-selection-change), leaving the armed state behind. */
 function pickTtl(value: string): void {
+  fireEvent.click(ttlToggle())
   fireEvent.change(ttlSelect(), { target: { value } })
 }
 
-describe('ChatInput TTL selector (issue #96)', () => {
-  it('renders with an accessible name and the No expiry default in room mode', () => {
+describe('ChatInput TTL picker (issue #96)', () => {
+  it('rests collapsed behind the timer icon: no select mounted, aria-expanded false', () => {
     render(<ChatInput room={makeRoom()} />)
-    expect(ttlSelect()).toHaveValue('')
-    expect(within(ttlSelect()).getByRole('option', { name: NO_EXPIRY_LABEL })).toHaveValue('')
-    expect(within(ttlSelect()).getByRole('option', { name: TTL_30S_LABEL })).toHaveValue('30')
-    expect(within(ttlSelect()).getByRole('option', { name: TTL_5M_LABEL })).toHaveValue('300')
-    expect(within(ttlSelect()).getByRole('option', { name: TTL_1H_LABEL })).toHaveValue('3600')
+
+    expect(ttlToggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
   })
 
-  it('renders with an accessible name in DM mode too', () => {
+  it('reveals the select with its accessible name, the No expiry default and the options, and moves the focus into it', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const select = openTtlPicker()
+    expect(ttlToggle()).toHaveAttribute('aria-expanded', 'true')
+    expect(select).toHaveFocus()
+    expect(select).toHaveValue('')
+    expect(within(select).getByRole('option', { name: NO_EXPIRY_LABEL })).toHaveValue('')
+    expect(within(select).getByRole('option', { name: TTL_30S_LABEL })).toHaveValue('30')
+    expect(within(select).getByRole('option', { name: TTL_5M_LABEL })).toHaveValue('300')
+    expect(within(select).getByRole('option', { name: TTL_1H_LABEL })).toHaveValue('3600')
+  })
+
+  it('reveals the select in DM mode too', () => {
     render(<ChatInput dm={{ peerId: 'peer-9', available: true }} />)
-    expect(ttlSelect()).toHaveValue('')
+    expect(openTtlPicker()).toHaveValue('')
   })
 
   it.each([
@@ -337,7 +365,10 @@ describe('ChatInput TTL selector (issue #96)', () => {
 
     sendChat.mockClear() // Judge only the second mount's calls.
     render(<ChatInput room={makeRoom()} />)
-    expect(ttlSelect()).toHaveValue('')
+    // Collapsed again on the fresh mount, and the revealed select starts
+    // from No expiry.
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
+    expect(openTtlPicker()).toHaveValue('')
     fireEvent.change(textarea(), { target: { value: 'second session' } })
     fireEvent.keyDown(textarea(), { key: 'Enter' })
     expect(sendChat.mock.calls[0]).toHaveLength(2)
@@ -345,15 +376,17 @@ describe('ChatInput TTL selector (issue #96)', () => {
 
   it('is enabled and operable in both modes, hard-blocked with a blocked DM', () => {
     // Native select: jsdom cannot drive the option popup, so change events
-    // stand in for the arrow-key selection a keyboard user makes.
+    // stand in for the arrow-key selection a keyboard user makes; the armed
+    // chip is the visible trace once the pick collapses the picker.
     const roomView = render(<ChatInput room={makeRoom()} />)
-    expect(ttlSelect()).toBeEnabled()
+    expect(ttlToggle()).toBeEnabled()
     pickTtl('3600')
-    expect(ttlSelect()).toHaveValue('3600')
+    expect(screen.getByText(`Expiry: ${TTL_1H_LABEL}`)).toBeInTheDocument()
     roomView.unmount()
 
     render(<ChatInput dm={{ peerId: 'peer-9', available: true, compat: 'legacy' }} />)
-    expect(ttlSelect()).toBeDisabled()
+    expect(ttlToggle()).toBeDisabled()
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
   })
 })
 
@@ -361,9 +394,10 @@ describe('ChatInput TTL selector (issue #96)', () => {
 // Audit D7 (P1) — the armed expiry pick used to be visible only as the
 // small native select's changed option, while silently persisting across
 // sends. While an expiry is armed a visible accent chip rides beside the
-// select (the picked option's localized label + an ✕ that resets it to the
-// default). The select itself, its options and the TTL semantics on the
-// send path are untouched: presentation only.
+// timer icon (issue #349, task 2 — the icon replaced the always-mounted
+// select as the chip's neighbor): the picked option's localized label + an
+// ✕ that resets the pick to the default. The select itself, its options and
+// the TTL semantics on the send path are untouched: presentation only.
 // ---------------------------------------------------------------------------
 
 describe('ChatInput armed-expiry chip (audit D7)', () => {
@@ -376,29 +410,34 @@ describe('ChatInput armed-expiry chip (audit D7)', () => {
     expect(screen.queryByRole('button', { name: CHIP_DISMISS })).not.toBeInTheDocument()
   })
 
-  it('arming an expiry shows the chip beside the select with the picked option label', () => {
+  it('arming an expiry shows the chip beside the collapsed trigger with the picked option label', () => {
     render(<ChatInput room={makeRoom()} />)
     pickTtl('300')
 
     // The chip's visible label reuses the select option's exact copy.
     const label = screen.getByText(`Expiry: ${TTL_5M_LABEL}`)
-    // Beside the select: immediate sibling in the composer bar's single
-    // row (A5/D1 — no extra line, the bar keeps its one-row layout).
-    // Audit D16 — the select rides StyledSelect's sizing wrapper, so the
-    // chip's neighbor is that wrapper and the select must be its child.
-    expect(label.parentElement!.previousElementSibling).toContainElement(ttlSelect())
+    // Beside the timer icon: immediate sibling in the composer bar's single
+    // row (A5/D1 — no extra line, the bar keeps its one-row layout). The
+    // pick collapsed the picker, so the neighbor is the trigger button, not
+    // the select.
+    expect(label.parentElement!.previousElementSibling).toBe(ttlToggle())
+    expect(ttlToggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
     // The ✕ inside the chip is reachable by its accessible name.
     expect(screen.getByRole('button', { name: CHIP_DISMISS })).toBeInTheDocument()
   })
 
-  it('the chip ✕ resets the select to No expiry and the next send omits the ttl', () => {
+  it('the chip ✕ resets the pick to No expiry, back to the plain icon, and the next send omits the ttl', () => {
     render(<ChatInput room={makeRoom()} />)
     pickTtl('300')
     fireEvent.click(screen.getByRole('button', { name: CHIP_DISMISS }))
 
-    expect(ttlSelect()).toHaveValue('')
     expect(screen.queryByText(`Expiry: ${TTL_5M_LABEL}`)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: CHIP_DISMISS })).not.toBeInTheDocument()
+    // Back to the plain icon: no chip, no select mounted (issue #349, task 2).
+    expect(ttlToggle()).toBeInTheDocument()
+    expect(ttlToggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
 
     // And the cleared pick is the one the send path sees (two-arg call).
     fireEvent.change(textarea(), { target: { value: 'sin ttl otra vez' } })
@@ -412,6 +451,129 @@ describe('ChatInput armed-expiry chip (audit D7)', () => {
 
     expect(screen.getByText(`Expiry: ${TTL_30S_LABEL}`)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: CHIP_DISMISS })).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #349 (task 2) — the collapsible TTL picker: the always-mounted
+// timer icon trigger reveals the SAME native select (kept, not
+// reimplemented, so #96's keyboard model survives) and moves the focus into
+// it on open; a pick collapses back to the icon; Esc closes with the focus
+// returned to the trigger and a pointer-down outside closes without
+// stealing it; while armed, the D7 chip is the visible state and a re-open
+// lands on the armed value.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput collapsible TTL picker (issue #349, task 2)', () => {
+  it('the trigger is a ghost icon button with a localized tooltip and the ACTION_AREA floor', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const trigger = ttlToggle()
+    expect(trigger).toHaveAttribute('title', TTL_TOGGLE_LABEL)
+    expect(trigger).toHaveTextContent('')
+    expect(trigger.querySelector('svg')).not.toBeNull()
+    expect(trigger).toHaveClass('min-h-10', 'inline-flex', 'items-center') // ACTION_AREA (audit A5)
+    expect(trigger).toHaveClass('hover:bg-bg') // the ghost variant (audit C4)
+  })
+
+  it('activating the trigger opens the select and moves the focus into it', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const select = openTtlPicker()
+    expect(ttlToggle()).toHaveAttribute('aria-expanded', 'true')
+    expect(select).toHaveFocus()
+    expect(select).toHaveValue('')
+  })
+
+  it('picking a value arms the chip, collapses back to the icon and keeps the focus on the trigger', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    openTtlPicker()
+    fireEvent.change(ttlSelect(), { target: { value: '300' } })
+
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
+    expect(screen.getByText(`Expiry: ${TTL_5M_LABEL}`)).toBeInTheDocument()
+    expect(ttlToggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(ttlToggle()).toHaveFocus()
+  })
+
+  it('picking No expiry collapses too, without arming the chip', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    openTtlPicker()
+    fireEvent.change(ttlSelect(), { target: { value: '' } })
+
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByText(`Expiry: ${TTL_5M_LABEL}`)).not.toBeInTheDocument()
+  })
+
+  it('a second trigger press closes the picker, and a pointer-down on the trigger never outside-closes first', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const trigger = ttlToggle()
+    fireEvent.click(trigger)
+    expect(ttlSelect()).toBeInTheDocument()
+    // The trigger counts as inside: pressing it while open is the toggle
+    // path, not an outside dismissal.
+    fireEvent.mouseDown(trigger)
+    expect(ttlSelect()).toBeInTheDocument()
+
+    fireEvent.click(trigger)
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('Esc collapses the picker and returns the focus to the trigger', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const trigger = ttlToggle()
+    fireEvent.click(trigger)
+    expect(ttlSelect()).toHaveFocus()
+    fireEvent.keyDown(ttlSelect(), { key: 'Escape' })
+
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('a pointer-down outside the picker closes it without stealing the focus', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const trigger = ttlToggle()
+    fireEvent.click(trigger)
+    trigger.focus()
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Send' }))
+
+    expect(screen.queryByRole('combobox', { name: TTL_SELECT_LABEL })).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus() // the shared-hook contract: close, never yank
+  })
+
+  it('re-opening while armed focuses the select on the armed value', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    pickTtl('300')
+    const select = openTtlPicker()
+
+    expect(select).toHaveFocus()
+    expect(select).toHaveValue('300')
+  })
+
+  it('the keyboard round trip: the trigger sits after the textarea in Tab order and activation opens onto the focused select', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    // jsdom neither traverses focus on Tab nor synthesizes a button's Enter
+    // activation, so the Tab leg is pinned through DOM order (the #310
+    // textarea → toolbar → Send order) and the Enter leg rides the click
+    // event a browser dispatches for the keypress.
+    const trigger = ttlToggle()
+    expect(
+      textarea().compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    trigger.focus()
+    fireEvent.click(trigger)
+
+    expect(ttlToggle()).toHaveAttribute('aria-expanded', 'true')
+    expect(ttlSelect()).toHaveFocus()
   })
 })
 
@@ -756,10 +918,7 @@ describe('ChatInput mention popup (audit D13)', () => {
     expect(textarea()).toHaveAttribute('aria-autocomplete', 'list')
     expect(textarea()).toHaveAttribute('aria-controls', listbox.id)
     const options = within(listbox).getAllByRole('option')
-    expect(options.map((option) => option.textContent)).toEqual([
-      '@luna-cauta',
-      '@zorro-bravo',
-    ])
+    expect(options.map((option) => option.textContent)).toEqual(['@luna-cauta', '@zorro-bravo'])
     expect(options[0]).toHaveAttribute('aria-selected', 'true')
     expect(textarea()).toHaveAttribute('aria-activedescendant', options[0]?.id)
   })
@@ -916,7 +1075,7 @@ describe('ChatInput mention popup (audit D13)', () => {
 })
 
 describe('ChatInput hit areas (audit A5)', () => {
-  it('grows ≥40 px hit areas on Send, Attach and the TTL select without enlarging the labels', () => {
+  it('grows ≥40 px hit areas on Send, Attach, the TTL trigger and the revealed select', () => {
     render(<ChatInput room={makeRoom()} />)
 
     // The audit measured Send at 54×28 px and the TTL select / Attach at
@@ -928,13 +1087,21 @@ describe('ChatInput hit areas (audit A5)', () => {
       'inline-flex',
       'items-center',
     )
-    // The Attach button is named by its aria-label ('Attach a file').
+    // The Attach button is icon-only since #349 and is still named by its
+    // aria-label ('Attach a file').
     expect(screen.getByRole('button', { name: 'Attach a file' })).toHaveClass(
       'min-h-10',
       'inline-flex',
       'items-center',
     )
-    expect(screen.getByLabelText(TTL_SELECT_LABEL)).toHaveClass('min-h-10')
+    // Issue #349 (task 2) — the collapsed TTL picker keeps the floor on the
+    // timer trigger, and the revealed select keeps the StyledSelect 40 px box.
+    expect(screen.getByRole('button', { name: TTL_TOGGLE_LABEL })).toHaveClass(
+      'min-h-10',
+      'inline-flex',
+      'items-center',
+    )
+    expect(openTtlPicker()).toHaveClass('min-h-10')
 
     // The single-line textarea clears the same floor.
     expect(textarea()).toHaveClass('min-h-10')
@@ -1323,6 +1490,47 @@ describe('ChatInput board toggle (issue #300)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Issue #349 (task 1) — the composer's attach and board buttons are
+// icon-only: the paperclip/pencil glyphs carry the affordance and the
+// localized copy survives as tooltip (files.attachButton / board.open) plus
+// accessible name (files.attachLabel / board.openAria). The suite pins the
+// icon-only reality — no visible text on either button — and the manual
+// channel's hidden-attach gate, which must survive the rework.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput icon-only composer buttons (issue #349, task 1)', () => {
+  it('the attach button is the paperclip icon: tooltip copy, accessible name, no visible text', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const attach = screen.getByRole('button', { name: en['files.attachLabel'] })
+    expect(attach).toHaveAttribute('title', en['files.attachButton'])
+    expect(attach).toHaveTextContent('')
+    expect(attach.querySelector('svg')).not.toBeNull()
+  })
+
+  it('the board toggle is the pencil icon: board.open as tooltip, no visible text', () => {
+    render(<ChatInput room={makeRoom()} board={{ open: false, onToggle: vi.fn() }} />)
+
+    const toggle = screen.getByRole('button', { name: en['board.openAria'] })
+    expect(toggle).toHaveAttribute('title', en['board.open'])
+    expect(toggle).toHaveTextContent('')
+    expect(toggle.querySelector('svg')).not.toBeNull()
+  })
+
+  it('manual channels still render no attach button while the board toggle stays', () => {
+    render(
+      <ChatInput
+        dm={{ peerId: 'manual:abc', available: true, manual: true }}
+        board={{ open: false, onToggle: vi.fn() }}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: en['files.attachLabel'] })).toBeNull()
+    expect(screen.getByRole('button', { name: en['board.openAria'] })).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Issue #310 — mobile composer resilience: keep the single Send button
 // anchored beside the textarea on narrow screens via a 2-column CSS Grid
 // (preserving desktop Tab order: textarea → toolbar → Send), move secondary
@@ -1378,7 +1586,7 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
       'min-h-10',
     )
 
-    const toolbar = ttlSelect().closest('div')
+    const toolbar = ttlToggle().closest('div')
     expect(toolbar).not.toBeNull()
     expect(toolbar).toHaveClass(
       'col-start-1',
@@ -1442,13 +1650,13 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
   it('gives slash error hints a full-width phone row and bounds TTL select and armed chip widths', () => {
     render(<ChatInput room={makeRoom()} />)
 
-    // TTL select sizing wrapper carries max-w-full.
-    expect(ttlSelect().parentElement).toHaveClass('max-w-full')
-
     // Armed TTL chip carries max-w-full.
     pickTtl('300')
     const chipLabel = screen.getByText(`Expiry: ${TTL_5M_LABEL}`)
     expect(chipLabel.parentElement).toHaveClass('max-w-full')
+
+    // TTL select sizing wrapper carries max-w-full (revealed state).
+    expect(openTtlPicker().parentElement).toHaveClass('max-w-full')
 
     // Slash error hint wraps full-width at the end of the mobile toolbar.
     fireEvent.change(textarea(), { target: { value: '/unknowncmd' } })

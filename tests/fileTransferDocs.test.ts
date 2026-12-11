@@ -210,8 +210,10 @@ describe('file transfer documentation (issue #103, phases 1 + 5)', () => {
 
   it('documents the feature under a features-reference bullet with consent-first, the cap and memory-only', () => {
     expect(features).toContain('**P2P file and image transfer (issue #103)**')
-    expect(features).toContain('"Attach" button offers a file')
-    expect(features).toContain('≤ 20 MB')
+    // Issue #349 (task 3) — the entry point is icon-only now; the pin follows
+    // the bullet's own wording (paperclip icon, copy riding tooltip + name).
+    expect(features).toContain('Attach button (a paperclip icon since issue #349')
+    expect(features).toContain('offers a file (≤ 20 MB)')
     expect(features).toContain('must be accepted before a single byte flows')
     expect(features).toContain('no auto-download, ever')
     expect(features).toContain('public rooms are DTLS-only')
