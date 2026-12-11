@@ -480,15 +480,16 @@ export const en = {
   'settings.handshakeFailuresCountOther': '{count} handshake failures',
 
   /**
-   * Issue #321 (task 3) — the Settings → Network toggle for the floating
-   * stats HUD, rendered directly above the live-status section (open
-   * decision 1: the HUD is a network diagnostic and that section already
-   * carries half of its data). The hint states the widget honestly: a
-   * local read-out of the session's own statistics — counts and sizes,
-   * never message content — with zero network effect; off means off
+   * Issue #321 (task 3) — the floating stats HUD's settings toggle, living
+   * in Settings → General since issue #342 task 1 (it started at the top of
+   * Network, directly above the live-status section). The label is the plain
+   * "Statistics" since issue #342 task 2 — the widget itself keeps the
+   * "floating stats HUD" name internally. The hint states the widget
+   * honestly: a local read-out of the session's own statistics — counts and
+   * sizes, never message content — with zero network effect; off means off
    * (no timers, no sampling, R4).
    */
-  'settings.statsHudLabel': 'Floating stats HUD',
+  'settings.statsHudLabel': 'Statistics',
   'settings.statsHudHint':
     "Shows a small on-screen panel with this session's live statistics: relays, peers, latency, messages, files and bytes. Local read-out only — it sends nothing and shows counts, never message content.",
 

@@ -405,16 +405,16 @@ describe('network diagnostics copy (issue #295)', () => {
   })
 })
 
-describe('stats HUD settings toggle copy (issue #321, task 3)', () => {
+describe('stats HUD settings toggle copy (issue #321, task 3; label by #342 task 2)', () => {
   it('pins the statsHud label + hint verbatim in both dictionaries', () => {
-    // The Settings → Network toggle rendered directly above the live-status
-    // section (open decision 1). The en label keeps the feature's own name
-    // (HUD = acronym, all-caps per copy-style rule 5); the es side speaks
-    // natural Spanish ("panel flotante de estadísticas") and the hint is
-    // honest in both locales: a local read-out — counts, never content,
-    // zero network effect. Quoted verbatim in docs/spec.md §10.3.
-    expect(en['settings.statsHudLabel']).toBe('Floating stats HUD')
-    expect(es['settings.statsHudLabel']).toBe('Panel flotante de estadísticas')
+    // The Settings → General toggle (moved out of Network by issue #342
+    // task 1; the label is the plain "Statistics"/«Estadísticas» since
+    // task 2 — the widget itself keeps the "floating stats HUD" name
+    // internally). The hint is honest in both locales: a local read-out —
+    // counts, never content, zero network effect. Quoted verbatim in
+    // docs/spec.md §10.3.
+    expect(en['settings.statsHudLabel']).toBe('Statistics')
+    expect(es['settings.statsHudLabel']).toBe('Estadísticas')
     expect(en['settings.statsHudHint']).toBe(
       "Shows a small on-screen panel with this session's live statistics: relays, peers, latency, messages, files and bytes. Local read-out only — it sends nothing and shows counts, never message content.",
     )

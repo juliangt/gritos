@@ -373,16 +373,16 @@ describe('General tab (issue #342, task 1)', () => {
   it('hosts the moved auto-join and stats-HUD toggles; Network no longer renders them', () => {
     renderModal()
     // The two moved toggles are the General tab's content (auto-join is on
-    // by default, the HUD off) with the HUD hint beside its label.
+    // by default, the HUD off) with the HUD hint beside its label. The HUD
+    // label is pinned by its literal "Statistics" (issue #342 task 2's
+    // rename; the dictionaries hold the only other copies).
     expect(screen.getByRole('checkbox', { name: 'Auto-join #lobby on start' })).toBeChecked()
-    expect(screen.getByRole('checkbox', { name: en['settings.statsHudLabel'] })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Statistics' })).not.toBeChecked()
     expect(screen.getByText(en['settings.statsHudHint'])).toBeInTheDocument()
 
     openTab('Network')
     expect(screen.queryByRole('checkbox', { name: 'Auto-join #lobby on start' })).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('checkbox', { name: en['settings.statsHudLabel'] }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Statistics' })).not.toBeInTheDocument()
   })
 
   it('persists autoJoinLobby instantly to the store and gritos:settings', () => {

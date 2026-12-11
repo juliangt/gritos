@@ -346,14 +346,15 @@ export const es: Translations = {
   'settings.handshakeFailuresCountOne': '{count} fallo de handshake',
   'settings.handshakeFailuresCountOther': '{count} fallos de handshake',
 
-  // Issue #321 (task 3) — el interruptor del panel flotante de estadísticas
-  // de Ajustes → Red, justo encima de la sección «Estado en vivo» (decisión
-  // abierta 1: el panel es un diagnóstico de red y esa sección ya muestra la
-  // mitad de sus datos). La ayuda describe el widget con honestidad: una
-  // lectura local de las estadísticas de la propia sesión — recuentos y
-  // tamaños, nunca contenido de mensajes — sin ningún efecto de red; apagado
-  // significa apagado (sin temporizadores ni sondeos, R4).
-  'settings.statsHudLabel': 'Panel flotante de estadísticas',
+  // Issue #321 (task 3) — el interruptor del panel flotante de estadísticas,
+  // en Ajustes → General desde la tarea 1 de #342 (empezó en lo alto de
+  // Ajustes → Red, justo encima de la sección «Estado en vivo»). La etiqueta
+  // es la simple «Estadísticas» desde la tarea 2 de #342. La ayuda describe
+  // el widget con honestidad: una lectura local de las estadísticas de la
+  // propia sesión — recuentos y tamaños, nunca contenido de mensajes — sin
+  // ningún efecto de red; apagado significa apagado (sin temporizadores ni
+  // sondeos, R4).
+  'settings.statsHudLabel': 'Estadísticas',
   'settings.statsHudHint':
     'Muestra un pequeño panel en pantalla con las estadísticas en vivo de esta sesión: relays, pares, latencia, mensajes, archivos y bytes. Es solo una lectura local: no envía nada y muestra recuentos, nunca contenido de mensajes.',
 
