@@ -14,44 +14,68 @@ import { callTargetForChannel, placeCallRefusalText } from '../call/callPeer'
 
 /**
  * DM header (spec RF-04/§10.1): the peer's nickname, its fingerprint in the
- * 8×4 format (128 bits, issue #23) with the exact TOFU verification notice,
- * and the connection state — while the peer shares a room the header mirrors
- * the room peer count; once it left every shared room it shows the exact
- * disconnected text instead. Issue #22: when the channel is flagged
- * `keyChanged` (the peer's live fingerprint differs from the pinned
- * first-seen one) a visible warning replaces the verification notice; it is
- * advisory — the pinned fingerprint stays displayed and messages keep
- * flowing. Issue #122: whichever form the transport stored (the room and
- * manual paths keep the spaced display string, the signal path the canonical
- * one) renders through `displayFingerprint` so every DM header shows the
- * identical spaced 8×4 groups. Audit B3 — on phones (<640 px) the header
- * wraps into rows instead of truncating one 580-px line into a 281-px
- * header: the tap-to-copy fingerprint takes the first rows (breaking at the
- * 8×4 group spaces when narrow), the RF-04 verification notice gets its own
- * full-width row (it was completely invisible on a phone), and the fixed
- * '1 peer' count — pure noise in a 1:1 chat — is dropped. At ≥640 px the
- * §10.1 layout is unchanged. Audit A5 — the ☰/⚙ icon buttons carry the
- * shared ≥40 px hit area (`hitArea.ts`). Audit H2 — the copy confirmation
- * left the inline span for the shared feedback toast (success kind; the B3
- * mobile row structure is untouched — the span was never part of the wrap
- * group), and a denied clipboard — previously swallowed silently — shows
- * the honest warning toast instead (`common.copyFailed`).
+ * 8×4 format (128 bits, issue #23), the connection state — while the peer
+ * shares a room the header mirrors the room peer count; once it left every
+ * shared room it shows the exact disconnected text instead — and the TOFU
+ * verification affordances, under the issue #348 single-line contract: a
+ * calm header is ONE content row at ≥640 px and at most two compact rows on
+ * phones. There is NO always-visible verification notice line anymore: the
+ * compare guidance lives in the icon-only verify control's tooltip
+ * (`dm.markVerifiedHint`), and a verified pin's ✓ mark keeps
+ * `dm.verifiedNotice` as its own tooltip on the fingerprint row.
+ *
+ * Issue #122: whichever form the transport stored (the room and manual paths
+ * keep the spaced display string, the signal path the canonical one) renders
+ * through `displayFingerprint` so every DM header shows the identical spaced
+ * 8×4 groups. Audit H2 — the copy confirmation rides the shared feedback
+ * toast (success kind), and a denied clipboard — previously swallowed
+ * silently — shows the honest warning toast instead (`common.copyFailed`).
+ *
+ * Audit B3 — on phones (<640 px) the header keeps at most two compact rows:
+ * row 1 carries ☰ + the nickname/status group (with 📞 ⚙ flanking it), row 2
+ * the fingerprint row, whose tap-to-copy button wraps at the 8×4 group
+ * spaces instead of truncating one 580-px line into a 281-px header (the
+ * `max-sm:break-words` discipline; the retired notice's old `basis-full`
+ * row and the '·' desktop separator are gone with it). The fixed '1 peer'
+ * count — pure noise in a 1:1 chat — stays dropped on phones, while the
+ * disconnected wording keeps its own visible line there.
+ *
+ * The ≥640 px one-row collapse is a GRID, not a wrapping flex row: the
+ * nickname/status row sits in the `1fr` column (so the nickname truncates
+ * under real width pressure) and the fingerprint row in the `auto` column
+ * (`sm:shrink-0` on the button — the fingerprint is NEVER truncated). A
+ * wrapping flex row could not promise this: line breaking happens on
+ * hypothetical sizes, so a long nickname would push the fingerprint row to
+ * a second calm line instead of letting the nickname yield.
+ *
+ * Audit A5 — the ☰/⚙ icon buttons carry the shared ≥40 px hit area
+ * (`hitArea.ts`); the verify control rides the fingerprint row with the
+ * same hit area, icon-only (`CheckIcon` — the ✓ glyph the verified mark
+ * already uses), with `dm.markVerified` as its accessible name (the action)
+ * and `dm.markVerifiedHint` as its tooltip (the compare guidance).
+ *
+ * Audit G2 (issue #267) — the fingerprint is verifiable in place: the
+ * control writes `verified: true` INTO the peer's existing `gritos:tofu`
+ * record (same storage key — the store's `setDmVerified`/
+ * `setManualDmVerified` mirror keeps the channel in sync), and the ✓
+ * affordance then rides the fingerprint row. The key-CHANGED warning
+ * (issue #22, #267) ALWAYS outranks the mark — and it is the one state that
+ * may grow the header: its ⚠ warning row and `role="alert"` hint row keep
+ * their own full-width rows at EVERY viewport (`sm:col-span-2`), even for a
+ * verified pin, and while `keyChanged` stands the verify control hides
+ * (verifying against a flagged rotation is what the out-of-band check is
+ * for). A security alarm may grow the header; a calm state may not.
+ *
+ * Issue #291 (R6) — the direct-mode chip rides the nickname/status row next
+ * to the connection state (the only header this view mounts — the
+ * room-surface twin lives in ChatHeader's status group). Display-only v1 —
+ * see DirectModeChip.
  *
  * Audit E4 — the ⚙ entry no longer owns a local settings state + modal
  * instance: it flips the shared `useUiStore.settingsOpen` seam and ChatLayout
  * renders THE one `<SettingsModal>` for the shell (so the sidebar identity
  * footer's menu opens settings here too, where this header replaces
  * ChatHeader).
- *
- * Audit G2 (issue #267) — the fingerprint becomes verifiable in place: a
- * small "Mark as verified" control under the notice writes `verified: true`
- * INTO the peer's existing `gritos:tofu` record (same storage key — the
- * store's `setDmVerified`/`setManualDmVerified` mirror keeps the channel in
- * sync), a ✓ affordance then rides the fingerprint row and the "compare it"
- * nudge is replaced by the verified notice for that peer. The key-CHANGED
- * warning ALWAYS outranks the mark: while `keyChanged` stands the warning
- * renders (and the mark control hides — verifying against a flagged
- * rotation is what the out-of-band check is for), even for a verified pin.
  *
  * Issue #320 (task 4) — the voice-call entry button rides the header's
  * right group: it places an audio call to the channel's TRANSPORT peer
@@ -130,7 +154,9 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
     // Audit B5 — the old `py-2` splits so the top keeps its 0.5rem floor
     // but grows to the notch inset in standalone mode (`pt-safe-*`,
     // index.css; 0 elsewhere, so browser/desktop layouts are unchanged).
-    <header className="flex items-center gap-2 border-b border-border bg-surface px-3 pt-safe-2 pb-2">
+    // Issue #348 — on phones the flanking icon buttons top-align with the
+    // nickname row (row 1 owns ☰ 📞 ⚙); at ≥640 px there is one row anyway.
+    <header className="flex items-center gap-2 border-b border-border bg-surface px-3 pt-safe-2 pb-2 max-sm:items-start">
       {/* Audit C4 — the header's quiet icon controls are the ghost variant,
           composed with the shared hit area. */}
       <button
@@ -144,11 +170,16 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
       </button>
 
       {channel === null ? (
-        <h1 className="text-sm font-semibold">gritos</h1>
+        <h1 className="max-sm:self-center text-sm font-semibold">gritos</h1>
       ) : (
-        <div className="flex min-w-0 flex-col">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-sm font-semibold">{channel.peerNick}</h1>
+        // Issue #348 — the content rows. Phones stack them (`flex-col`); at
+        // ≥640 px the grid collapses them onto ONE row: the nickname/status
+        // row in the `1fr` column (the nickname truncates), the fingerprint
+        // row in the `auto` column (never truncated).
+        <div className="flex min-w-0 flex-col sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-2">
+          {/* Row 1 — nickname, connection state, direct-mode chip. */}
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="min-w-0 truncate text-sm font-semibold">{channel.peerNick}</h1>
             {/* Audit B3 — the count is always exactly 1 here, so phones drop
                 it; the disconnected wording keeps its own visible line. */}
             <span
@@ -159,21 +190,16 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
                 ? tPlural('common.peerCount', 1)
                 : t('dm.peerDisconnected')}
             </span>
-            {/* Issue #291 (R6) — the direct-mode chip in the DM surface too:
-                always visible while the mode parks the relays, next to the
-                connection state (the only header this view mounts — the
-                room-surface twin lives in ChatHeader's status group).
-                Display-only v1 — see DirectModeChip. */}
             <DirectModeChip />
           </div>
-          {/* Audit B3 — under 640 px the pinned fingerprint+notice pair wraps
-              into rows instead of one truncated line: the fingerprint breaks
-              at the 8×4 group spaces when the header is narrower than the
-              39 characters, the RF-04 notice sits on its own full-width row
-              (`basis-full`), and the '·' separator disappears with the
-              single-line layout. At ≥640 px `sm:truncate` restores the
-              original single §10.1 line, ellipsis included. */}
-          <div className="text-xs text-muted max-sm:flex max-sm:flex-wrap sm:truncate">
+          {/* Row 2 — the fingerprint row (the grid's `auto` column at
+              ≥640 px, the second compact row on phones): the tap-to-copy
+              fingerprint — wrapping at the 8×4 group spaces on phones, never
+              truncated (`sm:shrink-0`) — with the verification affordances
+              riding it. The always-visible RF-04 notice line is retired
+              (issue #348): the compare guidance moved into the verify
+              control's tooltip. */}
+          <div className="flex items-center gap-1 text-xs text-muted">
             {fingerprint === null ? (
               <span className="font-mono">— — —</span>
             ) : (
@@ -182,60 +208,57 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
                 onClick={copyFingerprint}
                 aria-label={t('dm.copyFingerprint')}
                 title={t('dm.copyFingerprint')}
-                className="cursor-pointer text-left font-mono max-sm:break-words"
+                className="cursor-pointer text-left font-mono max-sm:break-words sm:shrink-0"
               >
                 {fingerprint}
               </button>
             )}
+            {/* Audit G2 — the mark-as-verified control, icon-only since
+                issue #348: only for a pinned, unverified, non-rotated
+                fingerprint (a flagged rotation hides it — see the warning
+                below; the out-of-band check IS the resolution path). The
+                accessible name states the ACTION (`dm.markVerified`); the
+                tooltip carries the compare guidance (`dm.markVerifiedHint`).
+                Ghost + shared hit area, quiet `text-muted` until hovered. */}
+            {!channel.keyChanged && !channel.verified && fingerprint !== null && (
+              <button
+                type="button"
+                onClick={markVerified}
+                aria-label={t('dm.markVerified')}
+                title={t('dm.markVerifiedHint')}
+                className={buttonStyle('ghost', 'shrink-0 text-muted hover:text-text') + ` ${HIT_AREA}`}
+              >
+                <CheckIcon size={14} />
+              </button>
+            )}
             {/* Audit G2 — the verified mark rides the fingerprint row: a ✓
                 in the accent color with its own accessible name (the glyph
-                itself stays decorative, the house icon rule). */}
+                itself stays decorative, the house icon rule); since
+                issue #348 its TOOLTIP is `dm.verifiedNotice`. A verified pin
+                whose live key rotated keeps the mark (the pin was verified)
+                — the warning rows below are what outranks the notices. */}
             {channel.verified && fingerprint !== null && (
               <span
                 role="img"
                 aria-label={t('dm.verifiedAria')}
-                title={t('dm.verifiedAria')}
-                className="inline-flex items-center text-accent"
+                title={t('dm.verifiedNotice')}
+                className="inline-flex shrink-0 items-center text-accent"
               >
                 <CheckIcon size={12} />
               </span>
             )}
-            <span aria-hidden="true" className="max-sm:hidden">
-              {' · '}
-            </span>
-            <span className="max-sm:basis-full">
-              {/* Audit G2 — the key-changed warning outranks the mark: a
-                  verified pin whose live key rotated still shows only the
-                  warning. Unverified keeps the RF-04 compare nudge. */}
-              {channel.keyChanged
-                ? t('dm.keyChangedWarning')
-                : channel.verified
-                  ? t('dm.verifiedNotice')
-                  : t('dm.verifyNotice')}
-            </span>
           </div>
+          {/* Issue #22 / audit G2 — the key-changed alarm is the one state
+              that may grow the header: its ⚠ warning row and `role="alert"`
+              hint row keep their own full-width rows at EVERY viewport
+              (`sm:col-span-2`), calm layout or not. */}
           {channel.keyChanged && (
-            <p className="text-xs text-accent" role="alert">
-              {t('dm.keyChangedHint')}
-            </p>
-          )}
-          {/* Audit G2 — the mark-as-verified control: only for a pinned,
-              unverified, non-rotated fingerprint (a flagged rotation hides
-              it — see the warning above; the out-of-band check IS the
-              resolution path). Ghost + shared hit area, quiet `text-muted`
-              until hovered. */}
-          {!channel.keyChanged && !channel.verified && fingerprint !== null && (
-            <button
-              type="button"
-              onClick={markVerified}
-              className={
-                buttonStyle('ghost', 'mt-0.5 gap-1 self-start px-1.5 text-xs text-muted hover:text-text') +
-                ` ${HIT_AREA}`
-              }
-            >
-              <CheckIcon size={12} />
-              {t('dm.markVerified')}
-            </button>
+            <>
+              <p className="text-xs text-muted sm:col-span-2">{t('dm.keyChangedWarning')}</p>
+              <p className="text-xs text-accent sm:col-span-2" role="alert">
+                {t('dm.keyChangedHint')}
+              </p>
+            </>
           )}
         </div>
       )}

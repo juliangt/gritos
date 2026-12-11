@@ -370,10 +370,10 @@ export const DM_LEGACY_PEER_TEXT = t('dm.legacyPeer')
 /**
  * Typing indicator note: the DM-header TOFU texts (`dm.keyChangedWarning`,
  * `dm.keyChangedHint` — and since issue #348 the verify control's tooltip
- * `dm.markVerifiedHint`, which carries the compare guidance of the retired
- * `dm.verifyNotice` notice line) moved to i18n with no shims — their only
- * consumer is the DmHeader component, which resolves the keys through
- * `useT()` at render time.
+ * `dm.markVerifiedHint`, which carries the compare guidance the old
+ * always-visible notice line used to render) moved to i18n with no shims —
+ * their only consumer is the DmHeader component, which resolves the keys
+ * through `useT()` at render time.
  */
 
 /** Accessible label of the DM message feed. Locale-live. */

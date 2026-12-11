@@ -14,16 +14,21 @@ import { INITIAL_APP_STATE, useAppStore, type DmChannel } from '../src/stores/us
  * 32-hex one; before the fix the header printed whichever spelling it got,
  * so two private chats side by side showed the format differently.
  *
- * Audit G2 (issue #267): the fingerprint is verifiable in place — a
- * "Mark as verified" control persists the mark INSIDE the peer's existing
- * `gritos:tofu` record, the ✓ affordance rides the fingerprint row, the
- * compare nudge is suppressed for a verified peer, and the key-CHANGED
- * warning always outranks the mark.
+ * Audit G2 (issue #267): the fingerprint is verifiable in place — an
+ * icon-only "Mark as verified" control persists the mark INSIDE the peer's
+ * existing `gritos:tofu` record and the ✓ affordance rides the fingerprint
+ * row. Since issue #348 (task 2) the always-visible notice line is retired:
+ * the compare guidance lives in the verify control's TOOLTIP
+ * (`dm.markVerifiedHint`) and the verified ✓ keeps `dm.verifiedNotice` as
+ * its tooltip — and the key-CHANGED warning always outranks the mark, on
+ * warning rows that keep their own lines at every viewport.
  */
 
 const SPACED = 'A31F 09BC 77D2 4E5A 51C0 FFEE 1234 5678'
-const VERIFY_NOTICE = 'Compare it with your contact to verify their identity'
-const VERIFIED_NOTICE = 'You marked this fingerprint as verified'
+/** The retired always-visible notice — must never render again (#348). */
+const RETIRED_NOTICE = 'Compare it with your contact to verify their identity'
+const VERIFY_HINT = 'Mark this fingerprint as verified after comparing it with your contact.'
+const VERIFIED_TOOLTIP = 'You marked this fingerprint as verified'
 const KEY_CHANGED_WARNING = '⚠ The fingerprint changed since your last verification'
 
 function channel(overrides: Partial<DmChannel> = {}): DmChannel {
@@ -76,12 +81,17 @@ describe('DmHeader fingerprint normalization (issue #122)', () => {
   })
 })
 
-describe('DmHeader mark-as-verified (audit G2, issue #267)', () => {
-  it('offers the control for a pinned, unverified fingerprint and keeps the compare nudge', () => {
+describe('DmHeader mark-as-verified (audit G2, issue #267; single-line since #348)', () => {
+  it('offers the icon-only control with the compare guidance as its tooltip — no notice line', () => {
     render(<DmHeader channel={channel()} onToggleSidebar={() => {}} />)
-    expect(screen.getByRole('button', { name: 'Mark as verified' })).toBeInTheDocument()
-    expect(screen.getByText(VERIFY_NOTICE)).toBeInTheDocument()
-    expect(screen.queryByText(VERIFIED_NOTICE)).not.toBeInTheDocument()
+
+    // The control's accessible name states the ACTION; the compare guidance
+    // rides the tooltip (`dm.markVerifiedHint`, issue #348 task 1).
+    const control = screen.getByRole('button', { name: 'Mark as verified' })
+    expect(control).toHaveAttribute('title', VERIFY_HINT)
+    // The retired notice line renders nowhere, in any state wording.
+    expect(screen.queryByText(RETIRED_NOTICE)).not.toBeInTheDocument()
+    expect(screen.queryByText(VERIFIED_TOOLTIP)).not.toBeInTheDocument()
     expect(screen.queryByRole('img', { name: 'Fingerprint verified' })).not.toBeInTheDocument()
   })
 
@@ -99,11 +109,13 @@ describe('DmHeader mark-as-verified (audit G2, issue #267)', () => {
       'peer-a': { fingerprint: SPACED, verified: true },
     })
     expect(isTofuVerified('peer-a')).toBe(true)
-    // The in-session mirror: the next render shows the verified state.
+    // The in-session mirror: the next render shows the ✓ mark, whose
+    // tooltip is the verified notice (`dm.verifiedNotice`), and the control
+    // is gone.
     rerender(<DmHeader channel={useAppStore.getState().dms['peer-a']} onToggleSidebar={() => {}} />)
-    expect(screen.getByText(VERIFIED_NOTICE)).toBeInTheDocument()
-    expect(screen.queryByText(VERIFY_NOTICE)).not.toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Fingerprint verified' })).toBeInTheDocument()
+    const mark = screen.getByRole('img', { name: 'Fingerprint verified' })
+    expect(mark).toHaveAttribute('title', VERIFIED_TOOLTIP)
+    expect(screen.queryByText(RETIRED_NOTICE)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Mark as verified' })).not.toBeInTheDocument()
   })
 
@@ -116,28 +128,28 @@ describe('DmHeader mark-as-verified (audit G2, issue #267)', () => {
 
   it('suppression is per peer: the mark rides the verified channel only', () => {
     render(<DmHeader channel={channel({ verified: true })} onToggleSidebar={() => {}} />)
-    expect(screen.getByText(VERIFIED_NOTICE)).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Fingerprint verified' })).toBeInTheDocument()
 
-    // A second, unverified channel still gets the plain nudge.
+    // A second, unverified channel still gets the plain verify control.
     render(
       <DmHeader
         channel={{ ...channel(), peerId: 'peer-z', verified: false }}
         onToggleSidebar={() => {}}
       />,
     )
-    expect(screen.getByText(VERIFY_NOTICE)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mark as verified' })).toBeInTheDocument()
   })
 
   it('the key-changed warning outranks the mark (verified pin, rotated live key)', () => {
     render(<DmHeader channel={channel({ verified: true, keyChanged: true })} onToggleSidebar={() => {}} />)
 
-    // The warning renders, the verified notice does not.
+    // The warning renders on its own row, plus its alert hint row — the one
+    // state that may grow the header (#348).
     expect(screen.getByText(KEY_CHANGED_WARNING)).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent(
       'The peer may have reinstalled the app or could be an impersonation',
     )
-    expect(screen.queryByText(VERIFIED_NOTICE)).not.toBeInTheDocument()
-    expect(screen.queryByText(VERIFY_NOTICE)).not.toBeInTheDocument()
+    expect(screen.queryByText(RETIRED_NOTICE)).not.toBeInTheDocument()
     // The ✓ mark stays visible on the fingerprint row (the pin itself was
     // verified), but there is nothing left to mark: the control hides.
     expect(screen.getByRole('img', { name: 'Fingerprint verified' })).toBeInTheDocument()
@@ -148,6 +160,6 @@ describe('DmHeader mark-as-verified (audit G2, issue #267)', () => {
     render(<DmHeader channel={channel({ keyChanged: true })} onToggleSidebar={() => {}} />)
     expect(screen.getByText(KEY_CHANGED_WARNING)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Mark as verified' })).not.toBeInTheDocument()
-    expect(screen.queryByText(VERIFIED_NOTICE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'Fingerprint verified' })).not.toBeInTheDocument()
   })
 })

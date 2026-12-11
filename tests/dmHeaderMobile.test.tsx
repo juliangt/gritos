@@ -10,26 +10,35 @@ import type { DmChannel } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 
 /**
- * Audit item B3 (P0) — the DM header on a phone. jsdom has no viewport, so
- * the ≤640 px branch is asserted through the Tailwind classes that implement
- * it (the chatHeaderMobile.test.tsx precedent): the audit measured the
- * fingerprint and the RF-04 verification notice sharing ONE truncated line
- * (580 px of text in a 281 px header — the notice was not visible at all),
- * so the header now wraps into rows: the tap-to-copy fingerprint wraps
- * instead of truncating, the pinned notice gets its own full-width row, and
- * the redundant '1 peer' count disappears on phones. The ≥640 px §10.1
- * layout is pinned unchanged, and no i18n string moves (the RF-04 wording
- * is contract text).
+ * Audit item B3 (P0) + issue #348 (task 2) — the DM header on a phone vs
+ * desktop. jsdom has no viewport, so the breakpoints are asserted through
+ * the Tailwind classes that implement them (the chatHeaderMobile.test.tsx
+ * precedent). The audit measured the fingerprint and the old RF-04
+ * verification notice sharing ONE truncated line (580 px of text in a
+ * 281 px header — the notice was not visible at all); B3 made phones wrap,
+ * and #348 finished the job: the always-visible notice line (and the
+ * standalone [Mark as verified] button row) is RETIRED. The calm header is
+ * now ONE content row at ≥640 px — the nickname/status row and the
+ * fingerprint row collapsed side by side onto a grid line, the nickname
+ * truncating, the fingerprint never (`sm:shrink-0`, no `sm:truncate`
+ * anywhere on its row) — and at most two compact rows on phones: row 1 the
+ * nickname/status group (with ☰ 📞 ⚙), row 2 the fingerprint row wrapping
+ * at the 8×4 group spaces (`max-sm:break-words`) with the icon-only verify
+ * control riding it. The compare guidance lives in that control's tooltip
+ * (`dm.markVerifiedHint`), not in a rendered line. The key-CHANGED
+ * warning + `role="alert"` hint rows keep their own rows at EVERY viewport
+ * — a security alarm may grow the header; a calm state may not.
  *
  * Audit H2 — the copy confirmation moved off the inline span onto the
  * shared feedback toast (rendered here by the App-level `<FeedbackToast />`
  * mount): success on a success toast, and the previously silent clipboard
- * denial on an honest warning toast. The span was never part of the B3
- * wrap group, so the mobile row structure above is untouched.
+ * denial on an honest warning toast. The span was never part of the wrap
+ * group, so the row structure above is untouched.
  */
 
 const SPACED = 'A31F 09BC 77D2 4E5A 51C0 FFEE 1234 5678'
-const NOTICE = 'Compare it with your contact to verify their identity'
+const RETIRED_NOTICE = 'Compare it with your contact to verify their identity'
+const VERIFY_HINT = 'Mark this fingerprint as verified after comparing it with your contact.'
 const COPY_FAILED = 'Copy failed — the browser blocked clipboard access.'
 
 beforeEach(() => {
@@ -68,17 +77,26 @@ function stubClipboard(writeText: ReturnType<typeof vi.fn>): void {
   })
 }
 
-describe('DmHeader — mobile layout (audit B3)', () => {
-  it('wraps the fingerprint on phones and gives the verification notice its own row', () => {
+/** The fingerprint row: the flex group wrapping the copy button. */
+function fingerprintRow(): HTMLElement | null {
+  return screen.getByRole('button', { name: 'Copy fingerprint' }).closest('div')
+}
+
+describe('DmHeader — mobile layout (audit B3, single-line since #348)', () => {
+  it('wraps the fingerprint on phones with the verify control riding the row — no notice row', () => {
     render(<DmHeader channel={channel()} onToggleSidebar={vi.fn()} />)
 
-    // The fingerprint+notice line: a wrapping row group on phones, the
-    // single truncated §10.1 line at ≥640 px.
-    const line = screen.getByText(NOTICE).closest('div')
-    expect(line).not.toBeNull()
-    expect(line).toHaveClass('max-sm:flex', 'max-sm:flex-wrap')
-    expect(line).toHaveClass('sm:truncate')
-    expect(line).not.toHaveClass('truncate')
+    // The flanking icon buttons top-align with the nickname row: phone row 1
+    // owns ☰ 📞 ⚙, row 2 is the fingerprint row.
+    expect(document.querySelector('header')).toHaveClass('max-sm:items-start')
+
+    // The fingerprint row group is a plain flex row at every width; the
+    // single-line collapse happens on the parent grid (`sm:grid`).
+    const row = fingerprintRow()
+    expect(row).not.toBeNull()
+    expect(row).toHaveClass('flex', 'items-center')
+    expect(row).not.toHaveClass('sm:truncate')
+    expect(row).not.toHaveClass('truncate')
 
     // The fingerprint never truncates on phones (the audit measured it cut
     // at '…7777 88…'): it wraps at the 8×4 group spaces instead.
@@ -87,36 +105,57 @@ describe('DmHeader — mobile layout (audit B3)', () => {
     expect(fingerprint).toHaveClass('max-sm:break-words')
     expect(fingerprint).not.toHaveClass('truncate')
 
-    // The pinned RF-04 notice is visible on its own full-width row
-    // (`basis-full`) — never truncated, never hidden on phones.
-    const notice = screen.getByText(NOTICE)
-    expect(notice).toHaveClass('max-sm:basis-full')
-    expect(notice).not.toHaveClass('truncate')
-    expect(notice).not.toHaveClass('hidden')
+    // The icon-only verify control rides the same row group, with the
+    // compare guidance as its tooltip (RF-04 guidance moved IN, #348).
+    const control = screen.getByRole('button', { name: 'Mark as verified' })
+    expect(control.parentElement).toBe(row)
+    expect(control).toHaveAttribute('title', VERIFY_HINT)
 
-    // The '·' separator belongs to the desktop single line only.
-    expect(screen.getByText('·')).toHaveClass('max-sm:hidden')
+    // The retired notice line and its '·' desktop separator render nowhere.
+    expect(screen.queryByText(RETIRED_NOTICE)).not.toBeInTheDocument()
+    expect(screen.queryByText('·')).not.toBeInTheDocument()
   })
 
-  it('gives the key-changed warning the same own-row treatment on phones', () => {
+  it('gives the key-changed warning and its alert hint their own rows at every width', () => {
     render(<DmHeader channel={channel({ keyChanged: true })} onToggleSidebar={vi.fn()} />)
 
-    // Issue #22 wording replaces the verification notice inside the same
-    // wrapped row group; the advisory hint keeps its alert line below.
+    // The warning is OUTSIDE the fingerprint row group: a full-width row of
+    // its own (its `sm:col-span-2` keeps that at ≥640 px too — the alarm may
+    // grow the header, the calm state may not).
     const warning = screen.getByText('⚠ The fingerprint changed since your last verification')
-    expect(warning).toHaveClass('max-sm:basis-full')
-    expect(warning.closest('div')).toHaveClass('max-sm:flex-wrap', 'sm:truncate')
-    expect(screen.getByRole('alert')).toBeInTheDocument()
+    const row = fingerprintRow()
+    expect(row).not.toBeNull()
+    expect(row?.contains(warning)).toBe(false)
+    expect(warning).toHaveTextContent('⚠')
+    expect(warning).toHaveClass('sm:col-span-2')
+
+    // The advisory hint keeps its alert line, also its own row.
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('The peer may have reinstalled the app or could be an impersonation')
+    expect(alert).toHaveClass('sm:col-span-2')
+    expect(row?.contains(alert)).toBe(false)
+
+    // Nothing left to mark while a rotation is flagged (#22/#267).
+    expect(screen.queryByRole('button', { name: 'Mark as verified' })).not.toBeInTheDocument()
   })
 
-  it('keeps the ≥640 px layout: truncated single line, visible count, separator', () => {
+  it('keeps the ≥640 px calm layout: ONE row, nickname truncates, fingerprint never', () => {
     render(<DmHeader channel={channel()} onToggleSidebar={vi.fn()} />)
 
-    const line = screen.getByText(NOTICE).closest('div')
-    expect(line).toHaveClass('sm:truncate')
-    expect(line).not.toHaveClass('truncate')
-    // Only the mobile variants hide pieces of the desktop line.
-    expect(screen.getByText('·')).not.toHaveClass('hidden')
+    // The nickname row and the fingerprint row collapse onto one grid line:
+    // `1fr` column (the nickname truncates under width pressure) + `auto`
+    // column (the fingerprint keeps its full 8×4 width).
+    const wrapper = fingerprintRow()?.parentElement
+    expect(wrapper).not.toBeNull()
+    expect(wrapper).toHaveClass('flex', 'flex-col')
+    expect(wrapper).toHaveClass('sm:grid', 'sm:grid-cols-[minmax(0,1fr)_auto]')
+
+    const nickname = screen.getByRole('heading', { level: 1, name: 'zorro-b' })
+    expect(nickname).toHaveClass('min-w-0', 'truncate')
+
+    const fingerprint = screen.getByRole('button', { name: 'Copy fingerprint' })
+    expect(fingerprint).toHaveClass('sm:shrink-0')
+    expect(fingerprint).not.toHaveClass('truncate')
 
     // The §10.1 count line stays for desktop (role="status" preserved).
     const count = screen.getByText('1 peer')
@@ -191,11 +230,11 @@ describe('DmHeader — tap-to-copy fingerprint (audit B3, toast via audit H2)', 
 })
 
 describe('DmHeader — icon button hit areas (audit A5)', () => {
-  it('gives the ☰ and ⚙ icon buttons the shared ≥40 px hit area', () => {
+  it('gives the ☰/⚙ header icons and the icon-only verify control the shared ≥40 px hit area', () => {
     render(<DmHeader channel={channel()} onToggleSidebar={vi.fn()} />)
 
     const expected = 'inline-flex min-h-10 min-w-10 items-center justify-center'
-    for (const name of ['Show or hide the sidebar', 'Settings']) {
+    for (const name of ['Show or hide the sidebar', 'Settings', 'Mark as verified']) {
       expect(screen.getByRole('button', { name })).toHaveClass(...expected.split(' '))
     }
   })
