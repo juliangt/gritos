@@ -109,15 +109,20 @@ describe('App routing (M2: onboarding | chat shell)', () => {
 // ---------------------------------------------------------------------------
 // Issue #102 phase 3 — the inline history-request card over the real chat
 // shell: it is offered exactly while the active room's feed holds no chat
-// rows (join lines don't count), at least one peer is connected (audit D10:
-// "Ask the room for the latest messages?" is pointless where nobody can
-// answer it) and not dismissed this join; [Ask] dispatches one broadcast
-// hist-req {n: 50} through the manager and either button dismisses
-// (per-join, memory-only). Nothing is ever asked automatically. The
-// manager's parked-`hist-req` path (a request accepted while the room is
-// still searching, flushed by the first peer join) keeps its transport
-// semantics — pinned in roomManager.test.ts; with the card hidden at 0
-// peers it is no longer reachable through this UI.
+// rows (join lines don't count), at least one peer can actually answer
+// (audit D10: "Ask the room for the latest messages?" is pointless where
+// nobody can answer it) and not dismissed this join; [Ask] dispatches one
+// broadcast hist-req {n: 50} through the manager and either button dismisses
+// (per-join, memory-only). Nothing is ever asked automatically.
+// Issue #347 (D10 tightened to liveness): "can answer" means at least one
+// NON-degraded peer — the RF-06 loop marks a peer degraded after 3 missed
+// pings (~15 s, the stale window before leave detection fires), so a peer
+// who closed their window stops counting as "here" while an idle-but-live
+// peer keeps answering pings and keeps the card offered. The manager's
+// parked-`hist-req` path (a request accepted while the room is still
+// searching, flushed by the first peer join) keeps its transport semantics
+// — pinned in roomManager.test.ts; with the card hidden when no live peer
+// is present it is no longer reachable through this UI.
 // ---------------------------------------------------------------------------
 
 const ASK_TEXT = 'Ask the room for the latest messages?'
@@ -162,6 +167,66 @@ describe('Issue #102 phase 3 — history request card (integration)', () => {
       room.peerLeave('peer-1')
     })
     expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
+  })
+
+  it('ignores a degraded-only room: no card when the only peer stopped answering pings (issue #347, audit D10)', async () => {
+    const { roomId, room } = await renderLobby()
+
+    // Seed the peer exactly as the RF-06 sink leaves it after 3 missed
+    // pings (~15 s after they closed their window — leave detection has not
+    // fired yet, but to a human nobody is here to answer).
+    act(() => {
+      room.peerJoin('peer-1')
+      useAppStore.getState().updatePeer(roomId, 'peer-1', { latencyMs: null, degraded: true })
+    })
+    expect(useAppStore.getState().rooms[roomId]?.peers).toHaveLength(1)
+    expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ask' })).not.toBeInTheDocument()
+
+    // `some((peer) => !peer.degraded)` semantics: a second, live peer makes
+    // the room answerable again even with the stale one still listed.
+    act(() => {
+      room.peerJoin('peer-2')
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
+  })
+
+  it('hides the card live when the last live peer degrades — no reload, latch untouched (issue #347)', async () => {
+    const { roomId, room } = await renderLobby()
+    act(() => {
+      room.peerJoin('peer-1')
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
+
+    // The peer goes silent while the card is up: the degraded flip is a
+    // store write the gate already subscribes to, so the card disappears
+    // live (no reload, no dismissal) exactly like a 0→n join transition.
+    act(() => {
+      useAppStore.getState().updatePeer(roomId, 'peer-1', { latencyMs: null, degraded: true })
+    })
+    expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ask' })).not.toBeInTheDocument()
+    // Still the same session: the room stays open and the offer was never
+    // consumed — a recovered peer re-offers it.
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: roomId })
+    expect(useAppStore.getState().rooms[roomId]?.historyAskDismissed).toBe(false)
+  })
+
+  it('re-offers when a degraded peer answers pings again (degraded flipped back, issue #347)', async () => {
+    const { roomId, room } = await renderLobby()
+    act(() => {
+      room.peerJoin('peer-1')
+      useAppStore.getState().updatePeer(roomId, 'peer-1', { latencyMs: null, degraded: true })
+    })
+    expect(screen.queryByText(ASK_TEXT)).not.toBeInTheDocument()
+
+    // The next pong recovers the peer (RF-06): latencyMs + degraded: false,
+    // the exact sink write of recordRtt — the empty feed's offer comes back.
+    act(() => {
+      useAppStore.getState().updatePeer(roomId, 'peer-1', { latencyMs: 42, degraded: false })
+    })
+    expect(screen.getByText(ASK_TEXT)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument()
   })
 
   it('offers the ask on an empty feed with a peer present; [Ask] sends hist-req {n: 50} once and dismisses', async () => {

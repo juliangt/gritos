@@ -757,27 +757,35 @@ export function ChatLayout() {
 
   // Issue #102 phase 3 — the history-request card policy for the ACTIVE
   // room: offered only while the feed holds no chat rows yet (system join/
-  // leave lines don't count), at least one peer is connected (audit D10 —
-  // "Ask the room for the latest messages?" is pointless in a 0-peer room:
-  // nobody can answer) and not already dismissed this join. Either button
-  // dismisses (memory-only, per join); [Pedir] routes through the manager's
+  // leave lines don't count), at least one peer can actually answer (audit
+  // D10 — "Ask the room for the latest messages?" is pointless when nobody
+  // is here) and not already dismissed this join. Either button dismisses
+  // (memory-only, per join); [Pedir] routes through the manager's
   // requestHistory, whose per-room ask budget rate-limits repeat joins —
   // the card never asks automatically and disappears on tap.
-  // Audit D10 (supersedes H1's deliberate 0-peer compromise): the peer list
-  // is store state this component already subscribes to, so this derived
-  // condition re-evaluates on every 0→n/n→0 transition — the card is
-  // hidden while the room is peerless and (re)offers on the first peer
-  // join of an empty feed. The one-off latch (`historyAskDismissed`) is
-  // untouched. Consequence, accepted: a tap can only happen with a peer
-  // present, so the manager's parked-`hist-req` path (a request accepted
-  // while the room is still searching, flushed by the first peer join) is
-  // no longer reachable through this UI — the transport keeps it as the
-  // race guard for a peer joining and leaving mid-flight (pinned at the
-  // manager level in roomManager.test.ts).
+  // Audit D10 (supersedes H1's deliberate 0-peer compromise; issue #347
+  // tightens it to liveness): "can answer" means at least one NON-degraded
+  // peer (`peers.some((peer) => !peer.degraded)`) — the RF-06 latency loop
+  // pings every peer every 5 s and marks a peer `degraded` after 3
+  // consecutive misses (~15 s, exactly the stale window in which
+  // leave detection has not fired yet: a peer who closed their window, or
+  // an otherwise silent one, reads as gone to a human), while an
+  // idle-but-live peer still answers pings and stays non-degraded. The
+  // peer list is store state this component already subscribes to, so this
+  // derived condition re-evaluates on every join/leave AND every degraded
+  // flip: the card hides live when the last live peer degrades and
+  // (re)offers when a fresh live peer appears or a degraded one recovers.
+  // The one-off latch (`historyAskDismissed`) is untouched. Consequence,
+  // accepted: a tap can only happen with a peer present, so the manager's
+  // parked-`hist-req` path (a request accepted while the room is still
+  // searching, flushed by the first peer join) is no longer reachable
+  // through this UI — the transport keeps it as the race guard for a peer
+  // joining and leaving mid-flight (pinned at the manager level in
+  // roomManager.test.ts).
   const offerHistoryAsk =
     activeRoom !== null &&
     !activeRoom.historyAskDismissed &&
-    activeRoom.peers.length > 0 &&
+    activeRoom.peers.some((peer) => !peer.degraded) &&
     !activeRoom.messages.some((message) => message.kind !== 'system')
   const historyAsk = offerHistoryAsk
     ? {
