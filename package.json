@@ -1,7 +1,7 @@
 {
   "name": "gritos",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.1.2",
   "type": "module",
   "description": "Serverless P2P chat in the browser: no accounts, no backend, ephemeral by design.",
   "license": "MIT",
