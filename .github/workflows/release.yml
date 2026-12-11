@@ -144,6 +144,11 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Annotated tags carry a tagger identity; the runner has none.
+          # The tag object itself is unsigned — the ruleset pins signatures
+          # on branches only (docs/release.md, design notes).
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
           merge_sha="$(git rev-parse origin/main)"
           git tag -a "v$VERSION" -m "Release v$VERSION" "$merge_sha"
