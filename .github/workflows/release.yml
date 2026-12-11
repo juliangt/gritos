@@ -98,11 +98,13 @@ jobs:
           # The version bump commit is created through the Git data API, not
           # `git commit` + push: the default-branch ruleset requires verified
           # signatures, and only API-created commits carry GitHub's signature.
+          # The blobs go through stdin (jq --rawfile): package-lock.json is
+          # far too large for an argv-sized -f content=... argument.
           npm version "$VERSION" --no-git-tag-version
           base_commit="$(git rev-parse HEAD)"
           base_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$base_commit" --jq .tree.sha)"
-          blob_pkg="$(gh api "repos/$GITHUB_REPOSITORY/git/blobs" -f content="$(cat package.json)" -f encoding=utf-8 --jq .sha)"
-          blob_lock="$(gh api "repos/$GITHUB_REPOSITORY/git/blobs" -f content="$(cat package-lock.json)" -f encoding=utf-8 --jq .sha)"
+          blob_pkg="$(jq -n --rawfile c package.json '{content: $c, encoding: "utf-8"}' | gh api "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha)"
+          blob_lock="$(jq -n --rawfile c package-lock.json '{content: $c, encoding: "utf-8"}' | gh api "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha)"
           new_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/trees" -f base_tree="$base_tree" \
             -f "tree[][path]=package.json"       -f "tree[][mode]=100644" -f "tree[][type]=blob" -f "tree[][sha]=$blob_pkg" \
             -f "tree[][path]=package-lock.json"  -f "tree[][mode]=100644" -f "tree[][type]=blob" -f "tree[][sha]=$blob_lock" \
