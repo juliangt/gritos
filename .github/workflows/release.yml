@@ -1,0 +1,162 @@
+name: Release
+
+# The release pipeline (issue #361): one dispatch cuts a release from
+# develop into main and deploys it. Humans and agents never bump versions,
+# merge to main or push release tags by hand — this workflow is the only
+# writer of main (docs/release.md, AGENTS.md).
+#
+#   1. Pre-flight: validate the requested version (strict X.Y.Z semver,
+#      strictly greater than package.json's, tag unused) and run the full
+#      suite on develop — anything red aborts before a single mutation.
+#   2. Bump the version on develop (npm version, no tag — the tag belongs
+#      on the release merge commit) and push.
+#   3. Open (or reuse) the release PR develop → main and merge it — the
+#      only PR that ever targets main.
+#   4. Tag the merge commit v<version> and publish the GitHub Release with
+#      generated notes.
+#   5. Deploy the exact new tag by calling deploy-pages.yml (workflow_call)
+#      — not a tag-push trigger: events triggered by GITHUB_TOKEN never
+#      start other workflows, so the deploy must be invoked explicitly.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'The version to release: semver WITHOUT the leading v (e.g. 1.2.0).'
+        type: string
+        required: true
+
+# One release at a time — two interleaving releases would race the version
+# bump, the tag and the PR. Never cancel a running release.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Least privilege with a deliberate shape: contents: write is what the bump
+# commit, the release-PR merge and the tag push need; pages: write +
+# id-token: write exist only because a caller's permissions are the ceiling
+# for a workflow_call callee — deploy-pages.yml declares exactly those two
+# scopes on its deploy job, and this block must not be narrower than that.
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  release:
+    name: cut, merge, tag, release and deploy
+    runs-on: ubuntu-latest
+    steps:
+      # Actions are pinned to the full commit SHA of the release the major
+      # tag points at; the github-actions Dependabot ecosystem keeps the
+      # pins current. Keep the `# vX.Y.Z` comment in sync with the SHA.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Everything below this step mutates the repository; everything above
+      # it (bad version, tag already cut, red suite) aborts with zero
+      # mutations — re-dispatching is always safe after a pre-flight abort.
+      - name: Pre-flight — validate the requested version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          current="$(jq -r .version package.json)"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version \"$VERSION\" is not X.Y.Z semver (no leading v)"
+            exit 1
+          fi
+          if [ "$VERSION" = "$current" ]; then
+            echo "::error::version $VERSION equals the current package.json version"
+            exit 1
+          fi
+          if [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | head -1)" != "$current" ]; then
+            echo "::error::version $VERSION is not greater than the current $current"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags --refs origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "::error::tag v$VERSION already exists"
+            exit 1
+          fi
+          echo "releasing v$VERSION (current: $current)"
+
+      - name: Pre-flight — full test suite on develop
+        run: npm test
+
+      - name: Bump the version on develop
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          npm version "$VERSION" --no-git-tag-version
+          git add package.json package-lock.json
+          git commit -m "chore(release): v$VERSION (release pipeline, issue #361)"
+          git push origin develop
+
+      - name: Open or reuse the release PR (develop → main)
+        id: pr
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head develop --state open --json number --jq '.[0].number // ""')"
+          if [ -z "$number" ]; then
+            number="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head develop \
+              --title "Release v$VERSION" \
+              --body "Release PR cut by the release pipeline (issue #361): bumps the version to **$VERSION** and carries every change on \`develop\` into \`main\`. Merging it is step 3 of docs/release.md — the pipeline tags this merge commit and deploys it automatically.")"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "release PR: #$number"
+
+      - name: Merge the release PR
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge
+
+      - name: Tag the merge commit and publish the GitHub Release
+        id: cut
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch origin main
+          merge_sha="$(git rev-parse origin/main)"
+          git tag -a "v$VERSION" -m "Release v$VERSION" "$merge_sha"
+          git push origin "v$VERSION"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$merge_sha" --generate-notes --title "v$VERSION"
+          echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Write the run summary
+        env:
+          VERSION: ${{ inputs.version }}
+          PR: ${{ steps.pr.outputs.number }}
+          MERGE_SHA: ${{ steps.cut.outputs.merge_sha }}
+          TAG: ${{ steps.cut.outputs.tag }}
+        run: |
+          {
+            echo "## Release v$VERSION"
+            echo ""
+            echo "- Release PR: #$PR (develop → main)"
+            echo "- Merge commit: $MERGE_SHA"
+            echo "- Tag: $TAG"
+            echo "- GitHub Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+            echo "- Deployment: the deploy-pages job below ships exactly $TAG — site: https://juliangt.github.io/gritos/"
+            echo ""
+            echo "Post-deploy validation checklist: docs/release.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deploy the released tag
+        uses: ./.github/workflows/deploy-pages.yml
+        with:
+          tag: ${{ steps.cut.outputs.tag }}

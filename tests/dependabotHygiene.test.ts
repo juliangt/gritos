@@ -3,6 +3,7 @@ import dependabot from '../.github/dependabot.yml?raw'
 import ciWorkflow from '../.github/workflows/ci.yml?raw'
 import auditWorkflow from '../.github/workflows/audit.yml?raw'
 import deployWorkflow from '../.github/workflows/deploy-pages.yml?raw'
+import releaseWorkflow from '../.github/workflows/release.yml?raw'
 import pkgJson from '../package.json?raw'
 import security from '../docs/security.md?raw'
 
@@ -257,6 +258,72 @@ describe('workflow least privilege and pinning (issue #156)', () => {
 
   it('keeps the github-actions ecosystem configured so the SHA pins stay current', () => {
     expect(dependabot).toMatch(/package-ecosystem:\s*github-actions/)
+  })
+})
+
+// release.yml (issue #361) is deliberately NOT in WORKFLOWS: the blanket
+// least-privilege assertion above pins `permissions: contents: read`, and
+// the release pipeline legitimately writes repository contents (the bump
+// commit, the release-PR merge, the tag push) — plus the two scopes its
+// workflow_call callee needs. These dedicated assertions pin that shape
+// instead: dispatch-only, write scopes exactly as documented, serialized
+// releases, and an explicit deploy call carrying the exact cut tag.
+describe('release pipeline hygiene (issue #361)', () => {
+  it('is dispatch-only with a required version input, never event-driven', () => {
+    const release = triggerBlock(releaseWorkflow)
+    expect(release).toMatch(/^\s+workflow_dispatch:\s*$/m)
+    expect(release).toMatch(/^\s+version:\s*$/m)
+    expect(release).toMatch(/^ {8}required: true$/m)
+    expect(release).not.toMatch(/^\s+(push|pull_request|schedule|workflow_call):\s*$/m)
+  })
+
+  it('carries the write scopes the pipeline and its deploy callee need — exactly those', () => {
+    expect(
+      releaseWorkflow,
+      'release.yml must declare exactly contents: write + pages: write + id-token: write — ' +
+        'contents: write cuts the bump commit, merges the release PR and pushes the tag; ' +
+        'pages: write + id-token: write exist only because the caller permissions are the ' +
+        'ceiling for a workflow_call callee (deploy-pages.yml needs them). Nothing more.',
+    ).toMatch(/^permissions:\n  contents: write\n  pages: write\n  id-token: write$/m)
+  })
+
+  it('serializes releases and invokes the deploy with the exact cut tag', () => {
+    expect(releaseWorkflow).toMatch(/^concurrency:\n  group: release$/m)
+    expect(
+      releaseWorkflow,
+      'the release must deploy via workflow_call, passing the exact tag it just cut — ' +
+        'a tag pushed by GITHUB_TOKEN cannot trigger anything itself',
+    ).toMatch(
+      /uses: \.\/\.github\/workflows\/deploy-pages\.yml\n {8}with:\n {10}tag: \$\{\{ steps\.cut\.outputs\.tag \}\}/m,
+    )
+  })
+
+  it('pins its actions/* steps like every other workflow', () => {
+    const allUses = [...releaseWorkflow.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1])
+    const actionUses = allUses.filter((ref) => ref.startsWith('actions/'))
+    expect(actionUses.length, 'release.yml must still reference actions').toBeGreaterThan(0)
+    const pinnedMatches = [
+      ...releaseWorkflow.matchAll(/uses:\s*(actions\/[\w.-]+)@([0-9a-f]{40})\s*#\s*(v[\d.]+)/g),
+    ]
+    expect(
+      pinnedMatches.length,
+      'release.yml: every actions/* use must be pinned to a full commit SHA with a "# vX.Y.Z" comment',
+    ).toBe(actionUses.length)
+    const pinned = new Map(
+      pinnedMatches.map((match) => [match[1], { sha: match[2], version: match[3] }]),
+    )
+    for (const ref of actionUses) {
+      const action = ref.split('@')[0]!
+      const expected = PINNED_ACTIONS[action]
+      expect(
+        expected,
+        `release.yml: unknown action "${action}" — resolve its release SHA and add it to PINNED_ACTIONS`,
+      ).toBeDefined()
+      expect(pinned.get(action)!.sha, `release.yml: ${action} is pinned to the wrong SHA`).toBe(
+        expected.sha,
+      )
+      expect(pinned.get(action)!.version).toBe(expected.version)
+    }
   })
 })
 
