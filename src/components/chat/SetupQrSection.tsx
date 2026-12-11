@@ -20,14 +20,16 @@ import {
   type SetupConfig,
 } from '../../lib/setupLinks'
 import { stripIceCredentials } from '../../lib/validateSettings'
-import { Toggle } from './Toggle'
+import { Toggle } from '../settings/Toggle'
 
 /**
- * Issue #279 (task 2) — Settings → Network "Setup QR" generator section.
+ * Issue #279 (task 2) — "Setup QR" generator, now mounted as the room QR
+ * dialog's «Configure QR» step (issue #341): a secondary step inside the
+ * existing dialog, never a nested modal and no longer a Settings section.
  *
  * Lets a host compose a static setup deep link and scannable QR code
- * (`#setup=<b64>` or `#room=<name>&setup=<b64>`) from their live Network
- * settings (custom relays, ICE/STUN/TURN server URLs, `autoJoinLobby`) plus an
+ * (`#setup=<b64>` or `#room=<name>&setup=<b64>`) from their live settings
+ * (custom relays, ICE/STUN/TURN server URLs, `autoJoinLobby`) plus an
  * optional room name. All UI toggles and room drafts are component-local and
  * never persisted.
  *

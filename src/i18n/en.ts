@@ -1598,7 +1598,8 @@ export const en = {
   'qr.backToQr': 'Back to QR',
 
   // -------------------------------------------------------------------------
-  // setupQr — Settings → Network setup-link & QR generator (issue #279).
+  // setupQr — setup-link & QR generator, mounted as the room QR dialog's
+  // «Configure QR» step (issue #279; moved out of Settings in issue #341).
   // Static link/QR that preloads relays, ICE URLs (never TURN credentials),
   // auto-join preference and an optional room name (never a password — RF-05).
   // -------------------------------------------------------------------------

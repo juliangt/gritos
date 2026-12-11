@@ -17,7 +17,6 @@ import {
   type RelayEntryReason,
 } from '../../lib/validateSettings'
 import { relayEntryErrorText } from './messages'
-import { SetupQrSection } from './SetupQrSection'
 import { Toggle } from './Toggle'
 
 /**
@@ -695,10 +694,6 @@ export function NetworkTab() {
           )}
         </button>
       </div>
-
-      {/* Issue #279 (task 2) — static setup-link & QR generator built from the
-          live Network settings above plus an optional room name. */}
-      <SetupQrSection />
 
       {/* Audit F3 — the B7 wiring: consent before the drop, focus starts on
           Cancel. The confirm button stays the plain primary: disruptive but

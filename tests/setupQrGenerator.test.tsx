@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { NetworkTab } from '../src/components/settings/NetworkTab'
-import { SetupQrSection } from '../src/components/settings/SetupQrSection'
+import { SetupQrSection } from '../src/components/chat/SetupQrSection'
 import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
 import { setLocale, t } from '../src/i18n/index'
@@ -34,11 +34,15 @@ import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
 import { installFakeTrystero } from './fakeTrystero'
 
 /**
- * Issue #279 (task 2) — Settings → Network "Setup QR" generator UI tests.
+ * Issue #279 (task 2) — "Setup QR" generator UI tests. Since issue #341
+ * (task 2) the component lives in `src/components/chat/` and mounts as the
+ * room QR dialog's «Configure QR» step — it is no longer a Settings section.
  *
  * Covers:
- * - Mounting inside NetworkTab with accessible labels, section structure, and
- *   Audit A5 ACTION_AREA hit floors.
+ * - The component's own accessible structure (section + heading), labels,
+ *   disabled toggles + hints, and Audit A5 ACTION_AREA hit floors.
+ * - Issue #341 (AC3): rendering `<NetworkTab />` no longer contains the
+ *   Setup QR section — no settings-only entry point remains.
  * - Composing relays + ICE + autoJoinLobby + room into a `#room=…&setup=…`
  *   link that round-trips cleanly through `parseRoomHash` and `parseSetupHash`.
  * - Config-only (`#setup=…`) and room-only (`#room=…`) link generation.
@@ -152,16 +156,14 @@ describe('qrSetupPngFilename (src/lib/qrCanvas.ts)', () => {
   })
 })
 
-describe('SetupQrSection inside NetworkTab (issue #279, task 2)', () => {
-  it('mounts at the bottom of NetworkTab with accessible labels, default empty state, and no persistence', () => {
-    render(<NetworkTab />)
+describe('SetupQrSection — the room QR dialog\'s «Configure QR» step (issue #279, moved by #341)', () => {
+  it('renders its own section with accessible labels, default empty state, and no persistence', () => {
+    render(<SetupQrSection />)
 
     const section = setupSection()
-    const reconnectButton = screen.getByRole('button', { name: en['settings.reconnectAll'] })
     expect(
-      reconnectButton.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-
+      within(section).getByRole('heading', { name: en['setupQr.heading'] }),
+    ).toBeInTheDocument()
     expect(within(section).getByText(en['setupQr.description'])).toBeInTheDocument()
 
     // With default settings (no custom relays, no ICE servers), both server
@@ -208,6 +210,18 @@ describe('SetupQrSection inside NetworkTab (issue #279, task 2)', () => {
     const shareBtn = within(section).getByRole('button', { name: en['setupQr.shareButton'] })
     expect(downloadBtn).toHaveClass('min-h-10', 'inline-flex', 'items-center')
     expect(shareBtn).toHaveClass('min-h-10', 'inline-flex', 'items-center')
+  })
+
+  it('leaves NetworkTab without any Setup QR entry point (issue #341, AC3)', () => {
+    render(<NetworkTab />)
+
+    // The generator moved to the room QR dialog's «Configure QR» step: no
+    // settings-only entry point remains anywhere in the Network tab.
+    expect(screen.queryByRole('heading', { name: en['setupQr.heading'] })).toBeNull()
+    expect(screen.queryByText(en['setupQr.description'])).toBeNull()
+    expect(screen.queryByLabelText(en['setupQr.roomLabel'])).toBeNull()
+    expect(screen.queryByRole('button', { name: en['setupQr.downloadButton'] })).toBeNull()
+    expect(screen.queryByRole('button', { name: en['setupQr.shareButton'] })).toBeNull()
   })
 
   it('composes relays + ICE + autoJoinLobby + room into an exact link that round-trips cleanly', () => {

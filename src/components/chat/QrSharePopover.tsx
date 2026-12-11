@@ -14,7 +14,7 @@ import {
 import { buildRoomLink } from '../../lib/shareLinks'
 import { useT } from '../../i18n/index'
 import { QR_CLOSE_ARIA, qrCanvasLabel, qrTitleText } from '../settings/messages'
-import { SetupQrSection } from '../settings/SetupQrSection'
+import { SetupQrSection } from './SetupQrSection'
 import type { Room } from '../../stores/useAppStore'
 
 /** The dialog's two views: the standard scan-to-join QR and the Setup QR form. */
