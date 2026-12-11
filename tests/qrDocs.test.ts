@@ -55,6 +55,15 @@ describe('QR invite codes documentation (issue #100)', () => {
     expect(features).toContain('integer, DPR-aware scaling')
   })
 
+  it('documents the "Configure QR" in-dialog step in the features bullet (issue #341)', () => {
+    // The dialog's action row: a secondary button next to the PNG download
+    // that switches the SAME dialog to the setup-link generator as a step.
+    expect(features).toContain('secondary "Configure QR" button next to "Download PNG"')
+    expect(features).toContain('switches the same dialog to the setup-link generator as an in-dialog step')
+    expect(features).toContain('titled "Setup QR"')
+    expect(features).toContain('"Back to QR"')
+  })
+
   it('names the new dependency with its exact installed pin in the supply-chain paragraph', () => {
     const packageJson = JSON.parse(packageJsonRaw) as {
       dependencies?: Record<string, string>
@@ -74,6 +83,14 @@ describe('QR invite codes documentation (issue #100)', () => {
     expect(spec).toContain('exactly that same link')
     expect(spec).toContain('only the name, never the password')
     expect(spec).toContain('(RF-05)')
+  })
+
+  it('documents the QR dialog as the Setup QR entry point in spec §10.8 (issue #341)', () => {
+    // The generator opens as an in-dialog step of the invite popover itself,
+    // reached through the action row's secondary "Configure QR" button.
+    expect(spec).toContain('opens as an in-dialog step of that popover itself')
+    expect(spec).toContain('a secondary "Configure QR" button next to "Download PNG"')
+    expect(spec).toContain('"Back to QR"')
   })
 
   it('pins the fixed scan surface, the PNG export and the plain scan note in the spec', () => {

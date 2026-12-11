@@ -167,6 +167,23 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
     openTab('Network')
     expect(screen.getByText('Auto-join #lobby on start')).toBeInTheDocument()
   })
+
+  it('reserves a scroll gutter on the tabpanel scroller (issue #341, task 3)', () => {
+    renderModal()
+
+    const scroller = screen.getByRole('tabpanel')
+    // Issue #341 (task 3) — macOS Safari composites overlay scrollbars OVER
+    // this edge and their ~10-15 px hit region made the right end of the
+    // full-width option rows (SegmentedControl labels, Toggle glyphs)
+    // unclickable. Both gutter classes are pinned literally: `pr-3` (12 px)
+    // clears the hit region as the older-Safari fallback and the arbitrary
+    // `[scrollbar-gutter:stable]` property is the durable fix.
+    expect(scroller).toHaveClass('pr-3', '[scrollbar-gutter:stable]')
+
+    // The scroll contract is otherwise unchanged (single-scrollbar AC7):
+    // the tabpanel stays the only inner scroller of the flex-column panel.
+    expect(scroller).toHaveClass('min-h-0', 'flex-1', 'overflow-y-auto')
+  })
 })
 
 describe('Tabs pattern — APG (audit A6)', () => {

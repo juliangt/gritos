@@ -589,6 +589,16 @@ export const QR_CLOSE_ARIA = t('qr.closeAria')
  * Legacy shim (module-load resolution; see the module docblock). */
 export const QR_SCAN_NOTE = t('qr.scanNote')
 
+/** Issue #341 (task 1) — the standard QR view's secondary entry to the
+ * setup step (same dialog). Legacy shim (module-load resolution; see the
+ * module docblock). */
+export const QR_CONFIGURE_BUTTON = t('qr.configureButton')
+
+/** Issue #341 (task 1) — the setup step's visible back control, returning
+ * to the standard QR view (same dialog). Legacy shim (module-load
+ * resolution; see the module docblock). */
+export const QR_BACK_TO_QR = t('qr.backToQr')
+
 // ---------------------------------------------------------------------------
 // Issue #104 phase 4 — the service-worker update toast (App-level, bottom
 // corner): a waiting worker means a deployed new version is ready behind

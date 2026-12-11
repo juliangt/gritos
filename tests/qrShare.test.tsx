@@ -22,8 +22,10 @@ import { buildRoomLink } from '../src/lib/shareLinks'
 import { t } from '../src/i18n/index'
 import type { Room } from '../src/stores/useAppStore'
 import {
+  QR_BACK_TO_QR,
   QR_BUTTON_LABEL,
   QR_CLOSE_ARIA,
+  QR_CONFIGURE_BUTTON,
   QR_DIALOG_LABEL,
   QR_DOWNLOAD_BUTTON,
   QR_SCAN_NOTE,
@@ -50,6 +52,19 @@ import { installFakeTrystero } from './fakeTrystero'
  * Issue #294 (task 6) — sealed rooms: the popover's link (and the QR with
  * it) carries the `s=1` mode marker byte-identically, and the
  * `sidebar.sealedShareCaveat` note line renders for sealed rooms only.
+ *
+ * Issue #341 (task 1) — a secondary «Configure QR» entry next to the
+ * download button switches the SAME dialog (never a nested modal) to the
+ * Setup QR generator (`SetupQrSection` mounted as a step): the dialog is
+ * renamed to `setupQr.heading`, a visible «Back to QR» control returns to
+ * the standard view, focus stays inside the dialog across the toggle, the
+ * Esc/✕/backdrop close discipline holds from the step too, and reopening
+ * the dialog lands on the standard view again (the popover component stays
+ * mounted behind ChatHeader, so the step resets on close).
+ *
+ * Issue #341 (task 3) — the dialog panel (the role="dialog" element)
+ * reserves a scroll gutter for Safari's overlay scrollbars, since the setup
+ * form step can scroll the panel on short viewports.
  */
 
 beforeEach(() => {
@@ -487,5 +502,179 @@ describe('QrSharePopover — sealed rooms (issue #294 task 6)', () => {
     // The whole popover surface spells the name exactly twice: the title
     // and the link's name slot (the canvas label is an attribute, not text).
     expect(dialog.textContent?.split('secreta').length - 1).toBe(2)
+  })
+})
+
+describe('QrSharePopover — Configure QR step (issue #341 task 1)', () => {
+  it('offers a secondary Configure QR entry in the same action row as Download PNG', () => {
+    const dialog = openQrPopover({ name: 'lobby' })
+
+    const configure = within(dialog).getByRole('button', { name: QR_CONFIGURE_BUTTON })
+    // Secondary identity (the outlined-surface variant classes) + the A5
+    // ACTION_AREA ≥40 px hit floor, mirroring the download button's area.
+    expect(configure).toHaveClass('border', 'border-border-strong', 'bg-surface', 'min-h-10')
+    // Same action row as the download primary, immediately next to it.
+    const actionRow = configure.parentElement as HTMLElement
+    expect(within(actionRow).getByRole('button', { name: QR_DOWNLOAD_BUTTON })).toBeInTheDocument()
+    // The setup form stays out of the standard view.
+    expect(within(dialog).queryByLabelText(t('setupQr.roomLabel'))).not.toBeInTheDocument()
+  })
+
+  it('switches the SAME dialog to the Setup QR form (one dialog, renamed, form mounted)', () => {
+    const setupHeading = t('setupQr.heading')
+    const dialog = openQrPopover({ name: 'lobby' })
+    fireEvent.click(within(dialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }))
+
+    // Still exactly one dialog — and it is the SAME DOM node, renamed to
+    // the generator's heading (visible title + accessible name).
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.getByRole('dialog', { name: setupHeading })).toBe(dialog)
+    // Two headings share the wording: the dialog's title row (h2) and the
+    // section's own heading (h3) — SetupQrSection mounts unchanged.
+    expect(within(dialog).getAllByRole('heading', { name: setupHeading })).toHaveLength(2)
+    // The ✕ close stays reachable from the step.
+    expect(within(dialog).getByRole('button', { name: QR_CLOSE_ARIA })).toBeInTheDocument()
+
+    // The generator form is present (its room-name input); the standard QR
+    // view (canvas, link fallback) is gone.
+    expect(within(dialog).getByLabelText(t('setupQr.roomLabel'))).toBeInTheDocument()
+    expect(within(dialog).queryByRole('img', { name: qrCanvasLabel('lobby') })).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(buildRoomLink('lobby'))).not.toBeInTheDocument()
+  })
+
+  it('the back control returns to the standard QR view (canvas + download back, form gone)', () => {
+    const dialog = openQrPopover({ name: 'lobby' })
+    fireEvent.click(within(dialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }))
+    fireEvent.click(within(dialog).getByRole('button', { name: QR_BACK_TO_QR }))
+
+    // Renamed back and fully restored: title, canvas (re-painted on
+    // remount), the download primary and the configure entry, with the
+    // generator form unmounted.
+    expect(within(dialog).getByRole('heading', { name: qrTitleText('lobby') })).toBeInTheDocument()
+    expect(within(dialog).getByRole('img', { name: qrCanvasLabel('lobby') })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: QR_DOWNLOAD_BUTTON })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: QR_CONFIGURE_BUTTON })).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(t('setupQr.roomLabel'))).not.toBeInTheDocument()
+  })
+
+  it('keeps the focus inside the dialog across the step toggle (and back)', () => {
+    const dialog = openQrPopover({ name: 'lobby' })
+    expect(dialog.contains(document.activeElement)).toBe(true)
+
+    // Entering the step: the clicked button unmounts with its view — focus
+    // hands off to the back control instead of falling to <body>.
+    fireEvent.click(within(dialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }))
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: QR_BACK_TO_QR }))
+
+    // Returning: focus hands back to the configure entry.
+    fireEvent.click(within(dialog).getByRole('button', { name: QR_BACK_TO_QR }))
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement).toBe(
+      within(dialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }),
+    )
+  })
+
+  it('Esc, the ✕ and the backdrop all close the dialog from the setup step', () => {
+    const setupHeading = t('setupQr.heading')
+
+    // Esc from the step (the shared document-level trap owns it — the one
+    // dialog closes, with neither name left in the document).
+    const escDialog = openQrPopover({ name: 'lobby' })
+    fireEvent.click(within(escDialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: QR_DIALOG_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: setupHeading })).not.toBeInTheDocument()
+    cleanup()
+
+    // ✕ from the step (the control stays visible in both steps).
+    const closeDialog = openQrPopover({ name: 'lobby' })
+    fireEvent.click(within(closeDialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }))
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: setupHeading })).getByRole('button', {
+        name: QR_CLOSE_ARIA,
+      }),
+    )
+    expect(screen.queryByRole('dialog', { name: setupHeading })).not.toBeInTheDocument()
+    cleanup()
+
+    // Backdrop click from the step (the overlay is the dialog's parent).
+    const backdropDialog = openQrPopover({ name: 'lobby' })
+    fireEvent.click(within(backdropDialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }))
+    const stepDialog = screen.getByRole('dialog', { name: setupHeading })
+    const backdrop = stepDialog.parentElement as HTMLElement
+    fireEvent.mouseDown(backdrop, { target: backdrop })
+    expect(screen.queryByRole('dialog', { name: setupHeading })).not.toBeInTheDocument()
+  })
+
+  it('reopening after closing from the setup step lands on the standard QR view', () => {
+    // One ChatHeader for the whole test: closing the dialog (✕ from the
+    // step) does NOT unmount it, so the popover component survives — the
+    // step reset must happen on close, not rely on a fresh mount.
+    render(<ChatHeader room={room({ name: 'lobby' })} onToggleSidebar={vi.fn()} />)
+    const opener = screen.getByRole('button', { name: QR_BUTTON_LABEL })
+    opener.focus()
+    fireEvent.click(opener)
+    const dialog = screen.getByRole('dialog', { name: QR_DIALOG_LABEL })
+    fireEvent.click(within(dialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }))
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: t('setupQr.heading') })).getByRole('button', {
+        name: QR_CLOSE_ARIA,
+      }),
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    // Same opener button (same ChatHeader mount): the dialog reopens with
+    // the standard view — configure entry present, setup form gone.
+    fireEvent.click(opener)
+    const reopened = screen.getByRole('dialog', { name: QR_DIALOG_LABEL })
+    expect(within(reopened).getByRole('button', { name: QR_CONFIGURE_BUTTON })).toBeInTheDocument()
+    expect(within(reopened).getByRole('img', { name: qrCanvasLabel('lobby') })).toBeInTheDocument()
+    expect(within(reopened).queryByLabelText(t('setupQr.roomLabel'))).not.toBeInTheDocument()
+  })
+})
+
+describe('QrSharePopover — scroll gutter (issue #341 task 3)', () => {
+  it('the dialog panel itself carries the scroll-gutter classes (standard view)', () => {
+    // The panel IS the role="dialog" element (Modal puts the role on the
+    // panel div). The setup form step can scroll this panel on short
+    // viewports through the Modal panel's own overflow, so it reserves the
+    // same gutter as the settings tabpanel: the default `p-4` already
+    // clears the ~10-15 px overlay-scrollbar hit region (the older-Safari
+    // padding fallback) and the literal `[scrollbar-gutter:stable]` class
+    // is the durable fix.
+    const dialog = openQrPopover({ name: 'lobby' })
+    expect(dialog).toHaveClass('p-4', '[scrollbar-gutter:stable]')
+
+    // Passing className makes Modal DROP its default panel styling, so the
+    // string must replicate the default look verbatim; the entrance class,
+    // the 90dvh cap, the internal scroll and the elevation shadow still
+    // come from Modal's shared prefix.
+    expect(dialog).toHaveClass(
+      'w-full',
+      'max-w-sm',
+      'rounded-lg',
+      'border',
+      'border-border-strong',
+      'bg-surface',
+      'outline-none',
+    )
+    expect(dialog).toHaveClass(
+      'gritos-modal-in',
+      'max-h-[90dvh]',
+      'overflow-y-auto',
+      'shadow-elevated-lg',
+    )
+  })
+
+  it('the gutter survives the setup step (the view that can scroll)', () => {
+    // Same dialog node, same panel classes — the step toggle only swaps the
+    // content, and the setup form is the tall content that motivated the
+    // gutter.
+    const dialog = openQrPopover({ name: 'lobby' })
+    fireEvent.click(within(dialog).getByRole('button', { name: QR_CONFIGURE_BUTTON }))
+
+    expect(screen.getByRole('dialog', { name: t('setupQr.heading') })).toBe(dialog)
+    expect(dialog).toHaveClass('p-4', '[scrollbar-gutter:stable]')
   })
 })

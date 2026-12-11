@@ -1169,9 +1169,14 @@ export const es: Translations = {
   'qr.closeAria': 'Cerrar el código QR',
   'qr.scanNote':
     'Apunta la cámara de otro móvil a este código para entrar en la sala. Solo funciona dentro de esta misma app.',
+  // Issue #341 (task 1) — the configure-QR step of the room QR dialog: the
+  // entry to the setup form and its way back, inside the same dialog.
+  'qr.configureButton': 'Configurar QR',
+  'qr.backToQr': 'Volver al QR',
 
   // -------------------------------------------------------------------------
-  // setupQr — Settings → Network setup-link & QR generator (issue #279).
+  // setupQr — setup-link & QR generator, mounted as the room QR dialog's
+  // «Configure QR» step (issue #279; moved out of Settings in issue #341).
   // Tuteo throughout; relay stays the loanword; room is always «sala».
   // -------------------------------------------------------------------------
 
