@@ -196,10 +196,13 @@ describe('DM view (RF-04)', () => {
     expect(textarea).toHaveValue('')
   })
 
-  // Issue #96 — the TTL selector lives in the shared composer, so the DM
-  // view offers it too and threads the pick into sendDm.
+  // Issue #96 — the TTL picker lives in the shared composer, so the DM
+  // view offers it too and threads the pick into sendDm. Issue #349
+  // (task 2) — the picker is collapsed by default: the trigger reveals the
+  // select before the pick.
   it('sends the picked ttl with the DM through the manager bridge', () => {
     render(<ChatLayout />)
+    fireEvent.click(screen.getByRole('button', { name: 'Message expiry' }))
     fireEvent.change(screen.getByRole('combobox', { name: TTL_SELECT_LABEL }), {
       target: { value: '30' },
     })

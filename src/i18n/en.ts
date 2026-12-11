@@ -945,6 +945,15 @@ export const en = {
   'chat.markdownHelpBreak': 'Starts a new line',
 
   /**
+   * Issue #349 (task 2) — the composer's collapsible TTL picker: the timer
+   * icon button that reveals the native expiry select (accessible name and
+   * tooltip are the same phrase). The wording reuses the revealed select's
+   * own `common.ttlSelectLabel` vocabulary, so the trigger and the control
+   * it opens can never disagree.
+   */
+  'chat.ttlToggle': 'Message expiry',
+
+  /**
    * Audit D13 — accessible name of the composer's @-mention popup (the
    * second inline listbox: the slash-popup pattern over the conversation
    * roster — the room's peers or the DM peer; never the user's own nick).

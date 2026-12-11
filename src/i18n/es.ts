@@ -741,6 +741,13 @@ export const es: Translations = {
   'chat.markdownHelpMention': 'Resalta a esa persona',
   'chat.markdownHelpBreak': 'Empieza una línea nueva',
 
+  // Issue #349 (task 2) — the composer's collapsible TTL picker: the timer
+  // icon button that reveals the native expiry select (accessible name and
+  // tooltip are the same phrase). The wording reuses the revealed select's
+  // own `common.ttlSelectLabel` vocabulary, so the trigger and the control
+  // it opens can never disagree.
+  'chat.ttlToggle': 'Caducidad del mensaje',
+
   // Auditoría D13 — nombre accesible del popup de menciones del compositor
   // (el segundo listbox en línea: el patrón del popup de comandos sobre el
   // roster de la conversación — los pares de la sala o el par del DM; nunca
