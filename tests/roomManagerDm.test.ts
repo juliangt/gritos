@@ -77,10 +77,14 @@ function flushMicrotasks(): Promise<void> {
  * default followed during the issue #361 dry-runs (CI runs 48888207333
  * and 48890165870 — the release pipeline runs the suite twice per
  * release, doubling the exposure), and two further undershoots of the
- * 75 s default right after (CI runs 48893636497 and 48894256783), so the
- * default is now 150 s with the flip tests' per-test timeouts raised to
- * 300 s to match — slower red, never false-red. */
-function until(cond: () => boolean, timeoutMs = 150_000): Promise<void> {
+ * 75 s default right after (CI runs 48893636497 and 48894256783). The
+ * 150 s default still failed the v1.1.5 deploy gate: issue #379 pinned
+ * the real cause — the flip fired from the ephkeys fingerprint's tail
+ * while the identity fingerprint was still hashing, parking the queued
+ * flush with no future hook, a wait no budget can fix. With the keys
+ * tail's retry in place the chain always converges, so the default is
+ * back to a tight 15 s (per-test overrides to 60 s). */
+function until(cond: () => boolean, timeoutMs = 15_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   return new Promise((resolve, reject) => {
     const tick = (): void => {
@@ -1167,7 +1171,51 @@ describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
     room.receive('receipt', { ids: [queuedRow?.id] }, A.id)
     expect(dmChannel(A.id).messages.find((m) => m.id === queuedRow?.id)?.status).toBe('delivered')
     expect(manager.unackedCountsForTests().dms).toBe(0)
-  }, 300_000)
+  }, 60_000)
+
+  it('the queued-DM flip converges when the identity fingerprint lands AFTER the ephemeral one (issue #379)', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    const first = await manager.sendDm(A.id, 'primero')
+    expect(first).not.toBeNull()
+    room.receive('receipt', { ids: [first?.id] }, A.id)
+
+    room.peerLeave(A.id)
+    await flushMicrotasks()
+    expect(await manager.sendDm(A.id, 'tarde')).toBeNull()
+    const messages = dmChannel(A.id).messages
+    const queuedRow = messages[messages.length - 1]
+    expect(queuedRow).toMatchObject({ queued: true })
+    expect(manager.unackedCountsForTests().dms).toBe(1)
+
+    // The issue #379 race, forced deterministically: trigger (c)'s pass
+    // fires from the EPHKEYS fingerprint's async tail (the compat hook),
+    // but the queued flush also needs the IDENTITY fingerprint — read by
+    // the transport's peerIdentityKey — whose hash tail never hooked the
+    // engine. Announcing ephkeys BEFORE keys makes the ephemeral hash
+    // complete first (completion follows submission for the two concurrent
+    // 65-byte digests), so the flip's pass runs while the identity
+    // fingerprint is still hashing: flushQueuedDm's re-guard silently
+    // parked the entry and no hook ever fired again — the wait below could
+    // never converge, at any budget. The engine must converge from
+    // whichever announce tail lands last; the same inversion is drawn in
+    // production whenever the two hashes complete out of order under load.
+    room.peerJoin(A.id)
+    room.receive('presence', { nick: 'zorro-bravo', fp: A.fingerprint }, A.id)
+    room.receive('ephkeys', A.ephRawKey, A.id)
+    room.receive('keys', A.rawPublicKey, A.id)
+
+    await until(() => dmSends(room).length >= 2)
+    const sent = dmSends(room)[1]
+    expect(sent?.options).toEqual({ target: A.id })
+    expect((sent?.data as Envelope).id).toBe(queuedRow?.id)
+    expect(dmChannel(A.id).messages.find((m) => m.id === queuedRow?.id)).toMatchObject({
+      queued: false,
+      status: 'sent',
+    })
+  }, 60_000)
 
   it('a sent-but-unacked DM is resent DIRECTED on the availability flip — verbatim, ≤ 3 attempts, then silent', async () => {
     await manager.ensureSessionIdentity()
@@ -1202,7 +1250,7 @@ describe('bounded resend engine (issue #301, task 3 — DM scope)', () => {
     expect(dmSends(room)).toHaveLength(3) // exhausted: no further resends
     expect(manager.unackedCountsForTests().dms).toBe(0)
     expect(dmChannel(A.id).messages[0]?.status).toBe('sent') // the honest ✓
-  }, 300_000)
+  }, 60_000)
 
   it('teardown prunes DM entries of peers left unreachable; a peer in another room keeps them', async () => {
     await manager.ensureSessionIdentity()
