@@ -20,6 +20,14 @@ import { useSettingsStore } from '../src/stores/useSettingsStore'
  * mode flips the badge. The derivation's defensive invariant (sealed wins
  * even if `hasPassword` were somehow true — sealed rooms have NO password
  * per issue #294) is pinned through the render too.
+ *
+ * Issue #396 (task 3) — the badge was reported as too small to be noticed,
+ * so it is enlarged (mode glyph + semibold word, same a11y contract) and a
+ * persistent one-line legend renders as the header's LAST full-width row,
+ * stating the mode and its honest meaning (a status line, not a banner —
+ * always visible, no dismissal). The legend derives from the SAME `mode`,
+ * so the precedence rule is pinned for the pair, and the no-room branch
+ * renders neither.
  */
 
 beforeEach(() => {
@@ -61,6 +69,14 @@ const PUBLIC_TITLE = 'Anyone who knows or guesses the name can join.'
 const PRIVATE_TITLE =
   'Messages travel encrypted under a password — only people who entered it can read them.'
 const SEALED_TITLE = 'The room is findable by name; the messages stay sealed under the password.'
+
+// Issue #396 (task 3) — the legend sentences, pinned by their en values
+// (the same strings the i18nSpanish suite freezes on the es side).
+const PUBLIC_LEGEND = 'This room is public: anyone who knows or guesses its name can join.'
+const PRIVATE_LEGEND =
+  'This room is private: messages travel encrypted under the password — only people who entered it can read them.'
+const SEALED_LEGEND =
+  'This room is sealed: the room is findable by name, messages stay sealed under the passphrase.'
 
 describe('ChatHeader — room-mode badge (issue #386, task 6)', () => {
   it('a public room shows the public word with its honest tooltip, in the title row', () => {
@@ -153,5 +169,91 @@ describe('ChatHeader — room-mode badge (issue #386, task 6)', () => {
     const lock = screen.getByRole('img', { name: 'Encrypted room' })
     expect(lock).toHaveAttribute('title', 'Password-protected room')
     expect(lock.closest('h1')).toBe(screen.getByRole('heading', { level: 1 }))
+  })
+
+  it('the badge is enlarged (issue #396, task 3): a mode glyph + semibold word, guards intact', () => {
+    render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
+
+    const badge = screen.getByText('Public')
+    // The word-only pill was reported as too small to be noticed: the badge
+    // now leads with the mode's glyph (a decorative aria-hidden svg — the
+    // accessible name stays the honest title on the span) and the word
+    // renders semibold. Still a calm pill, still untruncatable: the B1
+    // guards (the TITLE yields, never the badge) are untouched.
+    expect(badge.querySelector('svg')).not.toBeNull()
+    expect(badge).toHaveClass('font-semibold')
+    expect(badge).toHaveClass('shrink-0', 'whitespace-nowrap')
+    expect(screen.getByRole('img', { name: PUBLIC_TITLE })).toBe(badge)
+  })
+})
+
+describe('ChatHeader — room-mode legend (issue #396, task 3)', () => {
+  it('a public room renders the public legend sentence under the header', () => {
+    render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
+
+    const legend = screen.getByText(PUBLIC_LEGEND)
+    expect(legend).toBeInTheDocument()
+    expect(screen.queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
+    expect(screen.queryByText(SEALED_LEGEND)).not.toBeInTheDocument()
+  })
+
+  it('a password room renders the private legend sentence', () => {
+    render(<ChatHeader room={room({ hasPassword: true })} onToggleSidebar={vi.fn()} />)
+
+    expect(screen.getByText(PRIVATE_LEGEND)).toBeInTheDocument()
+    expect(screen.queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
+    expect(screen.queryByText(SEALED_LEGEND)).not.toBeInTheDocument()
+  })
+
+  it('a sealed room renders the sealed legend sentence', () => {
+    render(<ChatHeader room={room({ sealed: true })} onToggleSidebar={vi.fn()} />)
+
+    expect(screen.getByText(SEALED_LEGEND)).toBeInTheDocument()
+    expect(screen.queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
+    expect(screen.queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
+  })
+
+  it('the legend follows the roomModeBadge precedence: malformed sealed+password reads sealed, never private', () => {
+    // Same defensive invariant as the badge (issue #294: sealed rooms have
+    // NO password) — the legend derives from the SAME `mode` value, so the
+    // precedence falls out automatically and the two can never disagree.
+    render(<ChatHeader room={room({ sealed: true, hasPassword: true })} onToggleSidebar={vi.fn()} />)
+
+    expect(screen.getByText(SEALED_LEGEND)).toBeInTheDocument()
+    expect(screen.queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
+    expect(screen.queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
+    expect(screen.getByText('Sealed')).toBeInTheDocument()
+  })
+
+  it('the legend is a full-width header row AFTER the status group, calm status-line styling', () => {
+    render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
+
+    const header = screen.getByRole('banner')
+    const legend = screen.getByText(PUBLIC_LEGEND)
+    // A direct child of the header, on its own full-width flex line
+    // (`basis-full`), sharing the status group's `order-last`: with the
+    // shared order value the DOM order decides the tie, and the legend is
+    // the header's LAST child — so it renders AFTER the B1 status row on
+    // phones and after the single §10.1 row at ≥640 px.
+    expect(legend.parentElement).toBe(header)
+    expect(legend).toHaveClass('order-last', 'basis-full')
+    const statusGroup = screen.getByText('Connected · 2 people with you').closest('div')
+    expect(statusGroup).not.toBeNull()
+    const children = Array.from(header.children)
+    expect(children.indexOf(legend)).toBeGreaterThan(children.indexOf(statusGroup as Element))
+
+    // STATUS LINE, not banner: the header status' calm muted text, no
+    // dismissal control, no alert vocabulary in the styling.
+    expect(legend).toHaveClass('text-xs', 'text-muted')
+    expect(legend.className).not.toMatch(/danger|warning|success|accent/)
+  })
+
+  it('with no active room the legend is gone too (the gritos h1 branch)', () => {
+    render(<ChatHeader room={null} onToggleSidebar={vi.fn()} />)
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('gritos')
+    expect(screen.queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
+    expect(screen.queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
+    expect(screen.queryByText(SEALED_LEGEND)).not.toBeInTheDocument()
   })
 })

@@ -695,6 +695,22 @@ export const es: Translations = {
     'Los mensajes viajan cifrados bajo una contraseña — solo las personas que la introdujeron pueden leerlos.',
   'chat.modeBadgeSealedTitle': 'La sala se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
 
+  // Issue #396 (task 3) — the persistent one-line mode legend under the
+  // header (the #386 badge was reported as too small to be noticed): each
+  // sentence names the mode AND states its honest meaning — the same
+  // contracts the `chat.modeBadge*Title` tooltips carry, made a visible
+  // line. A status line, not a banner: always visible while a room is
+  // active, no dismissal, calm register. The es voice keeps «sala»
+  // everywhere and «contraseña» for BOTH secret kinds (the sealed
+  // passphrase row's reuse rule: one concept, one word), matching the
+  // titles above; estar for the sealed state (the sealedDeepLinkPrompt
+  // voice: «están sellados»).
+  'chat.modeLegendPublic': 'Esta sala es pública: cualquier persona que conozca o adivine su nombre puede entrar.',
+  'chat.modeLegendPrivate':
+    'Esta sala es privada: los mensajes viajan cifrados bajo la contraseña — solo las personas que la introdujeron pueden leerlos.',
+  'chat.modeLegendSealed':
+    'Esta sala está sellada: se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
+
   // Phase 3 — the header/composer inline chrome.
 
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',

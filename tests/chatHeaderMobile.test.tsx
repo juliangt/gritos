@@ -14,7 +14,10 @@ import { useSettingsStore } from '../src/stores/useSettingsStore'
  * two rows (title + actions above, a full-width status row below), the
  * status text yields last (it wraps on phones and only truncates at ≥640
  * px), and the icon buttons grow ≥40×40 px touch targets without enlarging
- * their glyphs. Audit E1 — the separate peer-count element is gone in EVERY
+ * their glyphs. Issue #396 (task 3) — the mode legend joins the same
+ * full-width mechanics (`order-last basis-full`, DOM-last → rendered after
+ * the status row), and the enlarged mode badge keeps its B1 guards. Audit
+ * E1 — the separate peer-count element is gone in EVERY
  * viewport (the §10.3 status text already carries the count) and the
  * tracker-error header shows the short label while the dot keeps the full
  * §10.3 sentence in its tooltip/accessible name.
@@ -168,6 +171,37 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
     expect(screen.getByRole('button', { name: 'Settings' })).toHaveClass(
       'max-sm:min-h-10',
       'max-sm:min-w-10',
+    )
+  })
+
+  it('carries the mode legend as a full-width row after the status row; the enlarged badge stays intact (issue #396, task 3)', () => {
+    render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
+
+    // Row 3 — the legend rides the SAME full-width mechanics as the B1
+    // status row (`order-last basis-full`): with the shared order value the
+    // DOM order decides the tie, and the legend is the header's last child,
+    // so on phones it lands AFTER the status row and never breaks the B1
+    // two-row wrap.
+    const header = screen.getByRole('banner')
+    const statusGroup = screen.getByText('Connected · 2 people with you').closest('div')
+    expect(statusGroup).not.toBeNull()
+    const legend = screen.getByText(
+      'This room is public: anyone who knows or guesses its name can join.',
+    )
+    expect(legend.parentElement).toBe(header)
+    expect(legend).toHaveClass('order-last', 'basis-full')
+    const children = Array.from(header.children)
+    expect(children.indexOf(legend)).toBeGreaterThan(children.indexOf(statusGroup as Element))
+
+    // The enlarged badge stays in the B1 title row, intact: glyph +
+    // semibold word, still untruncatable (the title yields, never the
+    // badge), still carrying the honest contract as its accessible name.
+    const badge = screen.getByText('Public')
+    expect(badge.querySelector('svg')).not.toBeNull()
+    expect(badge).toHaveClass('font-semibold', 'shrink-0', 'whitespace-nowrap')
+    expect(badge).toHaveAttribute('title', 'Anyone who knows or guesses the name can join.')
+    expect(screen.getByRole('img', { name: 'Anyone who knows or guesses the name can join.' })).toBe(
+      badge,
     )
   })
 })

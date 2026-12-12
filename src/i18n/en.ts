@@ -878,6 +878,22 @@ export const en = {
   'chat.modeBadgeSealedTitle': 'The room is findable by name; the messages stay sealed under the password.',
 
   /**
+   * Issue #396 (task 3) — the persistent one-line mode legend under the
+   * header (the #386 badge was reported as too small to be noticed): each
+   * sentence names the mode AND states its honest meaning — the same
+   * contracts the `chat.modeBadge*Title` tooltips carry, spelled out as a
+   * visible line. A status line, not a banner: always visible while a room
+   * is active, no dismissal, calm wording. The legend derives from the same
+   * `roomModeBadge` precedence as the badge (sealed beats a malformed
+   * `hasPassword` marker), so the two can never disagree.
+   */
+  'chat.modeLegendPublic': 'This room is public: anyone who knows or guesses its name can join.',
+  'chat.modeLegendPrivate':
+    'This room is private: messages travel encrypted under the password — only people who entered it can read them.',
+  'chat.modeLegendSealed':
+    'This room is sealed: the room is findable by name, messages stay sealed under the passphrase.',
+
+  /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +
    * DmHeader twin), share affordance (issue #41), room-status dot a11y
    * labels (§10.1), the composer (RF-03), the password-recovery offer
