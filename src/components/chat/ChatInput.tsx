@@ -309,14 +309,13 @@ export function ChatInput(props: {
    */
   board?: { open: boolean; onToggle: () => void }
   /**
-   * Issue #391 (task 2) — observer for the task-3 hand-off seam: fires with
-   * the EXACT File stored in the `pendingVoiceFile` state the moment the
-   * preview's Send runs (the state write and this call are one atomic step
-   * in the same handler). Production mounts never pass it — ChatLayout
-   * wires none, and nothing in this task renders from the state — so the
-   * suite uses it to pin the hand-off's File (name pattern, mime, size)
-   * without inventing UI for the not-yet-wired dialog. Task 3 may drop it
-   * once FileSendDialog consumes the state directly.
+   * Issue #391 (task 2) — observer for the hand-off: fires with the EXACT
+   * File stored in the `pendingVoiceFile` state the moment the preview's
+   * Send runs (the state write and this call are one atomic step in the
+   * same handler). Task 3 wired the consumer (FileSendDialog preloaded via
+   * `presetFile`); the observer stays as a parallel pin — production
+   * mounts never pass it (ChatLayout wires none), so it serves observers
+   * and the suite's hand-off assertions.
    */
   onPendingVoiceFile?: (file: File) => void
 }) {
@@ -385,12 +384,15 @@ export function ChatInput(props: {
   // never touches storage; the recording bar replaces the composer while
   // `recording`, the preview bar while `preview`.
   const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'preview'>('idle')
-  // Issue #391 (task 3 seam) — the finalized voice clip as a File, stored
-  // by the preview's Send for the pre-send dialog flow task 3 wires
-  // (FileSendDialog preloaded with it). Task 2 only WRITES the state and
-  // returns the composer to rest, so the read side stays unbound until
-  // task 3 binds it (noUnusedLocals would flag a dangling value).
-  const [, setPendingVoiceFile] = useState<File | null>(null)
+  // Issue #391 (task 3) — the finalized voice clip as a File, stored by the
+  // preview's Send and consumed by the dialog wiring below: the pre-send
+  // dialog opens preloaded with it (`presetFile` — the picker hidden,
+  // everything else the standard consent flow). Cancel discards it (the
+  // composer owns the clip blob; the preview URL already died with the
+  // preview bar), a successful send closes the dialog through the same
+  // `onClose` seam, and a conversation switch clears it in the lifecycle
+  // cleanup above. Memory-only, like every composer affordance.
+  const [pendingVoiceFile, setPendingVoiceFile] = useState<File | null>(null)
   // The preview payload: the resolved clip plus its temporary object URL
   // (playback only — NEVER persisted; revoked the moment the preview bar
   // closes, on every exit path, including a conversation switch/unmount).
@@ -843,8 +845,9 @@ export function ChatInput(props: {
    * File from the clip (named by the issue's `gritos-voice-…` scheme with
    * the probe's extension — mime and extension travel together from the
    * probe, so the name always matches the recorded mime), stores it in
-   * `pendingVoiceFile` and returns the composer to rest. Task 3 renders
-   * FileSendDialog from that state; nothing else happens here.
+   * `pendingVoiceFile` and returns the composer to rest. The dialog wiring
+   * renders FileSendDialog preloaded from that state; nothing else happens
+   * here (the observer, when wired, mirrors the same atomic write).
    */
   const sendVoiceNote = () => {
     if (voicePreview === null) return
@@ -989,11 +992,31 @@ export function ChatInput(props: {
   // Issue #103 phase 4 — the file dialog mounts for the active mode: room
   // mode offers the connected-peer selector and the room/public encryption
   // notice, DM mode fixes the recipient and always announces the DM key.
+  // Issue #391 (task 3) — the SAME two mode instances host the voice-note
+  // hand-off: while `pendingVoiceFile` holds a clip, the dialog is open
+  // preloaded with it (`presetFile`; the attach flow keeps it undefined and
+  // keeps its picker). Cancel and send-refusal close it and clear the
+  // hand-off state — the preset is discarded by its OWNER here (the clip
+  // blob dies with the state; the preview URL was already revoked when the
+  // preview bar closed, so the dialog does no URL work) — and a send flows
+  // through the SAME `onSend` seam, so the receiver's consent experience is
+  // byte-for-byte the standard flow. The manual-DM impossibility, asserted:
+  // the mic is gated by `fileSendsAllowed` (task 2 — a manual channel has
+  // no file host), so `pendingVoiceFile` can never be SET there; the
+  // `voicePreset` guard re-checks it at the render level, so even state set
+  // out of band renders no preset dialog on a manual channel (and the
+  // attach path cannot open one there either — its button is hidden).
+  const voicePreset = fileSendsAllowed ? pendingVoiceFile : null
+  const voiceDialogOpen = voicePreset !== null
   const fileDialog =
     room !== undefined ? (
       <FileSendDialog
-        open={fileDialogOpen}
-        onClose={() => setFileDialogOpen(false)}
+        open={fileDialogOpen || voiceDialogOpen}
+        presetFile={voicePreset ?? undefined}
+        onClose={() => {
+          setFileDialogOpen(false)
+          setPendingVoiceFile(null)
+        }}
         roomId={room.id}
         peers={room.peers}
         encryptedRoom={room.hasPassword}
@@ -1001,8 +1024,12 @@ export function ChatInput(props: {
       />
     ) : dm !== undefined ? (
       <FileSendDialog
-        open={fileDialogOpen}
-        onClose={() => setFileDialogOpen(false)}
+        open={fileDialogOpen || voiceDialogOpen}
+        presetFile={voicePreset ?? undefined}
+        onClose={() => {
+          setFileDialogOpen(false)
+          setPendingVoiceFile(null)
+        }}
         dmPeer={{ peerId: dm.peerId, nickname: dm.peerNick ?? dm.peerId }}
         onSend={(peerId, file) => fileTransfers.sendDmFile(peerId, file)}
       />

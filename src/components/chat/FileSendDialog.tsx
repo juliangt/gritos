@@ -26,7 +26,9 @@ import { FileHashLine } from './FileTransferCards'
  * wording and the dialog stays open to correct the pick. Cancel, Esc and the
  * backdrop all close without sending anything. Manual (trackerless) DM
  * channels never open this dialog: the file engine rides Trystero rooms only
- * (issue #97 separation).
+ * (issue #97 separation). Issue #391 (task 3) — the dialog can also open
+ * PRELOADED (`presetFile`, the composer's voice-note hand-off): the picker
+ * is hidden and every other disclosure runs on the preset as on a pick.
  */
 export function FileSendDialog(props: {
   open: boolean
@@ -44,9 +46,29 @@ export function FileSendDialog(props: {
   encryptedRoom?: boolean
   /** DM mode: the fixed recipient; no selector, DM-key notice. */
   dmPeer?: { peerId: string; nickname: string }
+  /**
+   * Issue #391 (task 3) — a pre-chosen file (the composer's voice-note
+   * hand-off): when present at open, the dialog initializes with it and the
+   * picker is HIDDEN — the clip is already chosen, and a picker inside the
+   * voice-note flow would invite replacing a recorded take with a random
+   * file. Everything else is identical: the meta line, the SHA-256 hash
+   * preview, the encryption notice, the recipient scope and the send gate
+   * run on the preset exactly as on a picked file. The dialog only RENDERS
+   * the preset; its OWNER (the composer, which owns the clip blob) discards
+   * it via `onClose`.
+   */
+  presetFile?: File
 }) {
   const t = useT()
-  const [file, setFile] = useState<File | null>(null)
+  const [pickedFile, setPickedFile] = useState<File | null>(null)
+  // Issue #391 (task 3) — the effective file: the dialog's own pick, or —
+  // when no pick has been made — the preset the caller handed in at open
+  // (the voice-note clip). The preset is RENDERED, never owned: no dialog
+  // state holds it and no effect seeds it, so the fresh-decision reset
+  // below needs no preset-specific handling — the owner discards the
+  // preset through `onClose` (clearing the prop), and its absence falls
+  // back to the plain null.
+  const file = pickedFile ?? props.presetFile ?? null
   const [refusal, setRefusal] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [peerId, setPeerId] = useState<string | null>(props.peers?.[0]?.id ?? null)
@@ -59,7 +81,7 @@ export function FileSendDialog(props: {
   // here, so resetting on close is complete without an open-transition
   // effect.
   const resetAndClose = () => {
-    setFile(null)
+    setPickedFile(null)
     setRefusal(null)
     setSending(false)
     setHash(null) // issue #299 — the preview hash dies with the dialog
@@ -131,25 +153,30 @@ export function FileSendDialog(props: {
 
       {/* The picker rides first (the meta below appears once a file is
           chosen); the input is sr-only and the styled label is the
-          affordance — keyboard users reach the real input directly. */}
-      <label className="mt-3 flex cursor-pointer items-center justify-center rounded-md border border-dashed border-border-strong px-3 py-3 text-sm hover:border-accent">
-        <input
-          type="file"
-          aria-label={t('files.pickLabel')}
-          className="sr-only"
-          onChange={(event) => {
-            const chosen = event.target.files?.[0]
-            if (chosen !== undefined) {
-              setFile(chosen)
-              setRefusal(null)
-              setHash(null) // issue #299 — a re-pick restarts the digest
-            }
-            // Picking the same file again must re-fire the change.
-            event.target.value = ''
-          }}
-        />
-        <span aria-hidden="true">{t('files.pickLabel')}</span>
-      </label>
+          affordance — keyboard users reach the real input directly.
+          Issue #391 (task 3) — a preset hand-off renders NO picker: the
+          clip is already chosen, and a picker inside the voice-note flow
+          would invite replacing a recorded take with a random file. */}
+      {props.presetFile === undefined && (
+        <label className="mt-3 flex cursor-pointer items-center justify-center rounded-md border border-dashed border-border-strong px-3 py-3 text-sm hover:border-accent">
+          <input
+            type="file"
+            aria-label={t('files.pickLabel')}
+            className="sr-only"
+            onChange={(event) => {
+              const chosen = event.target.files?.[0]
+              if (chosen !== undefined) {
+                setPickedFile(chosen)
+                setRefusal(null)
+                setHash(null) // issue #299 — a re-pick restarts the digest
+              }
+              // Picking the same file again must re-fire the change.
+              event.target.value = ''
+            }}
+          />
+          <span aria-hidden="true">{t('files.pickLabel')}</span>
+        </label>
+      )}
 
       {file !== null && (
         <p data-testid="file-meta-line" className="mt-2 text-sm">
