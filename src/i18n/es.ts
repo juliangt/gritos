@@ -832,6 +832,26 @@ export const es: Translations = {
   'chat.linkedPublicJoinOpenForm': 'Formulario con contraseña',
   'chat.linkedPublicJoinDismiss': 'Descartar el aviso de sala pública',
 
+  // Issue #396 (task 2) — el aviso de coexistencia del mismo nombre: una
+  // entrada CON clave (contraseña o sellada) se resolvió mientras seguía
+  // activa una sala pública del mismo nombre, así que la sesión tiene dos
+  // salas cuyas filas de la barra lateral se leen igual. Una frase serena
+  // que enuncia el hecho y la salida ({name} lleva el nombre compartido,
+  // la interpolación de `chat.roomFeedLabel`; {mode} reutiliza la palabra
+  // del distintivo de cabecera `chat.modeBadge*` para la sala con clave
+  // activa): `sameNameTwinLeave` es la etiqueta visible del botón de
+  // abandono (verbo primero; el clic es la acción explícita — la salida
+  // nunca es automática), `sameNameTwinLeaveAria` su nombre accesible y
+  // `sameNameTwinDismiss` el del botón de descarte (el molde de
+  // `common.dismissNotice`, especializado, como
+  // `chat.linkedPublicJoinDismiss`). «Abandonar» como
+  // `sidebar.leaveRoom`. Tuteo.
+  'chat.sameNameTwinBanner':
+    'Estás en dos salas llamadas #{name}: esta es {mode}; la otra es la pública en la que entraste antes.',
+  'chat.sameNameTwinLeave': 'Abandonar la sala pública #{name}',
+  'chat.sameNameTwinLeaveAria': 'Abandonar la sala pública #{name}',
+  'chat.sameNameTwinDismiss': 'Descartar el aviso de salas del mismo nombre',
+
   'chat.roomFeedLabel': 'Mensajes en #{name}',
 
   // Audit E9 — the empty-layout state is actionable: this muted hint sits

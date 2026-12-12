@@ -133,4 +133,25 @@ describe('UI state persistence (§8.2 gritos:ui)', () => {
     // Back to expanded for other suites sharing this module instance.
     fresh.getState().toggleSidebar()
   })
+
+  it('keeps the session-only seams out of gritos:ui (issue #396, task 2)', () => {
+    // The same-name coexistence seam is memory-only, the `linkedPublicJoin`
+    // discipline verbatim (`partialize` keeps only `sidebarCollapsed`): it
+    // describes a transient overlap of this page's rooms, so arming it must
+    // not leak anything into the persisted envelope — a reload starts with
+    // no overlap warning, and the next keyed join re-arms it if true.
+    useUiStore.getState().armSameNamePublicTwin('lobby', 'room-x')
+    expect(useUiStore.getState().sameNamePublicTwin).toEqual({
+      name: 'lobby',
+      publicRoomId: 'room-x',
+    })
+    // The persist write fired (every set does): the envelope stays
+    // sidebarCollapsed-only, mirroring the live flag whatever the suites
+    // before this one left it at.
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+    useUiStore.getState().clearSameNamePublicTwin()
+    expect(useUiStore.getState().sameNamePublicTwin).toBeNull()
+  })
 })

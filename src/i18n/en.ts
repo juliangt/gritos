@@ -1048,6 +1048,28 @@ export const en = {
   'chat.linkedPublicJoinOpenForm': 'Password join form',
   'chat.linkedPublicJoinDismiss': 'Dismiss the public-room notice',
 
+  /**
+   * Issue #396 (task 2) — the same-name coexistence hint: a KEYED join
+   * (password or sealed) resolved while an ACTIVE PUBLIC room of the same
+   * name stayed joined, so the session holds two same-named rooms whose
+   * sidebar rows read identically. One calm sentence naming the fact and
+   * the way out ({name} carries the shared normalized name, the
+   * `chat.roomFeedLabel` interpolation; {mode} reuses the header badge's
+   * `chat.modeBadge*` word for the ACTIVE keyed room, so the banner and the
+   * badge it sits under can never disagree): `sameNameTwinLeave` is the
+   * leave button's visible label (verb-first; the click is the explicit
+   * user action — the leave is never automatic), `sameNameTwinLeaveAria`
+   * its accessible name (spells out which room the press exits),
+   * `sameNameTwinDismiss` the ✕'s accessible name and tooltip (the
+   * `common.dismissNotice` mold, specialized, like
+   * `chat.linkedPublicJoinDismiss`).
+   */
+  'chat.sameNameTwinBanner':
+    'You are in two rooms named #{name}: this one is {mode}; the other is the public one joined earlier.',
+  'chat.sameNameTwinLeave': 'Leave public #{name}',
+  'chat.sameNameTwinLeaveAria': 'Leave the public room #{name}',
+  'chat.sameNameTwinDismiss': 'Dismiss the same-name room notice',
+
   /** Room feed accessible name (MessageFeed label; {name} stays literal). */
   'chat.roomFeedLabel': 'Messages in #{name}',
 

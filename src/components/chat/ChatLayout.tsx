@@ -11,6 +11,7 @@ import { IceBlockedBanner } from './IceBlockedBanner'
 import { DirectModeBanner } from './DirectModeBanner'
 import { RoomModeMismatchBanner } from './RoomModeMismatchBanner'
 import { LinkedPublicJoinBanner } from './LinkedPublicJoinBanner'
+import { SameNameTwinBanner } from './SameNameTwinBanner'
 import { JoinRoomPopover } from '../sidebar/JoinRoomPopover'
 import { DmHeader } from '../dm/DmHeader'
 import { ManualDmWizard } from '../dm/ManualDmWizard'
@@ -58,11 +59,12 @@ import {
   setupPayloadToSettingsPatch,
   type SetupPayload,
 } from '../../lib/setupLinks'
-import { joinRoom, requestHistory, answerHistoryRequest } from '../../lib/p2p/roomManager'
+import { joinRoom, leaveRoom, requestHistory, answerHistoryRequest } from '../../lib/p2p/roomManager'
 import { dmFeedLabel } from '../../lib/feed'
 import { disambiguatedNickname } from '../../lib/nickname'
 import {
   SUGGESTED_ROOMS,
+  roomModeBadge,
   sealedWrongPassphraseHintVisible,
   switcherEntries,
 } from '../../lib/rooms'
@@ -399,6 +401,12 @@ export function ChatLayout() {
   const linkedPublicJoin = useUiStore((state) => state.linkedPublicJoin)
   const armLinkedPublicJoin = useUiStore((state) => state.armLinkedPublicJoin)
   const clearLinkedPublicJoin = useUiStore((state) => state.clearLinkedPublicJoin)
+  // Issue #396 (task 2) — the same-name coexistence seam (see the store
+  // field): armed by the shared joinRoomFocused seam when a keyed join
+  // overlapped an active public room of the same name, read here for the
+  // banner; the leave/dismiss actions clear it (one-shot per overlap).
+  const sameNamePublicTwin = useUiStore((state) => state.sameNamePublicTwin)
+  const clearSameNamePublicTwin = useUiStore((state) => state.clearSameNamePublicTwin)
   // Audit E4 — THE one settings modal (RF-07) for the whole shell: the
   // ChatHeader/DmHeader ⚙ and the sidebar identity footer's menu all flip
   // the same session-only `settingsOpen` seam, and this top-level instance
@@ -1131,6 +1139,36 @@ export function ChatLayout() {
                 clearLinkedPublicJoin()
                 setLinkedPublicForm({ roomId: '', open: false })
               }}
+            />
+          )}
+        {/* Issue #396 (task 2) — the same-name coexistence hint: a KEYED join
+            (password or sealed) resolved while an ACTIVE PUBLIC room of the
+            same name stayed joined (the `sameNamePublicTwin` seam armed by
+            the shared joinRoomFocused seam), so the sidebar holds two
+            same-named rows. The banner sits exactly on the keyed room it
+            describes (name match, keyed branch — the twin's public view of
+            the same name never shows it, "this one" would lie there) and
+            derives its last gate per render: the twin record must still
+            exist in the store, so a twin left by other means (the sidebar's
+            own ✕, a swap) clears the banner naturally, seam untouched. The
+            [Leave] exits the PUBLIC twin through the same manager path the
+            sidebar's room ✕ uses — by the seam's stored record id, so the
+            right room is targeted even after navigation; the leave is
+            user-initiated (never automatic) and each action retires the
+            seam (one-shot per overlap). */}
+        {activeRoom !== null &&
+          sameNamePublicTwin !== null &&
+          activeRoom.name === sameNamePublicTwin.name &&
+          roomModeBadge(activeRoom) !== 'public' &&
+          rooms[sameNamePublicTwin.publicRoomId] !== undefined && (
+            <SameNameTwinBanner
+              name={sameNamePublicTwin.name}
+              mode={roomModeBadge(activeRoom) === 'sealed' ? 'sealed' : 'private'}
+              onLeave={() => {
+                void leaveRoom(sameNamePublicTwin.publicRoomId)
+                clearSameNamePublicTwin()
+              }}
+              onDismiss={() => clearSameNamePublicTwin()}
             />
           )}
         {/* Issue #105 — inbound-knock consent cards: a non-blocking strip
