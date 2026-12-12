@@ -447,7 +447,15 @@ describe('CallBar (issue #320, task 4)', () => {
       livePeerId: 'peer-9',
       micEnabled: true,
       cameraEnabled: true,
-      media: { 'peer-9': { local: fakeStream(['audio', 'video']), remote: null } },
+      media: {
+        'peer-9': {
+          local: fakeStream(['audio', 'video']),
+          remote: null,
+          localScreen: null,
+          screenSharing: false,
+          remoteScreen: null,
+        },
+      },
       ...overrides,
     })
   }
@@ -671,7 +679,15 @@ describe('the bar expand control (issue #333, task 2)', () => {
       livePeerId: 'peer-9',
       micEnabled: true,
       cameraEnabled: true,
-      media: { 'peer-9': { local: fakeStream(['audio', 'video']), remote: null } },
+      media: {
+        'peer-9': {
+          local: fakeStream(['audio', 'video']),
+          remote: null,
+          localScreen: null,
+          screenSharing: false,
+          remoteScreen: null,
+        },
+      },
     })
   }
 
@@ -733,7 +749,15 @@ describe('CallOverlay (issue #320, task 4)', () => {
       livePeerId: 'peer-9',
       micEnabled: true,
       cameraEnabled: true,
-      media: { 'peer-9': { local: fakeStream(['audio', 'video']), remote } },
+      media: {
+        'peer-9': {
+          local: fakeStream(['audio', 'video']),
+          remote,
+          localScreen: null,
+          screenSharing: false,
+          remoteScreen: null,
+        },
+      },
       quality: { 'peer-9': activeQuality('high') },
     })
     render(
@@ -767,7 +791,15 @@ describe('CallOverlay (issue #320, task 4)', () => {
         livePeerId: 'peer-9',
         micEnabled: true,
         cameraEnabled: true,
-        media: { 'peer-9': { local: fakeStream(['audio', 'video']), remote } },
+        media: {
+        'peer-9': {
+          local: fakeStream(['audio', 'video']),
+          remote,
+          localScreen: null,
+          screenSharing: false,
+          remoteScreen: null,
+        },
+      },
         quality: { 'peer-9': activeQuality('high') },
       })
       notifyEngine?.()
@@ -857,6 +889,9 @@ describe('CallOverlay auto-expand (issue #333, task 1)', () => {
         [session.peerId]: {
           local: fakeStream(['audio', 'video']),
           remote: fakeStream(['audio', 'video']),
+          localScreen: null,
+          screenSharing: false,
+          remoteScreen: null,
         },
       },
       quality: { [session.peerId]: activeQuality('high') },
