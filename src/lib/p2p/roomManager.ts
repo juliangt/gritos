@@ -97,6 +97,7 @@ import {
 import {
   CALL_INVITE_RATE_CAP,
   CALL_Q_RATE_CAP,
+  CALL_SCREEN_MAX_BITRATE,
   CALL_TIERS,
   RATE_WINDOW_MS,
   RING_TIMEOUT_MS,
@@ -6599,6 +6600,30 @@ interface CallMediaHandles {
   remote: MediaStream | null
   /** The video sender of the bound peer connection, resolved once media establishes. */
   videoSender: RTCRtpSender | null
+  /**
+   * Issue #395 (task 1) — the live local screen-share stream, attached as its
+   * OWN second-tagged stream (metadata `kind: 'screen'`, same callId); null
+   * when not sharing (one screen share per call, v1). The camera stream and
+   * the screen stream never mix: the tier ladder's media application touches
+   * only `local`, so the screen track is unreachable from every tier step.
+   */
+  localScreen: MediaStream | null
+  /**
+   * Issue #395 (task 1) — detaches the screen video track's `ended` listener
+   * (the browser's own "Stop sharing" convergence); null when no listener is
+   * installed. Cleared at every stop and every teardown sweep.
+   */
+  localScreenEndListener: (() => void) | null
+  /**
+   * Issue #395 (task 2) — the peer's live screen-share stream, folded from an
+   * inbound stream tagged metadata `kind: 'screen'` on the live callId; null
+   * while the peer is not sharing. The fold never lets it near the camera
+   * leg (`remote`, the video sender, the established transition), and a
+   * replaced ref's tracks are never stopped locally — the peer's own
+   * removeStream/hangup owns the remote lifecycle; the teardown sweep drops
+   * the reference with the handles.
+   */
+  remoteScreen: MediaStream | null
 }
 
 /** The pure per-call sessions (call.ts), by transport peerId. Ended rows stay. */
@@ -6669,6 +6694,36 @@ function defaultCallMediaStreamFactory(constraints: {
     return Promise.reject(new Error('media capture unavailable'))
   }
   return navigator.mediaDevices.getUserMedia({ audio: constraints.audio, video: constraints.video })
+}
+
+/**
+ * Issue #395 (task 1) — the screen-share capture seam, the media seam's twin
+ * (tests inject structural fakes; roomManager stays the only real-RTC file,
+ * R1). Production's default is the app's only `getDisplayMedia`, pinned to
+ * `{ video: true, audio: false }` (no screen audio in v1). The engine touches
+ * only the stream's track lists and the tracks' `kind`/`enabled`/`stop()`/
+ * `applyConstraints()` — the SAME contract comment as the media seam above —
+ * plus the screen video track's `addEventListener('ended', ...)`/
+ * `removeEventListener('ended', ...)`, installed ONLY when the track offers
+ * that surface (a track without it — the structural fakes' contract — stays
+ * legal; the browser's "Stop sharing" convergence simply has nothing to hook
+ * and the explicit stop remains the one terminator).
+ */
+export type CallScreenStreamFactory = () => Promise<MediaStream>
+
+let callScreenStreamFactory: CallScreenStreamFactory | null = null
+
+/** Installs (or clears) the screen factory; tests only — production never calls this. */
+export function setCallScreenStreamFactory(factory: CallScreenStreamFactory | null): void {
+  callScreenStreamFactory = factory
+}
+
+/** The ONLY real screen-capture path of the app, used when no factory is injected. */
+function defaultCallScreenStreamFactory(): Promise<MediaStream> {
+  if (typeof navigator === 'undefined' || navigator.mediaDevices?.getDisplayMedia === undefined) {
+    return Promise.reject(new Error('screen capture unavailable'))
+  }
+  return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
 }
 
 /** Subscribes to engine change notifications; returns the unsubscribe function. */
@@ -6894,7 +6949,14 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
   if (session === null) return { ok: false, reason: 'in-call' }
   callSessions.set(peerId, session)
   callConnections.set(peerId, host)
-  callMedia.set(peerId, { local, remote: null, videoSender: null })
+  callMedia.set(peerId, {
+    local,
+    remote: null,
+    videoSender: null,
+    localScreen: null,
+    localScreenEndListener: null,
+    remoteScreen: null,
+  })
   callHints.delete(peerId)
   host.sendCallAction('call-invite', { callId, media } satisfies CallInvitePayload, peerId)
   // Issue #342 (task 3) — the placed counter: the invite folded AND crossed
@@ -6985,7 +7047,14 @@ export async function acceptCall(peerId: string): Promise<boolean> {
   )
   if (next === null || next === session) return false
   callSessions.set(peerId, next)
-  callMedia.set(peerId, { local, remote: null, videoSender: null })
+  callMedia.set(peerId, {
+    local,
+    remote: null,
+    videoSender: null,
+    localScreen: null,
+    localScreenEndListener: null,
+    remoteScreen: null,
+  })
   ensureCallLadder(peerId, granted)
   clearCallTimer(peerId)
   host.sendCallAction(
@@ -7172,6 +7241,228 @@ async function upgradeCallCamera(
   resolveCallVideoSender(host, peerId)
   notifyCallListeners()
   return true
+}
+
+// ---------------------------------------------------------------------------
+// Screen share (issue #395, task 1) — the SEND path. A share is its own
+// second-tagged stream on the SAME callId (metadata `kind: 'screen'`): no
+// replaceTrack exists on Trystero's stream API, so the attach is a fresh
+// targeted `addStream` — the mid-call camera upgrade's renegotiation precedent
+// (`upgradeCallCamera` above), with the same full-rollback discipline. The
+// camera stream and the screen stream never mix, so the tier ladder's media
+// application can never touch the screen track.
+// ---------------------------------------------------------------------------
+
+/**
+ * Starts the local screen share for a live call (issue #395, task 1). ONE
+ * screen share per call (v1 — a live share refuses a second start). The
+ * capture runs through the injectable screen seam at THIS moment (the
+ * caller's button is the gesture, the R8 mold); a ringing call refuses (R6 —
+ * media negotiation only ever starts AFTER an accept, so the share attaches
+ * only in `connecting`/`active`). The `upgradeCallCamera` rollback mold
+ * governs every failure:
+ *
+ *  - factory rejection → false, nothing captured, nothing folded, nothing sent;
+ *  - the post-await race check — the session row and the media handles must
+ *    be the EXACT objects this start began with — else every captured track
+ *    is stopped and nothing attaches;
+ *  - attach failure → every track stopped, the handles state cleared, false.
+ *
+ * On success the stream is recorded on the peer's media handles, the screen
+ * video track's `ended` listener is installed (the browser's own "Stop
+ * sharing" converges on the same internal stop path as `stopScreenShare`),
+ * the UI is notified and true is returned.
+ *
+ * Issue #395 (task 4) — the ladder policy for the share: the adaptive ladder
+ * keeps governing the CALL, and the camera track stays its first drop, but
+ * the screen track gets its own fixed ceiling — `CALL_SCREEN_MAX_BITRATE`
+ * applied ONCE, here, right after the attach SUCCEEDS (and never again):
+ * tier-independent by design (the screen is content the peer is actively
+ * reading, so it neither rides `CALL_TIERS` nor steps with it) and never
+ * ladder-disabled mid-share — a quality drop shrinks camera/framerate, it
+ * does not blank the thing being looked at. See `applyCallScreenCeiling`
+ * below and the deliberate out-of-reach note on `applyCallTierToMedia`.
+ */
+export async function startScreenShare(peerId: string): Promise<boolean> {
+  const session = callSessions.get(peerId)
+  if (session === undefined || !isLiveCallPhase(session.phase)) return false
+  if (session.phase !== 'connecting' && session.phase !== 'active') return false
+  const media = callMedia.get(peerId)
+  if (media === undefined) return false
+  // ONE screen share per call (v1): the already-live share refuses a restart.
+  if (media.localScreen !== null) return false
+  const host = callConnections.get(peerId)
+  if (host === undefined) return false
+  const factory = callScreenStreamFactory ?? defaultCallScreenStreamFactory
+  let screenStream: MediaStream
+  try {
+    screenStream = await factory()
+  } catch {
+    // The gesture's capture was denied: nothing was folded, nothing was sent.
+    return false
+  }
+  const videoTrack = screenStream.getVideoTracks()[0] ?? null
+  if (videoTrack === null) {
+    // A screen share without a screen track is not one: the whole capture is
+    // stopped — the engine leaks no capture it does not hand to the call.
+    try {
+      for (const track of screenStream.getTracks()) track.stop()
+    } catch {
+      // Fake/dead tracks contribute nothing to stop.
+    }
+    return false
+  }
+  // The await raced an end/teardown: the session row and the media handles
+  // must be the EXACT objects this start began with.
+  const live = callSessions.get(peerId)
+  if (live !== session || !isLiveCallPhase(live.phase) || callMedia.get(peerId) !== media) {
+    try {
+      for (const track of screenStream.getTracks()) track.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  media.localScreen = screenStream
+  try {
+    host.addStream(screenStream, peerId, { callId: session.callId, kind: 'screen' })
+  } catch {
+    // Full rollback: no state, no live capture left behind.
+    media.localScreen = null
+    try {
+      for (const track of screenStream.getTracks()) track.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  // Issue #395 (task 4) — the attach SUCCEEDED, so the screen track gets its
+  // own fixed sending ceiling now, applied ONCE at attach (never again; the
+  // policy note on this docblock).
+  applyCallScreenCeiling(host, peerId, screenStream)
+  installScreenEndListener(peerId, media, videoTrack)
+  notifyCallListeners()
+  return true
+}
+
+/**
+ * Applies the screen track's sending ceiling (issue #395, task 4): the
+ * sender is resolved from the host's peer connection by scanning
+ * `getSenders()` for the sender whose `track` IS the screen stream's video
+ * track — deliberately NOT the `resolveCallVideoSender` camera path, which
+ * keeps resolving only `media.local`'s video sender — and
+ * `encodings[0].maxBitrate` is set to `CALL_SCREEN_MAX_BITRATE` via
+ * `setParameters`, guarded like the tier's sender ceiling (the
+ * `applyCallTierToMedia` discipline): every failed step (unusable handle, no
+ * sender for the screen track, no encoding slot, a throwing/rejecting
+ * `setParameters`) is omitted honestly — the share is already live either
+ * way, and nothing ever crashes the attach. The ladder NEVER re-touches
+ * these parameters: one ceiling, at attach.
+ */
+function applyCallScreenCeiling(
+  host: CallTransportHost,
+  peerId: string,
+  screenStream: MediaStream,
+): void {
+  try {
+    const peerConnection = host.peerConnection(peerId)
+    if (peerConnection === null || typeof peerConnection.getSenders !== 'function') return
+    const screenTrack = screenStream.getVideoTracks()[0] ?? null
+    if (screenTrack === null) return
+    const sender = peerConnection.getSenders().find((candidate) => candidate.track === screenTrack)
+    if (sender === undefined) return
+    const parameters = sender.getParameters()
+    const encoding: RTCRtpEncodingParameters | undefined = parameters.encodings[0]
+    if (encoding === undefined) return
+    encoding.maxBitrate = CALL_SCREEN_MAX_BITRATE
+    void Promise.resolve(sender.setParameters(parameters)).catch(() => {
+      // A rejected ceiling is omitted honestly.
+    })
+  } catch {
+    // An unusable handle or a synchronous fake refusal: the ceiling step is
+    // omitted honestly, never a crash.
+  }
+}
+
+/**
+ * Stops the local screen share (issue #395, task 1) — the exported face of
+ * the internal stop path the track-`ended` listener shares. Idempotent:
+ * false only when nothing was shared. Best-effort detach first, then every
+ * track of the screen stream stops, the handles state clears, the ended
+ * listener is removed and the UI is notified.
+ */
+export function stopScreenShare(peerId: string): boolean {
+  return stopScreenShareInternal(peerId)
+}
+
+/**
+ * The ONE screen-share stop path, shared by the explicit `stopScreenShare`,
+ * the track-`ended` listener (the browser's "Stop sharing" button) and every
+ * teardown sweep. The handles field is cleared FIRST — the idempotence latch:
+ * a re-entrant stop (the ended listener racing an explicit stop or a sweep)
+ * finds nothing left to do.
+ */
+function stopScreenShareInternal(peerId: string): boolean {
+  const media = callMedia.get(peerId)
+  if (media === undefined || media.localScreen === null) return false
+  const screenStream = media.localScreen
+  media.localScreen = null
+  removeScreenEndListener(media)
+  const host = callConnections.get(peerId)
+  if (host !== undefined) {
+    try {
+      host.removeStream(screenStream, peerId)
+    } catch {
+      // Best-effort: the transport may be gone already.
+    }
+  }
+  try {
+    for (const track of screenStream.getTracks()) track.stop()
+  } catch {
+    // A fake/dead stream contributes nothing to stop.
+  }
+  notifyCallListeners()
+  return true
+}
+
+/**
+ * Installs the screen video track's `ended` listener (issue #395, task 1):
+ * the browser's own "Stop sharing" fires `ended` on the captured video track,
+ * and this listener folds that origin into the SAME internal stop path as the
+ * explicit `stopScreenShare` (idempotent — a double stop converges). The
+ * listener is removed at every stop and every teardown sweep.
+ */
+function installScreenEndListener(
+  peerId: string,
+  media: CallMediaHandles,
+  videoTrack: MediaStreamTrack,
+): void {
+  // Structural-fake guard: tracks without a listener surface keep the explicit
+  // stop as the one terminator (the seam contract comment above).
+  if (typeof videoTrack.addEventListener !== 'function') {
+    media.localScreenEndListener = null
+    return
+  }
+  const listener = () => {
+    stopScreenShareInternal(peerId)
+  }
+  videoTrack.addEventListener('ended', listener)
+  media.localScreenEndListener = () => {
+    videoTrack.removeEventListener('ended', listener)
+  }
+}
+
+/** Detaches the screen track's `ended` listener best-effort (null-safe). */
+function removeScreenEndListener(media: CallMediaHandles): void {
+  const detach = media.localScreenEndListener
+  media.localScreenEndListener = null
+  if (detach !== null) {
+    try {
+      detach()
+    } catch {
+      // A fake/dead track contributes nothing to detach.
+    }
+  }
 }
 
 /**
@@ -7490,11 +7781,28 @@ function handleCallPeerStream(
 }
 
 /**
- * The shared inbound-stream fold (both swarms): the metadata must be a plain
- * object carrying the callId of THIS peer's live connecting session — a
- * stream whose metadata matches no live call is ignored, never rendered
- * (R7). A matching stream becomes the remote leg and the session goes active
- * when both directions are attached.
+ * The shared inbound-stream fold (both swarms), the two-kind matrix (issue
+ * #395, task 2). The metadata must be a plain object carrying a string
+ * callId that matches THIS peer's live session — a stream whose metadata
+ * matches no live call is ignored, never rendered (R7). Then the metadata's
+ * `kind` picks the branch:
+ *
+ *  - `kind: 'call'` or NO kind at all (old builds never send `kind` — the
+ *    strict backward-compat pin): the camera leg, accepted only while the
+ *    session is `connecting`. A matching stream becomes the remote leg and
+ *    the session goes active when both directions are attached.
+ *  - `kind: 'screen'`: the peer's screen share, accepted in BOTH media
+ *    phases (`connecting` and `active` — a share typically arrives after the
+ *    call is already active) and never during the ringing phases (R6 — no
+ *    media before consent). It lands ONLY on `media.remoteScreen`: the
+ *    camera leg, the video sender and the established transition stay
+ *    untouched (a screen stream alone never flips the phase — that gate is
+ *    the camera streams both ways). A second screen stream replaces the ref
+ *    tolerantly (can't happen in v1 — one share per call — but the fold
+ *    never throws), and the replaced stream's tracks are never stopped
+ *    locally: the peer's own removeStream/hangup owns the remote lifecycle.
+ *  - any other kind: ignored silently (an unknown stream is never rendered,
+ *    R7).
  */
 function foldCallPeerStream(
   host: CallTransportHost,
@@ -7502,17 +7810,26 @@ function foldCallPeerStream(
   stream: MediaStream,
   metadata: unknown,
 ): void {
-  const callId =
-    typeof metadata === 'object' &&
-    metadata !== null &&
-    typeof (metadata as { callId?: unknown }).callId === 'string'
-      ? (metadata as { callId: string }).callId
-      : null
-  if (callId === null) return
+  if (typeof metadata !== 'object' || metadata === null) return
+  const parsed = metadata as { callId?: unknown; kind?: unknown }
+  if (typeof parsed.callId !== 'string') return
+  const isScreen = parsed.kind === 'screen'
+  // The camera leg is `kind: 'call'` or the absent kind of the pre-#395
+  // builds; every other value is garbage/unknown and folds nothing.
+  if (!isScreen && parsed.kind !== 'call' && parsed.kind !== undefined) return
   const session = callSessions.get(peerId)
-  if (session === undefined || session.callId !== callId || session.phase !== 'connecting') return
+  if (session === undefined || session.callId !== parsed.callId) return
   const media = callMedia.get(peerId)
   if (media === undefined) return
+  if (isScreen) {
+    // Both media phases only — never during the ring (R6: no media before
+    // consent), and never the established transition (the camera gate).
+    if (session.phase !== 'connecting' && session.phase !== 'active') return
+    media.remoteScreen = stream
+    notifyCallListeners()
+    return
+  }
+  if (session.phase !== 'connecting') return
   media.remote = stream
   resolveCallVideoSender(host, peerId)
   tryFoldCallMediaEstablished(peerId)
@@ -7812,8 +8129,19 @@ function applyEffectiveCallTier(peerId: string): void {
  * guarded). AUDIO parameters are never touched (R9): audio never drops, and
  * native Opus adapts on its own. Every failed step is omitted honestly —
  * never a crash.
+ *
+ * Issue #395 (task 4) — the screen share is deliberately OUT of reach here:
+ * this application reads `media.local` only, while the share rides its own
+ * separate MediaStream (`media.localScreen`, a second-tagged attach whose
+ * sender carries the attach-time `CALL_SCREEN_MAX_BITRATE` ceiling from
+ * `applyCallScreenCeiling`). No tier step can ever disable the screen track
+ * or re-touch the screen sender's parameters: the camera stays the ladder's
+ * first drop — the screen is never ladder-blanked.
  */
 function applyCallTierToMedia(peerId: string, tier: CallTier): void {
+  // The handles destructure is the whole reach of a tier step: `local` (the
+  // camera leg) and `videoSender` (its resolved sender). `localScreen` is a
+  // separate MediaStream — structurally unreachable below (issue #395).
   const media = callMedia.get(peerId)
   if (media === undefined) return
   const config = CALL_TIERS[tier]
@@ -7874,14 +8202,27 @@ function applyCallTierToMedia(peerId: string, tier: CallTier): void {
  * (the UI's transient "Call ended · duration" line) — deleting it is the
  * caller's explicit decision (a cancelled/declined ring leaves no session).
  * Idempotent: late calls (the hangup terminator) contribute nothing.
+ *
+ * Issue #395 (task 1) — a live screen share dies here too, through the SAME
+ * internal stop path the explicit stop uses (best-effort detach, every track
+ * stopped, the `ended` listener removed): every ending funnels through this
+ * pass — hangup fold, failed fold, decline/cancel folds, the ring timeout,
+ * `teardownConnection`'s bound-call sweep, the panic `abortAllRooms`, identity
+ * regeneration and `unregisterCallTransportHost`'s bound-call end — so "zero
+ * live tracks left" includes the screen stream in ALL sweep passes.
  */
 function clearCallTimersAndMedia(peerId: string): void {
   clearCallTimer(peerId)
   stopCallStatsLoop(peerId)
+  stopScreenShareInternal(peerId)
   const host = callConnections.get(peerId)
   const media = callMedia.get(peerId)
   if (media !== undefined) {
-    for (const stream of [media.local, media.remote]) {
+    // Issue #395 (task 2) — the remote screen ref dies with the handles here;
+    // its tracks join the same best-effort stop as the camera leg's (the
+    // peer's own removeStream/hangup owns the remote lifecycle — this local
+    // stop only guarantees zero live tracks left behind).
+    for (const stream of [media.local, media.remote, media.remoteScreen]) {
       if (stream === null) continue
       try {
         for (const track of stream.getTracks()) track.stop()
@@ -7966,8 +8307,25 @@ export interface CallEngineSnapshot {
   readonly sessions: Readonly<Record<string, CallSession>>
   /** The ONE live call's peer, when any exists. */
   readonly livePeerId: string | null
-  /** The live media refs the UI renders via `srcObject` (never the tracks). */
-  readonly media: Readonly<Record<string, { local: MediaStream | null; remote: MediaStream | null }>>
+  /**
+   * The live media refs the UI renders via `srcObject` (never the tracks).
+   * Issue #395 adds the screen state: `localScreen` is the local share's
+   * stream ref when live (the same discipline as `local`/`remote`),
+   * `screenSharing` its boolean read, and `remoteScreen` the peer's screen
+   * stream once the receive path folds it (task 2).
+   */
+  readonly media: Readonly<
+    Record<
+      string,
+      {
+        local: MediaStream | null
+        remote: MediaStream | null
+        localScreen: MediaStream | null
+        screenSharing: boolean
+        remoteScreen: MediaStream | null
+      }
+    >
+  >
   /** The live call's local track states; null when no live call or track. */
   readonly micEnabled: boolean | null
   readonly cameraEnabled: boolean | null
@@ -7994,9 +8352,27 @@ export interface CallEngineSnapshot {
 export function getCallSnapshot(): CallEngineSnapshot {
   const sessions: Record<string, CallSession> = {}
   for (const [peerId, session] of callSessions) sessions[peerId] = session
-  const media: Record<string, { local: MediaStream | null; remote: MediaStream | null }> = {}
+  const media: Record<
+    string,
+    {
+      local: MediaStream | null
+      remote: MediaStream | null
+      localScreen: MediaStream | null
+      screenSharing: boolean
+      remoteScreen: MediaStream | null
+    }
+  > = {}
   for (const [peerId, handles] of callMedia) {
-    media[peerId] = { local: handles.local, remote: handles.remote }
+    media[peerId] = {
+      local: handles.local,
+      remote: handles.remote,
+      // Issue #395 — the local share's stream ref and its boolean read, plus
+      // (task 2) the peer's screen stream folded from the `kind: 'screen'`
+      // inbound leg.
+      localScreen: handles.localScreen,
+      screenSharing: handles.localScreen !== null,
+      remoteScreen: handles.remoteScreen,
+    }
   }
   const quality: Record<
     string,
@@ -8030,8 +8406,8 @@ export function getCallSnapshot(): CallEngineSnapshot {
 
 /**
  * Test-only reset: the engine starts pristine — sessions, cooldowns, ladders,
- * media handles, timers, listeners, the injected factory and the preference.
- * Never call from production code.
+ * media handles, timers, listeners, the injected factories (media + screen)
+ * and the preference. Never call from production code.
  */
 function resetCallEngineState(): void {
   for (const peerId of [...callTimers.keys()]) clearCallTimer(peerId)
@@ -8053,6 +8429,11 @@ function resetCallEngineState(): void {
   callListeners.clear()
   callQualityPref = 'auto'
   setCallMediaStreamFactory(null)
+  // Issue #395 (task 1) — the screen seam starts pristine too; the screen
+  // stream refs and their ended listeners live on the callMedia rows (cleared
+  // above, with every track already stopped by the bound-call sweeps the
+  // teardown loop ran), so no lingering screen state survives the reset.
+  setCallScreenStreamFactory(null)
 }
 
 /**

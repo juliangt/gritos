@@ -2409,6 +2409,17 @@ export const en = {
   'call.expand': 'Expand call',
   'call.expandVideo': 'Show video',
   'call.collapse': 'Collapse call',
+  /** The screen-share control (issue #395): the start label renders while
+   * nothing is shared; while the share is live the control becomes the
+   * prominent Stop and the honest one-liner renders beside it — LIVE and
+   * OUTBOUND, nothing recorded (the state is visible at all times, AC4). */
+  'call.screenShare.start': 'Share screen',
+  'call.screenShare.stop': 'Stop sharing',
+  'call.screenShare.live':
+    'You are sharing your screen — visible live to your peer; nothing is recorded.',
+  /** The viewer-side share marker (an sr-only live region in the expanded
+   * view; {nick} is the peer's display name). */
+  'call.screenShare.peerLive': '{nick} is sharing their screen',
   /** Live state lines of the call bar ({nick} is the peer's display name). */
   'call.state.ringingOut': 'Ringing…',
   'call.state.connecting': 'Connecting…',
@@ -2459,6 +2470,10 @@ export const en = {
   'call.aria.videoCall': 'Start video call with {nick}',
   'call.aria.mic': 'Toggle microphone',
   'call.aria.camera': 'Toggle camera',
+  /** The screen-share control's action hints (the row pattern: the title
+   * names the ACTION — one per state, start and stop). */
+  'call.aria.screenShare': 'Share your screen',
+  'call.aria.screenShareStop': 'Stop sharing your screen',
   /** The return-to-call chip's accessible name (issue #327; {nick} is the
    * peer's display name — the Unknown fallback renders when no seam
    * resolves one, never an invented name). */

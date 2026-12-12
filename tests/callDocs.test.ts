@@ -9,6 +9,7 @@ import {
   CALL_ID_MAX_LENGTH,
   CALL_INVITE_RATE_CAP,
   CALL_Q_RATE_CAP,
+  CALL_SCREEN_MAX_BITRATE,
   CALL_TIERS,
   DECLINE_COOLDOWN_MS,
   RATE_WINDOW_MS,
@@ -44,6 +45,13 @@ import { en } from '../src/i18n/en'
  *     the security.md media note, the README bullet, the QA-320 matrix
  *     rows, the §12.8 implemented status lead and the corrected §12.7
  *     action-count figure.
+ *
+ * Issue #395 (screen sharing in 1:1 calls) extends the same pins with its
+ * own guard below: the features.md screen-share bullet and the ladder
+ * policy's ceiling line, the §12.8 tagged-stream extension (the contract,
+ * the fold's validation matrix, the "no new §7.1 action row" statement and
+ * `CALL_SCREEN_MAX_BITRATE` interpolated from the engine), the security.md
+ * screen-share posture, and the QA-395 matrix rows.
  *
  * The markdown is read through vite's `?raw` transform (no `node:fs` — the
  * project deliberately ships no Node types), so the assertions run against
@@ -247,5 +255,89 @@ describe('call documentation (issue #333, task 2 guard)', () => {
     // The quoted label is frozen in BOTH dictionaries (the docs name it).
     expect(en['call.expandVideo']).toBe('Show video')
     expect(es['call.expandVideo']).toBe('Ver video')
+  })
+})
+
+describe('call documentation (issue #395, task 5 docs guard)', () => {
+  it('documents the screen share in features.md: control, chooser and the second tagged stream', () => {
+    expect(features).toContain("**Screen sharing — the call's second stream (issue #395)**")
+    expect(features).toContain('"Share screen" control joins the call controls on BOTH surfaces')
+    expect(features).toContain("the browser's own source chooser runs at it")
+    expect(features).toContain("`{ callId, kind: 'screen' }` metadata on the existing stream channel")
+    expect(features).toContain('no new wire action, no protocol-version change')
+    expect(features).toContain('a stream tagged without a `kind` keeps the legacy camera path byte-for-byte')
+    expect(features).toContain('One share per call per side')
+    expect(features).toContain('Both peers can share independently')
+    // The honest live copy, quoted in the docs (and frozen in both
+    // dictionaries below — the task-4 mold).
+    expect(features).toContain('You are sharing your screen — visible live to your peer; nothing is recorded.')
+    expect(features).toContain(`the app's Stop control or the browser's own "Stop sharing"`)
+    expect(features).toContain('every call teardown ends it too')
+    expect(features).toContain('the control resolves false and returns to rest')
+    expect(en['call.screenShare.live']).toBe(
+      'You are sharing your screen — visible live to your peer; nothing is recorded.',
+    )
+    expect(es['call.screenShare.live']).toBe(
+      'Estás compartiendo tu pantalla — tu par la ve en vivo; no se graba nada.',
+    )
+    expect(en['call.screenShare.start']).toBe('Share screen')
+    expect(es['call.screenShare.start']).toBe('Compartir pantalla')
+    expect(en['call.screenShare.stop']).toBe('Stop sharing')
+    expect(es['call.screenShare.stop']).toBe('Dejar de compartir')
+    expect(en['call.screenShare.peerLive']).toBe('{nick} is sharing their screen')
+  })
+
+  it('extends the features.md ladder bullet with the ceiling policy, interpolated from the engine', () => {
+    expect(features).toContain(`\`CALL_SCREEN_MAX_BITRATE\` = ${CALL_SCREEN_MAX_BITRATE / 1_000_000} Mbps`)
+    expect(CALL_SCREEN_MAX_BITRATE).toBe(1_500_000)
+    expect(features).toContain("applied ONCE at the share's attach and never re-touched")
+    expect(features).toContain("the camera stays the ladder's first drop")
+    expect(features).toContain('it never blanks the thing being looked at')
+  })
+
+  it('adds the §12.8 screen-share extension: the tagged-stream contract and the fold matrix', () => {
+    expect(spec).toContain('**The screen share (issue #395).**')
+    expect(spec).toContain("`{ callId, kind: 'screen' }`")
+    expect(spec).toContain('NO new §7.1 action row')
+    expect(spec).toContain('no new action name and no protocol-version change')
+    expect(spec).toContain('every pre-#395 build\'s camera leg — keeps the legacy path byte-for-byte')
+    expect(spec).toContain('ONE share per call per side')
+    expect(spec).toContain('a stream whose callId matches no live session is ignored, never rendered')
+    expect(spec).toContain('accepted in BOTH media phases')
+    expect(spec).toContain('NEVER during the ringing phases')
+    expect(spec).toContain('a screen stream alone never flips the phase')
+    expect(spec).toContain('any OTHER kind is ignored silently')
+    expect(spec).toContain('the post-await race')
+    expect(spec).toContain("the captured track's `ended` event folds into the same stop")
+    expect(spec).toContain('zero live tracks left, the remote screen ref included')
+  })
+
+  it('pins the §12.8 screen ceiling to the engine constant, interpolated like CALL_TIERS', () => {
+    expect(spec).toContain(`\`CALL_SCREEN_MAX_BITRATE\` = ${CALL_SCREEN_MAX_BITRATE} bps`)
+    expect(spec).toContain('applied ONCE at the attach (right after it succeeds) and never re-touched')
+    expect(spec).toContain('deliberately outside `CALL_TIERS`')
+    expect(spec).toContain("The camera stays the ladder's first drop")
+  })
+
+  it('extends the security.md media note with the screen-share posture', () => {
+    expect(security).toContain('Screen sharing (issue #395) stays inside the same class')
+    expect(security).toContain('LOCAL display capture handed to the SAME peer connection')
+    expect(security).toContain("the screen content's confidentiality class is exactly the call's")
+    expect(security).toContain('encrypted browser-to-browser on the wire, never persisted, never recorded')
+    expect(security).toContain(`a share starts ONLY from the sharer's explicit "Share screen" control`)
+    expect(security).toContain('nothing about a share — its existence, its content, its timing — is stored anywhere')
+  })
+
+  it('adds the screen-share QA matrix with all eight rows', () => {
+    expect(qaChecklist).toContain('## Screen sharing (issue #395)')
+    for (let i = 1; i <= 8; i++) {
+      expect(qaChecklist).toContain(`| QA-395-${i} |`)
+    }
+    // The honesty-critical rows the task names, verbatim fragments.
+    expect(qaChecklist).toContain("The browser's source chooser opens AT the tap")
+    expect(qaChecklist).toContain('Both origins converge on the same stop')
+    expect(qaChecklist).toContain('zero live tracks left')
+    expect(qaChecklist).toContain('the ladder never blanks the share')
+    expect(qaChecklist).toContain('Still exactly the five `gritos:*` keys')
   })
 })

@@ -993,6 +993,28 @@ kept out of the repo).
     at the time (issue #344 has since reworded it to "No answer — the call was
     not accepted"; engine `RING_TIMEOUT_MS` = 30 s).
 
+## Screen sharing (issue #395)
+
+Manual matrix for the call screen sharing (issue #395, docs exit): the share
+control and the browser chooser, the receiver's screen-main layout, the fold's
+validation matrix, both stop origins, the teardown completeness, the
+independent shares, the ladder policy and the no-persistence premise.
+Execute on top of an active call from the Calls matrix above, with at least 2
+tabs on separate origins and the same media flags; the forged-stream row
+needs DevTools and the ladder row the QA-320-9 throttling recipe. Fill in
+Pass/Fail and the browser used during manual execution.
+
+| #        | Action                                                                                                                                        | Expected                                                                                                                                                                                                                                                                                            | Pass/Fail | Browser |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------- |
+| QA-395-1 | Share starts from the control: in an active call, A taps "Share screen" in the call bar (compact and expanded, in turn).                       | The browser's source chooser opens AT the tap (the gesture); after picking a source the control becomes the prominent Stop and the live indicator reads "You are sharing your screen — visible live to your peer; nothing is recorded."; denying the chooser leaves nothing shared (the control returns to rest). |           |         |
+| QA-395-2 | Receiver's view: B watches A's live share.                                                                                                     | B's overlay shows A's screen as the MAIN video with A's camera stepped down to a corner thumbnail; an sr-only live region announces "{nick} is sharing their screen"; the pre-share layout returns exactly when nothing is shared.                                                                   |           |         |
+| QA-395-3 | Forged stream: from a DevTools-injected inbound stream, send metadata with a callId matching no live call, then a `kind: 'other'` on the live callId. | Both are ignored silently — nothing renders, the camera leg and the call state stay untouched (the live-callId validation and the unknown-kind branch).                                                                                                                                             |           |         |
+| QA-395-4 | Stop from both origins in turn: A stops from the app's Stop control; A shares again and stops via the browser's own "Stop sharing" bar.        | Both origins converge on the same stop: the stream detaches, B's view reverts to the camera layout, A's indicator and Stop control clear; a stopped share can be started again (the stop is idempotent, no stuck state).                                                                              |           |         |
+| QA-395-5 | Hangup teardown mid-share: A hangs up while sharing (then B hangs up while A shares; repeat with leave, panic wipe and identity regen).        | Every teardown ends the share: zero live tracks left — the browser's capture indicator turns off, the peer's screen view dies with the call, no orphaned stream on either side.                                                                                                                      |           |         |
+| QA-395-6 | Both peers share independently: A starts a share, then B starts one too.                                                                       | Both shares attach independently — each side sees the peer's screen as the main video and its own local PiP binding its OWN screen ("this is what they see"); each sharer's live indicator stays visible on its own controls for the whole share.                                                     |           |         |
+| QA-395-7 | Ladder drop while a share is live: apply the QA-320-9 throttling recipe during an active share.                                                | The tier walks down on the CAMERA (track disable/framerate shrink) — the screen keeps rendering at its own ceiling (`CALL_SCREEN_MAX_BITRATE`, applied at attach): the ladder never blanks the share; the camera returns when the strain clears.                                                       |           |         |
+| QA-395-8 | No persistence: share a screen, stop it, hang up, then inspect storage (DevTools → Application → Local Storage).                               | Still exactly the five `gritos:*` keys — no trace of the share anywhere (nothing recorded, nothing persisted); a reload leaves nothing behind.                                                                                                                                                      |           |         |
+
 ## Settings General tab and call stats (issue #342)
 
 Manual matrix for issue #342 (task 5 exit): the five-tab settings strip with
