@@ -15,6 +15,7 @@ import { DEFAULT_ROOM_NAME, generateRoomName, isDefaultRoomDraft } from '../../l
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useAppStore, type ThemeChoice } from '../../stores/useAppStore'
+import { useUiStore } from '../../stores/useUiStore'
 import { clearRoomHash, parseRoomHash } from '../../lib/shareLinks'
 import { parseSetupHash, setupPayloadToSettingsPatch } from '../../lib/setupLinks'
 import { setLanguagePreference, useT, type LanguageSetting } from '../../i18n/index'
@@ -328,10 +329,20 @@ export function OnboardingScreen() {
       // collected in the form (the options-object join).
       if (linked !== null) {
         clearRoomHash()
-        await joinRoomFocused(
+        const joined = await joinRoomFocused(
           linked.name,
           linked.sealed ? { mode: 'sealed', passphrase: linkedPassphrase } : undefined,
         )
+        // Issue #386 (task 4) — GAP B: an unflagged link is a name-only
+        // join (the password never rides the URL, RF-05), so it may have
+        // landed in the public branch of a room the sender meant as
+        // private. Arm the disclosure seam only on a successful join; the
+        // store is module-level, so the flag survives this screen's
+        // unmount and ChatLayout discloses it on mount. A sealed link
+        // never arms it — the sealed flow speaks for itself.
+        if (!linked.sealed && joined.error === null) {
+          useUiStore.getState().armLinkedPublicJoin(linked.name)
+        }
       }
       // Identity in the store switches App to the chat layout.
       if (useAppStore.getState().identity === null) {
