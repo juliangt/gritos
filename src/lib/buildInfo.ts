@@ -5,8 +5,10 @@
  * only — nothing is ever fetched at runtime (the strict CSP meta forbids
  * it, and the buildOutput suite audits every source file for that). The
  * deploy workflow checks out the newest `vX.Y.Z` tag before building, so
- * the baked version IS the deployed release; package.json deliberately
- * plays no role (it lags the tags).
+ * the baked version IS the deployed release; on develop builds — where the
+ * release tags live on main's merge commits and the nearest reachable tag
+ * lags — package.json (bumped by the release pipeline before the tag is
+ * cut) wins when it is ahead (issue #413's precedence).
  */
 
 /** The shape the build bakes; both fields nullable by contract. */

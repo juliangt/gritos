@@ -4,6 +4,7 @@ import { build, resolveConfig, type Plugin } from 'vite'
 import config, {
   bakedAppIdDecision,
   parseBuildInfo,
+  stampedVersion,
   VITEST_APP_ID_FIXTURE,
   type BakedAppIdDecision,
   type BuildInfo,
@@ -1398,6 +1399,69 @@ describe('build stamp bake (issue #384)', () => {
   it('tolerates blank git output — an undeterminable fact is null, never a guess', () => {
     expect(parseBuildInfo('v1.1.6', '')).toEqual({ version: 'v1.1.6', commit: null })
     expect(parseBuildInfo('   \n', '   \n')).toEqual({ version: null, commit: null })
+  })
+
+  // Issue #413 — package.json precedence: the release pipeline bumps
+  // package.json on develop BEFORE cutting the tag on main's release-merge
+  // commit, so a build from develop describes against a stale nearest tag
+  // (the reported bug: the stamp said v1.1.0 while the release was v1.1.6).
+  it('package.json ahead of the nearest tag wins — the develop-build shape', () => {
+    expect(
+      parseBuildInfo('v1.1.0-123-gdbef5cb\n', 'dbef5cb0000000000000000000000000000000000\n', '1.1.6'),
+    ).toEqual({ version: 'v1.1.6', commit: 'dbef5cb0000000000000000000000000000000000' })
+    // The dirty marker survives the switch: an uncommitted tree says so.
+    expect(parseBuildInfo('v1.1.0-2-g91e09ad-dirty', '91e09adf6e568b1d41e9256c25e69657543432cb', '1.1.6')).toEqual({
+      version: 'v1.1.6-dirty',
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+  })
+
+  it('an equal package version keeps the tag — the tagged release checkout', () => {
+    // The Pages deploy's exact shape: tag == package.json → the tag stands.
+    expect(parseBuildInfo('v1.1.6\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7\n', '1.1.6')).toEqual({
+      version: 'v1.1.6',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+  })
+
+  it('a package version behind the tag keeps the tag — no stale downgrades', () => {
+    // A checkout built from main where package.json has not caught up.
+    expect(parseBuildInfo('v1.1.6\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7\n', '1.1.5')).toEqual({
+      version: 'v1.1.6',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+  })
+
+  it('package.json takes over when describe yields no version', () => {
+    // The bare-sha `--always` fallback (shallow CI checkouts without tags):
+    // a sha is not a version, so the built tree's package.json names it.
+    expect(parseBuildInfo('91e09ad\n', '91e09adf6e568b1d41e9256c25e69657543432cb\n', '1.1.6')).toEqual({
+      version: 'v1.1.6',
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+    // Blank describe with a readable package: same takeover.
+    expect(parseBuildInfo('   \n', '', '1.1.6')).toEqual({ version: 'v1.1.6', commit: null })
+    // And without a package version the old null-version honesty holds.
+    expect(parseBuildInfo('91e09ad\n', '91e09adf6e568b1d41e9256c25e69657543432cb\n', null)).toEqual({
+      version: null,
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+  })
+
+  it('a malformed package version keeps the tag grammar', () => {
+    expect(parseBuildInfo('v1.1.6\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7\n', 'not-semver')).toEqual({
+      version: 'v1.1.6',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+  })
+
+  it('stampedVersion compares semver numerically, not lexically', () => {
+    expect(stampedVersion('1.1.10', 'v1.1.9')).toBe('v1.1.10')
+    expect(stampedVersion('1.2.0', 'v1.1.9')).toBe('v1.2.0')
+    expect(stampedVersion('1.1.2', 'v1.1.10')).toBe('v1.1.10')
+    // Equality keeps the tag text (no `-dirty` invented on clean trees).
+    expect(stampedVersion('1.1.9', 'v1.1.9')).toBe('v1.1.9')
+    expect(stampedVersion('1.1.9', 'v1.1.9-dirty')).toBe('v1.1.9-dirty')
   })
 
   it('bakes a __GRITOS_BUILD_INFO__ define of exactly the BuildInfo shape', () => {
