@@ -59,7 +59,14 @@ import {
   setupPayloadToSettingsPatch,
   type SetupPayload,
 } from '../../lib/setupLinks'
-import { joinRoom, leaveRoom, requestHistory, answerHistoryRequest } from '../../lib/p2p/roomManager'
+import {
+  joinRoom,
+  leaveRoom,
+  requestHistory,
+  answerHistoryRequest,
+  isDmGateSessionContact,
+} from '../../lib/p2p/roomManager'
+import { canonicalFingerprint } from '../../lib/crypto/dm'
 import { panicWipe } from '../../lib/panic'
 import { dmFeedLabel } from '../../lib/feed'
 import { disambiguatedNickname } from '../../lib/nickname'
@@ -843,6 +850,28 @@ export function ChatLayout() {
     activeView?.kind === 'dm'
       ? (dms[activeView.peerId] ?? manualDms[activeView.peerId] ?? null)
       : null
+  // Issue #405 (task 3) — the composer's cold-target verdict, computed HERE
+  // because the store subscriptions live here (the `dms`/`manualDms` slices
+  // above): true only for a ROOM-BACKED channel whose peer's latest announce
+  // carried the contacts-only `dmGate` bit AND whose session-contact evidence
+  // (`isDmGateSessionContact`, the sender-side read of the task-2 gate's
+  // facts) is empty — a send now would be dropped whole and silently by
+  // their gate. Global and manual backings never reach it: their receive
+  // paths never enter the gate, and their channels carry no `dmGate` mirror
+  // anyway (the manual/global guard is defense in depth). The evidence read
+  // is reactive: the peer's first landing message (or a knock-accept's
+  // fp-keyed channel) re-renders the verdict away without a remount.
+  const dmGateBlocked =
+    activeDm !== null &&
+    activeDm.dmGate === true &&
+    activeDm.manual !== true &&
+    activeDm.global !== true &&
+    !isDmGateSessionContact(
+      activeDm.peerId,
+      activeDm.peerFingerprint === null ? null : canonicalFingerprint(activeDm.peerFingerprint),
+      dms,
+      manualDms,
+    )
   // Audit D11 — the ONE room-share instance for the shell: ChatHeader owns
   // the QR popover it drives, and the empty room's feed CTAs (MessageFeed)
   // fire the same share/openQr handlers, so every invite affordance in a
@@ -1378,6 +1407,9 @@ export function ChatLayout() {
                 global: activeDm.global === true,
                 // Issue #103 phase 4 — the file dialog's fixed recipient line.
                 peerNick: activeDm.peerNick,
+                // Issue #405 (task 3) — the precomputed cold-target verdict:
+                // blocks the send with the honest `dm.gatedPeer` notice.
+                dmGateBlocked,
               }}
               // Audit G2 (issue #267) — the composer's disconnected guidance
               // opens THE one contact-flow instance (same seam as the sidebar

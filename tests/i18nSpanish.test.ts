@@ -464,6 +464,32 @@ describe('stats HUD settings toggle copy (issue #321, task 3; label by #342 task
   })
 })
 
+describe('DM acceptance gate copy (issue #405, task 1)', () => {
+  it('pins the dmPolicy label, the two option words and the honest disclosure verbatim', () => {
+    // The Privacy-tab gate toggle (the global-DM toggle's shape): the label,
+    // the two option words (the current one renders as the toggle's hint)
+    // and the load-bearing trust disclosure — what a contact is, the silent
+    // drop of a stranger's first room-shared DM, the always-flowing replies
+    // inside conversations the user opened, the session-scoped contact set
+    // (the gate re-arms on reload) and the untouched knock consent + manual
+    // DMs. Verbatim like the other honest-state disclosures. The es voice
+    // keeps «sala» (room glossary), «solicitud de contacto» (knock
+    // glossary) and tuteo throughout; "DM" is the established es loanword.
+    expect(en['settings.dmPolicyLabel']).toBe('Direct messages')
+    expect(es['settings.dmPolicyLabel']).toBe('Mensajes directos')
+    expect(en['settings.dmPolicyOptionEveryone']).toBe('Everyone')
+    expect(es['settings.dmPolicyOptionEveryone']).toBe('Todos')
+    expect(en['settings.dmPolicyOptionContacts']).toBe('Only verified & accepted contacts')
+    expect(es['settings.dmPolicyOptionContacts']).toBe('Solo contactos verificados y aceptados')
+    expect(en['settings.dmPolicyHint']).toBe(
+      'With contacts-only, a first direct message from a peer who shares a room with you is dropped silently unless they are a contact: someone whose fingerprint you verified with the ✓ mark, someone whose knock you accepted this session, or anyone with whom you already have a conversation open — replies in conversations you started always arrive. Contacts are remembered for this session only: after a reload, first messages are blocked again until your conversations are re-established. Knocks on the global channel keep their consent card, and manual DMs are unaffected.',
+    )
+    expect(es['settings.dmPolicyHint']).toBe(
+      'Con «solo contactos», el primer mensaje directo de un par que comparta una sala contigo se descarta en silencio, a menos que sea un contacto: alguien cuya huella verificaste con la marca ✓, alguien cuya solicitud de contacto aceptaste en esta sesión, o cualquier persona con la que ya tienes una conversación abierta — las respuestas en las conversaciones que tú iniciaste siempre llegan. Los contactos se recuerdan solo durante esta sesión: tras recargar, los primeros mensajes vuelven a bloquearse hasta que tus conversaciones se restablezcan. Las solicitudes del canal global conservan su tarjeta de consentimiento, y los DM manuales no se ven afectados.',
+    )
+  })
+})
+
 describe('sealed-room copy (issue #294)', () => {
   it('pins the six sealed-room keys verbatim in both dictionaries', () => {
     // The mode label (open decision 3, made minimal by issue #313, task 7:

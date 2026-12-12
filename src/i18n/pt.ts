@@ -222,6 +222,22 @@ export const pt: Translations = {
   'settings.shareHistoryHint':
     'Somente se você ativar, quem entrar tarde em uma sala e pedir explicitamente pode receber até as últimas 50 mensagens de chat que esta aba mantém na memória. Nada é armazenado nem enviado sem uma solicitação; em salas com senha, os corpos viajam re-selados com a chave da sala, de modo que só alguém que a conheça possa lê-los.',
 
+  /**
+   * Issue #405 (tarefa 1) — o portão de aceitação de DMs, o toggle da aba
+   * Privacidade com a forma do toggle do canal global. A dica sob o rótulo
+   * nomeia a opção ATUAL das duas (`dmPolicyOption*`); a divulgação longa é
+   * texto de confiança load-bearing (fixado verbatim nas suítes es/pt): o
+   * que é um contato, o descarte silencioso da primeira DM de sala de um
+   * desconhecido, as respostas que sempre chegam nas conversas que você
+   * abriu, o conjunto de contatos limitado à sessão (o portão rearmeia ao
+   * recarregar) e o consentimento de solicitações + os DMs manuais intactos.
+   */
+  'settings.dmPolicyLabel': 'Mensagens diretas',
+  'settings.dmPolicyOptionEveryone': 'Todos',
+  'settings.dmPolicyOptionContacts': 'Apenas contatos verificados e aceitos',
+  'settings.dmPolicyHint':
+    'Com apenas contatos, a primeira mensagem direta de um par que compartilhe uma sala com você é descartada em silêncio, a menos que seja um contato: alguém cuja impressão digital você verificou com a marca ✓, alguém cuja solicitação de contato você aceitou nesta sessão, ou qualquer pessoa com quem você já tenha uma conversa aberta — as respostas nas conversas que você iniciou sempre chegam. Os contatos são lembrados apenas nesta sessão: após recarregar, as primeiras mensagens voltam a ser bloqueadas até que suas conversas sejam restabelecidas. As solicitações do canal global mantêm seu cartão de consentimento, e os DMs manuais não são afetados.',
+
   'settings.historyAskLabel': 'Pedir mensagens recentes',
   'settings.historyAskText': 'Pedir as últimas mensagens à sala?',
   // Auditoria I2 — a recusa usa o verbo compartilhado `common.decline`
@@ -873,6 +889,15 @@ export const pt: Translations = {
   'feed.queuedLabel': 'Na fila',
   'feed.queuedAria': 'Na fila — ainda não enviada',
 
+  // Issue #405 (task 4) — the DM variant of the per-row sealed badge
+  // (MessageItem): aria-label and title over the aria-hidden lock glyph.
+  // DM rows speak the E2EE fact; the room variants reuse the room-header
+  // mode badge tooltips verbatim (chat.modeBadgePrivateTitle / SealedTitle),
+  // no wording fork; public-room rows carry no badge. Wording aligned with
+  // the files.encStateSealed family, minus the trailing period (a badge
+  // label, not a sentence).
+  'feed.sealedRowDm': 'Criptografado de ponta a ponta',
+
   // Audit H1 — the empty room reads as a calm narrative, not a problem.
   'feed.emptyRoom':
     'Você é a primeira pessoa aqui — compartilhe o nome da sala para que outras pessoas entrem.',
@@ -939,6 +964,13 @@ export const pt: Translations = {
   // (reload or update). Você, per docs/copy-style.md rule 8.
   'dm.incompatiblePeer':
     'Este par usa um app desatualizado que não consegue abrir nossos DMs — peça para ele recarregar ou atualizar.',
+  // Issue #405 (tarefa 3) — o alvo frio que anuncia o portão de contatos: a
+  // mensagem seria descartada em silêncio, então o compositor bloqueia e
+  // nomeia as entradas REAIS (a aceitação da sua solicitação de contato,
+  // uma verificação, ou uma conversa de sala em que a pessoa responda).
+  // Você, per docs/copy-style.md rule 8.
+  'dm.gatedPeer':
+    'Este par só aceita mensagens diretas de seus contatos aceitos — abra um canal antes (a aceitação da sua solicitação de contato, uma verificação ou uma conversa de sala em que a pessoa responda).',
   // Auditoria G2 (#267) — a impressão digital verificada; desde #348 é o
   // TOOLTIP da marca ✓ na linha da impressão digital, não uma linha
   // renderizada. O aviso de chave trocada sempre ganha.

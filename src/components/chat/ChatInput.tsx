@@ -190,6 +190,20 @@ export interface DmComposerContext {
    */
   manual?: boolean
   /**
+   * Issue #405 (task 3) — the PRECOMPUTED cold-target verdict from
+   * ChatLayout (the store subscriptions live there): true when the target
+   * peer's latest room presence announce carried the contacts-only `dmGate`
+   * caps bit AND this session shows no evidence of a contact channel with
+   * them (`isDmGateSessionContact` — the sender-side read of the task-2
+   * gate's contact facts). Such a send would be dropped whole and silently
+   * by their gate, so the composer blocks it with the honest
+   * `dm.gatedPeer` notice, sparing both sides — the exact disabled/notice
+   * mold of the compat block. An open contact channel (or a peer announcing
+   * no bit) leaves it false/absent and the send flows. Global and manual
+   * backings never reach it: their receive paths never enter the gate.
+   */
+  dmGateBlocked?: boolean
+  /**
    * Issue #105 (spec §12.5): true for signal-swarm channels (`global: true`,
    * keyed by the canonical fingerprint) — sends and typing route through the
    * signal channel manager instead of the room paths.
@@ -221,7 +235,14 @@ export interface DmComposerContext {
  * manual channels keep the bare RF-04 text) and a compat-blocked peer with
  * the state's own hint (issue #93/#298): `dm.legacyPeer` for a `legacy`
  * (pre-#93 v1-build) peer, `dm.incompatiblePeer` — the outdated-app,
- * reload-or-update guidance — for a `formatIncompatible` one.
+ * reload-or-update guidance — for a `formatIncompatible` one. Issue #405
+ * (task 3) — a cold gate-announcing DM target (`dmGateBlocked`, the
+ * ChatLayout-precomputed verdict that the peer announced the contacts-only
+ * `dmGate` caps bit and no contact channel exists yet) is blocked the same
+ * way with `dm.gatedPeer`: the send would be dropped whole and silently by
+ * their gate, so the honest notice names the real ways in (their knock
+ * consent, a verification, a room conversation they reply in) and the
+ * composer spares both sides.
  * A memory-only TTL picker (issue
  * #96) rides every send in both modes: it defaults to 'No expiry' and stays
  * on the picked value across consecutive sends until changed — never
@@ -486,13 +507,16 @@ export function ChatInput(props: {
   // feeds both the mic button's gate and the preview File's extension.
   const voiceSupport = useMemo(() => voiceRecordingSupport(), [])
   // Room: not ready → the manager queues the send locally (§10.3). Audit
-  // D12 — no composer note for it: the state lives in the header status
-  // line and in the per-row queued markers. DM: not available or an
+  // D12 — no composer note for it: the state lives in the header status line
+  // and in the per-row queued markers. DM: not available, an
   // incompatible peer (issue #93/#298 — `legacy` or `formatIncompatible`,
-  // blocked the same at this stage) → blocked.
+  // blocked the same at this stage) or a cold gate-announcing target
+  // (issue #405 task 3 — `dmGateBlocked`, the precomputed verdict: their
+  // contacts-only gate would silently drop this send) → blocked.
   const disconnected = dm !== undefined && !dm.available
   const compat = dm?.compat ?? 'compatible'
-  const blocked = disconnected || compat !== 'compatible'
+  const gateBlocked = dm?.dmGateBlocked === true
+  const blocked = disconnected || compat !== 'compatible' || gateBlocked
   // Issue #103 phase 4 — the file-send gate, now shared by the attach entry
   // and the voice-note mic (issue #391: a voice note IS a file send end to
   // end): rooms and engine-backed DMs have a file host; trackerless manual
@@ -503,15 +527,23 @@ export function ChatInput(props: {
   // `legacy` peer (pre-#93 build, issue #93's frozen wording), and for a
   // `formatIncompatible` peer the new actionable copy (`dm.incompatiblePeer`)
   // — their app is outdated, reload or update is the way out — never a
-  // crypto error. The single key guarantees exactly one line, never both;
-  // `compatible` renders none. Manual channels carry no compat state (their
-  // manager never recomputes it), so they always land on 'compatible' here.
-  const compatHintKey: 'dm.legacyPeer' | 'dm.incompatiblePeer' | null =
+  // crypto error. Issue #405 (task 3) — the cold gate-announcing target
+  // lands `dm.gatedPeer`, the open-a-channel-first copy matching the actual
+  // contact paths (their knock consent, a verification, a room conversation
+  // they reply in). The single key guarantees exactly one line, never both
+  // (a gate announce implies caps, so a formatIncompatible peer — whose fix
+  // is the precondition anyway — keeps precedence over the gate line);
+  // `compatible` without a gate claim renders none. Manual channels carry
+  // no compat state (their manager never recomputes it), so they always land
+  // on 'compatible' here.
+  const blockedHintKey: 'dm.legacyPeer' | 'dm.incompatiblePeer' | 'dm.gatedPeer' | null =
     compat === 'legacy'
       ? 'dm.legacyPeer'
       : compat === 'formatIncompatible'
         ? 'dm.incompatiblePeer'
-        : null
+        : gateBlocked
+          ? 'dm.gatedPeer'
+          : null
   const overLimit = value.length > MAX_PLAINTEXT_LENGTH
   const canSend = !blocked && value.trim() !== '' && !overLimit
   const showCounter = value.length >= CHAR_COUNTER_FROM
@@ -1729,10 +1761,11 @@ export function ChatInput(props: {
               {/* Issue #93/#298 task 4 — the compat-blocked peer's hint: the
                 state-appropriate line (legacy build vs outdated app), exactly
                 one, same slot and role="status" rendering as the disconnected
-                states above. */}
-              {compatHintKey !== null && (
+                states above. Issue #405 (task 3) — the cold gate-announcing
+                target rides the same slot with `dm.gatedPeer`. */}
+              {blockedHintKey !== null && (
                 <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
-                  {t(compatHintKey)}
+                  {t(blockedHintKey)}
                 </span>
               )}
               {/* Audit D12 (P2) — the room queue note ('Queued until connected…')

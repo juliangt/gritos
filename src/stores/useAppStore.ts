@@ -37,6 +37,18 @@ export type TextSizeChoice = 's' | 'm' | 'l'
  */
 export type ComposerEnterChoice = 'send' | 'newline'
 
+/**
+ * Issue #405 (task 1) — the DM acceptance policy. 'everyone' (the default)
+ * keeps today's behavior: any peer sharing a room can open a room-backed DM
+ * cold. 'contacts' gates that one path: a first room-shared DM from a peer
+ * who is neither an open channel, a TOFU-verified fingerprint nor a
+ * knock-accepted peer of this session is dropped silently (replies in
+ * conversations the user opened always flow; the contact set is
+ * session-scoped and the signal-swarm knock consent + manual DMs are
+ * untouched by the gate).
+ */
+export type DmPolicy = 'everyone' | 'contacts'
+
 export interface Settings {
   /** Join #lobby automatically on start. Default: true */
   autoJoinLobby: boolean
@@ -181,6 +193,15 @@ export interface Settings {
    * the panic button like the rest of the record. Default: null.
    */
   preferredMicId: string | null
+  /**
+   * Issue #405 (task 1) — the DM acceptance gate (see `DmPolicy` above for
+   * the semantics; enforcement lands in task 2 at the DM receive seam).
+   * 'everyone' is the untouched behavior and the documented default; the
+   * stricter 'contacts' is an explicit, persisted privacy decision. Rides
+   * inside `gritos:settings` (spec §8.2: no sixth localStorage key) and is
+   * wiped by the panic button like the rest of the record.
+   */
+  dmPolicy: DmPolicy
 }
 
 export interface Identity {
@@ -325,6 +346,25 @@ export interface Message {
   replyTo?: string
   replyExcerpt?: string
   replyAuthor?: string
+  /**
+   * Issue #405 (task 4) — local rendering convention for a row whose content
+   * traveled sealed: the small lock badge in MessageItem's metadata row.
+   * LOCAL ONLY by design (the `isAction` docblock mold above): no protocol
+   * change — the wire envelope carries no marker and parseEnvelope rebuilds
+   * received messages without it — and the flag is set exclusively by the
+   * append paths, honestly per context: ALL DM appends (the room-backed
+   * `decryptDmEnvelope` receive path, the signal-swarm path, manual channels)
+   * and room-chat appends in keyed rooms (password + sealed, the join-time
+   * mode deciding at append time) carry `sealed: true`, as do our own echoes
+   * in those same contexts (sendChat's room echo, the DM send echoes). It is
+   * deliberately ADDITIVE display state: `encrypted` keeps its exact
+   * failed-decrypt-placeholder semantics (RF-05) and is untouched — a
+   * placeholder row never carries `sealed`. Public-room rows carry no flag:
+   * absence IS the honest "not end-to-end encrypted" signal (the room headers
+   * already badge password/sealed rooms). Memory-only like every feed field —
+   * it lives and dies with its row.
+   */
+  sealed?: boolean
 }
 
 export type RoomStatus = 'searching' | 'connected' | 'error'
@@ -643,6 +683,18 @@ export interface DmChannel {
    * the divider. 0/undefined = nothing unread at the last open. Memory-only.
    */
   lastReadCount?: number
+  /**
+   * Issue #405 (task 3) — true only while the peer's LATEST room presence
+   * announce carried the contacts-only `dmGate` caps bit (`PeerCaps.dmGate`,
+   * the announce-side mirror of the task-2 receiver gate): the composer's
+   * cold-target block reads this flag. Mirror of the announce, not a
+   * preference: recomputed by the room manager next to `compat`
+   * (refreshDmAvailability) — a announce that stops carrying the bit or a
+   * peer disconnect clears it to false. Room-backed channels only: the
+   * signal-swarm recompute never touches it (its whoami announce carries no
+   * bit — the gate never applies there) and manual channels never get it.
+   */
+  dmGate?: boolean
 }
 
 export type ActiveView = { kind: 'room'; id: string } | { kind: 'dm'; peerId: string }
@@ -1269,6 +1321,13 @@ export interface AppActions {
    * backing swarm's manager on every presence/`ephkeys`/peer change.
    */
   setDmCompat: (peerId: string, compat: PeerChannelCompat) => void
+  /**
+   * Issue #405 (task 3) — writes the channel's `dmGate` announce mirror
+   * (the peer's latest room presence announce carried the contacts-only
+   * caps bit). Same guarded-write discipline and recompute seam as
+   * `setDmCompat`; room-backed channels only.
+   */
+  setDmGate: (peerId: string, dmGate: boolean) => void
   /**
    * Issue #97 (spec §12.2) — the manual-channel mirrors of the `dms` slice
    * above, over `manualDms` (key `manual:<canonical-fingerprint>`). Same
@@ -2046,6 +2105,16 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       const channel = state.dms[peerId]
       if (channel === undefined || channel.compat === compat) return state
       return { dms: { ...state.dms, [peerId]: { ...channel, compat } } }
+    }),
+
+  // Issue #405 (task 3) — the dmGate announce mirror, the same guarded write:
+  // the stored boolean always states the LATEST announce (false = the latest
+  // announce carried no bit or the peer disconnected), never a stale claim.
+  setDmGate: (peerId, dmGate) =>
+    set((state) => {
+      const channel = state.dms[peerId]
+      if (channel === undefined || (channel.dmGate ?? false) === dmGate) return state
+      return { dms: { ...state.dms, [peerId]: { ...channel, dmGate } } }
     }),
 
   // ---------------------------------------------------------------------------

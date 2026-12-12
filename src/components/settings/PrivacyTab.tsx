@@ -23,11 +23,12 @@ import { unmutePeerAction } from './messages'
  * "Your identity" section with the user's own copyable fingerprint (audit
  * E5) leads, then Notifications (the permission request flow), Muted peers
  * (issue #95), Network exposure (the opt-in history-gossip consent #102,
- * the opt-in global-DM channel #105 and the honest P2P IP-exposure note
- * #35), Data on this device (remember-recents, the at-rest storage notes
- * #24/#30 and the degraded-storage alert #155) and — LAST, in the C8 danger
- * box — the Danger zone with the destructive actions: identity
- * regeneration, the transport-identity reset (#154) and the panic wipe.
+ * the opt-in global-DM channel #105, the DM acceptance gate #405 and the
+ * honest P2P IP-exposure note #35), Data on this device (remember-recents,
+ * the at-rest storage notes #24/#30 and the degraded-storage alert #155)
+ * and — LAST, in the C8 danger box — the Danger zone with the destructive
+ * actions: identity regeneration, the transport-identity reset (#154) and
+ * the panic wipe.
  *
  * Long disclosures (the multi-line muted paragraphs) collapse behind a
  * native <details>/<summary> "Read more" (audit F1) — the full text stays
@@ -333,6 +334,31 @@ export function PrivacyTab() {
             onChange={(globalDm) => setSettings({ globalDm })}
           />
           <Disclosure noteKey="contact.toggleHint" />
+        </div>
+
+        {/* Issue #405 (task 1) — the DM acceptance gate, in the global-DM
+            toggle's exact shape: the toggle reads checked = contacts-only
+            (the stricter state is the explicit choice, never a default),
+            the hint under the label names the CURRENT option of the two,
+            and the collapsed disclosure is the honest, complete semantics —
+            what a contact is, the silent drop, the always-flowing replies,
+            the session-scoped contact set and the untouched knock consent +
+            manual DMs. The write itself stays declarative: enforcement is
+            task 2's job at the DM receive seam. */}
+        <div className="flex flex-col gap-1">
+          <Toggle
+            label={t('settings.dmPolicyLabel')}
+            checked={settings.dmPolicy === 'contacts'}
+            hint={
+              settings.dmPolicy === 'contacts'
+                ? t('settings.dmPolicyOptionContacts')
+                : t('settings.dmPolicyOptionEveryone')
+            }
+            onChange={(contactsOnly) =>
+              setSettings({ dmPolicy: contactsOnly ? 'contacts' : 'everyone' })
+            }
+          />
+          <Disclosure noteKey="settings.dmPolicyHint" />
         </div>
 
         {/* Issue #35 — P2P transparency: what room peers (and trackers) see. */}

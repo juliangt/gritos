@@ -322,6 +322,22 @@ export const en = {
     'Only if you turn it on, whoever joins a room late and explicitly asks for it may receive up to the last 50 chat messages this tab holds in memory. Nothing is stored or sent without a request; in password rooms the bodies travel re-sealed with the room key, so only someone who knows it can read them.',
 
   /**
+   * Issue #405 (task 1) — the DM acceptance gate, the Privacy-tab toggle in
+   * the global-DM toggle's shape. The hint under the label names the CURRENT
+   * option of the two (`dmPolicyOption*`); the long disclosure below is
+   * load-bearing trust copy (pinned verbatim in the es/pt suites): what a
+   * contact is, the silent drop of a stranger's first room-shared DM, the
+   * always-flowing replies inside conversations the user opened, the
+   * session-scoped contact set (the gate re-arms on reload) and the
+   * untouched knock consent + manual DMs.
+   */
+  'settings.dmPolicyLabel': 'Direct messages',
+  'settings.dmPolicyOptionEveryone': 'Everyone',
+  'settings.dmPolicyOptionContacts': 'Only verified & accepted contacts',
+  'settings.dmPolicyHint':
+    'With contacts-only, a first direct message from a peer who shares a room with you is dropped silently unless they are a contact: someone whose fingerprint you verified with the ✓ mark, someone whose knock you accepted this session, or anyone with whom you already have a conversation open — replies in conversations you started always arrive. Contacts are remembered for this session only: after a reload, first messages are blocked again until your conversations are re-established. Knocks on the global channel keep their consent card, and manual DMs are unaffected.',
+
+  /**
    * Issue #102 phase 3 — the in-feed history-request card (empty room feed):
    * one explicit tap asks the room for its recent messages, the other
    * dismisses the offer for this join. Repeated asks are rate-limited by the
@@ -1243,6 +1259,20 @@ export const en = {
   'feed.queuedLabel': 'Queued',
   'feed.queuedAria': 'Queued — not sent yet',
 
+  /**
+   * Issue #405 (task 4) — the DM variant of the per-row sealed badge
+   * (MessageItem's metadata row): the span's aria-label and title over the
+   * aria-hidden lock glyph. DM rows speak the E2EE fact — every DM's
+   * content travels under the v3 sealed derivation. The room variants reuse
+   * the room-header mode badge tooltips verbatim
+   * (`chat.modeBadgePrivateTitle` / `chat.modeBadgeSealedTitle`) — one
+   * vocabulary per context, no wording fork; public-room rows carry no
+   * badge at all. Wording aligned with the established E2EE family
+   * (`files.encStateSealed`), minus that key's trailing period: a badge
+   * label, not a sentence.
+   */
+  'feed.sealedRowDm': 'End-to-end encrypted',
+
   // Empty states (M6, spec §10.4 — discrete).
   /**
    * Empty room feed (RF-02). Audit H1 — the default first-run state (empty
@@ -1363,6 +1393,21 @@ export const en = {
    */
   'dm.incompatiblePeer':
     'This peer runs an outdated app that cannot open our DMs — ask them to reload or update.',
+
+  /**
+   * Issue #405 (task 3) — composer hint for the cold gate-announcing target:
+   * the peer announced the contacts-only `dmGate` caps bit and no contact
+   * channel exists yet, so this send would be dropped whole and silently by
+   * their receiver gate (task 2) — the composer blocks it and names the
+   * REAL ways in, each an actual contact path of the gate (their knock
+   * consent, an out-of-band verified exchange — which creates a manual
+   * channel — or a room conversation they reply in, whose reply materializes
+   * their-side channel). Rides the one blocked-status slot; a
+   * formatIncompatible verdict keeps precedence (its fix is the
+   * precondition anyway).
+   */
+  'dm.gatedPeer':
+    'This peer only accepts direct messages from their accepted contacts — open a channel first (their knock consent, a verification, or a room conversation they reply in).',
 
   /**
    * Audit G2 (issue #267) — the verified state of a fingerprint; since

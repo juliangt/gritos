@@ -46,6 +46,11 @@
  *   with a bare ` (👍)` for a single reactor.
  * - `recovered` rows get ` (recovered)` — the feed already dims them under
  *   the recovered separator, so the honest transcript marks provenance too.
+ * - `sealed` rows (issue #405, task 4 — the lock badge's local-only flag)
+ *   gain NO markdown marker: the per-row encryption fact is context the
+ *   conversation header already carries (a DM or a keyed room), and the
+ *   JSON dump keeps the raw flag verbatim for anything finer — Markdown
+ *   output stays byte-identical to the pre-#405 shape (AC5).
  * - Header timestamp: `formatFullDateTime` (locale-neutral local clock
  *   digits, same discipline as the feed) + an explicit "(local time)" note —
  *   NOT `toISOString()`, whose UTC digits would sit a timezone away from the
@@ -185,11 +190,14 @@ export function transcriptToMarkdown(
  * `{ app: 'gritos', exportedAt: <ISO>, conversation: { kind, id?, label },
  * messages: [ …store rows verbatim… ] }`. NO transformation beyond
  * serialization — the store's `Message` objects are embedded as-is and the
- * output round-trips (`JSON.parse` → messages deep-equal the input).
- * `exportedAt` is the one ISO 8601 instant in the file: machine-readable
- * UTC there, where the markdown header chose local clock digits for the
- * human reader. 2-space indent + trailing newline: whitespace is not a
- * transformation, and a debuggable diff is worth the bytes.
+ * output round-trips (`JSON.parse` → messages deep-equal the input). Issue
+ * #405 (task 4): `sealed` rides this verbatim embed for free (present rows
+ * carry `true`, unmarked rows stay absent — the flag is never synthesized
+ * or stripped here). `exportedAt` is the one ISO 8601 instant in the file:
+ * machine-readable UTC there, where the markdown header chose local clock
+ * digits for the human reader. 2-space indent + trailing newline:
+ * whitespace is not a transformation, and a debuggable diff is worth the
+ * bytes.
  */
 export function transcriptToJson(
   conversation: TranscriptConversation,

@@ -19,7 +19,8 @@ import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
 import { pt } from '../src/i18n/pt'
 import { t } from '../src/i18n/index'
-import { useAppStore, type Message, type Peer } from '../src/stores/useAppStore'
+import { formatTimeHHMM } from '../src/lib/feed'
+import { useAppStore, type Message, type Peer, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { useUiStore } from '../src/stores/useUiStore'
 
@@ -109,6 +110,9 @@ afterEach(() => {
   useToastStore.getState().dismiss()
   useUiStore.getState().clearReply()
   vi.mocked(toggleReaction).mockClear()
+  // The #405 badge tests install room records (the mode-variant source);
+  // no other describe reads `rooms`, so a clean slate keeps them isolated.
+  useAppStore.setState({ rooms: {} })
 })
 
 describe('clean rows (no reactions, closed bar)', () => {
@@ -941,5 +945,151 @@ describe('quoted context line (issue #388, task 4)', () => {
     expect(es['chat.quoteUnavailable']).toBe('el mensaje original ya no está disponible')
     expect(pt['chat.quoteGoTo']).toBe('Ir para a mensagem respondida')
     expect(pt['chat.quoteUnavailable']).toBe('a mensagem original já não está disponível')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — the per-row sealed badge. `Message.sealed` is the
+// local-only display flag the append paths stamp on every row whose content
+// traveled sealed; MessageItem renders a small lock glyph in the metadata
+// row with a CONTEXT-DISTINCT tooltip: DM rows speak the E2EE fact
+// (`feed.sealedRowDm`), room rows reuse the room-header mode badge tooltips
+// VERBATIM (`chat.modeBadgePrivateTitle` / `chat.modeBadgeSealedTitle` — the
+// documented no-wording-fork reuse), picked by the room record's join-time
+// markers. Public-room rows never carry the flag → no badge; placeholders
+// (`encrypted: true`) never carry it either and render exactly as before.
+// ---------------------------------------------------------------------------
+
+/** Installs a room record for `room-1` — the badge variant's mode source. */
+function installRoom(overrides: Partial<Room> = {}): void {
+  const base: Room = {
+    id: 'room-1',
+    name: 'lobby',
+    hasPassword: false,
+    status: 'connected',
+    peers: [],
+    messages: [],
+    typing: {},
+    unread: 0,
+    fifoTrimmed: false,
+    expiredCount: 0,
+    recoveredCount: 0,
+    historyAskDismissed: false,
+  }
+  useAppStore.setState((state) => ({
+    rooms: { ...state.rooms, [base.id]: { ...base, ...overrides } },
+  }))
+}
+
+/** Every tooltip copy the badge can ever speak (the DM key + both room variants). */
+function sealedBadgeTitles(): string[] {
+  return [t('feed.sealedRowDm'), t('chat.modeBadgePrivateTitle'), t('chat.modeBadgeSealedTitle')]
+}
+
+describe('per-row sealed badge (issue #405, task 4)', () => {
+  it('a DM row shows the lock badge with the E2EE tooltip (title + aria-label verbatim)', () => {
+    renderFeed([makeMessage({ roomId: 'dm:peer-1', sealed: true })])
+
+    const badge = screen.getByTitle(t('feed.sealedRowDm'))
+    expect(badge).toHaveAttribute('aria-label', t('feed.sealedRowDm'))
+    expect(screen.getByLabelText(t('feed.sealedRowDm'))).toBe(badge)
+    // Exactly one badge per context: neither room variant copy renders here.
+    expect(screen.queryByTitle(t('chat.modeBadgePrivateTitle'))).not.toBeInTheDocument()
+    expect(screen.queryByTitle(t('chat.modeBadgeSealedTitle'))).not.toBeInTheDocument()
+  })
+
+  it('a password-room row shows the room-key badge — the header badge tooltip verbatim', () => {
+    installRoom({ hasPassword: true })
+    renderFeed([makeMessage({ sealed: true })])
+
+    expect(screen.getByTitle(t('chat.modeBadgePrivateTitle'))).toBeInTheDocument()
+    expect(screen.getByLabelText(t('chat.modeBadgePrivateTitle'))).toBeInTheDocument()
+    expect(screen.queryByTitle(t('feed.sealedRowDm'))).not.toBeInTheDocument()
+    expect(screen.queryByTitle(t('chat.modeBadgeSealedTitle'))).not.toBeInTheDocument()
+  })
+
+  it('a sealed-room row shows the sealed variant (sealed beats password on the record)', () => {
+    installRoom({ hasPassword: true, sealed: true })
+    renderFeed([makeMessage({ sealed: true })])
+
+    expect(screen.getByTitle(t('chat.modeBadgeSealedTitle'))).toBeInTheDocument()
+    expect(screen.queryByTitle(t('chat.modeBadgePrivateTitle'))).not.toBeInTheDocument()
+    expect(screen.queryByTitle(t('feed.sealedRowDm'))).not.toBeInTheDocument()
+  })
+
+  it('a public-room row shows NO badge (AC4: absence IS the honest signal)', () => {
+    installRoom({ hasPassword: false })
+    renderFeed([makeMessage()])
+
+    for (const title of sealedBadgeTitles()) {
+      expect(screen.queryByTitle(title)).not.toBeInTheDocument()
+    }
+  })
+
+  it('a stray sealed flag on a public-room record’s row renders nothing (the flag never lies)', () => {
+    installRoom({ hasPassword: false })
+    renderFeed([makeMessage({ sealed: true })])
+
+    for (const title of sealedBadgeTitles()) {
+      expect(screen.queryByTitle(title)).not.toBeInTheDocument()
+    }
+  })
+
+  it('failed-decrypt placeholders render exactly as today, with no badge', () => {
+    installRoom({ hasPassword: true })
+    renderFeed([makeMessage({ id: 'enc-1', encrypted: true, text: '🔒 encrypted message' })])
+
+    expect(screen.getByText('🔒 encrypted message')).toBeInTheDocument()
+    for (const title of sealedBadgeTitles()) {
+      expect(screen.queryByTitle(title)).not.toBeInTheDocument()
+    }
+  })
+
+  it('own rows carry the badge in the trailing meta cluster too', () => {
+    renderFeed([makeMessage({ authorId: 'self', roomId: 'dm:peer-1', sealed: true })])
+
+    expect(screen.getByTitle(t('feed.sealedRowDm'))).toBeInTheDocument()
+  })
+
+  it('the badge joins the metadata row’s existing badges without displacing them', () => {
+    installRoom({ hasPassword: true })
+    const ts = makeMessage().ts
+    renderFeed([
+      makeMessage({
+        sealed: true,
+        recovered: true,
+        expiresAt: ts + 60_000,
+      }),
+    ])
+
+    // One row, three badges: the sealed lock rides AFTER the TTL badge and
+    // BEFORE the recovered pill, nothing removed. (A room row speaks the
+    // room-key variant — the record above is a password room.)
+    expect(screen.getByTitle(t('chat.modeBadgePrivateTitle'))).toBeInTheDocument()
+    expect(screen.getByTitle(t('feed.recoveredRowNote'))).toBeInTheDocument()
+    expect(screen.getByTitle(t('feed.ttlRowHint', { time: formatTimeHHMM(ts + 60_000) })))
+      .toBeInTheDocument()
+  })
+
+  it('pins the badge vocabulary verbatim in en/es/pt (one new DM key; the room variants reuse the header keys)', () => {
+    // The ONE new key — the DM E2EE copy, verbatim in all three dictionaries.
+    expect(en['feed.sealedRowDm']).toBe('End-to-end encrypted')
+    expect(es['feed.sealedRowDm']).toBe('Cifrado de extremo a extremo')
+    expect(pt['feed.sealedRowDm']).toBe('Criptografado de ponta a ponta')
+    // The documented reuse decision: the room variants ARE the room-header
+    // mode badge tooltips (chat.modeBadgePrivateTitle / SealedTitle) — same
+    // keys, same wording, no fork. Pinned verbatim in en; es/pt carry the
+    // same keys with their own translated copies (compile parity enforced
+    // by tsc, the copies pinned by the i18n suites).
+    expect(en['chat.modeBadgePrivateTitle']).toBe(
+      'Messages travel encrypted under a password — only people who entered it can read them.',
+    )
+    expect(en['chat.modeBadgeSealedTitle']).toBe(
+      'The room is findable by name; the messages stay sealed under the password.',
+    )
+    for (const dict of [es, pt]) {
+      expect(dict['chat.modeBadgePrivateTitle']).toBeTruthy()
+      expect(dict['chat.modeBadgeSealedTitle']).toBeTruthy()
+    }
   })
 })

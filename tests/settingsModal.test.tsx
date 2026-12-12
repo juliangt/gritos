@@ -1933,11 +1933,11 @@ describe('Privacy tab structure (audit F1)', () => {
     renderModal()
     openTab('Privacy')
 
-    // Six long disclosures collapse by default (the mute-list hint only
-    // exists once a peer is muted — see the #95 suite): every summary
-    // starts closed.
+    // Seven long disclosures collapse by default (the mute-list hint only
+    // exists once a peer is muted — see the #95 suite; issue #405 task 1
+    // added the DM-gate disclosure): every summary starts closed.
     const summaries = screen.getAllByText('Read more')
-    expect(summaries).toHaveLength(6)
+    expect(summaries).toHaveLength(7)
     for (const summary of summaries) {
       expect(summary.closest('details')).not.toHaveAttribute('open')
     }
@@ -1983,6 +1983,83 @@ describe('Privacy tab structure (audit F1)', () => {
     expect(
       within(danger as HTMLElement).queryByRole('button', { name: 'Copy fingerprint' }),
     ).toBeNull()
+  })
+})
+
+describe('Privacy tab — DM acceptance gate (issue #405, task 1)', () => {
+  /** The gate toggle, addressed by its visible label (the Toggle row's name). */
+  function dmPolicyToggle(): HTMLInputElement {
+    return screen.getByRole('checkbox', { name: en['settings.dmPolicyLabel'] }) as HTMLInputElement
+  }
+
+  it('renders in the Network exposure section, open by default, with the current option as its hint', () => {
+    renderModal()
+    openTab('Privacy')
+
+    // The toggle is OFF at the 'everyone' default and the hint under the
+    // label names the CURRENT option of the two (the `dmPolicyOption*`
+    // words) — the honest "Direct messages: everyone / only verified &
+    // accepted contacts" reading.
+    const toggle = dmPolicyToggle()
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText(en['settings.dmPolicyLabel'])).toBeInTheDocument()
+    expect(screen.getByText(en['settings.dmPolicyOptionEveryone'])).toBeInTheDocument()
+    expect(screen.queryByText(en['settings.dmPolicyOptionContacts'])).not.toBeInTheDocument()
+
+    // The long honest semantics collapse behind Read more (audit F1): the
+    // full disclosure stays in the DOM, closed until the summary opens it.
+    const disclosure = screen.getByText(en['settings.dmPolicyHint']).closest('details')
+    expect(disclosure).not.toHaveAttribute('open')
+    fireEvent.click(within(disclosure as HTMLElement).getByText('Read more'))
+    expect(disclosure).toHaveAttribute('open')
+
+    // Placement: the gate sits inside the "Network exposure" section — the
+    // consent area beside the global-DM toggle, never in the Danger zone.
+    const section = screen
+      .getByRole('heading', { name: 'Network exposure' })
+      .closest('section') as HTMLElement
+    expect(within(section).getByRole('checkbox', { name: en['settings.dmPolicyLabel'] })).toBe(
+      toggle,
+    )
+    const danger = screen
+      .getByRole('heading', { name: 'Danger zone' })
+      .closest('section') as HTMLElement
+    expect(within(danger).queryByRole('checkbox', { name: en['settings.dmPolicyLabel'] })).toBeNull()
+  })
+
+  it('switching writes contacts/everyone to the store and the gritos:settings record instantly', () => {
+    renderModal()
+    openTab('Privacy')
+
+    const toggle = dmPolicyToggle()
+    fireEvent.click(toggle)
+    expect(toggle).toBeChecked()
+    expect(useSettingsStore.getState().settings.dmPolicy).toBe('contacts')
+    expect(rawSettings().dmPolicy).toBe('contacts')
+    // The current-option hint flipped with the state.
+    expect(screen.getByText(en['settings.dmPolicyOptionContacts'])).toBeInTheDocument()
+    expect(screen.queryByText(en['settings.dmPolicyOptionEveryone'])).not.toBeInTheDocument()
+
+    // Back to open: the same single-field write, nothing else touched.
+    fireEvent.click(toggle)
+    expect(useSettingsStore.getState().settings.dmPolicy).toBe('everyone')
+    expect(rawSettings().dmPolicy).toBe('everyone')
+    expect(rawSettings().theme).toBe('system')
+  })
+
+  it('is locale-live (es): the label, the option word and the disclosure flip with the locale', () => {
+    setLocale('es')
+    // Tab labels are translated too, so the tab is entered by its deep link
+    // (the renderNetworkModal mold), not by an English label.
+    render(<SettingsModal open onClose={() => {}} initialTab="privacy" />)
+
+    const esToggle = screen.getByRole('checkbox', { name: es['settings.dmPolicyLabel'] })
+    expect(esToggle).not.toBeChecked()
+    expect(screen.getByText(es['settings.dmPolicyOptionEveryone'])).toBeInTheDocument()
+    fireEvent.click(esToggle)
+    expect(useSettingsStore.getState().settings.dmPolicy).toBe('contacts')
+    expect(screen.getByText(es['settings.dmPolicyOptionContacts'])).toBeInTheDocument()
+    expect(screen.getByText(es['settings.dmPolicyHint'])).toBeInTheDocument()
   })
 })
 

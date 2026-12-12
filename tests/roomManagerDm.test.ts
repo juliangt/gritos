@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as manager from '../src/lib/p2p/roomManager'
 import type { Stroke } from '../src/lib/p2p/board'
-import { useAppStore, type DmChannel } from '../src/stores/useAppStore'
+import { useAppStore, INITIAL_APP_STATE, type DmChannel } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { computeFingerprint } from '../src/lib/crypto/identity'
 import {
   bytesToBase64,
+  canonicalFingerprint,
   clearDmKeyCache,
   decryptDm,
   deriveDmKeyV3,
   dmHeaderAad,
   encryptDm,
 } from '../src/lib/crypto/dm'
+import { pinTofuFingerprint, setTofuVerified } from '../src/lib/tofu'
 import {
   createEnvelope,
   DM_PROTOCOL_VERSION,
@@ -839,6 +841,122 @@ describe('capability announce and per-peer compat (issue #298, spec §12.1)', ()
   })
 })
 
+// ---------------------------------------------------------------------------
+// Issue #405 (task 3) — the dmGate announce mirror. The room swarm's caps
+// carry the contacts-only bit while the sender's policy is armed; the
+// receive path mirrors it into the room-backed channel (`DmChannel.dmGate`,
+// setDmGate) beside the compat recompute, and the composer's cold-target
+// block reads that mirror. Additive to compat: the bit never moves the
+// verdict, and a junk bit reads as absent (the validator's field-level
+// tolerance).
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 3) — the dmGate announce mirror into the channel', () => {
+  /** Joins the manager into a room and introduces peer A announcing exactly
+   * `presence` (the task-3 tests drive the raw payload, bit included or
+   * not) — the compat describe's helper shape. */
+  async function joinAndAnnounce(
+    presence: Record<string, unknown>,
+  ): Promise<{ roomId: string; room: FakeTrysteroRoom }> {
+    const connection = await manager.joinRoom('lobby')
+    const room = fake.rooms[fake.rooms.length - 1]
+    room.peerJoin(A.id)
+    room.receive('presence', presence, A.id)
+    room.receive('keys', A.rawPublicKey, A.id)
+    room.receive('ephkeys', A.ephRawKey, A.id)
+    await flushMicrotasks()
+    return { roomId: connection.roomId, room }
+  }
+
+  it('a gate announce (caps dmGate:true) mirrors dmGate into the channel WITHOUT moving the compat verdict', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: true },
+    })
+    manager.openDmChannel(A.id)
+    const channel = dmChannel(A.id)
+    expect(channel.dmGate).toBe(true)
+    // The additive non-interaction at the manager seam: the same announce
+    // with the bit keeps the exact verdict the bare announce would derive
+    // (matching dmPv → compatible).
+    expect(channel.compat).toBe('compatible')
+
+    // A junk bit ('yes') reads as ABSENT — the announce is still honored,
+    // the mirror clears, no guess is invented from the junk value.
+    room.receive('presence', {
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: 'yes' },
+    }, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).dmGate).toBe(false)
+    expect(dmChannel(A.id).compat).toBe('compatible')
+    expect(dmChannel(A.id).available).toBe(true)
+  })
+
+  it('an announce that stops carrying the bit clears the mirror live; a disconnect clears it too', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: true },
+    })
+    manager.openDmChannel(A.id)
+    expect(dmChannel(A.id).dmGate).toBe(true)
+
+    // The peer flips to gate-less ('everyone'): the later announce carries
+    // no bit, the mirror states false — the latest announce, never a stale
+    // claim.
+    room.receive('presence', {
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION },
+    }, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).dmGate).toBe(false)
+    expect(dmChannel(A.id).compat).toBe('compatible')
+
+    // Re-armed, then the peer leaves: the announce dies with the peer, the
+    // mirror clears with it (the same discipline as the compat clear).
+    room.receive('presence', {
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: true },
+    }, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).dmGate).toBe(true)
+    room.peerLeave(A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).available).toBe(false)
+    expect(dmChannel(A.id).dmGate).toBe(false)
+  })
+
+  it('the OPEN path materializes the room-backed channel with zero messages — the documented fact the composer block accounts for', async () => {
+    await manager.ensureSessionIdentity()
+    await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: true },
+    })
+    // RF-04's creation rule (open/send/receive): merely OPENING the DM view
+    // (`openDmChannel` → `syncDmTofuState` → `ensureDmChannel`) creates the
+    // `dms` entry locally — without anything flowing to the peer. The
+    // composer block therefore can NEVER read mere channel existence as
+    // contact evidence; it reads peer-authored message evidence instead
+    // (isDmGateSessionContact).
+    expect(useAppStore.getState().dms[A.id]).toBeUndefined()
+    expect(manager.openDmChannel(A.id)).toBe(true)
+    const channel = dmChannel(A.id)
+    expect(channel.messages).toHaveLength(0)
+    // And the open path already mirrors the just-announced bit: the verdict
+    // is live the moment the cold view opens.
+    expect(channel.dmGate).toBe(true)
+    expect(channel.compat).toBe('compatible')
+  })
+})
+
 describe('DM unread (RF-04)', () => {
   it('increments unread for background DMs and clears it on open', async () => {
     await manager.ensureSessionIdentity()
@@ -1602,4 +1720,312 @@ describe('issue #388 (task 4) — sendDm reply opts', () => {
     expect(flushed.replyExcerpt).toBe('el texto original')
     expect(flushed.replyAuthor).toBe('luna-cauta')
   }, 60_000)
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 2) — the contacts-only DM acceptance gate. With the
+// 'contacts' policy a COLD room-backed DM from a non-contact is dropped
+// whole and silently at the top of the receive path, beside the mute gate
+// (§7.3: no channel, no message, no receipt, not even a dedup slot); every
+// contact path still delivers — an open channel of any backing, the
+// TOFU-verified mark, the knock-accepted session channel — and the
+// 'everyone' default is a byte-identical no-op. The signal-swarm and manual
+// backings never enter this receive path; their untouched behavior is
+// pinned in signalChannelManager.test.ts and manualDmManager.test.ts.
+// ---------------------------------------------------------------------------
+
+/** In-memory localStorage stub (node env has none; the tofu helpers guard
+ * on `typeof localStorage === 'undefined'`, so the stub receives every
+ * write — the callAdaptive.test.ts mold). */
+function installMemoryLocalStorage(): Map<string, string> {
+  const backing = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => backing.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      backing.set(key, value)
+    },
+    removeItem: (key: string) => {
+      backing.delete(key)
+    },
+  })
+  return backing
+}
+
+describe('issue #405 (task 2) — the contacts-only DM acceptance gate', () => {
+  /** The stub's backing, so a test can drop it (the reload simulation). */
+  let tofuBacking: Map<string, string>
+
+  beforeEach(() => {
+    useSettingsStore.getState().resetSettings()
+    tofuBacking = installMemoryLocalStorage()
+  })
+
+  afterEach(() => {
+    useSettingsStore.getState().resetSettings()
+    vi.unstubAllGlobals()
+  })
+
+  it('a cold room-backed DM from a stranger is dropped whole and silently: no channel, no message, no receipt, no dedup slot', async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    // Store shape before: no channels of any backing.
+    expect(useAppStore.getState().dms).toEqual({})
+    expect(useAppStore.getState().manualDms).toEqual({})
+
+    const envelope = await sealFromA('primer contacto', manager.getSelfPeerId(), mine)
+    room.receive('dm', envelope, A.id)
+    await flushMicrotasks()
+
+    // Whole silent drop: the store shape is untouched — no `dms` entry was
+    // materialized for the stranger (channel pollution would defeat the
+    // gate), nothing was appended anywhere.
+    expect(useAppStore.getState().dms).toEqual({})
+    expect(useAppStore.getState().manualDms).toEqual({})
+    // And no debounced receipt answered it (§7.3 silence).
+    await waitForReceiptDebounce()
+    expect(room.action('receipt').sends).toHaveLength(0)
+
+    // The gate runs beside the mute gate, BEFORE parsing and dedup: the
+    // dropped delivery burned no dedup id — with the policy off, the very
+    // same envelope is delivered (the roomManagerMute discipline).
+    useSettingsStore.getState().setSettings({ dmPolicy: 'everyone' })
+    room.receive('dm', envelope, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).messages).toHaveLength(1)
+    expect(dmChannel(A.id).messages[0]).toMatchObject({ text: 'primer contacto' })
+  })
+
+  it("the 'everyone' default is a byte-identical no-op: a cold stranger DM appends exactly as before the gate", async () => {
+    // The default is asserted, never set: the store ships 'everyone'.
+    expect(useSettingsStore.getState().settings.dmPolicy).toBe('everyone')
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    const envelope = await sealFromA('hola en secreto', manager.getSelfPeerId(), mine)
+    room.receive('dm', envelope, A.id)
+    await flushMicrotasks()
+
+    // The exact assertions of this file's first receive test — the untouched
+    // receive path byte for byte.
+    const channel = dmChannel(A.id)
+    expect(channel.messages).toHaveLength(1)
+    expect(channel.messages[0]).toMatchObject({
+      id: envelope.id,
+      roomId: `dm:${A.id}`,
+      authorId: A.id,
+      authorNick: 'zorro-bravo',
+      text: 'hola en secreto',
+      status: 'delivered',
+      kind: 'user',
+    })
+    expect(channel.available).toBe(true)
+    expect(channel.compat).toBe('compatible')
+    expect(channel.peerFingerprint).toBe(A.fingerprint)
+    await waitForReceiptDebounce()
+    const receipt = room.lastSend('receipt')
+    expect(receipt.data).toEqual({ ids: [envelope.id] })
+    expect(receipt.options).toEqual({ target: A.id })
+  })
+
+  it('(a) an already-open channel with the sender passes the gate', async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+    expect(manager.openDmChannel(A.id)).toBe(true)
+
+    const envelope = await sealFromA('por el canal abierto', manager.getSelfPeerId(), mine)
+    room.receive('dm', envelope, A.id)
+    await flushMicrotasks()
+
+    expect(dmChannel(A.id).messages).toHaveLength(1)
+    expect(dmChannel(A.id).messages[0]).toMatchObject({
+      text: 'por el canal abierto',
+      status: 'delivered',
+    })
+  })
+
+  it('reply-in-my-channel: the channel I opened with my own outbound first lets their first message flow', async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    // The realistic sequence: I open the channel to the stranger and write
+    // first (the outbound materializes the `dms` entry).
+    manager.openDmChannel(A.id)
+    const mineSent = await manager.sendDm(A.id, 'hola, soy B')
+    expect(mineSent).not.toBeNull()
+    expect(dmChannel(A.id).messages).toHaveLength(1)
+
+    // Their reply — the first thing they ever sent me — flows.
+    const reply = await sealFromA('hola B, soy A', manager.getSelfPeerId(), mine)
+    room.receive('dm', reply, A.id)
+    await flushMicrotasks()
+
+    const messages = dmChannel(A.id).messages
+    expect(messages).toHaveLength(2)
+    expect(messages[1]).toMatchObject({
+      authorId: A.id,
+      text: 'hola B, soy A',
+      status: 'delivered',
+    })
+  })
+
+  it('(b) a TOFU-verified fingerprint passes, under any pin key the app writes the mark to', async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    // Cold first: an UNVERIFIED pin is not a contact — still dropped.
+    const first = await sealFromA('pin sin verificar', manager.getSelfPeerId(), mine)
+    room.receive('dm', first, A.id)
+    await flushMicrotasks()
+    expect(useAppStore.getState().dms[A.id]).toBeUndefined()
+
+    // The room path pins the TRANSPORT peerId at the keys announce; the
+    // user's out-of-band confirmation marks that record (audit G2) — and
+    // the gate passes.
+    setTofuVerified(A.id, true)
+    const second = await sealFromA('verificado por peerId', manager.getSelfPeerId(), mine)
+    room.receive('dm', second, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).messages).toHaveLength(1)
+
+    // The signal swarm pins the CANONICAL FINGERPRINT (the manual flow the
+    // `manual:` key): the mark under the fp key passes the same gate —
+    // "their keys-derived fingerprint is TOFU-verified", whichever key the
+    // verification happened under.
+    setTofuVerified(A.id, false)
+    const canonical = canonicalFingerprint(A.fingerprint)
+    pinTofuFingerprint(canonical, canonical)
+    setTofuVerified(canonical, true)
+    const third = await sealFromA('verificado por fp', manager.getSelfPeerId(), mine)
+    room.receive('dm', third, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).messages).toHaveLength(2)
+  })
+
+  it('(c) a knock-accepted peer of this session passes: the gate reads the channel the accept flow opened', async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    // The ONLY session record the #105 accept flow leaves behind (there is
+    // no separate accepted-knock set): openSignalChannel → ensureGlobalDmChannel
+    // under the peer's keys-derived CANONICAL fingerprint. The end-to-end
+    // knock consent itself is pinned in signalChannelManager.test.ts.
+    const canonical = canonicalFingerprint(A.fingerprint)
+    useAppStore.getState().ensureGlobalDmChannel(canonical, 'zorro-bravo', canonical)
+    useAppStore.getState().setDmAvailable(canonical, true)
+
+    const envelope = await sealFromA('aceptado por knock', manager.getSelfPeerId(), mine)
+    room.receive('dm', envelope, A.id)
+    await flushMicrotasks()
+
+    // The room-backed envelope keyed by the room transport peerId matched
+    // the fp-keyed accept channel through the keys-derived fingerprint.
+    expect(dmChannel(A.id).messages).toHaveLength(1)
+    expect(dmChannel(A.id).messages[0]).toMatchObject({ text: 'aceptado por knock' })
+  })
+
+  it('the mute gate keeps precedence: a muted CONTACT is still dropped by the mute gate', async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+    // A is a contact twice over: open channel AND verified mark. The mute
+    // gate is checked FIRST — muting does not lose to contact status.
+    manager.openDmChannel(A.id)
+    setTofuVerified(A.id, true)
+
+    expect(useSettingsStore.getState().muteFingerprint(A.fingerprint, 'zorro-bravo')).toBe(true)
+    const envelope = await sealFromA('pero estoy muteado', manager.getSelfPeerId(), mine)
+    room.receive('dm', envelope, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).messages).toHaveLength(0)
+
+    // Unmuting restores the contact pass — the same envelope replays, the
+    // mute gate burned no dedup id (the roomManagerMute ordering pin).
+    expect(useSettingsStore.getState().unmuteFingerprint(A.fingerprint)).toBe(true)
+    room.receive('dm', envelope, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).messages).toHaveLength(1)
+    expect(dmChannel(A.id).messages[0]).toMatchObject({ text: 'pero estoy muteado' })
+  })
+
+  it('reload: the session contact set dies with the tab, so the gate blocks first messages again (documented limitation)', async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    // Before the reload: an open channel passes.
+    manager.openDmChannel(A.id)
+    room.receive('dm', await sealFromA('antes del reload', manager.getSelfPeerId(), mine), A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).messages).toHaveLength(1)
+
+    // The reload reset this suite's hooks perform: a FRESH store (channels
+    // are memory-only, D2) and fresh tofu memory. The peer stays connected
+    // with its keys announced — only the SESSION contact set is gone.
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+    tofuBacking.clear()
+
+    room.receive('dm', await sealFromA('despues del reload', manager.getSelfPeerId(), mine), A.id)
+    await flushMicrotasks()
+
+    // Blocked again, and again with zero store mutation: the gate reverts
+    // to blocking first-messages until a channel is re-established.
+    expect(useAppStore.getState().dms).toEqual({})
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — the local-only `Message.sealed` badge: the DM half.
+// A plaintext DM cannot exist on the wire (every `dm` rides the v3 sealed
+// derivation), so ALL DM rows — received, sent echo and queued echo alike —
+// stamp `sealed: true` at append; the public-room negatives live in
+// tests/roomManager.test.ts.
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 4) — DM rows arrive sealed', () => {
+  it('a room-backed received DM is sealed: true', async () => {
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    room.receive('dm', await sealFromA('hola en secreto', manager.getSelfPeerId(), mine), A.id)
+    await flushMicrotasks()
+
+    const row = dmChannel(A.id).messages[0]
+    expect(row?.text).toBe('hola en secreto')
+    expect(row?.sealed).toBe(true)
+    expect(row?.encrypted).toBe(false)
+  })
+
+  it('the sent echo of sendDm is sealed: true', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    await myRawKeyAndFingerprint(room)
+    expect(manager.openDmChannel(A.id)).toBe(true)
+
+    await manager.sendDm(A.id, 'hola desde B')
+    const row = dmChannel(A.id).messages[0]
+    expect(row?.authorId).toBe('self')
+    expect(row?.sealed).toBe(true)
+  })
+
+  it('the queued echo to an unavailable peer is sealed: true like the sent one', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    // Park a queued DM (the issue #301 mold): the echo appends NOW, the wire
+    // send waits for the availability flip.
+    room.peerLeave(A.id)
+    await flushMicrotasks()
+    expect(await manager.sendDm(A.id, 'cuando vuelvas')).toBeNull()
+    const row = dmChannel(A.id).messages[0]
+    expect(row?.queued).toBe(true)
+    expect(row?.sealed).toBe(true)
+  })
 })

@@ -217,6 +217,23 @@ export const es: Translations = {
   'settings.shareHistoryHint':
     'Solo si lo activas, quien se una tarde a una sala y lo pida explícitamente puede recibir hasta los últimos 50 mensajes de chat que esta pestaña mantiene en memoria. Nada se guarda ni se envía sin una petición; en las salas con contraseña, los cuerpos viajan re-sellados con la clave de la sala, de modo que solo alguien que la conozca pueda leerlos.',
 
+  /**
+   * Issue #405 (tarea 1) — la compuerta de aceptación de DM, el toggle de la
+   * pestaña Privacidad con la forma del toggle del canal global. La pista
+   * bajo la etiqueta nombra la opción ACTUAL de las dos (`dmPolicyOption*`);
+   * la divulgación extensa es texto de confianza load-bearing (fijado
+   * verbatim en las suites es/pt): qué es un contacto, el descarte
+   * silencioso del primer DM de sala de un desconocido, las respuestas que
+   * siempre fluyen en las conversaciones que tú abriste, el conjunto de
+   * contactos limitado a la sesión (la compuerta se rearma al recargar) y
+   * el consentimiento de solicitudes + los DM manuales intactos.
+   */
+  'settings.dmPolicyLabel': 'Mensajes directos',
+  'settings.dmPolicyOptionEveryone': 'Todos',
+  'settings.dmPolicyOptionContacts': 'Solo contactos verificados y aceptados',
+  'settings.dmPolicyHint':
+    'Con «solo contactos», el primer mensaje directo de un par que comparta una sala contigo se descarta en silencio, a menos que sea un contacto: alguien cuya huella verificaste con la marca ✓, alguien cuya solicitud de contacto aceptaste en esta sesión, o cualquier persona con la que ya tienes una conversación abierta — las respuestas en las conversaciones que tú iniciaste siempre llegan. Los contactos se recuerdan solo durante esta sesión: tras recargar, los primeros mensajes vuelven a bloquearse hasta que tus conversaciones se restablezcan. Las solicitudes del canal global conservan su tarjeta de consentimiento, y los DM manuales no se ven afectados.',
+
   'settings.historyAskLabel': 'Pedir mensajes recientes',
   'settings.historyAskText': '¿Pedir a la sala los últimos mensajes?',
   // Auditoría I2 — el rechazo usa el verbo compartido `common.decline`
@@ -969,6 +986,15 @@ export const es: Translations = {
   'feed.queuedLabel': 'En cola',
   'feed.queuedAria': 'En cola — aún no enviado',
 
+  // Issue #405 (task 4) — the DM variant of the per-row sealed badge
+  // (MessageItem): aria-label and title over the aria-hidden lock glyph.
+  // DM rows speak the E2EE fact; the room variants reuse the room-header
+  // mode badge tooltips verbatim (chat.modeBadgePrivateTitle / SealedTitle),
+  // no wording fork; public-room rows carry no badge. Wording aligned with
+  // the files.encStateSealed family, minus the trailing period (a badge
+  // label, not a sentence).
+  'feed.sealedRowDm': 'Cifrado de extremo a extremo',
+
   // Audit H1 — the empty room reads as a calm narrative, not a problem:
   // being first is normal, the share-the-name ask stays folded into the
   // one line.
@@ -1045,6 +1071,13 @@ export const es: Translations = {
   // (reload or update). Tuteo, per docs/copy-style.md rule 8.
   'dm.incompatiblePeer':
     'Este par usa una app desactualizada que no puede abrir nuestros DMs: pídele que recargue o actualice.',
+  // Issue #405 (tarea 3) — el objetivo frío que anuncia la compuerta de
+  // contactos: el mensaje se descartaría en silencio, así que el compositor
+  // lo bloquea y nombra las entradas REALES (su aceptación de tu solicitud
+  // de contacto, una verificación, o una conversación de sala en la que
+  // responda). Tuteo, per docs/copy-style.md rule 8.
+  'dm.gatedPeer':
+    'Este par solo acepta mensajes directos de sus contactos aceptados: abre un canal antes (su aceptación de tu solicitud de contacto, una verificación o una conversación de sala en la que responda).',
   // Auditoría G2 (#267) — la huella verificada; desde #348 es el TOOLTIP
   // de la marca ✓ en la fila de la huella, no una línea renderizada (la
   // cadena no cambia). El aviso de clave cambiada siempre gana.

@@ -17,6 +17,7 @@ import { deriveDmSessionKey } from './dmTransport'
 import {
   INITIAL_APP_STATE,
   useAppStore,
+  type DmChannel,
   type Message,
   type Peer,
   type RoomStatus,
@@ -1814,15 +1815,25 @@ export function setNickname(nickname: string): void {
  * derivation branch of the swarm it is sent ON (a marker of one swarm would
  * be a lie on another), so cloning per connection is the honest wire truth.
  * `caps` rides on every payload unchanged.
+ *
+ * Issue #405 (task 3) — the caps carry the additive `dmGate` bit while the
+ * contacts-only gate is armed (`dmPolicy === 'contacts'`): "my cold room DMs
+ * drop unless you are my contact". The room swarm is where the gate bites
+ * (the task-2 receive gate is room-backed by construction), so the bit
+ * announces HERE and not on the signal swarm's whoami. The 'everyone'
+ * default omits the key entirely — the wire-cheapest honest form; the policy
+ * is snapshotted once per broadcast so every connection states the same
+ * claim.
  */
 export function broadcastPresence(): void {
   const identity = sessionIdentity
   if (identity === null) return
+  const dmGate = useSettingsStore.getState().settings.dmPolicy === 'contacts'
   for (const connection of connections.values()) {
     const payload: PresencePayload = {
       nick: identity.identity.nickname,
       fp: identity.identity.fingerprint,
-      caps: buildPresenceCaps(),
+      caps: buildPresenceCaps(dmGate),
       rm: connection.modeBranch,
     }
     safeSend(connection.actions.presence, payload)
@@ -2128,6 +2139,7 @@ function buildRecoveredRow(
   text: string,
   encrypted: boolean,
   expiresAt: number | undefined,
+  sealed: boolean,
 ): Message {
   return {
     id: envelope.id,
@@ -2140,6 +2152,10 @@ function buildRecoveredRow(
     status: 'delivered',
     kind: 'user',
     recovered: true,
+    // Issue #405 (task 4) — a recovered row badges exactly like its live
+    // sibling: successfully opened from ciphertext in a keyed room (the
+    // caller's modeBranch decision). Placeholders never carry the flag.
+    ...(sealed ? { sealed: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     // Issue #388 (task 4) — the same receive mirror as the live chat path:
     // a recovered reply keeps its quote header (absent → absent).
@@ -2260,7 +2276,17 @@ function appendRecoveredRow(
     .getState()
     .appendRecoveredMessage(
       connection.roomId,
-      buildRecoveredRow(connection.roomId, envelope, text, encrypted, expiresAt),
+      buildRecoveredRow(
+        connection.roomId,
+        envelope,
+        text,
+        encrypted,
+        expiresAt,
+        // Issue #405 (task 4) — the same append-time mode decision as the
+        // live chat path: opened-from-ciphertext rows in keyed rooms seal,
+        // public rooms and placeholders never do.
+        encrypted === false && connection.modeBranch !== 'public',
+      ),
     )
 }
 
@@ -3559,8 +3585,19 @@ export function sendChat(
     authorNick: envelope.nick,
     text: envelope.body,
     ts: envelope.ts,
+    // Kept EXACTLY as it always was (issue #405): the echo's `encrypted` is
+    // false in every room — the failed-decrypt placeholder semantics live on
+    // the receive path alone. The honest "this row's content was sealed" fact
+    // rides the additive `sealed` display flag below, stamped in the same
+    // keyed contexts the receive path stamps it (fixing the issue-noted echo
+    // inconsistency WITHOUT touching `encrypted`).
     encrypted: false,
     status: 'sent',
+    // Issue #405 (task 4) — the echo parity: our own row in a keyed room
+    // (password or sealed, the same join-time `modeBranch` the receive path
+    // reads) was sealed for the wire, so it badges like a received row.
+    // Public-room echoes stay unmarked.
+    ...(connection.modeBranch !== 'public' ? { sealed: true } : {}),
     ...(queued ? { queued: true } : {}),
     ...(opts?.isAction === true ? { isAction: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
@@ -3641,7 +3678,9 @@ function emitDmReceived(peerId: string, nick: string, text: string): void {
  * state so the UI can show an explicit hint instead of losing messages
  * silently. A DISCONNECTED peer derives nothing (the announce and the
  * ephemeral key die with it): its state clears to `compatible` — the
- * RF-04 disconnected state owns the warning until it rejoins.
+ * RF-04 disconnected state owns the warning until it rejoins. Issue #405
+ * (task 3) — the same pass mirrors the announce's `dmGate` bit into the
+ * channel (`setDmGate`), cleared on disconnect with the same discipline.
  */
 function refreshDmAvailability(): void {
   const state = useAppStore.getState()
@@ -3663,11 +3702,20 @@ function refreshDmAvailability(): void {
           DM_PROTOCOL_VERSION,
         )
       : 'compatible'
+    // Issue #405 (task 3) — the dmGate announce mirror rides the SAME
+    // recompute: true only while the peer's latest room presence announce
+    // carried the contacts-only bit, cleared on disconnect (the announce
+    // dies with the peer, exactly like the compat signal above — a stale
+    // claim must not outlive its announce). The composer's cold-target
+    // block reads this mirror; the guard keeps the store untouched on
+    // no-transition recomputes.
+    const dmGate = available && peerCapsOf(peerId)?.dmGate === true
     // Guarded writes, as before: only real transitions touch the store.
     const flipped = available !== channel.available
     if (flipped) state.setDmAvailable(peerId, available)
     const compatEntered = compat === 'compatible' && channel.compat !== 'compatible'
     if (compat !== channel.compat) state.setDmCompat(peerId, compat)
+    if ((channel.dmGate ?? false) !== dmGate) state.setDmGate(peerId, dmGate)
     // Issue #301 (task 3) — trigger (c), ONE pass per re-reachability: the
     // false→true availability flip (a peer came back) or the compat
     // transition INTO `compatible` (a rejoining peer's announce material —
@@ -3894,6 +3942,9 @@ export async function sendDm(
       status: 'sent',
       queued: true,
       kind: 'user',
+      // Issue #405 (task 4) — DM echoes badge like their received siblings:
+      // the queued echo's content rides the same seal once the flush runs.
+      sealed: true,
       ...(ttl !== undefined ? { expiresAt: expiresAtFor(ttl, Date.now()) } : {}),
       // Issue #388 (task 4) — the queued echo mirrors the reply fields (the
       // task 3 queued-park parity), and the pending below carries them so
@@ -3957,6 +4008,9 @@ export async function sendDm(
       encrypted: false,
       status: 'sent',
       kind: 'user',
+      // Issue #405 (task 4) — the sent echo stamps the sealed marker like the
+      // receive mirror (the same all-DMs rule).
+      sealed: true,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       // Issue #388 (task 4) — the sent echo mirrors the reply fields (the
       // sendChat echo mold): the author's row renders the same quote the
@@ -5272,12 +5326,17 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
     // like every other presence send (additive; pre-#298 joiners ignore it).
     // Issue #386 (task 3) — it carries the swarm's `rm` mode marker too,
     // the same per-swarm truth broadcastPresence states.
+    // Issue #405 (task 3) — the caps carry the `dmGate` bit under the
+    // contacts-only policy, exactly like broadcastPresence (the room swarm
+    // is where the gate bites); 'everyone' omits the key.
     safeSend(
       connection.actions.presence,
       {
         nick: identity.identity.nickname,
         fp: identity.identity.fingerprint,
-        caps: buildPresenceCaps(),
+        caps: buildPresenceCaps(
+          useSettingsStore.getState().settings.dmPolicy === 'contacts',
+        ),
         rm: connection.modeBranch,
       },
       { target: peerId },
@@ -5462,6 +5521,17 @@ function appendRoomChat(
     encrypted,
     status: 'delivered',
     kind: 'user',
+    // Issue #405 (task 4) — the local-only sealed marker, decided HERE at
+    // append time by the room mode this connection joined with: `modeBranch`
+    // is the join-time twin of the store record's `sealed`/`hasPassword`
+    // markers (both derive from the same inputs inside doJoinRoom, so they
+    // cannot disagree), and it is already reachable on the connection this
+    // function receives — no threading needed. Every successfully-opened row
+    // in a keyed room (password or sealed) was ciphertext on the wire and
+    // rides `sealed: true`; public rooms stay unmarked (absence is the honest
+    // "not end-to-end encrypted" signal, AC4). The failed-decrypt placeholder
+    // (encrypted: true) never carries the flag — its rendering is frozen.
+    ...(encrypted === false && connection.modeBranch !== 'public' ? { sealed: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     // Issue #388 (task 4) — the receive mirror: the parsed envelope's reply
     // fields land on the receiver's row exactly as the sender's echo mirrors
@@ -6362,10 +6432,158 @@ function appendSystemMessage(roomId: string, text: string): void {
   })
 }
 
+/**
+ * The `manual:` store-key prefix manualDmManager keys its `manualDms` slice
+ * (and its TOFU pins) with. The room path never imports that module (it
+ * imports THIS one), so the literal is restated here.
+ */
+const MANUAL_DM_KEY_PREFIX = 'manual:'
+
+/**
+ * Issue #405 (task 2) — the SESSION contact set the `contacts` DM policy
+ * gates with: a transport peerId counts as a contact when ANY of
+ *
+ *   a. an already-open DM channel with them exists in the store (any
+ *      backing): the room-backed slice keyed by the transport peerId
+ *      (`dms[peerId]` — replies inside conversations I opened always flow,
+ *      whether the channel exists because they wrote first under 'everyone'
+ *      or because I opened it myself), the signal-swarm slice keyed by
+ *      their keys-derived canonical fingerprint (`dms[<fp>]`, the `global`
+ *      channels), or the manual slice (`manualDms['manual:<fp>']` —
+ *      inherently consented, the SDP blobs were exchanged out-of-band);
+ *   b. their keys-derived fingerprint carries the out-of-band TOFU ✓
+ *      verification mark (audit G2) under ANY key the app pins that
+ *      identity under: the room transport peerId (the room `keys` handler's
+ *      pin), the canonical fingerprint (the signal swarm's pin) or the
+ *      `manual:` key (the manual flow's pin). `gritos:tofu` is the only
+ *      persisted slice consulted, so a verified peer keeps passing across
+ *      reloads;
+ *   c. they were knock-accepted this session (#105 consent). The accept
+ *      flow records consent by opening the signal-backed channel —
+ *      `openSignalChannel` → `ensureGlobalDmChannel` → `dms[<fp>]` on both
+ *      sides — so there is no separate accepted-knock set to read: branch
+ *      (c) IS the signal branch of (a).
+ *
+ * Identity discipline (the whole gate hangs on this): the sender is
+ * matched by its TRANSPORT peerId — the DTLS-authenticated endpoint id
+ * this receive path keys everything on — plus the KEYS-DERIVED identity
+ * fingerprint from the connection's `peerKeyFps` (the same crypto-trusted
+ * value the mute gate and the peer list render; still in DISPLAY form, so
+ * the fp-keyed slices compare against its canonical form). The envelope's
+ * `from`/`nick` are never consulted: a sealed DM claiming another peer's
+ * name must not buy the contact status of the peer it names.
+ *
+ * Session scope (D2 ephemerality, the documented limitation): the channels
+ * and the knock consent are memory-only and die on reload; only (b)'s
+ * verified marks persist. After a reload the gate blocks first messages
+ * again until a channel is re-established (or a knock re-accepted) — no
+ * new persistence is added here.
+ */
+function isSessionContact(connection: RoomInternals, peerId: string): boolean {
+  const state = useAppStore.getState()
+  // (a) the room-backed channel, keyed by the transport peerId (channels
+  // open by peerId on this path).
+  if (state.dms[peerId] !== undefined) return true
+  const fingerprint = connection.peerKeyFps.get(peerId)
+  // Without the announced identity key there is no fingerprint to match the
+  // fp-keyed slices with (and nothing decryptable either — the receive path
+  // discards the envelope right after the gates anyway).
+  if (fingerprint === undefined) return false
+  const canonical = canonicalFingerprint(fingerprint)
+  // (a) signal-swarm channels / (c) knock-accepted channels, keyed by the
+  // canonical fingerprint; (a) manual channels under the `manual:` key.
+  if (state.dms[canonical] !== undefined) return true
+  if (state.manualDms[`${MANUAL_DM_KEY_PREFIX}${canonical}`] !== undefined) return true
+  // (b) the TOFU verified mark under any of the app's pin keys for this
+  // identity (the pin must exist for the mark to; `isTofuVerified` reads
+  // exactly one flat record).
+  return (
+    isTofuVerified(peerId) ||
+    isTofuVerified(canonical) ||
+    isTofuVerified(`${MANUAL_DM_KEY_PREFIX}${canonical}`)
+  )
+}
+
+/**
+ * Issue #405 (task 3) — the SENDER-side sibling of `isSessionContact`, the
+ * composer's cold-target read: does THIS session show evidence that the
+ * contacts-only peer `peerId` accepts me? Pure over the passed store slices
+ * so a component can call it during render from its own reactive
+ * subscriptions (no getState() staleness, no re-render missed). Shared
+ * vocabulary with the receiver gate (the same slices, the same canonical
+ * fingerprint, the same `manual:` key), with two DELIBERATE narrowings that
+ * fall out of the sender's asymmetry — the question is not "is this peer MY
+ * contact" but "would THEIR gate pass ME", and only locally-visible facts
+ * that imply a channel exists on THEIR side count:
+ *
+ * - The fp-keyed slices stay the same two-way evidence: a signal-swarm
+ *   channel under the canonical fingerprint (`dms[<fp>]`) materializes on
+ *   BOTH sides (the knock-accept flow — the task-2 branch (c) — and the
+ *   signal receive path, whose sends materialize the sender's side), and a
+ *   manual channel (`manualDms['manual:<fp>']`) is mutual out-of-band SDP by
+ *   construction.
+ * - The room-backed branch (`dms[<transport peerId>]`) needs MORE than
+ *   existence: opening the DM view MATERIALIZES the channel locally
+ *   (`openDmChannel` → `syncDmTofuState` → `ensureDmChannel`, RF-04's
+ *   open/send/receive creation rule) without touching the target's store —
+ *   counting it would let the very act of typing into a cold view defeat the
+ *   block. The honest local evidence is a message the PEER authored landing
+ *   in the channel: their send path materialized their side before their
+ *   envelope ever reached me, so their gate passes my replies.
+ * - The TOFU branch drops out entirely: a verified mark is a ONE-SIDED act
+ *   (my ✓ on their fingerprint says nothing about their gate; their ✓ on
+ *   mine is invisible to me), so it can neither justify nor refute the
+ *   block. The honest ways out are the ones the composer's notice names:
+ *   their knock consent, an out-of-band verified exchange (which creates a
+ *   manual channel), or a room conversation they reply in.
+ *
+ * The residue is the conservative direction the block wants: every "yes"
+ * implies their-side consent, so the block never fires on a send that would
+ * have been accepted; the unavoidable false blocks (they silently opened my
+ * DM view, or verified me out-of-band, and never wrote) fail toward NOT
+ * sending — the exact spare-both-sides outcome the issue asks for.
+ */
+export function isDmGateSessionContact(
+  peerId: string,
+  canonicalFp: string | null,
+  dms: Record<string, DmChannel>,
+  manualDms: Record<string, DmChannel>,
+): boolean {
+  // The fp-keyed channels: existence alone is two-sided evidence (see above).
+  if (canonicalFp !== null) {
+    if (dms[canonicalFp] !== undefined) return true
+    if (manualDms[`${MANUAL_DM_KEY_PREFIX}${canonicalFp}`] !== undefined) return true
+  }
+  // The room-backed channel: peer-authored message evidence, never the mere
+  // existence my own open action may have created.
+  const channel = dms[peerId]
+  return (
+    channel !== undefined &&
+    channel.messages.some((message) => message.kind === 'user' && message.authorId !== 'self')
+  )
+}
+
 function handleDmEnvelope(connection: RoomInternals, data: unknown, transportPeerId: string): void {
   // Issue #95 — a muted sender is ignored before ANY work: no parse, no
   // dedup slot, no channel reconciliation, no decrypt (§7.3 silence).
   if (isMuted(connection, transportPeerId)) return
+  // Issue #405 (task 2) — the contacts-only acceptance gate, the mute
+  // gate's sibling at the same seam: with the 'contacts' policy a COLD
+  // room-backed DM from a non-contact is dropped whole and silently — no
+  // parse, no dedup slot, strictly before any channel materialization (a
+  // dropped stranger must never create a `dms` entry; §7.3 silence,
+  // mirroring the mute gate — the sender's honest signal is #298's "not
+  // confirmed" marker). ROOM-BACKED ONLY by construction: this function is
+  // reached from the room swarm's `dm` action alone — the signal-swarm and
+  // manual receive paths never enter here and stay untouched (consented by
+  // construction: knock consent and out-of-band SDP). The 'everyone'
+  // default takes the first branch and is a byte-identical no-op.
+  if (
+    useSettingsStore.getState().settings.dmPolicy === 'contacts' &&
+    !isSessionContact(connection, transportPeerId)
+  ) {
+    return
+  }
   const envelope = parseEnvelope(data)
   // Issue #138 (spec §9.2) — the parser only lets v3 dms through: a v1/v2
   // dm (old build) dies here, the accepted mixed-version degradation.
@@ -6479,6 +6697,10 @@ async function decryptDmEnvelope(
       encrypted: false,
       status: 'delivered',
       kind: 'user',
+      // Issue #405 (task 4) — every DM row's content was opened from the
+      // v3-sealed ciphertext (a plaintext DM cannot exist on the wire), so
+      // the receive mirror always stamps the local-only sealed marker.
+      sealed: true,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       // Issue #388 (task 4) — the DM receive mirror, the appendRoomChat
       // spread verbatim: the parsed envelope's reply fields land on the
