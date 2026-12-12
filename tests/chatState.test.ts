@@ -675,6 +675,67 @@ describe('setRoomLinkSample (issue #295 — the guarded transport-sample write)'
   })
 })
 
+describe('setRoomTopic (issue #389 — the guarded session-only topic write)', () => {
+  beforeEach(() => {
+    // The store is module-global; start every test pristine.
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+  })
+
+  it('sets and clears the topic on the right room id, others untouched', () => {
+    useAppStore.setState({
+      rooms: { 'room-1': makeRoom(), 'room-2': makeRoom({ id: 'room-2', name: 'dev' }) },
+    })
+    useAppStore.getState().setRoomTopic('room-1', 'movie night')
+    expect(useAppStore.getState().rooms['room-1']?.topic).toBe('movie night')
+    expect(useAppStore.getState().rooms['room-2']?.topic).toBeUndefined()
+
+    // `null` is the explicit CLEAR.
+    useAppStore.getState().setRoomTopic('room-1', null)
+    expect(useAppStore.getState().rooms['room-1']?.topic).toBeNull()
+  })
+
+  it('an identical value leaves the state reference untouched (no render churn)', () => {
+    useAppStore.setState({ rooms: { 'room-1': makeRoom() } })
+    useAppStore.getState().setRoomTopic('room-1', 'movie night')
+    const before = useAppStore.getState().rooms['room-1']
+
+    useAppStore.getState().setRoomTopic('room-1', 'movie night')
+    expect(useAppStore.getState().rooms['room-1']).toBe(before)
+
+    // A DIFFERENT value always overwrites: last write wins.
+    useAppStore.getState().setRoomTopic('room-1', 'off-topic')
+    expect(useAppStore.getState().rooms['room-1']?.topic).toBe('off-topic')
+  })
+
+  it('treats undefined and null as the same "no topic" (clearing an unset room is inert)', () => {
+    useAppStore.setState({ rooms: { 'room-1': makeRoom() } })
+    const before = useAppStore.getState().rooms['room-1']
+
+    useAppStore.getState().setRoomTopic('room-1', null)
+    expect(useAppStore.getState().rooms['room-1']).toBe(before)
+    expect(useAppStore.getState().rooms['room-1']?.topic).toBeUndefined()
+  })
+
+  it('unknown roomId no-ops', () => {
+    useAppStore.getState().setRoomTopic('ghost', 'movie night')
+    expect(useAppStore.getState().rooms).toEqual({})
+  })
+
+  it('is memory-only: the topic dies with the room record (no persistence, no rejoin carry-over)', () => {
+    // The app store keeps NO rooms in localStorage at all (spec §8.2 — the
+    // store is memory-only for rooms), so memory-only here means the field
+    // lives and dies with its room record: a leave/rejoin — removeRoom +
+    // fresh upsert — starts without a topic.
+    useAppStore.setState({ rooms: { 'room-1': makeRoom() } })
+    useAppStore.getState().setRoomTopic('room-1', 'movie night')
+    expect(useAppStore.getState().rooms['room-1']?.topic).toBe('movie night')
+
+    useAppStore.getState().removeRoom('room-1')
+    useAppStore.getState().upsertRoom(makeRoom()) // the rejoin's fresh record
+    expect(useAppStore.getState().rooms['room-1']?.topic).toBeUndefined()
+  })
+})
+
 describe('latency mark kind (RF-06, audit A8)', () => {
   it('maps all four bands deterministically (good/mid/poor/none)', () => {
     expect(latencyMarkKind(null, false)).toBe('none')

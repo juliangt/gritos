@@ -16,7 +16,10 @@ import { useSettingsStore } from '../src/stores/useSettingsStore'
  * px), and the icon buttons grow ≥40×40 px touch targets without enlarging
  * their glyphs. Issue #396 (task 3) — the mode legend joins the same
  * full-width mechanics (`order-last basis-full`, DOM-last → rendered after
- * the status row), and the enlarged mode badge keeps its B1 guards. Audit
+ * the status row), and the enlarged mode badge keeps its B1 guards. Issue
+ * #389 (task 2) — the session topic line joins the same discipline as the
+ * header's LAST full-width row, so the B1 wrap never gains a mid-row
+ * element. Audit
  * E1 — the separate peer-count element is gone in EVERY
  * viewport (the §10.3 status text already carries the count) and the
  * tracker-error header shows the short label while the dot keeps the full
@@ -203,5 +206,39 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
     expect(screen.getByRole('img', { name: 'Anyone who knows or guesses the name can join.' })).toBe(
       badge,
     )
+  })
+
+  it('carries the topic line as the LAST full-width row — the B1 two-row wrap stays intact (issue #389, task 2)', () => {
+    render(<ChatHeader room={room({ topic: 'Session topic' })} onToggleSidebar={vi.fn()} />)
+
+    // Row 4 — the topic rides the SAME full-width mechanics as the B1 status
+    // row and the #396 legend (`order-last basis-full`): a topic grafted
+    // directly under the title would join the B1 phone title row (title +
+    // badge + four action buttons already compete there) and squeeze the
+    // room name under 640 px. With the shared order value the DOM order
+    // decides the tie, and the topic row is the header's LAST child, so the
+    // visual order is title → status → legend → topic at both viewport
+    // bands and the sub-640px wrap never gains a mid-row element.
+    const header = screen.getByRole('banner')
+    const statusGroup = screen.getByText('Connected · 2 people with you').closest('div')
+    const legend = screen.getByText(
+      'This room is public: anyone who knows or guesses its name can join.',
+    )
+    const topicRow = screen.getByText('Topic:').closest('p')
+    expect(topicRow).not.toBeNull()
+    expect(topicRow?.parentElement).toBe(header)
+    expect(topicRow).toHaveClass('order-last', 'basis-full')
+    const children = Array.from(header.children)
+    expect(children.indexOf(topicRow as Element)).toBeGreaterThan(children.indexOf(legend))
+    expect(children.indexOf(legend)).toBeGreaterThan(children.indexOf(statusGroup as Element))
+
+    // Truncation stays on the topic VALUE (single line, `min-w-0 truncate`),
+    // and the B1 guards around it are untouched: the status text still wraps
+    // on phones (no bare `truncate`), the title still yields first.
+    const value = screen.getByText('Session topic')
+    expect(value).toHaveClass('min-w-0', 'truncate')
+    expect(screen.getByText('Connected · 2 people with you')).not.toHaveClass('truncate')
+    expect(screen.getByText('Connected · 2 people with you')).toHaveClass('sm:truncate')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('min-w-0', 'truncate')
   })
 })

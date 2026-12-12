@@ -44,6 +44,7 @@ import {
   parsePresenceCaps,
   parsePresenceMode,
   parseReact,
+  parseTopic,
   reactSeenKey,
   shouldProcess,
   validateReceipt,
@@ -59,6 +60,7 @@ import {
   type ReactPayload,
   type ReceiptPayload,
   type RoomModeMarker,
+  type TopicPayload,
   type TypingPayload,
 } from './protocol'
 import {
@@ -665,6 +667,8 @@ interface RoomActions {
   chat: MessageAction<Envelope>
   dm: MessageAction<Envelope>
   typing: MessageAction<TypingPayload>
+  /** Issue #389 — the session-only room topic broadcast; `null` clears. */
+  topic: MessageAction<TopicPayload>
   receipt: MessageAction<ReceiptPayload>
   /** Issue #98 — emoji reactions; broadcast, or directed via payload.to. */
   react: MessageAction<ReactPayload>
@@ -3536,6 +3540,22 @@ export function sendTyping(roomId: string, on: boolean): void {
   safeSend(connection.actions.typing, { on } satisfies TypingPayload)
 }
 
+/**
+ * Issue #389 (task 3) — the /topic command's outgoing half: broadcasts one
+ * `topic` payload to the room's swarm (`null` clears), riding the same
+ * fire-and-forget safeSend discipline as `sendTyping` — a topic, like a
+ * typing flag, is a best-effort scalar (last write wins, no resend engine,
+ * no receipt) and an unknown roomId is a silent no-op, never an error. The
+ * LOCAL fold is NOT here: the executor's store write keeps the author's
+ * header immediate and makes the local-set → broadcast ordering visible in
+ * one place.
+ */
+export function sendRoomTopic(roomId: string, topic: string | null): void {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return
+  safeSend(connection.actions.topic, { topic } satisfies TopicPayload)
+}
+
 // ---------------------------------------------------------------------------
 // DM path (RF-04, §9.2)
 // ---------------------------------------------------------------------------
@@ -4464,6 +4484,16 @@ function createConnection(init: {
     chat: shim('chat', trysteroRoom.makeAction<Envelope>('chat')),
     dm: shim('dm', trysteroRoom.makeAction<Envelope>('dm')),
     typing: shim('typing', trysteroRoom.makeAction<TypingPayload>('typing')),
+    // Issue #389 — the session-only room topic registers as its own NAMED
+    // action (right after its cosmetic sibling `typing`), riding the same
+    // mixed-build tolerance analyzed in the spike comment above: actions
+    // route BY NAME, so registering one more action shifts nothing for an
+    // old peer — a pre-#389 build never registers the name, parks the
+    // reassembled payload without firing a handler (silent degradation) and
+    // keeps its own actions routing untouched. NO version bump: the Envelope
+    // contract is untouched (unknown extra fields ignored; only `v` is
+    // discriminating), and the action name itself is the additive signal.
+    topic: shim('topic', trysteroRoom.makeAction<TopicPayload>('topic')),
     receipt: shim('receipt', trysteroRoom.makeAction<ReceiptPayload>('receipt')),
     // Issue #98 phase 1 — SPIKE RESULT (mixed-build tolerance), by source
     // analysis of the installed @trystero-p2p/core 0.25.4
@@ -4886,6 +4916,15 @@ function createConnection(init: {
     } else {
       useAppStore.getState().setTyping(connection.roomId, peerId, null)
     }
+  })
+
+  // Issue #389 — the topic receive path folds straight into the store (the
+  // minimal `setRoomTopic` action added in this task so the wire path is
+  // testable end-to-end; task 2 builds the header render on top).
+  actions.topic.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — an ignored peer sets no topic either.
+    if (isIgnored(connection, peerId)) return
+    handleTopicPayload(connection, payload, peerId)
   })
 
   actions.receipt.onMessage((payload, { peerId }) => {
@@ -5502,6 +5541,30 @@ function handleReactPayload(connection: RoomInternals, data: unknown, peerId: st
  */
 function consumeReactBudget(connection: RoomInternals, peerId: string): boolean {
   return consumeRollingBudget(connection.reactTimes, peerId, REACT_RATE_CAP, REACT_RATE_WINDOW_MS)
+}
+
+/**
+ * Issue #389 — receive path of one `topic` payload, following the TYPING
+ * precedent (not the react one). Receive discipline, documented: local mute
+ * gate first (issue #95 parity — a muted peer's topic never lands, the same
+ * policy as typing flags and reactions), then the pure `parseTopic`
+ * validation (violations dropped whole, silently — cosmetic class, no
+ * system lines). NO rate cap and NO replay dedup, deliberately: reactions
+ * carry REACT_RATE_CAP plus content-keyed dedup because they ACCUMULATE
+ * per-message state (counts, toggles) that replays can corrupt; a topic
+ * overwrites ONE scalar per room through the guarded, idempotent
+ * `setRoomTopic` write — a replayed or repeated identical payload is a
+ * state-reference-preserving no-op, and last-write-wins is already the
+ * documented semantic. The residual flood cost is one store set per
+ * DISTINCT value — the same class of exposure the uncapped typing action
+ * already accepts, and typing fires on every keystroke while a topic is a
+ * rare manual command.
+ */
+function handleTopicPayload(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isMuted(connection, peerId)) return
+  const payload = parseTopic(data)
+  if (payload === null) return
+  useAppStore.getState().setRoomTopic(connection.roomId, payload.topic)
 }
 
 /**

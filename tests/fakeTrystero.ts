@@ -169,6 +169,14 @@ export class FakeTrysteroRoom {
   readonly actions = new Map<string, FakeAction>()
   readonly selfInfo: SelfInfo
   readonly leave = vi.fn(async () => {})
+  /**
+   * Issue #389 — the library's park lot for payloads reassembled under an
+   * action name with no local handler (the old-build receive state;
+   * `receiveUnregistered` writes it). Never drained: the real library only
+   * delivers parked payloads if the action registers later, which never
+   * happens within a test.
+   */
+  readonly pendingActionPayloads: Record<string, unknown> = {}
   private readonly roomId: string
   private readonly peerJoinHandlers = new Set<(context: FakePeerJoinContext) => unknown>()
   private readonly peerLeaveHandlers = new Set<(context: FakePeerLeaveContext) => unknown>()
@@ -376,6 +384,20 @@ export class FakeTrysteroRoom {
     const handler = this.action(name).messageHandler
     if (handler === null) throw new Error(`no onMessage registered for ${name}`)
     handler(data, { peerId, userId: FAKE_USER_ID, roles: [] })
+  }
+
+  /**
+   * Issue #389 — delivers a payload the way the REAL library's handleData
+   * does for an action whose handler is NOT registered locally (the exact
+   * receive state of an old build receiving a newer build's named action):
+   * the chunks still reassemble, but the reassembled payload PARKS in
+   * `pendingActionPayloads[type]` — no handler fires, nothing throws
+   * (action-wire.mjs :142-177, the spike analysis quoted at the
+   * registration site in roomManager). Unlike `receive`, which throws on a
+   * missing handler to guard test typos, this models the library's silence.
+   */
+  receiveUnregistered(name: string, data: unknown): void {
+    this.pendingActionPayloads[name] = data
   }
 
   lastSend(name: string): SendRecord {

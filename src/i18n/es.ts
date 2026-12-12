@@ -713,6 +713,14 @@ export const es: Translations = {
   'chat.modeLegendSealed':
     'Esta sala está sellada: se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
 
+  // Número 389 (tarea 2) — prefijo marcador de la línea de tema de sesión en
+  // la cabecera de sala (línea de estado como la leyenda de modo de arriba,
+  // mismo registro tranquilo). El TEXTO del tema es contenido de pares: se
+  // muestra verbatim, sin localizar, y viaja íntegro en el title y el nombre
+  // accesible para que el recorte no pierda nada. Solo salas (los temas son
+  // un concepto de sala; DmHeader no lo pinta).
+  'chat.topicLabel': 'Tema:',
+
   // Phase 3 — the header/composer inline chrome.
 
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',
@@ -1279,6 +1287,9 @@ export const es: Translations = {
   'slash.dmPeerNotFound': 'Nadie entre tus pares se llama "{nickname}".',
   'slash.dmAmbiguous':
     'Varios pares se llaman "{nickname}": abre la conversación desde la lista de pares.',
+  // Número 389 — error de /topic: el tema supera el tope del cable
+  // (TOPIC_MAX_LENGTH) tras recortar espacios.
+  'slash.topicTooLong': 'El tema es demasiado largo (200 caracteres como máximo).',
 
   'slash.usageLine': 'Uso: {usage}',
   'slash.errorWithUsage': '{error} {usage}',
@@ -1288,6 +1299,8 @@ export const es: Translations = {
   'slash.roomHelp': 'Únete a una sala por su nombre (se normaliza a minúsculas con guiones).',
   'slash.dmHelp': 'Abre una conversación directa cifrada con un par.',
   'slash.meHelp': 'Envía una acción: se muestra en cursiva como "* apodo acción".',
+  'slash.topicHelp':
+    'Fija la línea de tema que muestra la cabecera de la sala (200 caracteres como máximo); ejecútalo sin texto para borrarla.',
   'slash.roomsHelp': 'Lista las salas activas y el número de mensajes sin leer de cada una.',
   'slash.clearHelp': 'Borra el historial local de esta sala (solo tu navegador).',
   'slash.leaveHelp': 'Abandona la sala activa.',

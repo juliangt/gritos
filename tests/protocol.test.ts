@@ -20,6 +20,7 @@ import {
   PROTOCOL_VERSION,
   REACT_EMOJIS,
   SEEN_IDS_CAP,
+  TOPIC_MAX_LENGTH,
   buildPresenceCaps,
   chunkHistBatches,
   createEnvelope,
@@ -34,6 +35,7 @@ import {
   parseHistReq,
   parsePresenceCaps,
   parseReact,
+  parseTopic,
   reactSeenKey,
   shouldProcess,
   validateReceipt,
@@ -1068,4 +1070,83 @@ describe('derivePeerCompat (issue #298, spec §12.1: the one pure compat derivat
       )
     })
   }
+})
+
+// ---------------------------------------------------------------------------
+// Issue #389 — the session-only room topic: the capped drop-whole validator
+// for the new NAMED `topic` action (mixed-build safe without a version
+// bump; old builds park the unregistered name — pinned in
+// tests/roomManager.test.ts).
+// ---------------------------------------------------------------------------
+
+describe('TOPIC_MAX_LENGTH (issue #389)', () => {
+  it('pins the cap at 200 characters after sanitization', () => {
+    expect(TOPIC_MAX_LENGTH).toBe(200)
+  })
+})
+
+describe('parseTopic (issue #389, §7.1: capped validator, drop-whole)', () => {
+  it('accepts a valid string topic', () => {
+    expect(parseTopic({ topic: 'movie night' })).toEqual({ topic: 'movie night' })
+  })
+
+  it('trims surrounding whitespace (the chat-text send path, mirrored)', () => {
+    expect(parseTopic({ topic: '  movie night  ' })).toEqual({ topic: 'movie night' })
+    expect(parseTopic({ topic: '\tmovie night\n' })).toEqual({ topic: 'movie night' })
+  })
+
+  it('accepts exactly TOPIC_MAX_LENGTH characters after trimming', () => {
+    const atCap = 'a'.repeat(TOPIC_MAX_LENGTH)
+    expect(parseTopic({ topic: atCap })).toEqual({ topic: atCap })
+    // The cap applies AFTER trim: pad a shorter topic with spaces.
+    expect(parseTopic({ topic: `  ${atCap.slice(10)}${' '.repeat(10)}  ` })).toEqual({
+      topic: atCap.slice(10),
+    })
+  })
+
+  it('drops an oversized topic whole (no truncation — it would lie about what peers saw)', () => {
+    expect(parseTopic({ topic: 'a'.repeat(TOPIC_MAX_LENGTH + 1) })).toBeNull()
+    // Even when trimming would bring it under the cap: the trim runs first,
+    // so the cap judges the SANITIZED length.
+    expect(parseTopic({ topic: `${'a'.repeat(TOPIC_MAX_LENGTH)}  ` })).toEqual({
+      topic: 'a'.repeat(TOPIC_MAX_LENGTH),
+    })
+    expect(parseTopic({ topic: `  ${'a'.repeat(TOPIC_MAX_LENGTH + 1)}` })).toBeNull()
+  })
+
+  it('accepts null as the explicit CLEAR', () => {
+    expect(parseTopic({ topic: null })).toEqual({ topic: null })
+  })
+
+  it('drops a missing topic property (a clear is explicit, never implicit)', () => {
+    expect(parseTopic({})).toBeNull()
+    expect(parseTopic({ other: 'x' })).toBeNull()
+  })
+
+  it('drops non-string non-null topic values', () => {
+    expect(parseTopic({ topic: 42 })).toBeNull()
+    expect(parseTopic({ topic: true })).toBeNull()
+    expect(parseTopic({ topic: ['movie night'] })).toBeNull()
+    expect(parseTopic({ topic: { text: 'movie night' } })).toBeNull()
+    // undefined ≡ missing: an honest sender states null to clear.
+    expect(parseTopic({ topic: undefined })).toBeNull()
+  })
+
+  it('drops a topic that trims to empty (an honest sender never sends an empty topic)', () => {
+    expect(parseTopic({ topic: '' })).toBeNull()
+    expect(parseTopic({ topic: '   ' })).toBeNull()
+  })
+
+  it('tolerates unknown extra fields and returns only the normalized topic', () => {
+    const parsed = parseTopic({ topic: 'picnic', junk: 'ignored', nested: { a: 1 } })
+    expect(parsed).toEqual({ topic: 'picnic' })
+    expect(Object.keys(parsed as object)).toEqual(['topic'])
+  })
+
+  it('drops non-object payloads', () => {
+    expect(parseTopic(null)).toBeNull()
+    expect(parseTopic('movie night')).toBeNull()
+    expect(parseTopic(42)).toBeNull()
+    expect(parseTopic(['movie night'])).toBeNull()
+  })
 })

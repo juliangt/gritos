@@ -142,6 +142,13 @@ const MODE_LEGEND_KEYS: Record<'public' | 'private' | 'sealed', TranslationKey> 
  * `TranscriptExportButton` opened for the active room with its '#name'
  * label, room name and feed — read-only over memory (AC4); the component
  * owns the contract, this header only passes the room's facts.
+ *
+ * Issue #389 (task 2) — the session topic rides under the header rows as
+ * one truncated full-width line (after the #396 legend, the header's last
+ * child): set → visible with the full text in title + accessible name,
+ * cleared → gone. Room-only (DmHeader untouched — topics are a room
+ * concept); the value is read fresh from the room record, so a live
+ * `topic` update re-renders without local state.
  */
 export function ChatHeader(props: {
   room: Room | null
@@ -168,6 +175,20 @@ export function ChatHeader(props: {
   // Issue #396 (task 3) — the badge's per-mode glyph, resolved from the SAME
   // `mode` (so the legend and the icon can never disagree with the word).
   const BadgeIcon = mode === null ? null : MODE_BADGE_ICONS[mode]
+  // Issue #389 (task 2) — the session topic, read fresh from the room record
+  // (ChatLayout derives `activeRoom` from `rooms[activeView.id]` on every
+  // render, and the task-1 fold replaces the record, so a live `topic` update
+  // re-renders this header without any local state). Defensive re-check of
+  // the task-1 normalization: `null`/`undefined` AND an empty string all mean
+  // "no topic" → the line stays hidden; anything else renders verbatim.
+  // Room-only by construction: topics are a room concept (the /topic command
+  // refuses in DMs), so DmHeader never sees this.
+  const topic =
+    props.room === null ||
+    typeof props.room.topic !== 'string' ||
+    props.room.topic.length === 0
+      ? null
+      : props.room.topic
 
   return (
     // Audit B1 — `flex-wrap` lets the status group take its own full-width
@@ -365,6 +386,38 @@ export function ChatHeader(props: {
           badge — the no-room `gritos` branch shows no legend. */}
       {mode !== null && (
         <p className="order-last mt-1 basis-full text-xs text-muted">{t(MODE_LEGEND_KEYS[mode])}</p>
+      )}
+
+      {/* Issue #389 (task 2) — the session topic line: a single TRUNCATED
+          line under the header rows, rendered only while the room carries a
+          non-empty topic (cleared → `null` → the row disappears entirely —
+          no empty shell). PLACEMENT (decided by mobile health): a full-width
+          row in the flex-wrap header, following the #396 legend's placement
+          discipline — grafting the topic directly under the title would make
+          it a member of the B1 phone TITLE row (title + mode badge + four
+          action buttons already compete there), squeezing the room name
+          further under 640 px; `order-last basis-full` instead guarantees
+          the topic its own flex-wrap line at EVERY viewport width, so the
+          B1 sub-640px wrap stays: row 1 title/actions, row 2 status, then
+          the legend, then this row (both rows share `order-last`, and DOM
+          order — this element is the header's LAST child — breaks the tie,
+          so the visual order is title → status → legend → topic at both
+          bands). A status line like the legend: same muted `text-xs`
+          vocabulary, no dismissal, no banner styling. The visible value
+          truncates on one line (`min-w-0 truncate` — the row is full-width,
+          so the line yields to nothing), and NOTHING is lost to truncation:
+          the full text rides the value span's `title` AND its accessible
+          name (role="img", the DirectModeChip/lock-marker pattern — the
+          localized `chat.topicLabel` prefix stays real text in front of it).
+          The topic TEXT itself is peer content, rendered verbatim, never
+          localized. */}
+      {topic !== null && (
+        <p className="order-last mt-1 flex min-w-0 basis-full items-center gap-1 text-xs text-muted">
+          <span className="shrink-0 whitespace-nowrap">{t('chat.topicLabel')}</span>
+          <span role="img" aria-label={topic} title={topic} className="min-w-0 truncate">
+            {topic}
+          </span>
+        </p>
       )}
     </header>
   )

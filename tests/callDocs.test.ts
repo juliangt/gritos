@@ -236,7 +236,7 @@ describe('call documentation (issue #320, task 6 docs sweep)', () => {
 
   it('marks §12.8 implemented and fixes the stale §12.7 action-count figure', () => {
     expect(spec).toContain('**Status: implemented (issue #320, tasks 1-5).**')
-    expect(spec).toContain('the registration list is pinned by `tests/roomManager.test.ts` (28 actions)')
+    expect(spec).toContain('the registration list is pinned by `tests/roomManager.test.ts` (29 actions)')
     expect(spec).not.toContain('(22 actions)')
     // The shipped start tier replaced the pre-implementation guess.
     expect(spec).toContain("The ladder opens at the granted media's tier (`medium` for `'av'`")
