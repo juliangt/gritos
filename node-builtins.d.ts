@@ -9,7 +9,9 @@
  *     placeholder rewrite) and the static public assets (as bytes, for the
  *     cache-version digest), plus the dist/ assertions (bytes + a recursive
  *     readdir);
- *   - node:crypto — the sha256 content digest behind the cache version.
+ *   - node:crypto — the sha256 content digest behind the cache version;
+ *   - node:child_process — the two `git` invocations behind the build
+ *     stamp's baked version + commit (issue #384, resolveBuildInfo).
  *
  * This file is included by BOTH tsconfigs on purpose: the app project
  * typechecks vite.config.ts too (tests/buildOutput.test.ts imports it), so
@@ -33,4 +35,12 @@ declare module 'node:crypto' {
     digest(encoding: 'hex'): string
   }
   export function createHash(algorithm: 'sha256'): Hash
+}
+
+declare module 'node:child_process' {
+  export function execFileSync(
+    file: string,
+    args: string[],
+    options: { encoding: 'utf8' },
+  ): string
 }

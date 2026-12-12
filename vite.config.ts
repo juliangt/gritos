@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { defineConfig, type Plugin } from 'vitest/config'
@@ -220,9 +221,86 @@ function gritosAppIdGuard(): Plugin {
   }
 }
 
+/**
+ * The build identity baked for the bottom-left stamp (issue #384). Both
+ * fields are nullable by contract: an undeterminable fact renders NOTHING
+ * at runtime — never a guess (the StatsHud R3 discipline). `commit` is the
+ * FULL sha (the UI shortens it); `version` is the nearest `v*` tag with
+ * the honest `-dirty` suffix kept for uncommitted trees.
+ */
+export interface BuildInfo {
+  version: string | null
+  commit: string | null
+}
+
+/**
+ * Pure parse core of resolveBuildInfo (issue #384), split out so tests can
+ * pin the `git describe` grammar without running git (the
+ * bakedAppIdDecision pattern):
+ *
+ * - `v1.1.6` — a tagged, clean checkout, exactly what the deploy workflow
+ *   builds (it checks out the newest vX.Y.Z tag): version `v1.1.6`;
+ * - `v1.1.0-42-g91e09ad` — commits past the nearest tag: version `v1.1.0`
+ *   (the tag), with the commit field carrying the exact sha — the distance
+ *   and the describe-embedded sha would duplicate it in the stamp;
+ * - a `-dirty` suffix survives on either shape (`v1.1.6-dirty`,
+ *   `v1.1.0-3-g91e09ad-dirty`): a build from an uncommitted tree says so;
+ * - a bare sha (`--always`'s fallback when NO `v*` tag exists at or above
+ *   HEAD) → version null: a sha is not a version, so the stamp shows only
+ *   the commit.
+ */
+export function parseBuildInfo(describeOutput: string, commitOutput: string): BuildInfo {
+  const described = describeOutput.trim()
+  const commit = commitOutput.trim() === '' ? null : commitOutput.trim()
+  if (/^[0-9a-f]+(-dirty)?$/.test(described)) return { version: null, commit }
+  // `<tag>` or `<tag>-<distance>-g<sha>`, either optionally `-dirty`:
+  // strip the distance chunk, keeping the dirty marker (the `$1` group).
+  const version = described.replace(/-\d+-g[0-9a-f]+(-dirty)?$/, '$1')
+  return { version: version === '' ? null : version, commit }
+}
+
+/**
+ * Issue #384 — the two `git` reads behind the stamp's baked facts:
+ *
+ * - version: `git describe --tags --dirty --always --match=v[0-9]*` — on
+ *   the deploy workflow's tag checkout this is exactly the deployed
+ *   `vX.Y.Z`; deliberately NOT package.json (it lags the tags).
+ * - commit: `git rev-parse HEAD` — the checked-out commit, full sha.
+ *
+ * Deliberately NO `GITHUB_SHA` env fallback: in the workflow_dispatch
+ * deploy that variable names the branch that triggered the dispatch, not
+ * the checked-out release tag — baking it would lie about what is
+ * deployed. Any git failure (no repo, no binary, detached oddities) yields
+ * nulls on both fields and the runtime renders nothing. Computed once at
+ * config-module evaluation — `define` needs a static value, and the vitest
+ * workers that import this file simply pay one cheap exec pair per boot
+ * (the sw manifest already pays file reads per build the same way).
+ */
+function resolveBuildInfo(): BuildInfo {
+  const git = (args: string[]): string | null => {
+    try {
+      return execFileSync('git', args, { encoding: 'utf8' })
+    } catch {
+      return null
+    }
+  }
+  const described = git(['describe', '--tags', '--dirty', '--always', '--match=v[0-9]*'])
+  const commit = git(['rev-parse', 'HEAD'])
+  if (described === null || commit === null) return { version: null, commit: null }
+  return parseBuildInfo(described, commit)
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), stripCspMetaInDev(), gritosAppIdGuard(), gritosSwManifest()],
+  // Issue #384 — the build stamp's facts, baked once per config evaluation:
+  // `src/lib/buildInfo.ts` reads the global with a `typeof` guard, so an
+  // environment where the define never applied degrades to nulls (nothing
+  // rendered) instead of a ReferenceError. Compile-time replacement only —
+  // no runtime fetch, which the strict CSP meta would forbid anyway.
+  define: {
+    __GRITOS_BUILD_INFO__: JSON.stringify(resolveBuildInfo()),
+  },
   // Relative base (issue #40): the README recommends GitHub Pages, where a
   // project site is served under /<repo>/. A relative base emits asset URLs
   // that resolve on GitHub Pages, Netlify and nginx subpaths alike.
