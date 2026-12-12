@@ -14,6 +14,7 @@ import {
 } from '@testing-library/react'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
+import { ChatLayout } from '../src/components/chat/ChatLayout'
 import { NetworkErrorBanner } from '../src/components/chat/NetworkErrorBanner'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import { useToastStore } from '../src/components/common/toastStore'
@@ -76,7 +77,7 @@ beforeEach(() => {
   localStorage.clear()
   useAppStore.setState({ ...INITIAL_APP_STATE })
   useSettingsStore.getState().resetSettings()
-  useUiStore.setState({ sidebarCollapsed: false, settingsOpen: false })
+  useUiStore.setState({ sidebarCollapsed: false, settingsOpen: false, panicStage: null })
   fake = installFakeTrystero()
 })
 
@@ -103,6 +104,20 @@ function renderModal(): void {
  * directly instead of walking to it). */
 function renderNetworkModal(): void {
   render(<SettingsModal open onClose={() => {}} initialTab="network" />)
+}
+
+/** Issue #394 (task 1) — the panic dialog pair moved to the ChatLayout root,
+ * so the panic suite mounts the SHELL and arms the shared settings seam (the
+ * HeaderWithSharedSettings mold above): the Privacy button and THE one dialog
+ * pair render in one document, exactly as in the app. The lobby auto-join
+ * stays off — the harness tests the dialog chain, not the boot join. */
+function renderShellOnPrivacy(): void {
+  useSettingsStore.getState().setSettings({ autoJoinLobby: false })
+  render(<ChatLayout />)
+  act(() => {
+    useUiStore.getState().openSettings()
+  })
+  openTab('Privacy')
 }
 
 function openTab(label: string): void {
@@ -1480,22 +1495,30 @@ describe('Privacy tab (RF-07/RF-08)', () => {
   it('the panic button asks twice and wipes everything on the final confirm', async () => {
     stubNotification('granted')
     const reload = vi.fn()
-    vi.stubGlobal('location', { reload })
     useSettingsStore.getState().setSettings({ theme: 'dark' })
     localStorage.setItem('gritos:identity', '{"nickname":"zorro-bravo"}')
     localStorage.setItem('other-app:data', 'keep-me')
 
-    renderModal()
-    openTab('Privacy')
+    // The shell mounts BEFORE the location stub: its boot-time hash readers
+    // run against the real jsdom location; the stub only serves the wipe's
+    // reload below.
+    renderShellOnPrivacy()
+    vi.stubGlobal('location', { reload })
+
     fireEvent.click(screen.getByRole('button', { name: 'Wipe everything and leave' }))
 
+    // Issue #394 (task 1) — the door: the button only arms the shared
+    // session seam; the dialog renders at the ChatLayout root.
+    expect(useUiStore.getState().panicStage).toBe('confirm')
     // First confirmation, exact RF-08 text, red confirm.
     expect(
       screen.getByText('Nickname, keys, settings and every local trace will be wiped. Continue?'),
     ).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
 
-    // Second confirmation before anything is destroyed.
+    // Second confirmation before anything is destroyed — a single confirm
+    // never wipes.
+    expect(useUiStore.getState().panicStage).toBe('final')
     expect(
       screen.getByText(
         'This action is definitive: every connection will be closed and the app will reload to start from scratch.',
@@ -1505,6 +1528,9 @@ describe('Privacy tab (RF-07/RF-08)', () => {
 
     fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
 
+    // The final confirm cleared the stage for the synchronous window before
+    // the async wipe reloads (the explicit `resetPanicConfirm`).
+    expect(useUiStore.getState().panicStage).toBeNull()
     expect(Object.keys(localStorage).filter((key) => key.startsWith('gritos:'))).toEqual([])
     expect(localStorage.getItem('other-app:data')).toBe('keep-me')
     expect(useSettingsStore.getState().settings.theme).toBe('system')
@@ -1517,11 +1543,35 @@ describe('Privacy tab (RF-07/RF-08)', () => {
   it('the panic button does nothing while the dialog is cancelled', () => {
     stubNotification('default')
     localStorage.setItem('gritos:identity', '{"nickname":"zorro-bravo"}')
-    renderModal()
-    openTab('Privacy')
+    renderShellOnPrivacy()
+
     fireEvent.click(screen.getByRole('button', { name: 'Wipe everything and leave' }))
+    expect(useUiStore.getState().panicStage).toBe('confirm')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
+    expect(useUiStore.getState().panicStage).toBeNull()
+    expect(
+      screen.queryByText(
+        'Nickname, keys, settings and every local trace will be wiped. Continue?',
+      ),
+    ).not.toBeInTheDocument()
+    expect(localStorage.getItem('gritos:identity')).not.toBeNull()
+  })
+
+  it('cancelling at the FINAL dialog clears the chain without wiping (issue #394, task 1)', () => {
+    stubNotification('default')
+    localStorage.setItem('gritos:identity', '{"nickname":"zorro-bravo"}')
+    renderShellOnPrivacy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Wipe everything and leave' }))
+    // Advance past the first dialog: the stage is the destructive one.
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'))
+    expect(useUiStore.getState().panicStage).toBe('final')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(useUiStore.getState().panicStage).toBeNull()
+    expect(screen.queryByText(/This action is definitive/)).not.toBeInTheDocument()
     expect(localStorage.getItem('gritos:identity')).not.toBeNull()
   })
 

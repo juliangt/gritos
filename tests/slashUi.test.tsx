@@ -114,6 +114,20 @@ describe('SlashHelpModal (/help overlay)', () => {
     expect(within(dialog).getByText(t('slash.shortcutCycleDesc'))).toBeInTheDocument()
   })
 
+  it('documents the panic combo as a fourth row with the honest safety property (issue #394)', () => {
+    render(<SlashHelpModal open onClose={vi.fn()} />)
+
+    const dialog = screen.getByRole('dialog', { name: SLASH_HELP_LABEL })
+    // The combo is literal chrome like its siblings; the description must
+    // carry the safety property: the shortcut only OPENS the confirmation
+    // chain — the wipe itself still requires both confirms.
+    expect(within(dialog).getByText(t('slash.shortcutPanicKey'))).toBeInTheDocument()
+    expect(within(dialog).getByText(t('slash.shortcutPanicDesc'))).toBeInTheDocument()
+    expect(t('slash.shortcutPanicKey')).toBe('Ctrl/Cmd+Shift+P')
+    expect(t('slash.shortcutPanicDesc')).toContain('double-confirmation chain')
+    expect(t('slash.shortcutPanicDesc')).toContain('still requires both confirms')
+  })
+
   it('renders nothing while closed', () => {
     render(<SlashHelpModal open={false} onClose={vi.fn()} />)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
