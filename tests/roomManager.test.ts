@@ -166,7 +166,7 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
     expect(fake.configs[1]?.config).toMatchObject({ identity: 'none' })
   })
 
-  it('registers exactly the 28 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103, board #300, call #320)', async () => {
+  it('registers exactly the 29 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103, board #300, call #320, topic #389)', async () => {
     const { room } = await join('lobby')
     expect([...room.actions.keys()].sort()).toEqual(
       [
@@ -197,6 +197,7 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
         'presence',
         'react',
         'receipt',
+        'topic',
         'typing',
       ].sort(),
     )
@@ -1916,6 +1917,90 @@ describe('issue #98 — sendReact (batched like receipts, directed vs broadcast)
     const ids = [...Array.from({ length: MAX_REACT_BATCH }, (_, i) => `m-${i}`), '']
     expect(manager.sendReact(roomId, ids, '👍', true)).toBe(false)
     expect(room.action('react').sends).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #389 — the session-only room topic (task 1: wire action). The
+// receive path follows the typing precedent (mute gate + pure validator +
+// guarded store fold; no rate cap, no dedup — the handler docblock explains
+// why), so the tests pin the fold into the store, the drop-whole behavior
+// on malformed payloads and the mixed-build tolerance of the new NAMED
+// action (old builds park it, without error — no version bump).
+// ---------------------------------------------------------------------------
+
+describe('issue #389 — topic receive path (validation + store fold)', () => {
+  it('folds a valid topic into the room and clears it on null (last write wins)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    expect(storedRoom(roomId).topic).toBeUndefined() // fresh join: never set
+
+    room.receive('topic', { topic: '  movie night  ' }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBe('movie night') // trimmed at the boundary
+
+    // Last write wins: a second peer's validated update overwrites.
+    room.receive('topic', { topic: 'off-topic' }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBe('off-topic')
+
+    // `null` is the explicit CLEAR.
+    room.receive('topic', { topic: null }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBeNull()
+  })
+
+  it('writes only to the receiving room', async () => {
+    const first = await join('lobby')
+    const second = await join('dev')
+    first.room.peerJoin('peer-1')
+    second.room.peerJoin('peer-2')
+
+    first.room.receive('topic', { topic: 'lobby topic' }, 'peer-1')
+    expect(storedRoom(first.roomId).topic).toBe('lobby topic')
+    expect(storedRoom(second.roomId).topic).toBeUndefined()
+  })
+
+  it('drops malformed payloads whole, with no store write', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    room.receive('topic', { topic: 'real topic' }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBe('real topic')
+    const before = useAppStore.getState().rooms[roomId]
+
+    room.receive('topic', { junk: true }, 'peer-1') // topic property missing
+    room.receive('topic', { topic: 42 }, 'peer-1') // non-string non-null
+    room.receive('topic', { topic: true }, 'peer-1')
+    room.receive('topic', { topic: ['a'] }, 'peer-1')
+    room.receive('topic', { topic: '   ' }, 'peer-1') // trims to empty: never an honest send
+    room.receive('topic', { topic: 'x'.repeat(201) }, 'peer-1') // over the cap
+    room.receive('topic', 'movie night', 'peer-1') // not even an object
+
+    // Zero side effects: the same room record, the same topic (§7.3 silence).
+    expect(useAppStore.getState().rooms[roomId]).toBe(before)
+    expect(storedRoom(roomId).topic).toBe('real topic')
+  })
+
+  it('tolerates unknown extra fields (the additive envelope contract)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    room.receive('topic', { topic: 'picnic', senderNote: 'ignored', v: 1 }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBe('picnic')
+  })
+
+  it('pins the mixed-build tolerance: a payload parked at a handler-less mock causes no error and no write', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    // Ours registers the handler (the pin above covers the fold). Detach it
+    // to recreate the EXACT local registry state of a pre-#389 build, which
+    // never registers the 'topic' name at all.
+    expect(room.action('topic').messageHandler).not.toBeNull()
+    room.action('topic').onMessage(() => {})() // subscribe + immediate unsubscribe
+    expect(room.action('topic').messageHandler).toBeNull()
+
+    // The old build's receive: per the spike analysis (action-wire.mjs
+    // :142-177, quoted at the registration site) the reassembled payload
+    // parks in pendingActionPayloads — no handler fires, nothing throws.
+    expect(() => room.receiveUnregistered('topic', { topic: 'new-build topic' })).not.toThrow()
+    expect(room.pendingActionPayloads.topic).toEqual({ topic: 'new-build topic' }) // parked
+    expect(storedRoom(roomId).topic).toBeUndefined() // no fold anywhere
   })
 })
 

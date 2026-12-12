@@ -504,6 +504,23 @@ export interface Room {
    */
   linkPaths?: Record<string, LinkPath>
   /**
+   * Issue #389 (task 1) — the session-only room topic, folded by the
+   * `topic` wire action (`setRoomTopic`): one scalar per room, LAST WRITE
+   * WINS — there is no global ordering and no topic authority, any peer's
+   * validated update overwrites the standing one. `null` is the explicit
+   * CLEARED state; `undefined` means "never set this session" (the header
+   * renders both as no topic). Memory-only like every Room field: never
+   * persisted (the app store keeps no rooms in localStorage — spec §8.2's
+   * sole persistence surface is the `gritos:*` settings/identity keys),
+   * never in history gossip (the gossip path replays chat envelopes only),
+   * never notified; it dies with the room record on leave/rejoin, so a
+   * fresh join starts without a topic — late joiners do NOT receive a
+   * standing one (presence-riding sync is out of scope for #389,
+   * documented). Optional so Room literals written before the field
+   * existed stay valid.
+   */
+  topic?: string | null
+  /**
    * Audit D6 (P2) — how many of this feed's trailing rows were unread the
    * last time this view was OPENED: captured in `setActiveView` the moment
    * BEFORE the badge itself clears (the clearing semantics are untouched —
@@ -1007,6 +1024,17 @@ export interface AppActions {
    * Memory-only Room state like the fields themselves.
    */
   setRoomLinkSample: (roomId: string, paths: Record<string, LinkPath>) => void
+  /**
+   * Issue #389 (task 1) — sets/clears the room's session-only topic (the
+   * `topic` wire action's fold; the /topic command and the header render
+   * build on top in tasks 2/3). A string sets, `null` clears. Guarded
+   * write: unknown roomId no-ops, and an identical value leaves the state
+   * reference untouched — `undefined` and `null` are the same "no topic",
+   * so replayed or repeated identical broadcasts cause no render churn
+   * (last-write-wins stays honest: a DIFFERENT value always overwrites).
+   * Memory-only Room state like the field itself.
+   */
+  setRoomTopic: (roomId: string, topic: string | null) => void
   addPeer: (roomId: string, peer: Peer) => void
   updatePeer: (roomId: string, peerId: string, patch: Partial<Peer>) => void
   removePeer: (roomId: string, peerId: string) => void
@@ -1397,6 +1425,20 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       if (room.linkSummary === summary && sameLinkPaths(room.linkPaths, paths)) return state
       return {
         rooms: { ...state.rooms, [roomId]: { ...room, linkSummary: summary, linkPaths: paths } },
+      }
+    }),
+
+  // Issue #389 (task 1) — the topic fold, the same guarded-write discipline
+  // as the sibling setters above: unknown roomId no-ops, an identical value
+  // leaves the state reference untouched (`undefined` and `null` both mean
+  // "no topic", so a replay or a repeated identical broadcast is inert while
+  // a DIFFERENT value always overwrites — last write wins).
+  setRoomTopic: (roomId, topic) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room || (room.topic ?? null) === topic) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, topic } },
       }
     }),
 

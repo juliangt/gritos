@@ -251,6 +251,35 @@ export type TypingPayload = { on: boolean; dm?: boolean }
 /** §7.1 — batched read receipts, max MAX_RECEIPT_BATCH ids. */
 export type ReceiptPayload = { ids: string[] }
 
+/**
+ * Issue #389 — max length of a `topic` payload string AFTER sanitization
+ * (trim), in characters. A topic is one header line; truncating on receive
+ * would show the peers a different topic than the author set, so an
+ * oversized value invalidates the WHOLE payload (the drop-whole discipline,
+ * §7.3) instead of clipping — the same reason parseEnvelope rejects, never
+ * slices, an over-cap chat body.
+ */
+export const TOPIC_MAX_LENGTH = 200
+
+/**
+ * Issue #389 — the session-only room topic (§7.1): a string SETS the topic,
+ * `null` CLEARS it. Last write wins: there is no global ordering and no
+ * topic authority — any peer's validated update overwrites the standing
+ * one. Memory-only by contract: never persisted, never in history gossip
+ * (the gossip path replays chat envelopes only), and it dies with the room
+ * record on leave/rejoin — late joiners do NOT receive a standing topic
+ * (presence-riding sync is out of scope for the issue; documented).
+ *
+ * Mixed-build safety WITHOUT a version bump: `topic` is a NEW NAMED action
+ * in createConnection, and actions route by name (the spike comment at the
+ * registration site, roomManager) — a pre-#389 build never registers the
+ * name, so it parks the reassembled payload without firing a handler
+ * (silent §12.1 degradation), and its own traffic keeps routing untouched.
+ * Unknown extra fields must be ignored; only the action name and the
+ * payload shape are discriminating (the Envelope additive contract).
+ */
+export type TopicPayload = { topic: string | null }
+
 /** §7.1 — latency probes; RTT = now − t on pong. */
 export type PingPayload = { t: number }
 export type PongPayload = { t: number }
@@ -667,6 +696,41 @@ export function parseHistBatch(raw: unknown): Envelope[] | null {
     envelopes.push(envelope)
   }
   return envelopes
+}
+
+/**
+ * Issue #389 — `topic` payload validation (§7.1): the drop-whole mold of
+ * parseReact/parseHistReq. The payload must be a plain object whose `topic`
+ * property is either `null` (the explicit CLEAR) or a string; anything else
+ * — a missing property, a number, a boolean, an array — invalidates the
+ * WHOLE payload, silently (cosmetic class: no system lines, §7.3).
+ *
+ * The string is sanitized with the chat-text path's exact steps — TRIM,
+ * then the length cap. That path has no extractable single function to
+ * reuse (`parseChatText` does not exist): its steps live split across the
+ * boundary — the composer trims before send (ChatInput's canSend gate) and
+ * caps at sendChat/parseEnvelope (`body` ≤ MAX_PLAINTEXT_LENGTH) — so this
+ * validator MIRRORS those steps for the topic field and states the two
+ * honest deltas: (1) the cap (TOPIC_MAX_LENGTH, after trim) REJECTS
+ * instead of slicing — a truncated topic would show peers a different
+ * topic than the author set; (2) a string that trims to empty is invalid —
+ * an honest sender never broadcasts an empty topic (the composer refuses
+ * to send empty chat text), because clearing is expressed as `topic: null`.
+ * Control/invisible characters are NOT stripped, exactly like chat text:
+ * the chat receive path never rewrites message bodies, and the topic is
+ * rendered through React text nodes like every feed row.
+ *
+ * Returns a normalized copy carrying only `topic` — unknown extra fields
+ * are ignored (the additive Envelope contract) — or null to drop whole.
+ */
+export function parseTopic(raw: unknown): TopicPayload | null {
+  if (!isPlainObject(raw)) return null
+  const value = raw.topic
+  if (value === null) return { topic: null }
+  if (typeof value !== 'string') return null
+  const topic = value.trim()
+  if (topic === '' || topic.length > TOPIC_MAX_LENGTH) return null
+  return { topic }
 }
 
 /**
