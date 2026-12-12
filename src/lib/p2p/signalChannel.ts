@@ -1374,6 +1374,10 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
         encrypted: false,
         status: 'delivered',
         kind: 'user',
+        // Issue #405 (task 4) — every DM row's content was opened from the
+        // v3-sealed ciphertext: the receive mirror always stamps the
+        // local-only sealed marker (the room path's rule verbatim).
+        sealed: true,
         ...(expiresAt !== undefined ? { expiresAt } : {}),
         // Issue #388 (task 4) — the DM receive mirror, the room path's
         // appendRoomChat spread verbatim (absent → absent).
@@ -2240,6 +2244,9 @@ export async function sendSignalDm(
       status: 'sent',
       queued: true,
       kind: 'user',
+      // Issue #405 (task 4) — DM echoes badge like their received siblings
+      // (the queued echo's content rides the seal once the flip flush runs).
+      sealed: true,
       ...(ttl !== undefined ? { expiresAt: Date.now() + ttl * 1000 } : {}),
       // Issue #388 (task 4) — the queued echo mirrors the reply fields (the
       // room sendDm queued-row mold); the pending below carries them for
@@ -2300,6 +2307,9 @@ export async function sendSignalDm(
     encrypted: false,
     status: 'sent',
     kind: 'user',
+    // Issue #405 (task 4) — the sent echo stamps the sealed marker like the
+    // receive mirror (the same all-DMs rule).
+    sealed: true,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     // Issue #388 (task 4) — the sent echo mirrors the reply fields (the
     // room sendDm sent-echo mold).

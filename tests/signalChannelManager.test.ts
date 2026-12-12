@@ -1306,6 +1306,29 @@ describe('DM over the signal swarm (E2EE v2 round trip)', () => {
     // The channel keeps working (keys re-announced, not invalidated).
     expect(useAppStore.getState().dms[canon(peer.fingerprint)]?.available).toBe(true)
   })
+
+  // Issue #405 (task 4) — the local-only `Message.sealed` badge: the
+  // signal-swarm half. Every signal DM row (received or echoed) was opened
+  // from / sealed into the v3 ciphertext, so both stamp the flag at append;
+  // the swarm room variants live in roomManagerSealed/Password.
+  it('signal DM rows arrive sealed: the sent echo and the received row alike (issue #405, task 4)', async () => {
+    const { room, peer, key } = await connectPair()
+
+    expect(await sendSignalDm(peer.fingerprint, 'hello signal')).toBe(true)
+    const own = useAppStore.getState().dms[canon(peer.fingerprint)]?.messages[0]
+    expect(own?.authorId).toBe('self')
+    expect(own?.sealed).toBe(true)
+    expect(own?.encrypted).toBe(false)
+
+    room.receive('dm', await sealFromB(key, 'hola de vuelta'), peer.id)
+    await flushCrypto()
+    const landed = useAppStore
+      .getState()
+      .dms[canon(peer.fingerprint)]
+      ?.messages.find((message) => message.text === 'hola de vuelta')
+    expect(landed?.sealed).toBe(true)
+    expect(landed?.encrypted).toBe(false)
+  }, 15_000)
 })
 
 // ---------------------------------------------------------------------------

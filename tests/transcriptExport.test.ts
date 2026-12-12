@@ -264,6 +264,37 @@ describe('transcriptToMarkdown — message line formats', () => {
     expect(lastLine(stacked)).toBe('[14:02] **alice**: hello (queued) (recovered) (👍 ×2)')
   })
 
+  it('gives sealed rows NO marker — the md shape is unchanged by issue #405 (AC5)', () => {
+    // The lock badge lives in the live feed only; the markdown line for a
+    // sealed row is byte-identical to the pre-#405 shape (the conversation
+    // header — DM or keyed room — already carries the encryption fact).
+    const sealedRow = transcriptToMarkdown(
+      room,
+      [message({ sealed: true })],
+      EXPORTED_AT,
+    )
+    expect(lastLine(sealedRow)).toBe('[14:02] **alice**: hello')
+
+    // Sealed adds nothing to the marker stack either — the fixed order is
+    // untouched by the new flag.
+    const stacked = transcriptToMarkdown(
+      room,
+      [
+        message({
+          sealed: true,
+          queued: true,
+          status: 'sent',
+          recovered: true,
+          reactions: { '👍': ['peer-1'] },
+        }),
+      ],
+      EXPORTED_AT,
+    )
+    expect(lastLine(stacked)).toBe('[14:02] **alice**: hello (queued) (recovered) (👍)')
+    expect(stacked).not.toContain('sealed')
+    expect(stacked).not.toContain('encrypted')
+  })
+
   it('gives a bare in-flight sent status NO marker (the transient ✓ is not a wording state)', () => {
     const doc = transcriptToMarkdown(room, [message({ status: 'sent' })], EXPORTED_AT)
     expect(lastLine(doc)).toBe('[14:02] **alice**: hello')
@@ -311,6 +342,7 @@ describe('transcriptToJson — the verbatim structured dump', () => {
         recovered: false,
         queued: false,
         receiptUnconfirmed: false,
+        sealed: true,
       }),
       message({
         id: 'm2',
@@ -331,6 +363,17 @@ describe('transcriptToJson — the verbatim structured dump', () => {
     expect(json.endsWith('\n')).toBe(true)
     const parsed = JSON.parse(json) as { messages: Message[] }
     expect(parsed.messages).toStrictEqual(rows)
+  })
+
+  it('carries sealed verbatim (issue #405): flagged rows true, unmarked rows absent', () => {
+    const rows: Message[] = [message({ sealed: true }), message({ id: 'm2' })]
+    const parsed = JSON.parse(transcriptToJson(room, rows, EXPORTED_AT)) as {
+      messages: Array<Record<string, unknown>>
+    }
+    expect(parsed.messages[0]?.['sealed']).toBe(true)
+    // The verbatim dump never synthesizes the flag: a public-room row's
+    // absence survives the round trip (the honest "not sealed" signal).
+    expect('sealed' in (parsed.messages[1] ?? {})).toBe(false)
   })
 })
 

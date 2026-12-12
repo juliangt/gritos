@@ -346,6 +346,25 @@ export interface Message {
   replyTo?: string
   replyExcerpt?: string
   replyAuthor?: string
+  /**
+   * Issue #405 (task 4) — local rendering convention for a row whose content
+   * traveled sealed: the small lock badge in MessageItem's metadata row.
+   * LOCAL ONLY by design (the `isAction` docblock mold above): no protocol
+   * change — the wire envelope carries no marker and parseEnvelope rebuilds
+   * received messages without it — and the flag is set exclusively by the
+   * append paths, honestly per context: ALL DM appends (the room-backed
+   * `decryptDmEnvelope` receive path, the signal-swarm path, manual channels)
+   * and room-chat appends in keyed rooms (password + sealed, the join-time
+   * mode deciding at append time) carry `sealed: true`, as do our own echoes
+   * in those same contexts (sendChat's room echo, the DM send echoes). It is
+   * deliberately ADDITIVE display state: `encrypted` keeps its exact
+   * failed-decrypt-placeholder semantics (RF-05) and is untouched — a
+   * placeholder row never carries `sealed`. Public-room rows carry no flag:
+   * absence IS the honest "not end-to-end encrypted" signal (the room headers
+   * already badge password/sealed rooms). Memory-only like every feed field —
+   * it lives and dies with its row.
+   */
+  sealed?: boolean
 }
 
 export type RoomStatus = 'searching' | 'connected' | 'error'

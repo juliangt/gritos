@@ -1979,3 +1979,53 @@ describe('issue #405 (task 2) — the contacts-only DM acceptance gate', () => {
     expect(useAppStore.getState().dms).toEqual({})
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — the local-only `Message.sealed` badge: the DM half.
+// A plaintext DM cannot exist on the wire (every `dm` rides the v3 sealed
+// derivation), so ALL DM rows — received, sent echo and queued echo alike —
+// stamp `sealed: true` at append; the public-room negatives live in
+// tests/roomManager.test.ts.
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 4) — DM rows arrive sealed', () => {
+  it('a room-backed received DM is sealed: true', async () => {
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    room.receive('dm', await sealFromA('hola en secreto', manager.getSelfPeerId(), mine), A.id)
+    await flushMicrotasks()
+
+    const row = dmChannel(A.id).messages[0]
+    expect(row?.text).toBe('hola en secreto')
+    expect(row?.sealed).toBe(true)
+    expect(row?.encrypted).toBe(false)
+  })
+
+  it('the sent echo of sendDm is sealed: true', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    await myRawKeyAndFingerprint(room)
+    expect(manager.openDmChannel(A.id)).toBe(true)
+
+    await manager.sendDm(A.id, 'hola desde B')
+    const row = dmChannel(A.id).messages[0]
+    expect(row?.authorId).toBe('self')
+    expect(row?.sealed).toBe(true)
+  })
+
+  it('the queued echo to an unavailable peer is sealed: true like the sent one', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    // Park a queued DM (the issue #301 mold): the echo appends NOW, the wire
+    // send waits for the availability flip.
+    room.peerLeave(A.id)
+    await flushMicrotasks()
+    expect(await manager.sendDm(A.id, 'cuando vuelvas')).toBeNull()
+    const row = dmChannel(A.id).messages[0]
+    expect(row?.queued).toBe(true)
+    expect(row?.sealed).toBe(true)
+  })
+})

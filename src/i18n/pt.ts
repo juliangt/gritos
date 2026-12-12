@@ -889,6 +889,15 @@ export const pt: Translations = {
   'feed.queuedLabel': 'Na fila',
   'feed.queuedAria': 'Na fila — ainda não enviada',
 
+  // Issue #405 (task 4) — the DM variant of the per-row sealed badge
+  // (MessageItem): aria-label and title over the aria-hidden lock glyph.
+  // DM rows speak the E2EE fact; the room variants reuse the room-header
+  // mode badge tooltips verbatim (chat.modeBadgePrivateTitle / SealedTitle),
+  // no wording fork; public-room rows carry no badge. Wording aligned with
+  // the files.encStateSealed family, minus the trailing period (a badge
+  // label, not a sentence).
+  'feed.sealedRowDm': 'Criptografado de ponta a ponta',
+
   // Audit H1 — the empty room reads as a calm narrative, not a problem.
   'feed.emptyRoom':
     'Você é a primeira pessoa aqui — compartilhe o nome da sala para que outras pessoas entrem.',

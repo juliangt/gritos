@@ -1259,6 +1259,20 @@ export const en = {
   'feed.queuedLabel': 'Queued',
   'feed.queuedAria': 'Queued — not sent yet',
 
+  /**
+   * Issue #405 (task 4) — the DM variant of the per-row sealed badge
+   * (MessageItem's metadata row): the span's aria-label and title over the
+   * aria-hidden lock glyph. DM rows speak the E2EE fact — every DM's
+   * content travels under the v3 sealed derivation. The room variants reuse
+   * the room-header mode badge tooltips verbatim
+   * (`chat.modeBadgePrivateTitle` / `chat.modeBadgeSealedTitle`) — one
+   * vocabulary per context, no wording fork; public-room rows carry no
+   * badge at all. Wording aligned with the established E2EE family
+   * (`files.encStateSealed`), minus that key's trailing period: a badge
+   * label, not a sentence.
+   */
+  'feed.sealedRowDm': 'End-to-end encrypted',
+
   // Empty states (M6, spec §10.4 — discrete).
   /**
    * Empty room feed (RF-02). Audit H1 — the default first-run state (empty

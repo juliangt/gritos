@@ -636,3 +636,99 @@ describe('keyed-room receive hardening (issue #294)', () => {
     expect(new Set(receiptedIds)).toEqual(new Set(honest.map((envelope) => envelope.id)))
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — the local-only `Message.sealed` badge: the
+// password-room half. Every row whose content was opened from ciphertext —
+// received, own echo and recovered alike — rides `sealed: true` (decided at
+// append time by the join's mode branch); the failed-decrypt placeholder
+// keeps its EXACT RF-05 semantics (`encrypted: true`) and never carries the
+// flag. The public-room negatives live in tests/roomManager.test.ts, the
+// sealed-mode positives in tests/roomManagerSealed.test.ts.
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 4) — password-room rows arrive sealed', () => {
+  it('a received chat opened from ciphertext is sealed: true', async () => {
+    const { roomId, room } = await joinB()
+    room.peerJoin('peer-a')
+
+    room.receive('chat', await sealFromA('mensaje cifrado de a'), 'peer-a')
+    await vi.waitFor(() => expect(storedRoom(roomId).messages).toHaveLength(1))
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.sealed).toBe(true)
+    // The additive-flag contract: `encrypted` keeps its placeholder-only
+    // semantics — a successfully opened row stores plaintext.
+    expect(row?.encrypted).toBe(false)
+  })
+
+  it('the own echo of a sealed send is sealed: true, with encrypted untouched', async () => {
+    const { roomId, room } = await joinB()
+    room.peerJoin('peer-a')
+
+    const envelope = manager.sendChat(roomId, 'hola en secreto')
+    const own = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    expect(own?.id).toBe(envelope?.id)
+    // The issue-noted echo inconsistency stays fixed additively: `encrypted`
+    // is still false (never a placeholder marker), `sealed` carries the fact.
+    expect(own?.encrypted).toBe(false)
+    expect(own?.sealed).toBe(true)
+  })
+
+  it('failed-decrypt placeholders keep the exact RF-05 semantics: encrypted true, NO sealed', async () => {
+    const { roomId, room } = await joinB()
+    room.peerJoin('peer-a')
+
+    room.receive(
+      'chat',
+      createEnvelope({
+        from: 'peer-a',
+        nick: 'zorro-bravo',
+        kind: 'chat',
+        enc: true,
+        iv: 'AAAA',
+        body: 'no-es-base64!',
+      }),
+      'peer-a',
+    )
+    await vi.waitFor(() => expect(storedRoom(roomId).messages).toHaveLength(1))
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.encrypted).toBe(true)
+    expect(row?.text).toBe(ENCRYPTED_MESSAGE_PLACEHOLDER)
+    // The placeholder row never carries the display flag (its rendering is
+    // frozen — the 🔒 line IS its state).
+    expect(row?.sealed).toBeUndefined()
+  })
+
+  it('recovered rows opened from ciphertext are sealed: true; recovered placeholders never', async () => {
+    const { roomId, room } = await joinB()
+    room.peerJoin('peer-a')
+
+    room.receive('hist', { batch: [await sealFromA('secreto recuperado')] }, 'peer-a')
+    room.receive(
+      'hist',
+      {
+        batch: [
+          createEnvelope({
+            from: 'peer-a',
+            nick: 'zorro-bravo',
+            kind: 'chat',
+            enc: true,
+            iv: 'AAAA',
+            body: 'no-es-base64!',
+          }),
+        ],
+      },
+      'peer-a',
+    )
+    await vi.waitFor(() => expect(storedRoom(roomId).messages).toHaveLength(2))
+
+    const [opened, placeholder] = storedRoom(roomId).messages
+    expect(opened?.recovered).toBe(true)
+    expect(opened?.sealed).toBe(true)
+    expect(placeholder?.recovered).toBe(true)
+    expect(placeholder?.encrypted).toBe(true)
+    expect(placeholder?.sealed).toBeUndefined()
+  })
+})

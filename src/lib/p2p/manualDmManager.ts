@@ -226,6 +226,10 @@ function appendReceivedMessage(key: string, envelope: Envelope, text: string): v
     encrypted: false,
     status: 'delivered',
     kind: 'user',
+    // Issue #405 (task 4) — a manual channel's payloads are sealed under the
+    // ephemeral session (§12.2), so the receive mirror stamps the local-only
+    // sealed marker like every other DM backing.
+    sealed: true,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     // Issue #388 (task 4) — the DM receive mirror, the room path's
     // appendRoomChat spread verbatim (absent → absent).
@@ -459,6 +463,9 @@ export async function sendManualDm(
     encrypted: false,
     status: 'sent',
     kind: 'user',
+    // Issue #405 (task 4) — the sent echo stamps the sealed marker like the
+    // receive mirror (the same all-DMs rule).
+    sealed: true,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     // Issue #388 (task 4) — the sent echo mirrors the reply fields (the
     // room sendDm sent-echo mold).

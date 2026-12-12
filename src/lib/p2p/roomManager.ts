@@ -2139,6 +2139,7 @@ function buildRecoveredRow(
   text: string,
   encrypted: boolean,
   expiresAt: number | undefined,
+  sealed: boolean,
 ): Message {
   return {
     id: envelope.id,
@@ -2151,6 +2152,10 @@ function buildRecoveredRow(
     status: 'delivered',
     kind: 'user',
     recovered: true,
+    // Issue #405 (task 4) — a recovered row badges exactly like its live
+    // sibling: successfully opened from ciphertext in a keyed room (the
+    // caller's modeBranch decision). Placeholders never carry the flag.
+    ...(sealed ? { sealed: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     // Issue #388 (task 4) — the same receive mirror as the live chat path:
     // a recovered reply keeps its quote header (absent → absent).
@@ -2271,7 +2276,17 @@ function appendRecoveredRow(
     .getState()
     .appendRecoveredMessage(
       connection.roomId,
-      buildRecoveredRow(connection.roomId, envelope, text, encrypted, expiresAt),
+      buildRecoveredRow(
+        connection.roomId,
+        envelope,
+        text,
+        encrypted,
+        expiresAt,
+        // Issue #405 (task 4) — the same append-time mode decision as the
+        // live chat path: opened-from-ciphertext rows in keyed rooms seal,
+        // public rooms and placeholders never do.
+        encrypted === false && connection.modeBranch !== 'public',
+      ),
     )
 }
 
@@ -3570,8 +3585,19 @@ export function sendChat(
     authorNick: envelope.nick,
     text: envelope.body,
     ts: envelope.ts,
+    // Kept EXACTLY as it always was (issue #405): the echo's `encrypted` is
+    // false in every room — the failed-decrypt placeholder semantics live on
+    // the receive path alone. The honest "this row's content was sealed" fact
+    // rides the additive `sealed` display flag below, stamped in the same
+    // keyed contexts the receive path stamps it (fixing the issue-noted echo
+    // inconsistency WITHOUT touching `encrypted`).
     encrypted: false,
     status: 'sent',
+    // Issue #405 (task 4) — the echo parity: our own row in a keyed room
+    // (password or sealed, the same join-time `modeBranch` the receive path
+    // reads) was sealed for the wire, so it badges like a received row.
+    // Public-room echoes stay unmarked.
+    ...(connection.modeBranch !== 'public' ? { sealed: true } : {}),
     ...(queued ? { queued: true } : {}),
     ...(opts?.isAction === true ? { isAction: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
@@ -3916,6 +3942,9 @@ export async function sendDm(
       status: 'sent',
       queued: true,
       kind: 'user',
+      // Issue #405 (task 4) — DM echoes badge like their received siblings:
+      // the queued echo's content rides the same seal once the flush runs.
+      sealed: true,
       ...(ttl !== undefined ? { expiresAt: expiresAtFor(ttl, Date.now()) } : {}),
       // Issue #388 (task 4) — the queued echo mirrors the reply fields (the
       // task 3 queued-park parity), and the pending below carries them so
@@ -3979,6 +4008,9 @@ export async function sendDm(
       encrypted: false,
       status: 'sent',
       kind: 'user',
+      // Issue #405 (task 4) — the sent echo stamps the sealed marker like the
+      // receive mirror (the same all-DMs rule).
+      sealed: true,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       // Issue #388 (task 4) — the sent echo mirrors the reply fields (the
       // sendChat echo mold): the author's row renders the same quote the
@@ -5489,6 +5521,17 @@ function appendRoomChat(
     encrypted,
     status: 'delivered',
     kind: 'user',
+    // Issue #405 (task 4) — the local-only sealed marker, decided HERE at
+    // append time by the room mode this connection joined with: `modeBranch`
+    // is the join-time twin of the store record's `sealed`/`hasPassword`
+    // markers (both derive from the same inputs inside doJoinRoom, so they
+    // cannot disagree), and it is already reachable on the connection this
+    // function receives — no threading needed. Every successfully-opened row
+    // in a keyed room (password or sealed) was ciphertext on the wire and
+    // rides `sealed: true`; public rooms stay unmarked (absence is the honest
+    // "not end-to-end encrypted" signal, AC4). The failed-decrypt placeholder
+    // (encrypted: true) never carries the flag — its rendering is frozen.
+    ...(encrypted === false && connection.modeBranch !== 'public' ? { sealed: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     // Issue #388 (task 4) — the receive mirror: the parsed envelope's reply
     // fields land on the receiver's row exactly as the sender's echo mirrors
@@ -6654,6 +6697,10 @@ async function decryptDmEnvelope(
       encrypted: false,
       status: 'delivered',
       kind: 'user',
+      // Issue #405 (task 4) — every DM row's content was opened from the
+      // v3-sealed ciphertext (a plaintext DM cannot exist on the wire), so
+      // the receive mirror always stamps the local-only sealed marker.
+      sealed: true,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       // Issue #388 (task 4) — the DM receive mirror, the appendRoomChat
       // spread verbatim: the parsed envelope's reply fields land on the

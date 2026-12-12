@@ -986,6 +986,15 @@ export const es: Translations = {
   'feed.queuedLabel': 'En cola',
   'feed.queuedAria': 'En cola — aún no enviado',
 
+  // Issue #405 (task 4) — the DM variant of the per-row sealed badge
+  // (MessageItem): aria-label and title over the aria-hidden lock glyph.
+  // DM rows speak the E2EE fact; the room variants reuse the room-header
+  // mode badge tooltips verbatim (chat.modeBadgePrivateTitle / SealedTitle),
+  // no wording fork; public-room rows carry no badge. Wording aligned with
+  // the files.encStateSealed family, minus the trailing period (a badge
+  // label, not a sentence).
+  'feed.sealedRowDm': 'Cifrado de extremo a extremo',
+
   // Audit H1 — the empty room reads as a calm narrative, not a problem:
   // being first is normal, the share-the-name ask stays folded into the
   // one line.

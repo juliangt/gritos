@@ -11,7 +11,7 @@ import {
   unmuteFromUi,
 } from '../../lib/p2p/roomManager'
 import { REACT_EMOJIS, REPLY_EXCERPT_MAX_LENGTH, type ReactEmoji } from '../../lib/p2p/protocol'
-import { useT } from '../../i18n/index'
+import { useT, type TranslationKey } from '../../i18n/index'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import {
@@ -19,6 +19,7 @@ import {
   CopyIcon,
   DoubleCheckIcon,
   EllipsisIcon,
+  LockIcon,
   MutedSpeakerIcon,
   ReplyIcon,
   SmileIcon,
@@ -27,6 +28,8 @@ import {
 import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
 import { showToast, showUndoToast } from '../common/toastStore'
 import { useUiStore } from '../../stores/useUiStore'
+import { useAppStore } from '../../stores/useAppStore'
+import { roomModeBadge } from '../../lib/rooms'
 import type { Message, Peer } from '../../stores/useAppStore'
 
 /** One aggregated chip: a whitelisted emoji and the peerIds reacting with it. */
@@ -357,6 +360,21 @@ function quoteExcerptOf(message: Message, original: Message | null): string | nu
  * recovered badge: a replayed row can never pass as an ordinary row of the
  * peer it names.
  *
+ * Issue #405 (task 4) — the per-row sealed badge: a row carrying the
+ * local-only `Message.sealed` flag (stamped by the append paths on every row
+ * whose content traveled sealed — ALL DMs and password/sealed-room rows,
+ * own echoes included; public-room rows stay unmarked, absence IS the honest
+ * "not end-to-end encrypted" signal) renders a small aria-hidden lock glyph
+ * in the metadata row (right after the TTL badge, before the recovered
+ * badge, on BOTH row shapes) with a context-distinct tooltip/accessible
+ * name: DM rows speak the E2EE fact (`feed.sealedRowDm`), room rows reuse
+ * the room-header mode badge tooltips verbatim (`chat.modeBadgePrivateTitle`
+ * / `chat.modeBadgeSealedTitle`, picked by the room record's join-time
+ * markers through the shared `roomModeBadge` pure — no wording fork).
+ * Failed-decrypt placeholders (`encrypted: true`) never carry the flag and
+ * render exactly as before; the flag is display state only — receipts,
+ * reactions and every other row behavior are untouched.
+ *
  * Wrapped in React.memo (M6, RNF-03): every prop is stable while the
  * message is unchanged — `message` is immutable, `peers`/`mentionCandidates`
  * keep their identity across message appends and `ownNickname` rarely
@@ -412,6 +430,20 @@ export const MessageItem = memo(function MessageItem(props: {
   // UI-store session field (`replyTarget`) that ChatInput's preview chip
   // reads.
   const armReply = useUiStore((state) => state.armReply)
+  // Issue #405 (task 4) — the room row's badge variant source: the room
+  // record's join-time mode markers, resolved through the SAME pure
+  // `roomModeBadge` the header badge uses (sealed beats password beats
+  // public). A PRIMITIVE selector on purpose (the ownNickname discipline:
+  // the value is join-time-fixed, so rows re-render only if a record's
+  // markers ever flipped — they cannot mid-session): the selector runs per
+  // store write but its boolean output keeps every unrelated append a no-op
+  // for this row. DM rows never read rooms (their roomId is `dm:*`); a
+  // standalone mount without a room record degrades to the password-room
+  // variant — the honest default for a keyed row of unknown mode.
+  const roomMode = useAppStore((state) => {
+    const room = state.rooms[props.message.roomId]
+    return room === undefined ? ('private' as const) : roomModeBadge(room)
+  })
 
   // Audit D1 — PeerList menu dismissal: Escape closes it wherever focus
   // sits (window level) and a pointer-down outside the row closes it.
@@ -670,6 +702,43 @@ export const MessageItem = memo(function MessageItem(props: {
         {/* Audit C1 — the timer glyph is the shared TimerIcon (aria-hidden);
             the span's aria-label/title keep speaking the hint. */}
         <TimerIcon size={12} />
+      </span>
+    )
+  // Issue #405 (task 4) — the per-row sealed badge: a small lock glyph for
+  // every row whose content traveled sealed (`Message.sealed`, set honestly
+  // by the append paths — local-only, never on the wire). The tooltip is
+  // DISTINCT per context, reusing the established vocabulary so no wording
+  // forks:
+  // - DM rows speak the E2EE fact (`feed.sealedRowDm` — "End-to-end
+  //   encrypted"; the only new key: no feed/dm key carried that line, and
+  //   `files.encStateSealed` is the file-notice family's own scoped copy).
+  // - Room rows reuse the room-header mode badge tooltips VERBATIM
+  //   (`chat.modeBadgePrivateTitle` / `chat.modeBadgeSealedTitle` — the
+  //   room-key contract the header already words for password/sealed rooms),
+  //   picked by the roomMode selector above (sealed beats password).
+  // Public-room rows never carry the flag, so they render nothing here —
+  // absence IS the honest "not end-to-end encrypted" signal (AC4), and a
+  // stray flag on a public record's row would be a lie worth suppressing.
+  // A11y is the ttlBadge mold exactly: decorative aria-hidden glyph, the
+  // wrapper span's aria-label + title keep speaking the context copy.
+  const sealedTooltipKey: TranslationKey | null =
+    props.message.sealed !== true
+      ? null
+      : props.message.roomId.startsWith('dm:')
+        ? 'feed.sealedRowDm'
+        : roomMode === 'sealed'
+          ? 'chat.modeBadgeSealedTitle'
+          : roomMode === 'private'
+            ? 'chat.modeBadgePrivateTitle'
+            : null
+  const sealedBadge =
+    sealedTooltipKey !== null && (
+      <span
+        className="text-xs text-muted"
+        aria-label={t(sealedTooltipKey)}
+        title={t(sealedTooltipKey)}
+      >
+        <LockIcon size={12} />
       </span>
     )
   // Audit D9 (P2) — a queued own message (appended while the room was still
@@ -959,6 +1028,7 @@ export const MessageItem = memo(function MessageItem(props: {
             )}
             {timeEl}
             {ttlBadge}
+            {sealedBadge}
             {recoveredBadge}
             {touchTrigger}
           </div>
@@ -985,6 +1055,7 @@ export const MessageItem = memo(function MessageItem(props: {
           <span className="ml-2 inline-flex items-baseline gap-1 whitespace-nowrap text-xs text-muted">
             {timeEl}
             {ttlBadge}
+            {sealedBadge}
             {queuedReceipt ? (
               /* Audit D9 — the queued pending marker rides the exact receipt
                   slot of the D4 cluster: the hollow clock glyph (the shared

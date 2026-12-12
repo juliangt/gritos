@@ -3310,3 +3310,48 @@ describe('issue #388 (task 4) — gossip preserves the reply fields (both hops)'
     expect(row?.replyAuthor).toBeUndefined()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — the local-only `Message.sealed` badge: the
+// public-room honesty half. The flag is decided at append time by the join
+// mode, so a public room (no password, not sealed) must leave EVERY row
+// unmarked — received, echoed and recovered — because absence IS the honest
+// "not end-to-end encrypted" signal (AC4; the room header already badges
+// keyed rooms). The keyed-room positive cases live in
+// tests/roomManagerPassword.test.ts and tests/roomManagerSealed.test.ts.
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 4) — public-room rows carry no sealed flag', () => {
+  it('received rows and own echoes in a public room stay unmarked', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive('chat', chatEnvelope({ id: 'id-clear', body: 'en claro' }), 'peer-1')
+    const received = storedRoom(roomId).messages[0]
+    expect(received?.text).toBe('en claro')
+    expect(received?.encrypted).toBe(false)
+    expect(received?.sealed).toBeUndefined()
+
+    manager.sendTestChat(roomId, 'propio en claro')
+    const echo = storedRoom(roomId).messages[1]
+    expect(echo?.authorId).toBe('self')
+    expect(echo?.sealed).toBeUndefined()
+  })
+
+  it('recovered plaintext rows in a public room stay unmarked', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive(
+      'hist',
+      { batch: [chatEnvelope({ id: 'id-rec', body: 'recuperado' })] },
+      'peer-1',
+    )
+    await flushMicrotasks()
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.recovered).toBe(true)
+    expect(row?.text).toBe('recuperado')
+    expect(row?.sealed).toBeUndefined()
+  })
+})

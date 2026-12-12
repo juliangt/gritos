@@ -386,3 +386,36 @@ describe('empty passphrase (manager-level decision, pinned)', () => {
     expect(storedRoom(publicJoin.roomId).sealed).toBeUndefined()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — the local-only `Message.sealed` badge: the
+// sealed-room half. The sealed join's mode branch decides at append time,
+// so every opened row (received, own echo) rides `sealed: true` exactly
+// like the password room's; the placeholder rule is shared with the
+// password suite (tests/roomManagerPassword.test.ts covers it).
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 4) — sealed-room rows arrive sealed', () => {
+  it('a received chat opened with the sealed key is sealed: true', async () => {
+    const { roomId, room } = await joinSealedB()
+    room.peerJoin('peer-a')
+
+    room.receive('chat', await sealFromA('sellado de a'), 'peer-a')
+    await vi.waitFor(() => expect(storedRoom(roomId).messages).toHaveLength(1))
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.sealed).toBe(true)
+    expect(row?.encrypted).toBe(false)
+  })
+
+  it('the own echo of a sealed send is sealed: true', async () => {
+    const { roomId, room } = await joinSealedB()
+    room.peerJoin('peer-a')
+
+    const envelope = manager.sendChat(roomId, 'sellado propio')
+    const own = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    expect(own?.id).toBe(envelope?.id)
+    expect(own?.sealed).toBe(true)
+    expect(own?.encrypted).toBe(false)
+  })
+})

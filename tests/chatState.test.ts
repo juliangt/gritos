@@ -1130,3 +1130,71 @@ describe('iceBlocked latch and handshake tally (issue #295, task 2)', () => {
     expect(useAppStore.getState().rooms['nope']).toBeUndefined()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — `Message.sealed` is a LOCAL-ONLY feed field (the
+// `isAction` mold): the store never synthesizes or strips it — the append
+// actions persist whatever the callers stamped, verbatim, memory-only. The
+// store-level write contract the manager suites above/below lean on.
+// ---------------------------------------------------------------------------
+
+describe('Message.sealed store passthrough (issue #405, task 4)', () => {
+  beforeEach(() => {
+    useAppStore.setState({ ...INITIAL_APP_STATE })
+  })
+
+  function dmRow(overrides: Partial<Message> = {}): Message {
+    return {
+      id: 'dm-sealed',
+      roomId: 'dm:peer-1',
+      authorId: 'peer-1',
+      authorNick: 'luna-cauta',
+      text: 'en secreto',
+      ts: Date.now(),
+      encrypted: false,
+      status: 'delivered',
+      kind: 'user',
+      ...overrides,
+    }
+  }
+
+  it('appendMessage keeps the flag verbatim: present stays, absent stays absent', () => {
+    const store = useAppStore.getState()
+    store.upsertRoom(makeRoom())
+    store.appendMessage('room-1', userMessage({ sealed: true }))
+    store.appendMessage('room-1', userMessage({ id: 'm2' }))
+
+    const messages = useAppStore.getState().rooms['room-1']?.messages ?? []
+    expect(messages[0]?.sealed).toBe(true)
+    expect('sealed' in (messages[1] ?? {})).toBe(false)
+  })
+
+  it('appendDmMessage and appendManualDmMessage keep the flag verbatim', () => {
+    const store = useAppStore.getState()
+    store.ensureDmChannel('peer-1', 'luna-cauta', null)
+    store.appendDmMessage('peer-1', dmRow({ sealed: true }))
+    store.ensureManualDmChannel('manual:A31F09BC77D24E5A', 'zorro-b', null)
+    store.appendManualDmMessage(
+      'manual:A31F09BC77D24E5A',
+      dmRow({ id: 'manual-sealed', sealed: true }),
+    )
+
+    expect(useAppStore.getState().dms['peer-1']?.messages[0]?.sealed).toBe(true)
+    expect(
+      useAppStore.getState().manualDms['manual:A31F09BC77D24E5A']?.messages[0]?.sealed,
+    ).toBe(true)
+  })
+
+  it('no store write synthesizes the flag on a row that never carried it', () => {
+    const store = useAppStore.getState()
+    store.upsertRoom(makeRoom())
+    store.appendMessage('room-1', userMessage({ authorId: 'self', status: 'sent' }))
+
+    // The receipt flip and the TTL sweep must not invent a flag.
+    useAppStore.getState().markMessagesDelivered('room-1', ['m1'])
+    useAppStore.getState().sweepExpiredMessages(Date.now() + 60_000)
+    const row = useAppStore.getState().rooms['room-1']?.messages[0]
+    expect(row?.status).toBe('delivered')
+    expect('sealed' in (row ?? {})).toBe(false)
+  })
+})

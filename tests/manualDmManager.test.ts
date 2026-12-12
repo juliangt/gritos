@@ -713,3 +713,40 @@ describe("issue #405 (task 2) — policy 'contacts' leaves the manual path untou
     )
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — the local-only `Message.sealed` badge: the manual
+// channel half. A manual channel's payloads are sealed under the ephemeral
+// session (§12.2), so both the sent echo and the received row stamp
+// `sealed: true` at append — the same all-DMs rule as the room-backed and
+// signal backings.
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 4) — manual DM rows arrive sealed', () => {
+  it('the sent echo and the received row both carry sealed: true', async () => {
+    const { key, side } = await connectThroughManager()
+
+    // Own send: the echo stamps the flag (additive — `encrypted` untouched).
+    expect(await sendManualDm(key, 'hola manual')).toBe(true)
+    const own = useAppStore.getState().manualDms[key]?.messages[0]
+    expect(own?.authorId).toBe('self')
+    expect(own?.sealed).toBe(true)
+    expect(own?.encrypted).toBe(false)
+
+    // The reverse direction: the peer's dm lands flagged too.
+    await side.engine.sendDm('hola de vuelta')
+    await until(
+      () =>
+        (useAppStore.getState().manualDms[key]?.messages ?? []).some(
+          (message) => message.text === 'hola de vuelta' && message.authorId === key,
+        ),
+      'reply never landed on the channel',
+    )
+    const landed = useAppStore
+      .getState()
+      .manualDms[key]
+      ?.messages.find((message) => message.text === 'hola de vuelta')
+    expect(landed?.sealed).toBe(true)
+    expect(landed?.encrypted).toBe(false)
+  })
+})
