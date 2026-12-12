@@ -664,7 +664,7 @@ export const en = {
 
   /** Libraries — two real tables over the catalogue scopes (shipped vs
    * build tooling): column headers, the not-shipped intro and the one-line
-   * roles. The 26 `about.lib*Role` lines follow the catalogue's order. */
+   * roles. The 27 `about.lib*Role` lines follow the catalogue's order. */
   'about.librariesHeading': 'Libraries',
   'about.librariesRuntimeHeading': 'In the app',
   'about.librariesBuildHeading': 'Build and development',
@@ -686,6 +686,7 @@ export const en = {
   'about.libTrysteroCoreRole': 'The peer-to-peer engine under the Nostr strategy.',
   'about.libNobleSecp256k1Role': 'Signs Nostr events (Schnorr signatures over secp256k1).',
   'about.libQrcodeGeneratorRole': 'Produces the invite QR matrices.',
+  'about.libJsqrRole': 'Decodes the verification QR from camera frames.',
 
   /** The build and development tooling's roles (build scope, catalogue
    * order; the About tab does not render these — but every key still
@@ -720,9 +721,11 @@ export const en = {
 
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
-   * translate. */
+   * translate. Since issue #392 the intro states the one Apache-2.0
+   * exception (jsqr) honestly instead of claiming an all-MIT bundle. */
   'about.licenseHeading': 'License',
-  'about.licenseIntro': 'Every library above ships under the MIT license.',
+  'about.licenseIntro':
+    'Every library above ships under the MIT license, with one exception: the QR scanner (jsqr) is Apache-2.0-licensed. Both grants are printed below.',
   'about.licenseOwnLine':
     'gritos itself is licensed under the MIT License — Copyright (c) 2026 Julián Garcia Tuñón.',
 
@@ -1374,6 +1377,73 @@ export const en = {
   'dm.globalMarkAria': 'Global DM channel — no shared room',
   'dm.globalMarkTitle':
     'No shared room — direct conversation opened by fingerprint through the global channel (opt-in)',
+
+  // -------------------------------------------------------------------------
+  // dm.qrVerify — the two-pane QR verify modal (issue #392, task 2): the
+  // out-of-band fingerprint check where both sides show and scan each
+  // other's contact code. Trust copy lives at the privacy-disclosure bar —
+  // the local-processing line is pinned verbatim in tests/qrVerifyModal.
+  // -------------------------------------------------------------------------
+
+  /** The dialog's accessible name AND visible title — both name the peer. */
+  'dm.qrVerify.dialogLabel': 'Verify {nick} with a QR code',
+  /** The ✕ button's accessible name (Esc/backdrop are the other close paths). */
+  'dm.qrVerify.closeAria': 'Close the verification dialog',
+
+  // The DmHeader entry (issue #392, task 3): the accessible name states the
+  // ACTION (the dm.markVerified mold); the tooltip carries the ritual
+  // guidance — both codes shown and scanned in person, the match marks the
+  // pin (the same promise the compare hint makes, via the camera).
+  /** The fingerprint-row entry's accessible name (the action). */
+  'dm.qrVerify.entryAria': 'Verify by QR code',
+  /** The entry's tooltip — the ritual guidance. */
+  'dm.qrVerify.entryHint':
+    'Show your QR code and scan your contact’s in person — when the fingerprints match, the scan marks them verified.',
+
+  // The "this is you" pane: my contact QR + the spaced analog fallback.
+  'dm.qrVerify.showHeading': 'This is you',
+  /** The QR-reading note: any camera app works — no gritos install needed. */
+  'dm.qrVerify.showNote':
+    'Any camera app can read this code — the fingerprint below spells out the same identity.',
+
+  // The "scan theirs" pane: gesture-gated camera + the honest states.
+  'dm.qrVerify.scanHeading': 'Scan your contact',
+  'dm.qrVerify.scanHint': 'Ask your contact to open this same dialog and show you their code.',
+  /** The explicit gesture button — the camera never auto-starts on open. */
+  'dm.qrVerify.startButton': 'Start camera',
+  /** In-progress states of the scan (ellipsis per copy rule 6). */
+  'dm.qrVerify.startingNote': 'Starting the camera…',
+  'dm.qrVerify.scanningNow': 'Looking for a gritos contact code…',
+  /** Accessible name of the live preview. */
+  'dm.qrVerify.videoLabel': 'Camera preview — point it at your contact’s QR code',
+  /** A foreign (non-Gritos) QR: calm, non-terminal — the camera keeps running. */
+  'dm.qrVerify.foreignNotice': 'This QR is not a gritos contact code — point the camera at your contact’s code.',
+  /** Trust copy (pinned verbatim in all three locales): local processing only. */
+  'dm.qrVerify.localProcessingNote':
+    'The camera runs locally — frames are decoded on this device and never sent.',
+
+  // The match: success stays visible until dismissed (auto-dismissal is the
+  // parent's business — the modal reports, the parent lights the ✓).
+  'dm.qrVerify.matchTitle': 'Verified — the fingerprint matches',
+  'dm.qrVerify.matchNote': 'The fingerprint you scanned matches the one pinned for this conversation.',
+
+  // The mismatch: the key-changed guidance tone. Both fingerprints render in
+  // the spaced display form; the promise is that NOTHING was changed.
+  'dm.qrVerify.mismatchTitle': 'The scanned fingerprint does not match',
+  'dm.qrVerify.mismatchExplain':
+    'This can be a different identity — or an interception attempt. Nothing was changed: the fingerprint pinned for this conversation stays as it was.',
+  'dm.qrVerify.scannedLabel': 'Scanned',
+  'dm.qrVerify.pinnedLabel': 'Pinned',
+
+  // Honest error states — each a visible scan-pane line, never a browser alert.
+  'dm.qrVerify.errorDenied':
+    'Camera access was denied. You can allow it in your browser’s site settings and try again.',
+  'dm.qrVerify.errorNoCamera':
+    'No camera was found on this device. You can still verify by comparing the fingerprints by eye.',
+  'dm.qrVerify.errorUnavailable':
+    'Scanning is unavailable on this device: the QR decoder is not working. You can still verify by comparing the fingerprints by eye.',
+  'dm.qrVerify.errorCameraFailed':
+    'The camera could not be started. Close other apps that may be using it and try again.',
 
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the

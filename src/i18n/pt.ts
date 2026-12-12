@@ -502,6 +502,7 @@ export const pt: Translations = {
   'about.libTrysteroCoreRole': 'O motor par a par sob a estratégia Nostr.',
   'about.libNobleSecp256k1Role': 'Assina os eventos Nostr (assinaturas Schnorr sobre secp256k1).',
   'about.libQrcodeGeneratorRole': 'Produz as matrizes QR de convite.',
+  'about.libJsqrRole': 'Decodifica o QR de verificação a partir dos quadros da câmera.',
 
   /** The build and development tooling's roles (build scope, catalogue
    * order; the About tab does not render these — but every key still
@@ -534,9 +535,11 @@ export const pt: Translations = {
 
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
-   * translate. */
+   * translate. Since issue #392 the intro states the one Apache-2.0
+   * exception (jsqr) honestly instead of claiming an all-MIT bundle. */
   'about.licenseHeading': 'Licença',
-  'about.licenseIntro': 'Toda biblioteca acima viaja no pacote sob a licença MIT.',
+  'about.licenseIntro':
+    'Toda biblioteca acima viaja no pacote sob a licença MIT, com uma exceção: o leitor de QR (jsqr) viaja sob a licença Apache-2.0. Ambas as concessões são impressas abaixo.',
   'about.licenseOwnLine':
     'O próprio gritos é distribuído sob a licença MIT — Copyright (c) 2026 Julián Garcia Tuñón.',
 
@@ -940,6 +943,78 @@ export const pt: Translations = {
   'dm.globalMarkAria': 'Canal de DM global — sem sala compartilhada',
   'dm.globalMarkTitle':
     'Sem sala compartilhada — conversa direta aberta por impressão digital através do canal global (ativação voluntária)',
+
+  // -------------------------------------------------------------------------
+  // dm.qrVerify — o modal de verificação por QR em dois painéis (issue #392,
+  // tarefa 2): a checagem fora de banda em que ambos os lados mostram e
+  // escaneiam o código de contato do outro. A confiança é redigida no nível
+  // das divulgações de privacidade — a linha de processamento local é fixada
+  // verbatim em tests/qrVerifyModal.
+  // -------------------------------------------------------------------------
+
+  /** Nome acessível do diálogo E título visível — ambos nomeiam o par. */
+  'dm.qrVerify.dialogLabel': 'Verificar {nick} com um código QR',
+  /** Nome acessível do ✕ (Esc e o fundo são os outros fechamentos). */
+  'dm.qrVerify.closeAria': 'Fechar o diálogo de verificação',
+
+  // A entrada no cabeçalho do DM (issue #392, tarefa 3): o nome acessível
+  // enuncia a AÇÃO (o molde de dm.markVerified); o tooltip traz a orientação
+  // do ritual — mostrar e escanear ambos os códigos pessoalmente; a
+  // correspondência marca a impressão digital (a mesma promessa da orientação
+  // de comparação, agora com a câmera).
+  /** Nome acessível da entrada da linha de impressão digital (a ação). */
+  'dm.qrVerify.entryAria': 'Verificar com um código QR',
+  /** Tooltip da entrada — a orientação do ritual. */
+  'dm.qrVerify.entryHint':
+    'Mostre seu código QR e escaneie o do seu contato pessoalmente — quando as impressões digitais correspondem, o escaneamento as marca como verificadas.',
+
+  // Painel «este é você»: meu QR de contato + a impressão digital espaçada
+  // como alternativa a olho nu.
+  'dm.qrVerify.showHeading': 'Este é você',
+  /** A nota do QR: qualquer app de câmera serve — não precisa do gritos. */
+  'dm.qrVerify.showNote':
+    'Qualquer app de câmera pode ler este código — a impressão digital abaixo é a mesma identidade, escrita para comparar a olho.',
+
+  // Painel «escaneie o dele»: câmera após gesto explícito e estados honestos.
+  'dm.qrVerify.scanHeading': 'Escaneie seu contato',
+  'dm.qrVerify.scanHint': 'Peça ao seu contato para abrir este mesmo diálogo e mostrar o código dele.',
+  /** O botão de gesto explícito — a câmera nunca inicia ao abrir. */
+  'dm.qrVerify.startButton': 'Iniciar câmera',
+  /** Estados em andamento do escaneamento (reticências, regra 6). */
+  'dm.qrVerify.startingNote': 'Iniciando a câmera…',
+  'dm.qrVerify.scanningNow': 'Procurando um código de contato do gritos…',
+  /** Nome acessível da pré-visualização ao vivo. */
+  'dm.qrVerify.videoLabel': 'Pré-visualização da câmera — aponte para o código QR do seu contato',
+  /** Um QR estranho (não gritos): calma, não terminal — a câmera continua. */
+  'dm.qrVerify.foreignNotice': 'Este QR não é um código de contato do gritos — aponte a câmera para o código do seu contato.',
+  /** Confiança (fixada verbatim nos três idiomas): processamento só local. */
+  'dm.qrVerify.localProcessingNote':
+    'A câmera funciona localmente — os quadros são decodificados neste dispositivo e nunca são enviados.',
+
+  // A correspondência: o sucesso segue visível até fechar (o fechamento
+  // automático é assunto do pai — o modal informa, o pai acende o ✓).
+  'dm.qrVerify.matchTitle': 'Verificada — a impressão digital corresponde',
+  'dm.qrVerify.matchNote':
+    'A impressão digital que você escaneou corresponde à fixada para esta conversa.',
+
+  // A divergência: tom de orientação da mudança de chave. Ambas as impressões
+  // digitais aparecem na forma espaçada; a promessa é que NADA foi alterado.
+  'dm.qrVerify.mismatchTitle': 'A impressão digital escaneada não corresponde',
+  'dm.qrVerify.mismatchExplain':
+    'Pode ser outra identidade ou uma tentativa de interceptação. Nada foi alterado: a impressão digital fixada para esta conversa continua como estava.',
+  'dm.qrVerify.scannedLabel': 'Escaneada',
+  'dm.qrVerify.pinnedLabel': 'Fixada',
+
+  // Estados de erro honestos — cada um uma linha visível no painel, nunca um
+  // alerta do navegador.
+  'dm.qrVerify.errorDenied':
+    'O acesso à câmera foi negado. Você pode permiti-lo nas configurações do site do seu navegador e tentar novamente.',
+  'dm.qrVerify.errorNoCamera':
+    'Nenhuma câmera foi encontrada neste dispositivo. Você ainda pode verificar comparando as impressões digitais a olho.',
+  'dm.qrVerify.errorUnavailable':
+    'O escaneamento não está disponível neste dispositivo: o decodificador QR não está funcionando. Você ainda pode verificar comparando as impressões digitais a olho.',
+  'dm.qrVerify.errorCameraFailed':
+    'Não foi possível iniciar a câmera. Feche outros apps que possam estar usando a câmera e tente novamente.',
 
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the

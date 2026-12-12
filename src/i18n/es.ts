@@ -515,7 +515,7 @@ export const es: Translations = {
 
   /** Libraries — two real tables over the catalogue scopes (shipped vs
    * build tooling): column headers, the not-shipped intro and the one-line
-   * roles. The 26 `about.lib*Role` lines follow the catalogue's order. */
+   * roles. The 27 `about.lib*Role` lines follow the catalogue's order. */
   'about.librariesHeading': 'Bibliotecas',
   'about.librariesRuntimeHeading': 'En la aplicación',
   'about.librariesBuildHeading': 'Compilación y desarrollo',
@@ -537,6 +537,7 @@ export const es: Translations = {
   'about.libTrysteroCoreRole': 'El motor par a par bajo la estrategia Nostr.',
   'about.libNobleSecp256k1Role': 'Firma los eventos de Nostr (firmas Schnorr sobre secp256k1).',
   'about.libQrcodeGeneratorRole': 'Genera las matrices QR de invitación.',
+  'about.libJsqrRole': 'Decodifica el QR de verificación desde los fotogramas de la cámara.',
 
   /** The build and development tooling's roles (build scope, catalogue
    * order; the About tab does not render these — but every key still
@@ -573,10 +574,11 @@ export const es: Translations = {
 
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
-   * translate. */
+   * translate. Since issue #392 the intro states the one Apache-2.0
+   * exception (jsqr) honestly instead of claiming an all-MIT bundle. */
   'about.licenseHeading': 'Licencia',
   'about.licenseIntro':
-    'Todas las bibliotecas anteriores viajan en el paquete bajo la licencia MIT.',
+    'Todas las bibliotecas anteriores viajan en el paquete bajo la licencia MIT, con una excepción: el escáner de QR (jsqr) viaja bajo la licencia Apache-2.0. Ambas concesiones se imprimen abajo.',
   'about.licenseOwnLine':
     'El propio gritos se distribuye bajo la licencia MIT — Copyright (c) 2026 Julián Garcia Tuñón.',
 
@@ -1049,6 +1051,78 @@ export const es: Translations = {
   'dm.globalMarkAria': 'Canal DM global — sin sala compartida',
   'dm.globalMarkTitle':
     'Sin sala compartida — conversación directa abierta por huella a través del canal global (activación voluntaria)',
+
+  // -------------------------------------------------------------------------
+  // dm.qrVerify — el modal de verificación por QR en dos paneles (issue
+  // #392, tarea 2): la comprobación fuera de banda donde ambos lados muestran
+  // y escanean el código de contacto del otro. La confianza se redacta al
+  // nivel de las revelaciones de privacidad — la línea de proceso local se
+  // fija verbatim en tests/qrVerifyModal.
+  // -------------------------------------------------------------------------
+
+  /** Nombre accesible del diálogo Y título visible — ambos nombran al par. */
+  'dm.qrVerify.dialogLabel': 'Verificar a {nick} con un código QR',
+  /** Nombre accesible de la ✕ (Esc y el fondo son los otros cierres). */
+  'dm.qrVerify.closeAria': 'Cerrar el diálogo de verificación',
+
+  // La entrada en la cabecera del DM (issue #392, tarea 3): el nombre
+  // accesible enuncia la ACCIÓN (el molde de dm.markVerified); el tooltip
+  // lleva la guía del ritual — mostrar y escanear ambos códigos en persona;
+  // la coincidencia marca la huella (la misma promesa de la guía de
+  // comparación, ahora con la cámara).
+  /** Nombre accesible de la entrada de la fila de huella (la acción). */
+  'dm.qrVerify.entryAria': 'Verificar con un código QR',
+  /** Tooltip de la entrada — la guía del ritual. */
+  'dm.qrVerify.entryHint':
+    'Muestra tu código QR y escanea el de tu contacto en persona — cuando las huellas coinciden, el escaneo las marca como verificadas.',
+
+  // Panel «este eres tú»: mi QR de contacto + la huella espaciada como
+  // alternativa a la vista.
+  'dm.qrVerify.showHeading': 'Este eres tú',
+  /** La nota del QR: cualquier app de cámara sirve — no hace falta gritos. */
+  'dm.qrVerify.showNote':
+    'Cualquier app de cámara puede leer este código — la huella de abajo es la misma identidad, escrita para compararla a la vista.',
+
+  // Panel «escanea el suyo»: cámara tras gesto explícito y estados honestos.
+  'dm.qrVerify.scanHeading': 'Escanea a tu contacto',
+  'dm.qrVerify.scanHint': 'Pide a tu contacto que abra este mismo diálogo y te muestre su código.',
+  /** El botón de gesto explícito — la cámara nunca arranca al abrir. */
+  'dm.qrVerify.startButton': 'Iniciar cámara',
+  /** Estados en curso del escaneo (puntos suspensivos, regla 6). */
+  'dm.qrVerify.startingNote': 'Iniciando la cámara…',
+  'dm.qrVerify.scanningNow': 'Buscando un código de contacto de gritos…',
+  /** Nombre accesible de la vista previa en vivo. */
+  'dm.qrVerify.videoLabel': 'Vista previa de la cámara — apúntala al código QR de tu contacto',
+  /** Un QR ajeno (no gritos): tranquila, no terminal — la cámara sigue. */
+  'dm.qrVerify.foreignNotice': 'Este QR no es un código de contacto de gritos — apunta la cámara al código de tu contacto.',
+  /** Confianza (fijada verbatim en las tres lenguas): proceso solo local. */
+  'dm.qrVerify.localProcessingNote':
+    'La cámara funciona en local — los fotogramas se decodifican en este dispositivo y nunca se envían.',
+
+  // La coincidencia: el éxito sigue visible hasta cerrar (el cierre
+  // automático es asunto del padre — el modal informa, el padre enciende ✓).
+  'dm.qrVerify.matchTitle': 'Verificada — la huella coincide',
+  'dm.qrVerify.matchNote':
+    'La huella que escaneaste coincide con la fijada para esta conversación.',
+
+  // La discrepancia: tono de guía del cambio de clave. Ambas huellas se
+  // muestran en la forma espaciada; la promesa es que NADA se cambió.
+  'dm.qrVerify.mismatchTitle': 'La huella escaneada no coincide',
+  'dm.qrVerify.mismatchExplain':
+    'Puede ser otra identidad o un intento de interceptación. No se cambió nada: la huella fijada para esta conversación sigue como estaba.',
+  'dm.qrVerify.scannedLabel': 'Escaneada',
+  'dm.qrVerify.pinnedLabel': 'Fijada',
+
+  // Estados de error honestos — cada uno una línea visible en el panel, jamás
+  // una alerta del navegador.
+  'dm.qrVerify.errorDenied':
+    'Se denegó el acceso a la cámara. Puedes permitirlo en la configuración del sitio de tu navegador y volver a intentarlo.',
+  'dm.qrVerify.errorNoCamera':
+    'No se encontró ninguna cámara en este dispositivo. Aun así puedes verificar comparando las huellas a la vista.',
+  'dm.qrVerify.errorUnavailable':
+    'El escaneo no está disponible en este dispositivo: el decodificador QR no funciona. Aun así puedes verificar comparando las huellas a la vista.',
+  'dm.qrVerify.errorCameraFailed':
+    'No se pudo iniciar la cámara. Cierra otras apps que puedan estar usándola y vuelve a intentarlo.',
 
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the

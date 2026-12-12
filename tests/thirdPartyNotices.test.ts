@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import noticesTxt from '../public/third-party-notices.txt?raw'
 import {
   ABOUT_CATALOG,
+  APACHE_NOTICE_TEXT,
   MIT_PERMISSION_TEXT,
   renderThirdPartyNotices,
 } from '../src/components/about/aboutCatalog'
@@ -74,17 +75,44 @@ describe('third-party notice file (issue #289, task 2)', () => {
     expect(noticesTxt.split('Copyright line: ').length - 1).toBe(RUNTIME.length)
   })
 
-  it('repeats all eight copyright lines above the MIT permission text', () => {
-    // The "The MIT license" section prints the copyright lines once more —
-    // the lines MIT's grant text refers to as "the above copyright notice" —
-    // followed by the permission block; a renderer that lost that list
-    // would ship a permission text with nothing above it.
-    for (const entry of RUNTIME) {
+  it('repeats every MIT runtime copyright line above the MIT permission text', () => {
+    // The "The MIT license" section prints the MIT entries' copyright lines
+    // once more — the lines MIT's grant text refers to as "the above
+    // copyright notice" — followed by the permission block; a renderer that
+    // lost that list would ship a permission text with nothing above it.
+    // Since issue #392 the list covers ONLY the MIT entries: a non-MIT
+    // library's line must never sit under MIT's grant (pinned below).
+    const mitEntries = RUNTIME.filter((entry) => entry.license === 'MIT')
+    expect(mitEntries.length, 'the runtime group must still carry MIT entries').toBeGreaterThan(0)
+    for (const entry of mitEntries) {
       expect(
         noticesTxt,
         `${entry.name}: its copyright line is missing from the MIT section`,
       ).toContain(entry.copyright)
     }
+  })
+
+  it('gives the non-MIT runtime library its own Apache-2.0 section, never the MIT one', () => {
+    // Issue #392 — jsqr ships Apache-2.0: the notice must state the license
+    // split honestly. Its copyright line and the appendix notice that
+    // license requires appear in the jsqr section, and the MIT section
+    // (bounded by the two section headers) must NOT contain them — a
+    // copyright line above the wrong grant is a false license claim.
+    const jsqr = RUNTIME.find((entry) => entry.name === 'jsqr')
+    expect(jsqr, 'the catalogue must carry the jsqr entry').toBeDefined()
+    expect(jsqr?.license).toBe('Apache-2.0')
+    const mitSection = noticesTxt.slice(
+      noticesTxt.indexOf('The MIT license'),
+      noticesTxt.indexOf('Apache-2.0 — jsqr'),
+    )
+    expect(mitSection).not.toContain('jsqr')
+    expect(mitSection, 'jsqr must not sit under the MIT grant').not.toContain(jsqr!.copyright)
+    const apacheSection = noticesTxt.slice(noticesTxt.indexOf('Apache-2.0 — jsqr'))
+    expect(apacheSection).toContain(jsqr!.copyright)
+    expect(apacheSection, 'the Apache section must carry the appendix notice').toContain(
+      APACHE_NOTICE_TEXT,
+    )
+    expect(APACHE_NOTICE_TEXT).toContain('http://www.apache.org/licenses/LICENSE-2.0')
   })
 
   it('prints the MIT permission text exactly once', () => {
