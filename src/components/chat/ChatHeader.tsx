@@ -9,6 +9,7 @@ import { buttonStyle } from '../common/buttonStyles'
 import { DirectModeChip } from './DirectModeBanner'
 import { QrSharePopover } from './QrSharePopover'
 import { RoomSwitcher } from './RoomSwitcher'
+import { TranscriptExportButton } from './TranscriptExportButton'
 import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
 
 /**
@@ -135,6 +136,12 @@ const MODE_LEGEND_KEYS: Record<'public' | 'private' | 'sealed', TranslationKey> 
  * its honest meaning (chat.modeLegend*). A status line, not a banner: no
  * dismissal, no alert styling. Both derive from the SAME `mode` value, so
  * the sealed-beats-private precedence holds for the pair.
+ *
+ * Issue #390 (task 2) — the transcript export entry joins the trailing
+ * action cluster (after the QR trigger, before the always-on ⚙): the shared
+ * `TranscriptExportButton` opened for the active room with its '#name'
+ * label, room name and feed — read-only over memory (AC4); the component
+ * owns the contract, this header only passes the room's facts.
  */
 export function ChatHeader(props: {
   room: Room | null
@@ -308,6 +315,21 @@ export function ChatHeader(props: {
           >
             QR
           </button>
+          {/* Issue #390 (task 2) — the transcript export entry rides the
+              share/QR cluster, after the QR trigger and before the always-on
+              ⚙ (which stays the cluster's last control): the export is a
+              conversation-scoped action, so it lives in the room branch and
+              hands the room's facts over (the '#name' label, the RF-02 name
+              for the filename, the feed verbatim — read-only over memory).
+              The cluster's existing order and hit floors stay untouched; the
+              phone hit area is this cluster's own idiom. */}
+          <TranscriptExportButton
+            kind="room"
+            label={`#${props.room.name}`}
+            roomName={props.room.name}
+            messages={props.room.messages}
+            className={MOBILE_HIT_AREA}
+          />
         </>
       )}
 

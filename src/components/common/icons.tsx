@@ -431,3 +431,19 @@ export function QrCodeIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Transcript export entry (issue #390, task 2): the download glyph — an
+ * arrow dropping into a tray, sharing its stem tip with the arrowhead the
+ * way ArrowDownIcon does. Decoration only: the trigger that renders it
+ * carries the localized accessible name and tooltip (`export.buttonAria`).
+ */
+export function DownloadIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 3.75v8.75" />
+      <path d="M5.75 8.75 10 12.5 14.25 8.75" />
+      <path d="M3.75 16.25h12.5" />
+    </IconBase>
+  )
+}

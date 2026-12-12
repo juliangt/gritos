@@ -1894,4 +1894,25 @@ export const pt: Translations = {
    * mostrada) e um erro do gravador no meio da tomada (nada é mantido). */
   'voice.startFailed': 'Não foi possível iniciar o microfone — verifique a permissão e tente de novo.',
   'voice.recordFailed': 'A gravação falhou — nada foi mantido.',
+
+  // -------------------------------------------------------------------------
+  // export — a exportação do histórico a partir dos cabeçalhos (número 390,
+  // tarefa 2): o botão fantasma de somente ícone no grupo de ações de
+  // ChatHeader/DmHeader e o menu ancorado de duas ações (Markdown / JSON)
+  // que ele abre, além da nota honesta de somente leitura. Honestidade de
+  // somente memória: a exportação lê o histórico visível e nada mais — o
+  // arquivo só existe quando a pessoa escolhe um formato e o baixa.
+  // -------------------------------------------------------------------------
+
+  /** Nome acessível E tooltip do botão (uma só redação, o padrão de somente
+   * ícone); reutilizado como nome acessível do menu. O verbo primeiro;
+   * «conversa» cobre sala, DM e DM manual. */
+  'export.buttonAria': 'Exportar a conversa',
+  /** As duas ações do menu: os formatos de exportação, verbo primeiro. */
+  'export.markdownAction': 'Baixar como Markdown',
+  'export.jsonAction': 'Baixar como JSON',
+  /** A sublinha honesta do menu (número 390, AC4): a exportação lê o
+   * histórico em memória da sessão — sem armazenamento, sem rede — e um
+   * arquivo só é escrito quando se escolhe um formato e se baixa. */
+  'export.memoryNote': 'Somente leitura — nada é salvo até você baixar um arquivo.',
 }
