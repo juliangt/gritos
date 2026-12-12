@@ -7,7 +7,11 @@
  * substantial portions of the Software" clause is only satisfied because
  * these literals exist, since the minifier strips the license headers from
  * the sources and a production bundle would otherwise ship zero copyright
- * lines.
+ * lines. One shipped library is NOT MIT (issue #392): the jsqr QR scanner
+ * is Apache-2.0-licensed — the notice renders its own license section with
+ * the appendix notice that license requires, and the drift guards pin the
+ * split, so a relicensed dependency fails the suite instead of riding a
+ * grant it does not carry.
  *
  * Pure static data — no imports, no DOM, no React. It must never derive its
  * fields from `package.json` or `package-lock.json`: the UI would bundle
@@ -22,7 +26,7 @@
  * Two scopes keep build tooling from being read as something that runs in
  * the visitor's browser:
  *
- *  - `runtime`: shipped in the bundle — the five direct dependencies that
+ *  - `runtime`: shipped in the bundle — the six direct dependencies that
  *    reach it plus three transitive ones (`scheduler` via react-dom;
  *    `@trystero-p2p/core` and `@noble/secp256k1` via the Trystero nostr
  *    package). `tailwindcss` and `@tailwindcss/vite` are declared in
@@ -164,6 +168,23 @@ export const ABOUT_CATALOG: LibraryEntry[] = [
     copyright: 'Copyright (c) Kazuhiko Arase',
     repository: 'https://github.com/kazuhikoarase/qrcode-generator',
     roleKey: 'about.libQrcodeGeneratorRole',
+    transitive: false,
+  },
+  // The one non-MIT runtime entry (issue #392, task 1): the QR scanner for
+  // fingerprint verification loads lazily through a dynamic import and is
+  // Apache-2.0-licensed — the shipped LICENSE is the UNFILLED Apache
+  // template ("Copyright {yyyy} {name of copyright owner}"), so the
+  // copyright line comes from the package's own contributor metadata (no
+  // year is claimed anywhere upstream to copy). The notice renders it in
+  // its own Apache-2.0 section; the drift guards pin the license split.
+  {
+    name: 'jsqr',
+    version: '1.4.0',
+    scope: 'runtime',
+    license: 'Apache-2.0',
+    copyright: 'Copyright (c) Cosmo Wolfe and the jsQR contributors',
+    repository: 'https://github.com/cozmo/jsQR',
+    roleKey: 'about.libJsqrRole',
     transitive: false,
   },
   {
@@ -378,6 +399,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`
 
 /**
+ * The Apache-2.0 notice boilerplate (issue #392, task 1): the appendix
+ * notice that license requires for redistributed copies, stated for the
+ * one non-MIT runtime library (jsqr). Same discipline as
+ * `MIT_PERMISSION_TEXT` — a hardcoded verbatim legal fact, never derived —
+ * and like it, English-only legal text that no locale translates.
+ */
+export const APACHE_NOTICE_TEXT =
+  'Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the License. You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0.'
+
+/**
  * The single renderer behind `public/third-party-notices.txt` (issue #289,
  * task 2): the standalone notice document served next to the app, so a
  * hosted dist/ carries the third-party licenses outside the UI. One source,
@@ -387,17 +418,26 @@ SOFTWARE.`
  * included), so a catalogue edit regenerates the notice instead of
  * silencing the guard.
  *
- * Pure string building over the catalogue's runtime entries and
- * `MIT_PERMISSION_TEXT` — no new imports, no DOM, no React, no Node APIs —
- * so the About tab (task 3) can reuse the same facts unchanged. The section
+ * Pure string building over the catalogue's runtime entries and the two
+ * license constants — no new imports, no DOM, no React, no Node APIs — so
+ * the About tab (task 3) can reuse the same facts unchanged. The section
  * headings are plain-text furniture of the notice document only; they are
  * NOT the i18n UI strings the About page renders.
+ *
+ * Since issue #392 the notice is honest about licenses: every runtime
+ * entry states its own copyright line and repository, the MIT grant section
+ * prints ONLY the MIT entries' copyright lines above the MIT permission
+ * text, and each non-MIT entry gets its own license section carrying the
+ * appendix notice that license requires — no entry rides a grant it does
+ * not carry.
  */
 export function renderThirdPartyNotices(): string {
   // The shipped scope only: the notice announces what runs in the
   // visitor's browser, never the toolchain (tests/thirdPartyNotices.test.ts
   // asserts no build-scope name appears in the output).
   const runtime = ABOUT_CATALOG.filter((entry) => entry.scope === 'runtime')
+  const mitRuntime = runtime.filter((entry) => entry.license === 'MIT')
+  const nonMitRuntime = runtime.filter((entry) => entry.license !== 'MIT')
   // One block per library, each ending in a newline and joined with a
   // newline: exactly one blank line between entries, and the last block
   // still owns the blank line that precedes the next section.
@@ -407,10 +447,20 @@ export function renderThirdPartyNotices(): string {
         `${entry.name} ${entry.version}\nCopyright line: ${entry.copyright}\nRepository: ${entry.repository}\n`,
     )
     .join('\n')
+  // One self-contained license section per non-MIT library: its copyright
+  // line above the appendix notice that license requires. Today exactly
+  // one entry lands here (jsqr, Apache-2.0); the shape stays per-entry so
+  // a second license is a data change, not a template rewrite.
+  const nonMitBlocks = nonMitRuntime
+    .map(
+      (entry) =>
+        `${entry.license} — ${entry.name}\n----------------------\n\n${entry.copyright}\n${APACHE_NOTICE_TEXT}\n`,
+    )
+    .join('\n')
   return `gritos — third-party software notices
 =====================================
 
-This file lists the open-source libraries the gritos application ships in its browser bundle. Every one of them is MIT-licensed; each entry below states the library's copyright line together with the exact version and repository that shipped, and the MIT permission text that covers them all is printed once in the next section. gritos itself is licensed under the MIT License too — its own notice closes this file.
+This file lists the open-source libraries the gritos application ships in its browser bundle. Every entry states the library's copyright line together with the exact version and repository that shipped. Nearly all of them are MIT-licensed; the one exception (the jsqr QR scanner, Apache-2.0) gets its own license section below, so no library rides a grant it does not carry. gritos itself is licensed under the MIT License too — its own notice closes this file.
 
 Libraries in the app
 --------------------
@@ -419,10 +469,11 @@ ${libraryBlocks}
 The MIT license
 ---------------
 
-${runtime.map((entry) => entry.copyright).join('\n')}
+${mitRuntime.map((entry) => entry.copyright).join('\n')}
 
 ${MIT_PERMISSION_TEXT}
 
+${nonMitBlocks}
 gritos' own license
 -------------------
 

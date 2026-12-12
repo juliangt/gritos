@@ -27,10 +27,12 @@ import { ABOUT_CATALOG, MIT_PERMISSION_TEXT } from '../src/components/about/abou
  * Plus the invariants the notice is built on: the `runtime` scope equals the
  * shipped bundle exactly (so a build tool can never be announced as running
  * in the browser, and the two build-time `dependencies` — Tailwind — stay
- * out of it), every runtime entry is MIT, the catalogue covers exactly 26
- * entries (8 runtime + 18 build) so a deletion fails loudly, and
- * `MIT_PERMISSION_TEXT` is the repo-root LICENSE's permission block
- * verbatim (gritos' own notice line, groundwork for task 2).
+ * out of it), every runtime entry carries one of the licenses the notice
+ * renders (MIT for all but jsqr — Apache-2.0 — since issue #392), the
+ * catalogue covers exactly 27 entries (9 runtime + 18 build) so a deletion
+ * fails loudly, and `MIT_PERMISSION_TEXT` is the repo-root LICENSE's
+ * permission block verbatim (gritos' own notice line, groundwork for
+ * task 2).
  *
  * Both manifests are read through vite's `?raw` transform (no `node:fs` —
  * the project deliberately ships no Node types), so the assertions run
@@ -233,23 +235,37 @@ describe('catalogue ⇄ installed packages (issue #289, task 1)', () => {
 })
 
 describe('catalogue invariants (issue #289, task 1)', () => {
-  it('covers exactly 26 entries — 8 runtime and 18 build', () => {
-    // The totals are the issue's verified facts: eight packages ship, and
-    // eighteen direct packages build and verify the bundle. A deleted
-    // entry fails here (and in the sweep above) instead of silently
-    // shrinking the notice; a genuinely new package grows the counts.
-    expect(ABOUT_CATALOG.length).toBe(26)
-    expect(ABOUT_CATALOG.filter((entry) => entry.scope === 'runtime').length).toBe(8)
+  it('covers exactly 27 entries — 9 runtime and 18 build', () => {
+    // The totals are the issue's verified facts (eight packages shipped
+    // then; jsqr, the QR scanner of issue #392, grew the runtime group to
+    // nine), and eighteen direct packages build and verify the bundle. A
+    // deleted entry fails here (and in the sweep above) instead of
+    // silently shrinking the notice; a genuinely new package grows the
+    // counts.
+    expect(ABOUT_CATALOG.length).toBe(27)
+    expect(ABOUT_CATALOG.filter((entry) => entry.scope === 'runtime').length).toBe(9)
     expect(ABOUT_CATALOG.filter((entry) => entry.scope === 'build').length).toBe(18)
   })
 
-  it('keeps every runtime-scope entry MIT', () => {
-    // The shipped notice states that all runtime packages are MIT; a
-    // runtime dependency that relicenses must trip this guard before the
-    // page makes a false claim. (TypeScript, the one Apache-2.0 package, is
-    // build scope and never ships.)
+  it('keeps every runtime-scope entry to the licenses the notice renders', () => {
+    // The shipped notice renders MIT's grant text and (since issue #392)
+    // per-entry sections for the non-MIT license; a runtime dependency
+    // outside those two licenses must trip this guard before the page
+    // makes a claim the rendered grants do not cover. jsqr is the ONE
+    // deliberate Apache-2.0 entry (its section carries the appendix notice
+    // that license requires); TypeScript, the other Apache-2.0 package, is
+    // build scope and never ships.
+    const NON_MIT_RUNTIME: Record<string, string> = { jsqr: 'Apache-2.0' }
     for (const entry of ABOUT_CATALOG.filter((candidate) => candidate.scope === 'runtime')) {
-      expect(entry.license, `${entry.name}: the shipped bundle must stay all-MIT`).toBe('MIT')
+      if (entry.name in NON_MIT_RUNTIME) {
+        expect(entry.license, `${entry.name}: the pinned non-MIT license drifted`).toBe(
+          NON_MIT_RUNTIME[entry.name],
+        )
+      } else {
+        expect(entry.license, `${entry.name}: unexpected license — the notice must cover it`).toBe(
+          'MIT',
+        )
+      }
     }
   })
 

@@ -502,6 +502,7 @@ export const pt: Translations = {
   'about.libTrysteroCoreRole': 'O motor par a par sob a estratégia Nostr.',
   'about.libNobleSecp256k1Role': 'Assina os eventos Nostr (assinaturas Schnorr sobre secp256k1).',
   'about.libQrcodeGeneratorRole': 'Produz as matrizes QR de convite.',
+  'about.libJsqrRole': 'Decodifica o QR de verificação a partir dos quadros da câmera.',
 
   /** The build and development tooling's roles (build scope, catalogue
    * order; the About tab does not render these — but every key still
@@ -534,9 +535,11 @@ export const pt: Translations = {
 
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
-   * translate. */
+   * translate. Since issue #392 the intro states the one Apache-2.0
+   * exception (jsqr) honestly instead of claiming an all-MIT bundle. */
   'about.licenseHeading': 'Licença',
-  'about.licenseIntro': 'Toda biblioteca acima viaja no pacote sob a licença MIT.',
+  'about.licenseIntro':
+    'Toda biblioteca acima viaja no pacote sob a licença MIT, com uma exceção: o leitor de QR (jsqr) viaja sob a licença Apache-2.0. Ambas as concessões são impressas abaixo.',
   'about.licenseOwnLine':
     'O próprio gritos é distribuído sob a licença MIT — Copyright (c) 2026 Julián Garcia Tuñón.',
 

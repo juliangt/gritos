@@ -27,7 +27,8 @@ import { installFakeTrystero } from './fakeTrystero'
  *  3. every catalogue `roleKey` resolves through `t` to real copy — a guard
  *     `tsc` cannot provide, because roleKey is a plain string in the
  *     dependency-free catalogue;
- *  4. the license notice: the MIT permission text and gritos' own line;
+ *  4. the license notice: the MIT permission text, the non-MIT library's
+ *     own Apache-2.0 block (issue #392: jsqr) and gritos' own line;
  *  5. the stateless honesty: opening the modal and clicking through every
  *     tab writes NOTHING to localStorage (the §8.2 invariant, reasoned like
  *     tests/localStorageInvariant.test.ts);
@@ -92,7 +93,7 @@ describe('About tab content (issue #289)', () => {
   it('renders both library groups straight from the catalogue scopes', () => {
     const runtime = ABOUT_CATALOG.filter((entry) => entry.scope === 'runtime')
     const build = ABOUT_CATALOG.filter((entry) => entry.scope === 'build')
-    expect(runtime).toHaveLength(8)
+    expect(runtime).toHaveLength(9)
     expect(build).toHaveLength(18)
 
     renderAbout()
@@ -139,8 +140,10 @@ describe('About tab content (issue #289)', () => {
     expect(
       within(panel).getByText(/Permission is hereby granted, free of charge/),
     ).toBeInTheDocument()
-    // Every runtime copyright line (the catalogue's verbatim copy) sits
-    // above it — several libraries share a line, so at-least-one.
+    // Every runtime copyright line (the catalogue's verbatim copy) renders
+    // — the MIT ones above the MIT text, the Apache-2.0 one (jsqr, issue
+    // #392) in its own license block below it — several libraries share a
+    // line, so at-least-one.
     for (const entry of ABOUT_CATALOG.filter((e) => e.scope === 'runtime')) {
       expect(within(panel).getAllByText(entry.copyright).length).toBeGreaterThan(0)
     }

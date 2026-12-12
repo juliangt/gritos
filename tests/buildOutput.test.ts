@@ -1083,12 +1083,14 @@ describe('PWA manifest, icons + service worker (issue #104)', () => {
     // observable in jsdom): the app source must contain none of the
     // primitives a CSP directive governs — fetch, XHR, WebSocket,
     // EventSource, workers, sendBeacon, dynamic import. If one ever lands,
-    // this fails and forces a review of the CSP meta in index.html. With
-    // the audit green, everything the app reaches at boot is already
-    // covered: same-origin shell assets (default-src/script-src/style-src
-    // 'self'; offline coverage is the precache test above), the './sw.js'
-    // registration (same-origin; phase-2 test), Trystero relay sockets —
-    // user-set URLs validated to wss: only (validateSettings.ts,
+    // this fails and forces a review of the CSP meta in index.html; the
+    // single reviewed exception (qrScan's lazy jsqr chunk, issue #392) is
+    // allow-listed by file below, with the review's conclusion recorded
+    // there. With the audit green, everything the app reaches at boot is
+    // already covered: same-origin shell assets (default-src/script-src/
+    // style-src 'self'; offline coverage is the precache test above), the
+    // './sw.js' registration (same-origin; phase-2 test), Trystero relay
+    // sockets — user-set URLs validated to wss: only (validateSettings.ts,
     // NetworkTab) — allowed by connect-src wss:, WebRTC (not governed by
     // CSP) and data: URIs for generated QR codes (img-src data:). The
     // worker's fetch handler is same-origin-gated on top (phase-2 tests),
@@ -1107,14 +1109,31 @@ describe('PWA manifest, icons + service worker (issue #104)', () => {
     ).toBe(true)
     const forbidden =
       /\bnew\s+(?:WebSocket|SharedWorker|Worker|EventSource)\b|\bXMLHttpRequest\b|\bsendBeacon\s*\(|\bfetch\s*\(|\bimport\s*\(/
+    // The same audit WITHOUT the dynamic-import primitive: the per-file
+    // pattern for the one REVIEWED allow-list entry below.
+    const forbiddenMinusDynamicImport =
+      /\bnew\s+(?:WebSocket|SharedWorker|Worker|EventSource)\b|\bXMLHttpRequest\b|\bsendBeacon\s*\(|\bfetch\s*\(/
+    // Issue #392 (task 1) — the ONE reviewed dynamic import:
+    // src/lib/qrScan.ts lazily loads the jsqr QR decoder so it never rides
+    // the initial bundle. CSP review conclusion, recorded here so the
+    // tripwire stays armed for everything else: the split chunk is a
+    // same-origin script fetch governed by script-src 'self' (no meta
+    // change needed), and the offline shell already covers it — the SW
+    // precache list (gritosSwManifest) includes every emitted chunk. A
+    // SECOND dynamic import anywhere else must repeat this review and grow
+    // this allow-list deliberately.
+    const dynamicImportAllowlist = new Set(['lib/qrScan.ts'])
     for (const entry of files) {
       const parent = entry.parentPath.slice(srcPath.length + 1)
       const relative = parent === '' ? entry.name : `${parent}/${entry.name}`
       const source = await readFile(`${srcPath}/${relative}`, 'utf8')
+      const pattern = dynamicImportAllowlist.has(relative)
+        ? forbiddenMinusDynamicImport
+        : forbidden
       expect(
         source,
         `raw network primitive in src/${relative} — review the CSP meta in index.html`,
-      ).not.toMatch(forbidden)
+      ).not.toMatch(pattern)
     }
   })
 

@@ -664,7 +664,7 @@ export const en = {
 
   /** Libraries — two real tables over the catalogue scopes (shipped vs
    * build tooling): column headers, the not-shipped intro and the one-line
-   * roles. The 26 `about.lib*Role` lines follow the catalogue's order. */
+   * roles. The 27 `about.lib*Role` lines follow the catalogue's order. */
   'about.librariesHeading': 'Libraries',
   'about.librariesRuntimeHeading': 'In the app',
   'about.librariesBuildHeading': 'Build and development',
@@ -686,6 +686,7 @@ export const en = {
   'about.libTrysteroCoreRole': 'The peer-to-peer engine under the Nostr strategy.',
   'about.libNobleSecp256k1Role': 'Signs Nostr events (Schnorr signatures over secp256k1).',
   'about.libQrcodeGeneratorRole': 'Produces the invite QR matrices.',
+  'about.libJsqrRole': 'Decodes the verification QR from camera frames.',
 
   /** The build and development tooling's roles (build scope, catalogue
    * order; the About tab does not render these — but every key still
@@ -720,9 +721,11 @@ export const en = {
 
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
-   * translate. */
+   * translate. Since issue #392 the intro states the one Apache-2.0
+   * exception (jsqr) honestly instead of claiming an all-MIT bundle. */
   'about.licenseHeading': 'License',
-  'about.licenseIntro': 'Every library above ships under the MIT license.',
+  'about.licenseIntro':
+    'Every library above ships under the MIT license, with one exception: the QR scanner (jsqr) is Apache-2.0-licensed. Both grants are printed below.',
   'about.licenseOwnLine':
     'gritos itself is licensed under the MIT License — Copyright (c) 2026 Julián Garcia Tuñón.',
 

@@ -515,7 +515,7 @@ export const es: Translations = {
 
   /** Libraries — two real tables over the catalogue scopes (shipped vs
    * build tooling): column headers, the not-shipped intro and the one-line
-   * roles. The 26 `about.lib*Role` lines follow the catalogue's order. */
+   * roles. The 27 `about.lib*Role` lines follow the catalogue's order. */
   'about.librariesHeading': 'Bibliotecas',
   'about.librariesRuntimeHeading': 'En la aplicación',
   'about.librariesBuildHeading': 'Compilación y desarrollo',
@@ -537,6 +537,7 @@ export const es: Translations = {
   'about.libTrysteroCoreRole': 'El motor par a par bajo la estrategia Nostr.',
   'about.libNobleSecp256k1Role': 'Firma los eventos de Nostr (firmas Schnorr sobre secp256k1).',
   'about.libQrcodeGeneratorRole': 'Genera las matrices QR de invitación.',
+  'about.libJsqrRole': 'Decodifica el QR de verificación desde los fotogramas de la cámara.',
 
   /** The build and development tooling's roles (build scope, catalogue
    * order; the About tab does not render these — but every key still
@@ -573,10 +574,11 @@ export const es: Translations = {
 
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
-   * translate. */
+   * translate. Since issue #392 the intro states the one Apache-2.0
+   * exception (jsqr) honestly instead of claiming an all-MIT bundle. */
   'about.licenseHeading': 'Licencia',
   'about.licenseIntro':
-    'Todas las bibliotecas anteriores viajan en el paquete bajo la licencia MIT.',
+    'Todas las bibliotecas anteriores viajan en el paquete bajo la licencia MIT, con una excepción: el escáner de QR (jsqr) viaja bajo la licencia Apache-2.0. Ambas concesiones se imprimen abajo.',
   'about.licenseOwnLine':
     'El propio gritos se distribuye bajo la licencia MIT — Copyright (c) 2026 Julián Garcia Tuñón.',
 
