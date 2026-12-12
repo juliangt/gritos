@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { defineConfig, type Plugin } from 'vitest/config'
 import type { Logger } from 'vite'
@@ -234,47 +235,127 @@ export interface BuildInfo {
 }
 
 /**
+ * Pure precedence core of the version stamp (issue #413), split out for the
+ * test suite: package.json wins when it is strictly AHEAD of the nearest
+ * reachable `v*` tag (or when no tag is reachable at all), the tag wins
+ * otherwise — including equality, which is the tagged release checkout's
+ * exact shape. A malformed package version keeps the tag grammar. The
+ * `-dirty` marker (carried on the tag by parseBuildInfo) survives the
+ * switch — an uncommitted tree says so whichever fact names the version.
+ *
+ * Rationale: the release pipeline bumps package.json (`chore(release)`) on
+ * develop BEFORE cutting the tag on main's release-merge commit, so on any
+ * build from develop the nearest reachable tag lags the real version — the
+ * #413 bug (a develop build stamped v1.1.0 while the release was v1.1.6).
+ * package.json ships inside the build itself, so it is the honest fallback
+ * when git cannot describe anything.
+ */
+export function stampedVersion(
+  packageVersion: string | null | undefined,
+  tag: string | null,
+): string | null {
+  if (packageVersion === null || packageVersion === undefined || packageVersion.trim() === '') {
+    return tag
+  }
+  const semver = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(packageVersion.trim())
+  if (semver === null) return tag
+  const dirty = tag !== null && tag.endsWith('-dirty')
+  const bareTag = tag === null ? null : tag.replace(/-dirty$/, '')
+  const tagMatch = bareTag === null ? null : /^v(\d+)\.(\d+)\.(\d+)$/.exec(bareTag)
+  if (tagMatch === null) return `v${semver[1]}.${semver[2]}.${semver[3]}${dirty ? '-dirty' : ''}`
+  for (let i = 1; i <= 3; i++) {
+    const pkgPart = Number(semver[i])
+    const tagPart = Number(tagMatch[i])
+    if (pkgPart !== tagPart) {
+      return pkgPart > tagPart
+        ? `v${semver[1]}.${semver[2]}.${semver[3]}${dirty ? '-dirty' : ''}`
+        : tag
+    }
+  }
+  // Equal: the tagged checkout — the tag (identical text) is authoritative.
+  return tag
+}
+
+/**
  * Pure parse core of resolveBuildInfo (issue #384), split out so tests can
  * pin the `git describe` grammar without running git (the
  * bakedAppIdDecision pattern):
  *
  * - `v1.1.6` — a tagged, clean checkout, exactly what the deploy workflow
  *   builds (it checks out the newest vX.Y.Z tag): version `v1.1.6`;
- * - `v1.1.0-42-g91e09ad` — commits past the nearest tag: version `v1.1.0`
- *   (the tag), with the commit field carrying the exact sha — the distance
- *   and the describe-embedded sha would duplicate it in the stamp;
+ * - `v1.1.0-42-g91e09ad` — commits past the nearest tag: the tag names the
+ *   version UNLESS package.json is ahead of it (issue #413's
+ *   `stampedVersion` precedence — the develop-build shape), with the commit
+ *   field carrying the exact sha — the distance and the describe-embedded
+ *   sha would duplicate it in the stamp;
  * - a `-dirty` suffix survives on either shape (`v1.1.6-dirty`,
  *   `v1.1.0-3-g91e09ad-dirty`): a build from an uncommitted tree says so;
  * - a bare sha (`--always`'s fallback when NO `v*` tag exists at or above
- *   HEAD) → version null: a sha is not a version, so the stamp shows only
- *   the commit.
+ *   HEAD) → the tag-side version is null and package.json takes over (null
+ *   when it is unreadable too — a sha is not a version, and an unreadable
+ *   package stays a null, never a guess).
  */
-export function parseBuildInfo(describeOutput: string, commitOutput: string): BuildInfo {
+export function parseBuildInfo(
+  describeOutput: string,
+  commitOutput: string,
+  packageVersion?: string | null,
+): BuildInfo {
   const described = describeOutput.trim()
   const commit = commitOutput.trim() === '' ? null : commitOutput.trim()
-  if (/^[0-9a-f]+(-dirty)?$/.test(described)) return { version: null, commit }
+  if (/^[0-9a-f]+(-dirty)?$/.test(described)) {
+    return { version: stampedVersion(packageVersion, null), commit }
+  }
   // `<tag>` or `<tag>-<distance>-g<sha>`, either optionally `-dirty`:
   // strip the distance chunk, keeping the dirty marker (the `$1` group).
-  const version = described.replace(/-\d+-g[0-9a-f]+(-dirty)?$/, '$1')
-  return { version: version === '' ? null : version, commit }
+  const tag = described.replace(/-\d+-g[0-9a-f]+(-dirty)?$/, '$1')
+  const version = tag === '' ? null : tag
+  return { version: stampedVersion(packageVersion, version), commit }
 }
 
 /**
- * Issue #384 — the two `git` reads behind the stamp's baked facts:
+ * Issue #413 — the third read behind the stamp: the built tree's own
+ * package.json version. The release pipeline bumps it on develop before
+ * cutting the tag on main, so it names the current release even where the
+ * nearest reachable tag lags; it feeds `stampedVersion`'s precedence. Null
+ * when unreadable — the honesty rule holds.
+ */
+function readPackageJsonVersion(): string | null {
+  try {
+    const parsed: unknown = JSON.parse(
+      readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
+    )
+    if (typeof parsed === 'object' && parsed !== null && 'version' in parsed) {
+      const version = (parsed as { version: unknown }).version
+      if (typeof version === 'string') return version
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Issue #384 — the `git` reads + the package.json read behind the stamp's
+ * baked facts:
  *
  * - version: `git describe --tags --dirty --always --match=v[0-9]*` — on
  *   the deploy workflow's tag checkout this is exactly the deployed
- *   `vX.Y.Z`; deliberately NOT package.json (it lags the tags).
+ *   `vX.Y.Z`; on develop builds the nearest reachable tag LAGS (the release
+ *   tags live on main's release-merge commits), so #413 lets package.json
+ *   win when it is ahead (`stampedVersion` above).
  * - commit: `git rev-parse HEAD` — the checked-out commit, full sha.
+ * - package.json version: the built tree's own — the precedence tiebreaker
+ *   and the fallback when describe yields nothing usable.
  *
  * Deliberately NO `GITHUB_SHA` env fallback: in the workflow_dispatch
  * deploy that variable names the branch that triggered the dispatch, not
  * the checked-out release tag — baking it would lie about what is
- * deployed. Any git failure (no repo, no binary, detached oddities) yields
- * nulls on both fields and the runtime renders nothing. Computed once at
- * config-module evaluation — `define` needs a static value, and the vitest
- * workers that import this file simply pay one cheap exec pair per boot
- * (the sw manifest already pays file reads per build the same way).
+ * deployed. Per-field honesty: a fact that cannot be determined renders
+ * as null (nothing), never a guess. Computed once at config-module
+ * evaluation — `define` needs a static value, and the vitest workers that
+ * import this file simply pay one cheap exec pair + one small file read
+ * per boot (the sw manifest already pays file reads per build the same
+ * way).
  */
 function resolveBuildInfo(): BuildInfo {
   const git = (args: string[]): string | null => {
@@ -286,8 +367,13 @@ function resolveBuildInfo(): BuildInfo {
   }
   const described = git(['describe', '--tags', '--dirty', '--always', '--match=v[0-9]*'])
   const commit = git(['rev-parse', 'HEAD'])
-  if (described === null || commit === null) return { version: null, commit: null }
-  return parseBuildInfo(described, commit)
+  const packageVersion = readPackageJsonVersion()
+  if (described === null) {
+    // No describe at all: package.json still names the version honestly
+    // (it ships inside this tree); the commit only when rev-parse worked.
+    return { version: stampedVersion(packageVersion, null), commit: commit === null ? null : commit.trim() }
+  }
+  return parseBuildInfo(described, commit ?? '', packageVersion)
 }
 
 // https://vite.dev/config/
