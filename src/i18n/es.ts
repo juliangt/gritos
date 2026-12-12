@@ -668,6 +668,15 @@ export const es: Translations = {
   'chat.netRecoveringTooltip':
     'Tu conexión se cortó o cambió — gritos vuelve a comprobar esta sala automáticamente en cuanto regrese.',
 
+  // Issue #386 (task 3) — the room-mode convergence hint: one calm sentence
+  // naming the FACT only (someone joined this swarm from a different room
+  // mode and was blocked locally), no protocol details — the iceBlocked
+  // copy's register, tuteo. `modeMismatchDismiss` is the dismiss button's
+  // accessible name (the `common.dismissNotice` mold, specialized).
+  'chat.modeMismatchBanner':
+    'Alguien entró desde un modo de sala incompatible. Fue bloqueado por tu seguridad.',
+  'chat.modeMismatchDismiss': 'Descartar el aviso de modo de sala incompatible',
+
   // Phase 3 — the header/composer inline chrome.
 
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',

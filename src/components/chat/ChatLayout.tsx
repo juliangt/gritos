@@ -9,6 +9,7 @@ import { BoardPanel } from '../board/BoardCanvas'
 import { NetworkErrorBanner } from './NetworkErrorBanner'
 import { IceBlockedBanner } from './IceBlockedBanner'
 import { DirectModeBanner } from './DirectModeBanner'
+import { RoomModeMismatchBanner } from './RoomModeMismatchBanner'
 import { JoinRoomPopover } from '../sidebar/JoinRoomPopover'
 import { DmHeader } from '../dm/DmHeader'
 import { ManualDmWizard } from '../dm/ManualDmWizard'
@@ -707,6 +708,35 @@ export function ChatLayout() {
   useFocusTrap({ open: drawerVisible, panelRef: drawerPanelRef })
 
   const activeRoom = activeView?.kind === 'room' ? (rooms[activeView.id] ?? null) : null
+
+  // Issue #386 (task 3) — the convergence banner's per-room dismissal set,
+  // local component state like the sibling banners' internal sets, pruned
+  // with their exact derived-state-during-render mold: the primitive
+  // snapshot of latched room ids decides WHEN to re-prune (a dismissal
+  // expires as soon as its room stops being latched — the flag is one-way
+  // per record, so that happens when a fresh join recreates it or the
+  // record dies on leave), and a re-latch after a fresh join re-announces.
+  const modeMismatchLatchedIds = Object.values(rooms)
+    .filter((room) => room.modeMismatch === true)
+    .map((room) => room.id)
+    .sort()
+    .join(',')
+  const [modeMismatchDismissal, setModeMismatchDismissal] = useState<{
+    lastLatched: string
+    dismissed: Set<string>
+  }>(() => ({ lastLatched: modeMismatchLatchedIds, dismissed: new Set() }))
+  if (modeMismatchLatchedIds !== modeMismatchDismissal.lastLatched) {
+    const latched = new Set(
+      modeMismatchLatchedIds === '' ? [] : modeMismatchLatchedIds.split(','),
+    )
+    setModeMismatchDismissal({
+      lastLatched: modeMismatchLatchedIds,
+      dismissed: new Set(
+        [...modeMismatchDismissal.dismissed].filter((id) => latched.has(id)),
+      ),
+    })
+  }
+
   // Issue #97 — a manual channel key (`manual:<fp>`) resolves from its own
   // slice; room-backed channels are looked up first (the maps are disjoint).
   const activeDm =
@@ -1013,6 +1043,27 @@ export function ChatLayout() {
             mutually exclusive per banner (NetworkErrorBanner's selector
             skips direct-latched rooms, the ice one skips `error` rooms). */}
         <DirectModeBanner />
+        {/* Issue #386 (task 3) — the room-mode convergence banner: the
+            ACTIVE room's own one-shot security hint (a peer of a different
+            derivation branch announced itself into this swarm and was
+            ignored at the app layer). Calm slot vocabulary like the ice
+            banner; visibility is the room's `modeMismatch` latch minus the
+            per-room dismissal set above, so a fresh join's re-latch always
+            re-announces. */}
+        {activeRoom !== null &&
+          activeRoom.modeMismatch === true &&
+          !modeMismatchDismissal.dismissed.has(activeRoom.id) && (
+            <RoomModeMismatchBanner
+              onDismiss={() =>
+                setModeMismatchDismissal((prev) => {
+                  if (prev.dismissed.has(activeRoom.id)) return prev
+                  const dismissed = new Set(prev.dismissed)
+                  dismissed.add(activeRoom.id)
+                  return { lastLatched: prev.lastLatched, dismissed }
+                })
+              }
+            />
+          )}
         {/* Issue #105 — inbound-knock consent cards: a non-blocking strip
             answerable wherever the user is; nothing renders while the
             global-DM opt-in is off (or no knocks are pending). The key

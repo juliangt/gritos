@@ -847,6 +847,17 @@ export const en = {
     'Your connection just dropped or switched — gritos re-checks this room automatically once it is back.',
 
   /**
+   * Issue #386 (task 3) — the room-mode convergence hint: one calm sentence
+   * naming the FACT only (someone joined this swarm from a different room
+   * mode and was blocked locally), no protocol details, no derivation talk —
+   * the iceBlocked copy's register. `modeMismatchDismiss` is the dismiss
+   * button's accessible name (the `common.dismissNotice` mold, specialized).
+   */
+  'chat.modeMismatchBanner':
+    'Someone joined from an incompatible room mode. They have been blocked for your safety.',
+  'chat.modeMismatchDismiss': 'Dismiss the incompatible-room-mode notice',
+
+  /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +
    * DmHeader twin), share affordance (issue #41), room-status dot a11y
    * labels (§10.1), the composer (RF-03), the password-recovery offer
