@@ -50,6 +50,14 @@ describe('i18n boot locale (issue #119 — fresh installs and persisted choices)
     expect(document.documentElement.lang).toBe('es')
   })
 
+  it('a fresh install in a pt* browser boots Portuguese (issue #393)', async () => {
+    stubBrowserLanguage('pt-BR')
+    const { getLocale } = await bootI18n()
+
+    expect(getLocale()).toBe('pt')
+    expect(document.documentElement.lang).toBe('pt')
+  })
+
   it('a fresh install in any other browser boots English', async () => {
     stubBrowserLanguage('en-US')
     const { getLocale } = await bootI18n()
@@ -65,6 +73,15 @@ describe('i18n boot locale (issue #119 — fresh installs and persisted choices)
 
     expect(getLocale()).toBe('es')
     expect(document.documentElement.lang).toBe('es')
+  })
+
+  it('a persisted language:pt record wins over an es browser (issue #393)', async () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ language: 'pt' }))
+    stubBrowserLanguage('es-ES')
+    const { getLocale } = await bootI18n()
+
+    expect(getLocale()).toBe('pt')
+    expect(document.documentElement.lang).toBe('pt')
   })
 
   it('a persisted language:en record wins over an es browser (QA-119-2)', async () => {

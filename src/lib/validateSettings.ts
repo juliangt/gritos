@@ -81,9 +81,10 @@ export const MAX_RELAYS = 5
 const THEMES: readonly ThemeChoice[] = ['light', 'dark', 'system']
 
 /**
- * Issue #119 — the only UI-language values the app knows.
+ * Issue #119 — the only UI-language values the app knows (issue #393 added
+ * 'pt'; a persisted value outside this enum falls back to 'auto').
  */
-const LANGUAGES: readonly LanguageSetting[] = ['en', 'es', 'auto']
+const LANGUAGES: readonly LanguageSetting[] = ['en', 'es', 'pt', 'auto']
 
 /** Audit C10 — the only text-size values the app knows (Small/Medium/Large). */
 const TEXT_SIZES: readonly TextSizeChoice[] = ['s', 'm', 'l']

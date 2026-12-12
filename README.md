@@ -79,7 +79,7 @@ Every guarantee, cap and edge case is spelled out in the **[feature reference](d
 
 ## Language
 
-Gritos speaks English and Spanish (issue #119). On first boot the UI follows your browser — a `navigator.language` starting with `es` gets Spanish, everything else English — and the choice, `Settings → Appearance → Language` (or `auto`), persists in `gritos:settings` and wins over the browser on later boots. Switching is instant: every visible string, aria-label and `<html lang>` updates without a reload, and desktop notifications follow the locale at fire time. Protocol grammar stays English in both locales — the slash verbs (`/nick`, `/room`…) and their usage strings are documented grammar, not prose.
+Gritos speaks English, Spanish and Portuguese (issues #119 and #393). On first boot the UI follows your browser — a `navigator.language` starting with `es` gets Spanish, one starting with `pt` gets Portuguese, anything else English — and the choice, `Settings → Appearance → Language` or the corner picker on the onboarding screen (both offer Auto, English, Español and Português), persists in `gritos:settings` and wins over the browser on later boots. Switching is instant: every visible string, aria-label and `<html lang>` updates without a reload, and desktop notifications follow the locale at fire time. Protocol grammar stays English in all three locales — the slash verbs (`/nick`, `/room`…) and their usage strings are documented grammar, not prose.
 
 ## How it works
 

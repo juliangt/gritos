@@ -2,16 +2,17 @@ import { create } from 'zustand'
 import { useSettingsStore } from '../stores/useSettingsStore'
 import { en, type TranslationKey, type Translations } from './en'
 import { es } from './es'
+import { pt } from './pt'
 
 export type { TranslationKey, Translations } from './en'
 
 /**
- * Issue #119 — i18n runtime. Both locale dictionaries are sync-loaded in
+ * Issue #119 — i18n runtime. All locale dictionaries are sync-loaded in
  * the main chunk (plain static imports, zero new dependencies): the whole
  * dictionary surface is a few hundred short strings even once the copy
  * migration finishes, so laziness would buy nothing and cost a network
  * round-trip on locale switch. Plain prefix logic resolves the locale —
- * no `Intl` calls anywhere (the app targets exactly en/es).
+ * no `Intl` calls anywhere (the app targets exactly en/es/pt).
  *
  * Import-graph note: the `LanguageSetting` type below is imported
  * `import type` by the settings store — a type-only import is fully
@@ -20,30 +21,33 @@ export type { TranslationKey, Translations } from './en'
  */
 
 /** The locales the app ships. */
-export type Locale = 'en' | 'es'
+export type Locale = 'en' | 'es' | 'pt'
 
 /**
  * The persisted user choice. `'auto'` follows the browser language
- * (Spanish when `navigator.language` starts with "es", English otherwise —
- * including undefined/empty); `'en'`/`'es'` pin the locale outright.
+ * (Portuguese when `navigator.language` starts with "pt", Spanish when it
+ * starts with "es", English otherwise — including undefined/empty);
+ * `'en'`/`'es'`/`'pt'` pin the locale outright.
  */
 export type LanguageSetting = Locale | 'auto'
 
-/** Both dictionaries, sync-loaded — indexed by resolved locale. */
-const DICTIONARIES: Record<Locale, Translations> = { en, es }
+/** All dictionaries, sync-loaded — indexed by resolved locale. */
+const DICTIONARIES: Record<Locale, Translations> = { en, es, pt }
 
 /**
- * Pure locale resolution, testable in isolation: an explicit `'en'`/`'es'`
- * setting wins over the browser; `'auto'` follows the `navigator.language`
- * prefix (`'es-ES'`, `'es'` → Spanish; anything else — `'en-US'`, `'fr-FR'`,
- * `''`, undefined — falls back to English, never to a guess).
+ * Pure locale resolution, testable in isolation: an explicit
+ * `'en'`/`'es'`/`'pt'` setting wins over the browser; `'auto'` follows the
+ * `navigator.language` prefix honestly (`'pt-BR'`, `'pt-PT'`, `'pt'` →
+ * Portuguese; `'es-ES'`, `'es'` → Spanish; anything else — `'en-US'`,
+ * `'fr-FR'`, `''`, undefined — falls back to English, never to a guess).
  */
 export function resolveLocale(
   setting: LanguageSetting,
   navigatorLanguage: string | undefined,
 ): Locale {
-  if (setting === 'en' || setting === 'es') return setting
-  return (navigatorLanguage ?? '').toLowerCase().startsWith('es') ? 'es' : 'en'
+  if (setting === 'en' || setting === 'es' || setting === 'pt') return setting
+  const language = (navigatorLanguage ?? '').toLowerCase()
+  return language.startsWith('pt') ? 'pt' : language.startsWith('es') ? 'es' : 'en'
 }
 
 /**
@@ -148,8 +152,9 @@ export function t(key: TranslationKey, params?: Record<string, string | number>)
 /**
  * Plural form of `t`: picks the `${base}One` key when `count === 1` and
  * the `${base}Other` key otherwise — the `…One`/`…Other` dictionary
- * convention (English and Spanish only distinguish those two CLDR forms;
- * see ./en). `count` is injected into the params automatically, so the
+ * convention (English, Spanish and Portuguese only distinguish those two
+ * CLDR forms at this app's size; see ./en). `count` is injected into the
+ * params automatically, so the
  * conventional `{count}` placeholder renders the number without the caller
  * repeating it. `base` is a key PREFIX, so the composite key is typed
  * loosely (`string` cast into `TranslationKey`) — parity for both forms is
