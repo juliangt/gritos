@@ -2,7 +2,7 @@ import type { Room } from '../../stores/useAppStore'
 import { roomLinkDetail, roomModeBadge, roomStatusText } from '../../lib/rooms'
 import { useT, type TranslationKey } from '../../i18n/index'
 import { useUiStore } from '../../stores/useUiStore'
-import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
+import { GearIcon, GlobeIcon, LockIcon, MenuIcon, ShareIcon, ShieldIcon } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -29,6 +29,34 @@ const MODE_BADGE_TITLE_KEYS: Record<'public' | 'private' | 'sealed', Translation
   public: 'chat.modeBadgePublicTitle',
   private: 'chat.modeBadgePrivateTitle',
   sealed: 'chat.modeBadgeSealedTitle',
+}
+
+/**
+ * Issue #396 (task 3) — the badge's per-mode glyph: globe (public — findable
+ * by anyone with the name), lock (private — the password marker the h1
+ * already uses) and shield (sealed — findable by name, contents sealed; NOT
+ * an eye-off, a sealed room is not hidden per `sidebar.sealedMetadataNote`).
+ * Decoration only (IconBase is aria-hidden): the badge span keeps the honest
+ * contract as its accessible name. Typed record, like the key records — all
+ * three icons share the exact `IconProps` signature.
+ */
+const MODE_BADGE_ICONS: Record<'public' | 'private' | 'sealed', typeof GlobeIcon> = {
+  public: GlobeIcon,
+  private: LockIcon,
+  sealed: ShieldIcon,
+}
+
+/**
+ * Issue #396 (task 3) — the persistent legend's i18n seams, one key per
+ * `roomModeBadge` result: each sentence states the mode AND its honest
+ * meaning (the same contracts the `*Title` tooltips carry, spelled out), so
+ * the mode is impossible to miss. Typed record, so a key rename is a
+ * compile error.
+ */
+const MODE_LEGEND_KEYS: Record<'public' | 'private' | 'sealed', TranslationKey> = {
+  public: 'chat.modeLegendPublic',
+  private: 'chat.modeLegendPrivate',
+  sealed: 'chat.modeLegendSealed',
 }
 
 /**
@@ -98,6 +126,15 @@ const MODE_BADGE_TITLE_KEYS: Record<'public' | 'private' | 'sealed', Translation
  * in every session. The word derives from the room record (`roomModeBadge`:
  * sealed beats private defensively) and follows THAT record, so it flips on
  * leave→rejoin in another mode.
+ *
+ * Issue #396 (task 3) — the badge alone was reported as too small to be
+ * noticed, so the mode is now stated twice, both times ALWAYS: the badge is
+ * enlarged (mode glyph + word, semibold, still the untruncatable `shrink-0
+ * whitespace-nowrap` pill) and a persistent one-line legend renders as the
+ * header's last full-width row — desktop and mobile — stating the mode and
+ * its honest meaning (chat.modeLegend*). A status line, not a banner: no
+ * dismissal, no alert styling. Both derive from the SAME `mode` value, so
+ * the sealed-beats-private precedence holds for the pair.
  */
 export function ChatHeader(props: {
   room: Room | null
@@ -121,6 +158,9 @@ export function ChatHeader(props: {
   // record (pure, i18n-free); null tracks the no-room branch, where no
   // badge renders.
   const mode = props.room === null ? null : roomModeBadge(props.room)
+  // Issue #396 (task 3) — the badge's per-mode glyph, resolved from the SAME
+  // `mode` (so the legend and the icon can never disagree with the word).
+  const BadgeIcon = mode === null ? null : MODE_BADGE_ICONS[mode]
 
   return (
     // Audit B1 — `flex-wrap` lets the status group take its own full-width
@@ -183,14 +223,20 @@ export function ChatHeader(props: {
               readable under width pressure — the TITLE yields, never the
               badge. The 🔒 marker inside the h1 stays untouched: the badge
               is additive and coexists with it (a malformed sealed+password
-              record still reads sealed, never leaks 'private'). */}
-          {mode !== null && (
+              record still reads sealed, never leaks 'private').
+              Issue #396 (task 3) — the #386 word-only pill was reported as
+              too small to be noticed, so the badge now leads with the mode's
+              glyph (MODE_BADGE_ICONS: globe/lock/shield) and the word renders
+              semibold: still a calm pill, but a glance can no longer miss it.
+              The a11y contract is untouched (role="img" + title/aria-label). */}
+          {mode !== null && BadgeIcon !== null && (
             <span
               role="img"
               aria-label={t(MODE_BADGE_TITLE_KEYS[mode])}
               title={t(MODE_BADGE_TITLE_KEYS[mode])}
-              className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs text-muted"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs font-semibold text-muted"
             >
+              <BadgeIcon size={12} />
               {t(MODE_BADGE_WORD_KEYS[mode])}
             </span>
           )}
@@ -277,6 +323,26 @@ export function ChatHeader(props: {
 
       {props.room !== null && (
         <QrSharePopover room={props.room} open={share.qrOpen} onClose={share.closeQr} />
+      )}
+
+      {/* Issue #396 (task 3) — the persistent room-mode LEGEND: one calm
+          status line under the header that states the mode AND its honest
+          meaning (the #386 badge alone was reported as too small to be
+          noticed; this line makes the mode impossible to miss even so). It
+          is a STATUS LINE, not a banner: always visible while a room is
+          active, no dismissal, no alert styling — the muted `text-xs`
+          vocabulary the header status already speaks. It renders as the
+          header's LAST full-width row at every viewport width: `basis-full`
+          takes its own flex-wrap line, and sharing the status group's
+          `order-last` means the DOM order (this row is the header's last
+          child) decides the tie — on phones the legend lands AFTER the B1
+          status row, on desktop AFTER the single §10.1 row. It derives from
+          the same `mode` (the roomModeBadge result), so the precedence rule
+          (sealed beats private) falls out automatically and the line can
+          never disagree with the badge above it. Gated on the room like the
+          badge — the no-room `gritos` branch shows no legend. */}
+      {mode !== null && (
+        <p className="order-last mt-1 basis-full text-xs text-muted">{t(MODE_LEGEND_KEYS[mode])}</p>
       )}
     </header>
   )

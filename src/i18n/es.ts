@@ -695,6 +695,22 @@ export const es: Translations = {
     'Los mensajes viajan cifrados bajo una contraseña — solo las personas que la introdujeron pueden leerlos.',
   'chat.modeBadgeSealedTitle': 'La sala se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
 
+  // Issue #396 (task 3) — the persistent one-line mode legend under the
+  // header (the #386 badge was reported as too small to be noticed): each
+  // sentence names the mode AND states its honest meaning — the same
+  // contracts the `chat.modeBadge*Title` tooltips carry, made a visible
+  // line. A status line, not a banner: always visible while a room is
+  // active, no dismissal, calm register. The es voice keeps «sala»
+  // everywhere and «contraseña» for BOTH secret kinds (the sealed
+  // passphrase row's reuse rule: one concept, one word), matching the
+  // titles above; estar for the sealed state (the sealedDeepLinkPrompt
+  // voice: «están sellados»).
+  'chat.modeLegendPublic': 'Esta sala es pública: cualquier persona que conozca o adivine su nombre puede entrar.',
+  'chat.modeLegendPrivate':
+    'Esta sala es privada: los mensajes viajan cifrados bajo la contraseña — solo las personas que la introdujeron pueden leerlos.',
+  'chat.modeLegendSealed':
+    'Esta sala está sellada: se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
+
   // Phase 3 — the header/composer inline chrome.
 
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',
@@ -831,6 +847,26 @@ export const es: Translations = {
     'Entraste en #{name} como sala pública. Si esperabas una sala privada (con contraseña), abre el formulario con contraseña de abajo.',
   'chat.linkedPublicJoinOpenForm': 'Formulario con contraseña',
   'chat.linkedPublicJoinDismiss': 'Descartar el aviso de sala pública',
+
+  // Issue #396 (task 2) — el aviso de coexistencia del mismo nombre: una
+  // entrada CON clave (contraseña o sellada) se resolvió mientras seguía
+  // activa una sala pública del mismo nombre, así que la sesión tiene dos
+  // salas cuyas filas de la barra lateral se leen igual. Una frase serena
+  // que enuncia el hecho y la salida ({name} lleva el nombre compartido,
+  // la interpolación de `chat.roomFeedLabel`; {mode} reutiliza la palabra
+  // del distintivo de cabecera `chat.modeBadge*` para la sala con clave
+  // activa): `sameNameTwinLeave` es la etiqueta visible del botón de
+  // abandono (verbo primero; el clic es la acción explícita — la salida
+  // nunca es automática), `sameNameTwinLeaveAria` su nombre accesible y
+  // `sameNameTwinDismiss` el del botón de descarte (el molde de
+  // `common.dismissNotice`, especializado, como
+  // `chat.linkedPublicJoinDismiss`). «Abandonar» como
+  // `sidebar.leaveRoom`. Tuteo.
+  'chat.sameNameTwinBanner':
+    'Estás en dos salas llamadas #{name}: esta es {mode}; la otra es la pública en la que entraste antes.',
+  'chat.sameNameTwinLeave': 'Abandonar la sala pública #{name}',
+  'chat.sameNameTwinLeaveAria': 'Abandonar la sala pública #{name}',
+  'chat.sameNameTwinDismiss': 'Descartar el aviso de salas del mismo nombre',
 
   'chat.roomFeedLabel': 'Mensajes en #{name}',
 

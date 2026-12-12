@@ -31,7 +31,9 @@ import {
 // boot wiring is already installed by main.tsx; these are plain functions.
 import { sendSignalDm, sendSignalDmTyping } from '../lib/p2p/signalChannel'
 import { createSessionIdentity, exportIdentityJwks, persistIdentity } from '../lib/crypto/identity'
+import { roomModeBadge } from '../lib/rooms'
 import { useAppStore } from '../stores/useAppStore'
+import { useUiStore } from '../stores/useUiStore'
 
 /**
  * UI-facing bridge to the RoomManager (plan §3: components never touch
@@ -169,6 +171,39 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     async (name: string, password?: string | SealedJoinOptions) => {
       try {
         const connection = await joinRoom(name, password)
+        // Issue #396 (task 2) — the same-name coexistence arming, on the one
+        // seam every user-initiated join flows through (onboarding, the
+        // JoinRoomPopover, the no-room empty state, the sealed prompt). A
+        // KEYED join (positional password — the empty string included, it
+        // derives through the password branch — or the sealed options
+        // object; `parseJoinSecret`'s discrimination mirrored) may have
+        // landed alongside an ACTIVE PUBLIC room of the same name (the
+        // default-boot #lobby auto-join being the canonical twin): if the
+        // store holds such a twin — keyless by `roomModeBadge`, excluded by
+        // id since the just-joined room is keyed by construction — arm the
+        // banner seam with that record's id. The leave stays user-initiated:
+        // this only names the twin, it never leaves anything. A public join
+        // arms nothing; it retires a stale same-name seam instead (the user
+        // just deliberately re-affirmed the public room, so the old overlap
+        // warning is moot), and a keyed join of a name whose public twin is
+        // gone cleans up its stale seam the same way. The getState() form
+        // keeps the callback deps empty (the actions are stable).
+        const keyed =
+          typeof password === 'string' ||
+          (typeof password === 'object' && password !== null && password.mode === 'sealed')
+        const ui = useUiStore.getState()
+        if (keyed) {
+          const twin = Object.values(useAppStore.getState().rooms).find(
+            (room) =>
+              room.id !== connection.roomId &&
+              room.name === connection.name &&
+              roomModeBadge(room) === 'public',
+          )
+          if (twin !== undefined) ui.armSameNamePublicTwin(connection.name, twin.id)
+          else if (ui.sameNamePublicTwin?.name === connection.name) ui.clearSameNamePublicTwin()
+        } else if (ui.sameNamePublicTwin?.name === connection.name) {
+          ui.clearSameNamePublicTwin()
+        }
         useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
         return { roomId: connection.roomId, error: null }
       } catch (error) {

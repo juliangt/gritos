@@ -49,6 +49,31 @@ export interface UiSession {
    */
   linkedPublicJoin: { name: string } | null
   /**
+   * Issue #396 (task 2) — the same-name coexistence seam: a KEYED join
+   * (password or sealed) resolved while an ACTIVE PUBLIC room of the same
+   * name stayed joined — the amplifying path that survives task 1: after
+   * onboarding, the default-boot `#lobby` auto-join keeps `autoJoinLobby`
+   * on, so a keyed '#lobby' join through the + Join popover leaves TWO
+   * same-named rooms whose sidebar rows read identically ('#lobby') while
+   * the focused swarm is the keyed one — typing there goes to the keyed
+   * swarm, not the public one the boot joined. The field carries the twin's
+   * NAME (the banner's {name}) and the PUBLIC twin's RECORD id — the id,
+   * not a re-derived roomId, so the banner's [Leave] targets the right
+   * record even after navigating around; render-side derivation
+   * additionally requires the record to still exist in the app store (a
+   * twin left by other means clears the banner naturally, without touching
+   * this field). Armed ONLY by the shared `joinRoomFocused` seam in
+   * hooks/useRoomManager (onboarding, the JoinRoomPopover, the no-room
+   * empty state, the sealed prompt — the deep-link/boot auto-joins dial
+   * `joinRoom` directly and never arm it); cleared ONLY by the banner's own
+   * actions ([Leave] or the ✕ dismiss — one-shot per overlap; the leave is
+   * user-initiated, never automatic) and re-armed by the next keyed join
+   * that finds an overlap (a public join of the same name retires a stale
+   * seam — the user just deliberately re-affirmed the public room).
+   * Memory-only like every session field (`partialize`), dies with the page.
+   */
+  sameNamePublicTwin: { name: string; publicRoomId: string } | null
+  /**
    * Audit E4 — whether THE one settings modal (RF-07) is open. Every entry
    * point (ChatHeader/DmHeader ⚙, the sidebar identity footer's menu) flips
    * this flag and ChatLayout renders the single `<SettingsModal>` instance,
@@ -87,6 +112,14 @@ export interface UiStore extends UiPersisted, UiSession {
   armLinkedPublicJoin: (name: string) => void
   /** The banner's dismiss: retires the disclosure and the form offer. */
   clearLinkedPublicJoin: () => void
+  /**
+   * Issue #396 (task 2) — a keyed join overlapped an active public room of
+   * the same name: arm the coexistence banner naming that public twin
+   * (record id included, so [Leave] can target it).
+   */
+  armSameNamePublicTwin: (name: string, publicRoomId: string) => void
+  /** The banner's [Leave]/✕: retires the coexistence hint (one-shot). */
+  clearSameNamePublicTwin: () => void
   /** Audit E4 — opens the shared settings modal (any entry point). */
   openSettings: () => void
   closeSettings: () => void
@@ -127,6 +160,7 @@ export const useUiStore = create<UiStore>()(
       clearFeedOpen: false,
       recoveryRoom: null,
       linkedPublicJoin: null,
+      sameNamePublicTwin: null,
       settingsOpen: false,
       callOverlayOpen: false,
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
@@ -141,6 +175,9 @@ export const useUiStore = create<UiStore>()(
       clearPasswordRecovery: () => set({ recoveryRoom: null }),
       armLinkedPublicJoin: (name) => set({ linkedPublicJoin: { name } }),
       clearLinkedPublicJoin: () => set({ linkedPublicJoin: null }),
+      armSameNamePublicTwin: (name, publicRoomId) =>
+        set({ sameNamePublicTwin: { name, publicRoomId } }),
+      clearSameNamePublicTwin: () => set({ sameNamePublicTwin: null }),
       openSettings: () => set({ settingsOpen: true }),
       closeSettings: () => set({ settingsOpen: false }),
       openCallOverlay: () => set({ callOverlayOpen: true }),

@@ -504,6 +504,36 @@ describe('sealed-room copy (issue #294)', () => {
   })
 })
 
+describe('room-mode legend copy (issue #396, task 3)', () => {
+  it('pins the three legend strings verbatim in both dictionaries', () => {
+    // The persistent header legend states each mode's honest meaning as a
+    // sentence — security copy in the load-bearing category (the public
+    // room's joinability, the private password's reach, the sealed
+    // passphrase's seal), so exact-text pins like the disclosures above.
+    // The es voice keeps «sala» everywhere and «contraseña» for BOTH
+    // secret kinds (the sealed-room reuse rule guarded in the describe
+    // above: one concept, one word), with estar for the sealed state.
+    expect(en['chat.modeLegendPublic']).toBe(
+      'This room is public: anyone who knows or guesses its name can join.',
+    )
+    expect(es['chat.modeLegendPublic']).toBe(
+      'Esta sala es pública: cualquier persona que conozca o adivine su nombre puede entrar.',
+    )
+    expect(en['chat.modeLegendPrivate']).toBe(
+      'This room is private: messages travel encrypted under the password — only people who entered it can read them.',
+    )
+    expect(es['chat.modeLegendPrivate']).toBe(
+      'Esta sala es privada: los mensajes viajan cifrados bajo la contraseña — solo las personas que la introdujeron pueden leerlos.',
+    )
+    expect(en['chat.modeLegendSealed']).toBe(
+      'This room is sealed: the room is findable by name, messages stay sealed under the passphrase.',
+    )
+    expect(es['chat.modeLegendSealed']).toBe(
+      'Esta sala está sellada: se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
+    )
+  })
+})
+
 describe('shared drawing board copy (issue #300)', () => {
   it('pins the load-bearing honesty copy in both English and Spanish', () => {
     expect(en['board.hint']).toBe('{n} strokes · memory-only — lost when the tab closes')

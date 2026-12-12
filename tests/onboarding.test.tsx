@@ -60,8 +60,9 @@ const relayAddButton = () => screen.getByRole('button', { name: en['onboarding.r
 // accessible names distinguish them from the nickname field/button).
 const roomInput = () =>
   screen.getByLabelText(en['onboarding.roomNameAria']) as HTMLInputElement
-/** Empties the room choice — the skip path (R4), so Enter behaves exactly
- * as today (lobby per `autoJoinLobby`, nothing flipped). */
+/** Empties the room name — with the pickers untouched (Public + empty
+ * password, issue #396) this is still the skip path, so Enter behaves
+ * exactly as day one (lobby per `autoJoinLobby`, nothing flipped). */
 const clearRoomField = () => fireEvent.change(roomInput(), { target: { value: '' } })
 const roomSurpriseButton = () =>
   screen.getByRole('button', { name: en['onboarding.roomSurpriseAria'] })
@@ -548,10 +549,13 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
     expect(screen.queryByText(/You will join #lobby/)).not.toBeInTheDocument()
   })
 
-  it('Enter on the untouched lobby default keeps today’s behavior: #lobby joins, nothing flipped', async () => {
+  it('a fully untouched section keeps day-one behavior: #lobby joins bare, nothing flipped (issue #396 regression pin)', async () => {
     render(<OnboardingScreen />)
     expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
     openRoomConfig()
+    // The FULLY untouched section: the default draft AND Public AND an
+    // empty password (issue #396 — the only combination still on the
+    // no-choice path; the pickers decide, not the name alone).
     expect(roomInput().value).toBe('lobby')
 
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
@@ -560,15 +564,16 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
     await waitFor(() => {
       expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
     })
-    // Today's destination: #lobby joined AND focused, the single join.
+    // Day-one destination: the public #lobby joined AND focused, the
+    // single join (bare — no PBKDF2 pass, the public swarm id).
     const lobbyRoomId = await deriveRoomId('lobby')
     await waitFor(() => {
       expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: lobbyRoomId })
     })
     expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
     expect(fake.configs[0]?.roomId).toBe(lobbyRoomId)
-    // Writing `lobby` in the field is NOT a decision-1b choice: the
-    // setting stays on (a wiped/second visit still auto-joins the lobby).
+    // Not a decision-1b choice, so the setting stays on (a wiped/second
+    // visit still auto-joins the lobby) — in the store AND on disk.
     expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
     expect(persistedSettings().autoJoinLobby).toBe(true)
   })
@@ -609,8 +614,9 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
   it('joins the Private room WITH the password: the §9.4 id derives from name+password and Recents stay clean', async () => {
     render(<OnboardingScreen />)
     openRoomConfig()
-    // A typed name — the untouched lobby default would take the default
-    // path, not the private join.
+    // A typed name — since issue #396 the default draft takes the private
+    // path too (its own tests below); the typed name keeps this test on
+    // the typed-name path.
     const drawn = 'cueva-secreta'
     fireEvent.change(roomInput(), { target: { value: drawn } })
     fireEvent.click(privateRadio())
@@ -642,8 +648,9 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
   it('refuses Enter on a Private room with an empty password: the reused alert, no identity, no join', () => {
     render(<OnboardingScreen />)
     openRoomConfig()
-    // A drawn name — the untouched lobby default would take the default
-    // path and skip the Private checks entirely.
+    // A drawn name — since issue #396 the default draft hits the Private
+    // checks too (its own refusal test below); the drawn name keeps this
+    // test on the drawn-name path.
     fireEvent.click(roomSurpriseButton())
     fireEvent.click(privateRadio())
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
@@ -709,8 +716,8 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
   it('keeps the disabled "Entering…" busy state while the private join is pending', async () => {
     render(<OnboardingScreen />)
     openRoomConfig()
-    // A typed name — the untouched lobby default would take the default
-    // path, not the private join under test.
+    // A typed name — since issue #396 the default draft takes the private
+    // path too; the typed name keeps this test on the typed-name path.
     fireEvent.change(roomInput(), { target: { value: 'sala-lenta' } })
     fireEvent.click(privateRadio())
     fireEvent.change(roomPasswordInput(), { target: { value: 'clave-larga' } })
@@ -792,6 +799,112 @@ describe('OnboardingScreen room section (issue #292, decision 1b)', () => {
   })
 })
 
+describe('OnboardingScreen room section — the mode pick on the default draft (issue #396, task 1)', () => {
+  it('picking Private on the default draft joins the PBKDF2 private swarm and flips autoJoinLobby off (issue #396)', async () => {
+    render(<OnboardingScreen />)
+    openRoomConfig()
+    // The name stays the prefilled default: the PICK is the choice now
+    // (issue #396 — the old name-only guard silently discarded it and
+    // fell through to the public lobby swarm instead).
+    expect(roomInput().value).toBe('lobby')
+    fireEvent.click(privateRadio())
+    fireEvent.change(roomPasswordInput(), { target: { value: '123' } })
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    // The §9.4 password-room id — NOT the public lobby swarm id the old
+    // guard dialed (a wrong/absent password could never find this swarm).
+    const publicLobbyId = await deriveRoomId('lobby')
+    const privateLobbyId = await deriveRoomId('lobby', '123')
+    expect(privateLobbyId).not.toEqual(publicLobbyId)
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: privateLobbyId })
+    })
+    // Exactly one join: the chosen room INSTEAD of the auto-join (R5/R6).
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+    expect(fake.configs[0]?.roomId).toBe(privateLobbyId)
+    expect(useAppStore.getState().rooms[privateLobbyId]).toMatchObject({
+      name: 'lobby',
+      hasPassword: true,
+    })
+    // Decision 1b — the choice flips the auto-join off, in the store AND
+    // under `gritos:settings`.
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(false)
+    expect(persistedSettings().autoJoinLobby).toBe(false)
+    // R8 — the password never touches settings storage.
+    expect(localStorage.getItem(SETTINGS_STORAGE_KEY)).not.toContain('123')
+  })
+
+  it('picking Sealed on the default draft joins the sealed swarm via the options object (issue #396)', async () => {
+    render(<OnboardingScreen />)
+    openRoomConfig()
+    expect(roomInput().value).toBe('lobby')
+    fireEvent.click(sealedRadio())
+    fireEvent.change(roomPasswordInput(), { target: { value: '456' } })
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    await waitFor(() => {
+      expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
+    })
+    // The options-object join is observable through the id: the sealed
+    // prefix — NOT the public lobby id and NOT the §9.4 password id (a
+    // positional password would have dialed that swarm instead).
+    const publicLobbyId = await deriveRoomId('lobby')
+    const sealedLobbyId = await deriveSealedRoomId('lobby')
+    expect(sealedLobbyId).not.toEqual(publicLobbyId)
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: sealedLobbyId })
+    })
+    expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
+    expect(fake.configs[0]?.roomId).toBe(sealedLobbyId)
+    expect(useAppStore.getState().rooms[sealedLobbyId]).toMatchObject({
+      name: 'lobby',
+      sealed: true,
+      hasPassword: false,
+    })
+    // Decision 1b flips for a pick on the default draft too.
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(false)
+    expect(persistedSettings().autoJoinLobby).toBe(false)
+  })
+
+  it('a secret mode on the default draft with an empty password refuses Enter: the reused alert, no identity, no join, nothing flipped (issue #396)', async () => {
+    render(<OnboardingScreen />)
+    openRoomConfig()
+    expect(roomInput().value).toBe('lobby')
+    fireEvent.click(privateRadio())
+    fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
+    submitForm()
+
+    // The parent's enter-time refusal now fires on the default draft too
+    // (issue #396 — it previously sat behind the name-only guard and never
+    // ran there): the reused settings.emptyRoomPassword inline error,
+    // BEFORE the identity exists — the no-half-entered discipline.
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.emptyRoomPassword'])
+    expect(useAppStore.getState().identity).toBeNull()
+    expect(localStorage.getItem(IDENTITY_STORAGE_KEY)).toBeNull()
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    // Nothing flipped — the untouched-section behavior stays intact.
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
+    expect(persistedSettings().autoJoinLobby).toBe(true)
+    expect(screen.getByRole('button', { name: 'Enter →' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Entering…' })).not.toBeInTheDocument()
+
+    // Sealed refuses the same way (the mode flip clears the stale refusal
+    // first — the draft-handler contract, unchanged).
+    fireEvent.click(sealedRadio())
+    expect(screen.queryByRole('alert')).toBeNull()
+    submitForm()
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.emptyRoomPassword'])
+    expect(useAppStore.getState().identity).toBeNull()
+    expect(fake.joinRoomFn).not.toHaveBeenCalled()
+    expect(useSettingsStore.getState().settings.autoJoinLobby).toBe(true)
+  })
+})
+
 describe('OnboardingScreen room section — the sealed segment (issue #294, task 8)', () => {
   it('picking Sealed shows only the single sealed hint and the reused passphrase row — never the metadata note or the password-room promise', () => {
     render(<OnboardingScreen />)
@@ -820,8 +933,9 @@ describe('OnboardingScreen room section — the sealed segment (issue #294, task
   it('refuses Enter on a sealed room with an empty passphrase: the reused alert, no identity, no join', () => {
     render(<OnboardingScreen />)
     openRoomConfig()
-    // A drawn name — the untouched lobby default would take the default
-    // path and skip the sealed checks entirely.
+    // A drawn name — since issue #396 the default draft hits the sealed
+    // checks too (its own refusal test below); the drawn name keeps this
+    // test on the drawn-name path.
     fireEvent.click(roomSurpriseButton())
     fireEvent.click(sealedRadio())
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
@@ -1168,8 +1282,9 @@ describe('OnboardingScreen configuration summary (issue #313, task 14)', () => {
     const summary = within(aside)
 
     openRoomConfig()
-    // Untouched lobby default always takes the default #lobby path, so Mode
-    // stays Public until the room name leaves the lobby default.
+    // The summary keeps its name-keyed display (unchanged by issue #396,
+    // which corrected the ENTER guard only): an untouched lobby default
+    // shows #lobby/Public even with a mode picked.
     fireEvent.click(privateRadio())
     expect(summary.getByText('#lobby')).toBeInTheDocument()
     expect(summary.getByText(en['onboarding.roomModePublic'])).toBeInTheDocument()

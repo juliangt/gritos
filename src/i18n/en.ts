@@ -878,6 +878,22 @@ export const en = {
   'chat.modeBadgeSealedTitle': 'The room is findable by name; the messages stay sealed under the password.',
 
   /**
+   * Issue #396 (task 3) — the persistent one-line mode legend under the
+   * header (the #386 badge was reported as too small to be noticed): each
+   * sentence names the mode AND states its honest meaning — the same
+   * contracts the `chat.modeBadge*Title` tooltips carry, spelled out as a
+   * visible line. A status line, not a banner: always visible while a room
+   * is active, no dismissal, calm wording. The legend derives from the same
+   * `roomModeBadge` precedence as the badge (sealed beats a malformed
+   * `hasPassword` marker), so the two can never disagree.
+   */
+  'chat.modeLegendPublic': 'This room is public: anyone who knows or guesses its name can join.',
+  'chat.modeLegendPrivate':
+    'This room is private: messages travel encrypted under the password — only people who entered it can read them.',
+  'chat.modeLegendSealed':
+    'This room is sealed: the room is findable by name, messages stay sealed under the passphrase.',
+
+  /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +
    * DmHeader twin), share affordance (issue #41), room-status dot a11y
    * labels (§10.1), the composer (RF-03), the password-recovery offer
@@ -1047,6 +1063,28 @@ export const en = {
     'You joined #{name} as a public room. If you expected a private (password) room, open the password join form below.',
   'chat.linkedPublicJoinOpenForm': 'Password join form',
   'chat.linkedPublicJoinDismiss': 'Dismiss the public-room notice',
+
+  /**
+   * Issue #396 (task 2) — the same-name coexistence hint: a KEYED join
+   * (password or sealed) resolved while an ACTIVE PUBLIC room of the same
+   * name stayed joined, so the session holds two same-named rooms whose
+   * sidebar rows read identically. One calm sentence naming the fact and
+   * the way out ({name} carries the shared normalized name, the
+   * `chat.roomFeedLabel` interpolation; {mode} reuses the header badge's
+   * `chat.modeBadge*` word for the ACTIVE keyed room, so the banner and the
+   * badge it sits under can never disagree): `sameNameTwinLeave` is the
+   * leave button's visible label (verb-first; the click is the explicit
+   * user action — the leave is never automatic), `sameNameTwinLeaveAria`
+   * its accessible name (spells out which room the press exits),
+   * `sameNameTwinDismiss` the ✕'s accessible name and tooltip (the
+   * `common.dismissNotice` mold, specialized, like
+   * `chat.linkedPublicJoinDismiss`).
+   */
+  'chat.sameNameTwinBanner':
+    'You are in two rooms named #{name}: this one is {mode}; the other is the public one joined earlier.',
+  'chat.sameNameTwinLeave': 'Leave public #{name}',
+  'chat.sameNameTwinLeaveAria': 'Leave the public room #{name}',
+  'chat.sameNameTwinDismiss': 'Dismiss the same-name room notice',
 
   /** Room feed accessible name (MessageFeed label; {name} stays literal). */
   'chat.roomFeedLabel': 'Messages in #{name}',

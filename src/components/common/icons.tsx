@@ -375,3 +375,19 @@ export function PencilIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Sealed room-mode marker (issue #396, task 3): a shield — the room is
+ * findable by name while its messages stay sealed, so the glyph must NOT be
+ * the "hidden" eye-off (a sealed room is not hidden, sidebar.sealedMetadataNote).
+ * Rides the enlarged chat-header mode badge next to the globe (public) and the
+ * lock (private). Decoration only: the badge carries the mode's honest
+ * contract as its accessible name and tooltip (the #386 role="img" pattern).
+ */
+export function ShieldIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 2.75 16.25 5v4.75c0 3.75-2.5 6.25-6.25 7.5-3.75-1.25-6.25-3.75-6.25-7.5V5z" />
+    </IconBase>
+  )
+}
