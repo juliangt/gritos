@@ -2150,3 +2150,107 @@ describe('ChatInput voice notes (issue #391, task 2)', () => {
     expect(screen.getByLabelText('Write a message')).toBeInTheDocument()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 2) — the composer's reply preview chip: when MessageItem's
+// Reply affordances arm the memory-only useUiStore session field, a note
+// rides ABOVE the composer input showing the target's nick and a single-line
+// plain-text excerpt (never markdown), with the FULL «Replying to <nick>:
+// <excerpt>» context as its accessible name. ✕ and the composer's Escape
+// cancel (Escape layers: an open slash/mention popup owns it first); a
+// conversation switch or unmount clears (task 3 wires the send-clear). The
+// storage pin for the armed state lives in tests/persistence.test.ts (the
+// persistence-pin mold).
+// ---------------------------------------------------------------------------
+
+describe('ChatInput reply chip (issue #388, task 2)', () => {
+  beforeEach(() => {
+    useUiStore.getState().clearReply()
+  })
+
+  it('renders the armed target above the composer with author, excerpt and the full-context a11y name', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola mundo' })
+    render(<ChatInput room={makeRoom()} />)
+
+    const chip = screen.getByRole('note', { name: 'Replying to luna-cauta: hola mundo' })
+    expect(chip).toHaveTextContent('luna-cauta')
+    expect(chip).toHaveTextContent('hola mundo')
+    // One line, CSS-truncated (the stored excerpt is already wire-capped at
+    // arm time — MessageItem slices to REPLY_EXCERPT_MAX_LENGTH).
+    const textLine = chip.querySelector('.truncate')
+    expect(textLine).not.toBeNull()
+    expect(textLine).toHaveTextContent('hola mundo')
+  })
+
+  it('never renders markdown: the excerpt stays literal plain text', () => {
+    useUiStore
+      .getState()
+      .armReply({ id: 'm0', authorNick: 'zorro-bravo', excerpt: '**bold** and `code`' })
+    render(<ChatInput room={makeRoom()} />)
+
+    const chip = screen.getByRole('note', { name: 'Replying to zorro-bravo: **bold** and `code`' })
+    expect(chip.querySelector('strong')).toBeNull()
+    expect(chip.querySelector('code')).toBeNull()
+    expect(chip).toHaveTextContent('**bold** and `code`')
+  })
+
+  it('the ✕ cancels: the store seam clears and the chip unmounts', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput room={makeRoom()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: en['common.replyChipDismiss'] }))
+
+    expect(useUiStore.getState().replyTarget).toBeNull()
+    expect(screen.queryByRole('note', { name: /Replying to/ })).not.toBeInTheDocument()
+  })
+
+  it('Escape in the composer cancels the armed reply (the draft text survives)', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: 'borrador' } })
+
+    fireEvent.keyDown(textarea(), { key: 'Escape' })
+
+    expect(useUiStore.getState().replyTarget).toBeNull()
+    expect(screen.queryByRole('note', { name: /Replying to/ })).not.toBeInTheDocument()
+    expect(textarea().value).toBe('borrador')
+  })
+
+  it('an open popup layer owns Escape first; the chip cancels on the NEXT Escape', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: '/' } })
+    expect(screen.getByRole('listbox', { name: SLASH_POPUP_LABEL })).toBeInTheDocument()
+
+    // First Escape: the slash popup's dismissal — the inner layer wins and
+    // the armed reply survives.
+    fireEvent.keyDown(textarea(), { key: 'Escape' })
+    expect(screen.queryByRole('listbox', { name: SLASH_POPUP_LABEL })).not.toBeInTheDocument()
+    expect(useUiStore.getState().replyTarget).not.toBeNull()
+
+    // Second Escape: the chip cancels.
+    fireEvent.keyDown(textarea(), { key: 'Escape' })
+    expect(useUiStore.getState().replyTarget).toBeNull()
+  })
+
+  it('a conversation switch clears the armed target', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    const view = render(<ChatInput room={makeRoom({ id: 'room-1' })} />)
+    expect(screen.getByRole('note', { name: /Replying to/ })).toBeInTheDocument()
+
+    view.rerender(<ChatInput room={makeRoom({ id: 'room-2' })} />)
+
+    expect(useUiStore.getState().replyTarget).toBeNull()
+    expect(screen.queryByRole('note', { name: /Replying to/ })).not.toBeInTheDocument()
+  })
+
+  it('unmounting the composer clears the armed target too', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    const view = render(<ChatInput room={makeRoom()} />)
+    expect(screen.getByRole('note', { name: /Replying to/ })).toBeInTheDocument()
+
+    view.unmount()
+
+    expect(useUiStore.getState().replyTarget).toBeNull()
+  })
+})

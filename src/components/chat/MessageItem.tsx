@@ -10,7 +10,7 @@ import {
   toggleReaction,
   unmuteFromUi,
 } from '../../lib/p2p/roomManager'
-import { REACT_EMOJIS, type ReactEmoji } from '../../lib/p2p/protocol'
+import { REACT_EMOJIS, REPLY_EXCERPT_MAX_LENGTH, type ReactEmoji } from '../../lib/p2p/protocol'
 import { useT } from '../../i18n/index'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -20,11 +20,13 @@ import {
   DoubleCheckIcon,
   EllipsisIcon,
   MutedSpeakerIcon,
+  ReplyIcon,
   SmileIcon,
   TimerIcon,
 } from '../common/icons'
 import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
 import { showToast, showUndoToast } from '../common/toastStore'
+import { useUiStore } from '../../stores/useUiStore'
 import type { Message, Peer } from '../../stores/useAppStore'
 
 /** One aggregated chip: a whitelisted emoji and the peerIds reacting with it. */
@@ -272,6 +274,17 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * reports a denied clipboard (`common.copyFailed`) — the Sidebar/DmHeader
  * pattern. System lines keep no affordances.
  *
+ * Issue #388 (task 2) — every replyable user row (a chat/dm row with an id;
+ * NOT the system lines, which early-return before any affordance, and NOT
+ * the failed-decrypt `encrypted: true` placeholders, which have no real
+ * text to quote) gains a Reply affordance on BOTH per-row surfaces — a ↩
+ * hover-rail button (leading the rail) and a «Reply» entry in the ⋯ menu.
+ * Activating either arms the composer's reply target: a memory-only
+ * UI-store session field (`useUiStore.armReply` — the composer is this
+ * row's sibling with no prop chain, the same seam discipline as the
+ * reaction/mute/copy imports) that ChatInput's preview chip reads; task 3
+ * consumes it at send time.
+ *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
  * rendered slightly dimmed (an opacity step, the system lines' muted
@@ -325,6 +338,15 @@ export const MessageItem = memo(function MessageItem(props: {
   // key, so the hooks are unconditional.
   const [menuOpen, setMenuOpen] = useState(false)
   const rowRef = useRef<HTMLDivElement>(null)
+  // Issue #388 (task 2) — the Reply action's store seam, subscribed as the
+  // action only (a stable reference, so the row never re-renders from it).
+  // The composer is this row's SIBLING under ChatLayout (no prop chain —
+  // the same reason the reactions/mute/copy paths import their seams
+  // directly instead of taking callbacks, keeping the memo contract
+  // untouched), so the armed reply target travels through the memory-only
+  // UI-store session field (`replyTarget`) that ChatInput's preview chip
+  // reads.
+  const armReply = useUiStore((state) => state.armReply)
 
   // Audit D1 — PeerList menu dismissal: Escape closes it wherever focus
   // sits (window level) and a pointer-down outside the row closes it.
@@ -436,6 +458,29 @@ export const MessageItem = memo(function MessageItem(props: {
       .catch(() => {
         showToast({ kind: 'warning', message: t('common.copyFailed') })
       })
+  }
+
+  // Issue #388 (task 2) — the Reply affordance: every user row past the
+  // system-line early return carries an id (the Message contract), so the
+  // only honest gate left is the failed-decrypt placeholder — an
+  // `encrypted: true` row renders the RF-05 🔒 line instead of the real
+  // text, so there is nothing to quote and no author worth naming: no
+  // Reply there. Unlike the reaction gate (which needs a room swarm and
+  // drops manual channels), arming a reply is a purely LOCAL store write —
+  // no wire call happens until task 3's send wiring — so every chat/dm row
+  // qualifies, manual channels included.
+  const replyOffered = props.message.encrypted !== true
+  // The target the composer's chip shows: the row's displayed name (the
+  // issue #153 announced-nickname authority, resolved at arm time) and the
+  // body's raw text truncated to the wire's excerpt cap — the chip then
+  // renders the stored excerpt verbatim and task 3 can pass it straight
+  // through the send seam's `replyExcerpt` (already within REPLY_EXCERPT_MAX_LENGTH).
+  const replyToMessage = () => {
+    armReply({
+      id: props.message.id,
+      authorNick: displayName,
+      excerpt: props.message.text.slice(0, REPLY_EXCERPT_MAX_LENGTH),
+    })
   }
 
   // Audit D4 — the row chrome that BOTH row shapes render, extracted once:
@@ -554,6 +599,23 @@ export const MessageItem = memo(function MessageItem(props: {
             own ? 'right-0' : 'left-0'
           }`}
         >
+          {/* Issue #388 (task 2) — the Reply entry leads the menu (the
+              conversation's primary action), mirrored on the hover rail
+              below; only rows with a gate pass render it, exactly like the
+              reaction entry above. */}
+          {replyOffered && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                replyToMessage()
+              }}
+              className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+            >
+              {t('common.replyAction')}
+            </button>
+          )}
           {reactionsOffered && (
             <button
               type="button"
@@ -596,6 +658,26 @@ export const MessageItem = memo(function MessageItem(props: {
         </div>
       )}
     </span>
+  )
+  // Issue #388 (task 2) — the fine-pointer Reply affordance: the hover/
+  // focus-within reveal, ghost styling and inline hit area of the 🙂/copy/
+  // 🔇 rail buttons, leading the rail (the touch menu mirrors the same
+  // order). The ⋯ menu above exposes the same action on coarse pointers.
+  const replyButton = replyOffered && (
+    <button
+      type="button"
+      aria-label={t('common.replyAction')}
+      title={t('common.replyAction')}
+      onClick={replyToMessage}
+      className={
+        buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+        ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
+      }
+    >
+      {/* Audit C1 — the ↩ glyph is the shared ReplyIcon (aria-hidden); the
+          button's aria-label/title keep speaking the action. */}
+      <ReplyIcon size={14} />
+    </button>
   )
   const reactionOpener =
     reactionsOffered && (
@@ -818,18 +900,20 @@ export const MessageItem = memo(function MessageItem(props: {
             {touchTrigger}
           </span>
         )}
-        {/* Issue #311 — the fine-pointer action rail: the 🙂/copy/🔇 buttons
-            float OUTSIDE the bubble's inner edge (own rows grow leftward,
-            others' rightward), vertically centered and OUT of flow, so the
-            D1 hover/focus reveal shifts nothing. Coarse pointers hide the
-            rail entirely — the ⋯ triggers above carry the same actions
-            inside the bubble. Each button keeps its D1 reveal classes and
-            A5 hit area; the row root stays the `.group` hover scope. */}
+        {/* Issue #311 — the fine-pointer action rail: the ↩/🙂/copy/🔇
+            buttons float OUTSIDE the bubble's inner edge (own rows grow
+            leftward, others' rightward), vertically centered and OUT of
+            flow, so the D1 hover/focus reveal shifts nothing. Coarse
+            pointers hide the rail entirely — the ⋯ triggers above carry the
+            same actions inside the bubble. Each button keeps its D1 reveal
+            classes and A5 hit area; the row root stays the `.group` hover
+            scope. Issue #388 (task 2) — the Reply button leads the rail. */}
         <span
           className={`pointer-coarse:hidden absolute top-1/2 flex -translate-y-1/2 items-center gap-1 ${
             own ? 'right-full pr-1.5' : 'left-full pl-1.5'
           }`}
         >
+          {replyButton}
           {reactionOpener}
           {copyButton}
           {muteButton}

@@ -277,6 +277,21 @@ export function CopyIcon(props: IconProps) {
 }
 
 /**
+ * Reply action (issue #388): the classic ↩ hook arrow — a left-pointing
+ * arrowhead whose tail curves down, reading as "answer back to this".
+ * Decoration only: the Reply button and the ⋯ menu entry that render it
+ * carry the localized accessible name (`common.replyAction`).
+ */
+export function ReplyIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M8.25 5.75 4.5 9.5l3.75 3.75" />
+      <path d="M4.5 9.5h6.25a4.5 4.5 0 0 1 4.5 4.5v1.25" />
+    </IconBase>
+  )
+}
+
+/**
  * Password show action (audit G8): an eye — almond outline plus pupil.
  * Decoration only: the toggle that renders it carries the localized action
  * label (`sidebar.showPasswordAria`).

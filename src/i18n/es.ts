@@ -136,6 +136,16 @@ export const es: Translations = {
   // common.copied/common.copyFailed confirma el resultado.
   'common.copyMessage': 'Copiar el mensaje',
 
+  // Issue #388 (tarea 2) — las acciones de respuesta: la acción de la fila
+  // (botón de la barra flotante Y entrada del menú táctil, el molde de
+  // common.reactionAdd: una clave para ambas superficies), el nombre
+  // accesible con contexto completo del chip de vista previa del compositor
+  // (el chip solo muestra el fragmento de texto plano truncado) y la ✕ del
+  // chip.
+  'common.replyAction': 'Responder',
+  'common.replyChipLabel': 'Respondiendo a {nick}: {excerpt}',
+  'common.replyChipDismiss': 'Cancelar la respuesta',
+
   'common.updateAvailable': 'Nueva versión disponible',
   'common.updateReload': 'Recargar',
   'common.updateToastDismiss': 'Descartar el aviso',

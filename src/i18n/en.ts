@@ -177,6 +177,25 @@ export const en = {
   'common.copyMessage': 'Copy message',
 
   /**
+   * Issue #388 (task 2) — the reply affordances: the row action (MessageItem
+   * hover-rail button AND ⋯ touch-menu entry, the `common.reactionAdd` mold
+   * of one key for both surfaces), the composer preview chip's
+   * full-context accessible name (the chip shows only the truncated
+   * plain-text excerpt) and the chip's ✕.
+   */
+
+  /** Accessible name and tooltip of the row Reply affordance and its touch-menu entry. */
+  'common.replyAction': 'Reply',
+  /**
+   * The reply chip's accessible name: the FULL context (who is being
+   * answered and what the row said), spoken instead of the truncated
+   * visible fragment.
+   */
+  'common.replyChipLabel': 'Replying to {nick}: {excerpt}',
+  /** Accessible name and tooltip of the chip's ✕ (cancels the reply). */
+  'common.replyChipDismiss': 'Cancel the reply',
+
+  /**
    * Issue #104 — the service-worker update toast (App-level, bottom corner):
    * a waiting worker means a deployed new version is ready behind this page,
    * and «Reload» is the reload that swaps it in. Component-local state only:

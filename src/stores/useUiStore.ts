@@ -105,6 +105,33 @@ export interface UiSession {
    * (for the synchronous window before the async wipe reloads).
    */
   panicStage: 'confirm' | 'final' | null
+  /**
+   * Issue #388 (task 2) — the message the composer is replying to, armed by
+   * MessageItem's Reply affordances (hover-rail button / ⋯ menuitem) and
+   * shown by ChatInput's preview chip. Memory-only session field, the
+   * `panicStage` discipline verbatim (`partialize` never carries it): a
+   * reply intent is a transient state of THIS tab's conversation — a reload
+   * starts with a clean composer, and the store envelope must never carry
+   * feed content (the excerpt is message text). Cleared by the chip's ✕,
+   * the composer's Escape, a conversation switch (ChatInput's
+   * conversation-keyed lifecycle effect) and — in task 3 — a successful
+   * send. Re-arming replaces the target (one reply at a time).
+   */
+  replyTarget: ReplyTarget | null
+}
+
+/**
+ * Issue #388 (task 2) — the reply target the composer's preview chip shows.
+ * `id` is the referenced row's message id (what task 3 stamps into the
+ * outgoing `replyTo`); `authorNick`/`excerpt` are display data captured at
+ * arm time (the excerpt already truncated locally to the wire's
+ * `REPLY_EXCERPT_MAX_LENGTH` — task 3 can pass the stored excerpt straight
+ * through the send seam's cap).
+ */
+export interface ReplyTarget {
+  id: string
+  authorNick: string
+  excerpt: string
 }
 
 export interface UiStore extends UiPersisted, UiSession {
@@ -160,6 +187,13 @@ export interface UiStore extends UiPersisted, UiSession {
    * total: every path out of 'final' is an explicit action).
    */
   resetPanicConfirm: () => void
+  /**
+   * Issue #388 (task 2) — the Reply action's write: arms (or replaces) the
+   * composer's reply target.
+   */
+  armReply: (target: ReplyTarget) => void
+  /** The chip's ✕ / the composer's Escape / a conversation switch: cancel. */
+  clearReply: () => void
 }
 
 /** Same defensive raw-JSON storage as the settings store (§8.2). */
@@ -198,6 +232,7 @@ export const useUiStore = create<UiStore>()(
       settingsOpen: false,
       callOverlayOpen: false,
       panicStage: null,
+      replyTarget: null,
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       openJoinPopover: (joinPopoverName) => set({ joinPopoverName }),
@@ -224,6 +259,8 @@ export const useUiStore = create<UiStore>()(
       advancePanicConfirm: () => set({ panicStage: 'final' }),
       cancelPanicConfirm: () => set({ panicStage: null }),
       resetPanicConfirm: () => set({ panicStage: null }),
+      armReply: (replyTarget) => set({ replyTarget }),
+      clearReply: () => set({ replyTarget: null }),
     }),
     {
       name: UI_STORAGE_KEY,

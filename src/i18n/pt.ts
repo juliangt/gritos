@@ -143,6 +143,15 @@ export const pt: Translations = {
   // o par de avisos common.copied/common.copyFailed confirma o resultado.
   'common.copyMessage': 'Copiar a mensagem',
 
+  // Issue #388 (tarefa 2) — as ações de resposta: a ação da linha (botão da
+  // barra flutuante E entrada do menu de toque, o molde de
+  // common.reactionAdd: uma chave para ambas as superfícies), o nome
+  // acessível com contexto completo do chip de prévia do compositor (o chip
+  // só mostra o fragmento de texto simples truncado) e a ✕ do chip.
+  'common.replyAction': 'Responder',
+  'common.replyChipLabel': 'Respondendo a {nick}: {excerpt}',
+  'common.replyChipDismiss': 'Cancelar a resposta',
+
   'common.updateAvailable': 'Nova versão disponível',
   'common.updateReload': 'Recarregar',
   'common.updateToastDismiss': 'Descartar o aviso',

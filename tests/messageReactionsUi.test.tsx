@@ -12,11 +12,13 @@ import {
   REACTION_ADD_LABEL,
   REACTION_BAR_LABEL,
   REACTIONS_ROW_LABEL,
+  REPLY_ACTION_LABEL,
 } from '../src/components/settings/messages'
-import { REACT_EMOJIS } from '../src/lib/p2p/protocol'
+import { REACT_EMOJIS, REPLY_EXCERPT_MAX_LENGTH } from '../src/lib/p2p/protocol'
 import { t } from '../src/i18n/index'
 import { useAppStore, type Message, type Peer } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { useUiStore } from '../src/stores/useUiStore'
 
 /**
  * Issue #98 phase 3 — the reaction UI on the message row: the 7-whitelist
@@ -102,6 +104,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   useToastStore.getState().dismiss()
+  useUiStore.getState().clearReply()
   vi.mocked(toggleReaction).mockClear()
 })
 
@@ -653,5 +656,122 @@ describe('reaction UI around the bubble (issue #311)', () => {
     expect(ownRail).toHaveClass('right-full', 'pr-1.5')
     expect(ownRail).not.toHaveClass('left-full')
     expect(chipsRow().previousElementSibling).toBe(ownBubble)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 2) — the Reply action on both per-message surfaces: a ↩
+// hover-rail button (leading the rail, the D1 reveal vocabulary) and a
+// «Reply» entry in the ⋯ touch menu. Activating either arms the composer's
+// reply target — the memory-only useUiStore session field the composer's
+// preview chip reads (task 3 consumes it at send time). Replyable rows are
+// the user rows with an id: system lines early-return before any
+// affordance exists, and the failed-decrypt `encrypted: true` placeholders
+// have no real text to quote.
+// ---------------------------------------------------------------------------
+
+describe('reply action (issue #388, task 2)', () => {
+  it('renders the hover-rail Reply button with its accessible name on a chat row', () => {
+    renderFeed([makeMessage()])
+
+    const reply = screen.getByRole('button', { name: REPLY_ACTION_LABEL })
+    // A real <button>: keyboard Enter/Space activation needs no extra
+    // wiring, and the D1 reveal keeps it tab-reachable (focus-within).
+    expect(reply.tagName).toBe('BUTTON')
+    expect(reply).toHaveClass('opacity-0', 'group-hover:opacity-100')
+    expect(reply).toHaveClass('pointer-coarse:hidden')
+    // The A5 inline hit area around the small glyph.
+    expect(reply).toHaveClass('relative', 'before:absolute', 'before:-inset-3')
+    // Leading the rail, before the reaction opener (the touch menu mirrors
+    // the order).
+    const rail = reply.parentElement as HTMLElement
+    expect(rail.firstElementChild).toBe(reply)
+  })
+
+  it('offers no Reply on system lines', () => {
+    renderFeed([makeMessage({ kind: 'system', authorId: 'system', text: '— hola —' })])
+
+    expect(screen.queryByRole('button', { name: REPLY_ACTION_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
+  })
+
+  it('offers no Reply on failed-decrypt placeholders, keeping the menu with Copy', () => {
+    renderFeed([makeMessage({ encrypted: true, text: '🔒 encrypted message' })])
+
+    expect(screen.queryByRole('button', { name: REPLY_ACTION_LABEL })).not.toBeInTheDocument()
+    // The ⋯ trigger stays (copy is unconditional); the menu carries no
+    // Reply entry — there is no honest text to quote.
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    expect(
+      within(menu).queryByRole('menuitem', { name: REPLY_ACTION_LABEL }),
+    ).not.toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: COPY_MESSAGE_LABEL })).toBeInTheDocument()
+  })
+
+  it('arming from the hover rail writes the store seam (id, nick, excerpt)', () => {
+    renderFeed([makeMessage()])
+
+    fireEvent.click(screen.getByRole('button', { name: REPLY_ACTION_LABEL }))
+
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'luna-cauta',
+      excerpt: 'hola 0',
+    })
+  })
+
+  it('arms from the ⋯ menu too, and a menu dismissal keeps the armed state', () => {
+    renderFeed([makeMessage()])
+
+    // The rail arms first (the pre-menu state).
+    fireEvent.click(screen.getByRole('button', { name: REPLY_ACTION_LABEL }))
+    expect(useUiStore.getState().replyTarget).not.toBeNull()
+
+    // The menu's own entry arms (or replaces — one reply at a time) and
+    // closes the menu into the armed state, like every action entry.
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    fireEvent.click(within(menu).getByRole('menuitem', { name: REPLY_ACTION_LABEL }))
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'luna-cauta',
+      excerpt: 'hola 0',
+    })
+    expect(screen.queryByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
+
+    // Dismissal ≠ cancel: Escape closing a LATER menu must not touch the
+    // armed target — only the composer's chip ✕/Escape (and task 3's
+    // send) clear it.
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+    expect(screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByText('hola 0'), { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'luna-cauta',
+      excerpt: 'hola 0',
+    })
+  })
+
+  it('truncates the armed excerpt to the wire cap', () => {
+    renderFeed([makeMessage({ text: 'x'.repeat(4000) })])
+
+    fireEvent.click(screen.getByRole('button', { name: REPLY_ACTION_LABEL }))
+
+    expect(useUiStore.getState().replyTarget?.excerpt).toBe('x'.repeat(REPLY_EXCERPT_MAX_LENGTH))
+  })
+
+  it('offers Reply on own rows too (the rail rides the D4 meta cluster)', () => {
+    renderFeed([makeMessage({ authorId: 'self' })])
+
+    fireEvent.click(screen.getByRole('button', { name: REPLY_ACTION_LABEL }))
+
+    // The armed nick is the row's DISPLAYED name — the own nickname.
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'yo-propio',
+      excerpt: 'hola 0',
+    })
   })
 })
