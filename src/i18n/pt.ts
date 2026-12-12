@@ -658,6 +658,14 @@ export const pt: Translations = {
   'chat.modeLegendSealed':
     'Esta sala está selada: é encontrada pelo nome; as mensagens permanecem seladas sob a frase secreta.',
 
+  // Número 389 (tarefa 2) — prefixo marcador da linha de tópico de sessão no
+  // cabeçalho de sala (linha de status como a legenda de modo acima, mesmo
+  // registro calmo). O TEXTO do tópico é conteúdo de pares: aparece verbatim,
+  // sem tradução, e viaja íntegro no title e no nome acessível para que o
+  // truncamento não perca nada. Só salas (tópicos são conceito de sala;
+  // DmHeader não o renderiza).
+  'chat.topicLabel': 'Tópico:',
+
   // Phase 3 — the header/composer inline chrome.
 
   'chat.toggleSidebarAria': 'Mostrar ou ocultar a barra lateral',

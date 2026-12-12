@@ -899,6 +899,17 @@ export const en = {
     'This room is sealed: the room is findable by name, messages stay sealed under the passphrase.',
 
   /**
+   * Issue #389 (task 2) — the session topic line's marker prefix, rendered
+   * before the truncated topic value in the room header (a status line like
+   * the #396 mode legend above, same calm `text-xs text-muted` register).
+   * The topic TEXT itself is peer content — never localized, rendered
+   * verbatim — and rides the line's `title` AND accessible name in full, so
+   * truncation loses nothing. Room-only: topics are a room concept, so
+   * DmHeader never renders this.
+   */
+  'chat.topicLabel': 'Topic:',
+
+  /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +
    * DmHeader twin), share affordance (issue #41), room-status dot a11y
    * labels (§10.1), the composer (RF-03), the password-recovery offer

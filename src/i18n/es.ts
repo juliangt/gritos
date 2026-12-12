@@ -713,6 +713,14 @@ export const es: Translations = {
   'chat.modeLegendSealed':
     'Esta sala está sellada: se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
 
+  // Número 389 (tarea 2) — prefijo marcador de la línea de tema de sesión en
+  // la cabecera de sala (línea de estado como la leyenda de modo de arriba,
+  // mismo registro tranquilo). El TEXTO del tema es contenido de pares: se
+  // muestra verbatim, sin localizar, y viaja íntegro en el title y el nombre
+  // accesible para que el recorte no pierda nada. Solo salas (los temas son
+  // un concepto de sala; DmHeader no lo pinta).
+  'chat.topicLabel': 'Tema:',
+
   // Phase 3 — the header/composer inline chrome.
 
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',
