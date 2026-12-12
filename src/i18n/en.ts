@@ -446,6 +446,19 @@ export const en = {
   /** Audit F1 — the collapsed-disclosure control: the long disclosures stay
    * complete behind a native <details>/<summary> «Read more». */
   'settings.readMore': 'Read more',
+  /**
+   * Issue #411 — the short topic named on every collapsed Privacy-tab
+   * disclosure's summary ("Read more: <topic>"), so adjacent collapsed rows
+   * are distinguishable before opening. Eight topics, one per Disclosure.
+   */
+  'settings.disclosureMutedRules': 'How the mute list works',
+  'settings.disclosureHistoryShare': 'What sharing history covers',
+  'settings.disclosureGlobalDm': 'What the global DM channel exposes',
+  'settings.disclosureDmPolicy': 'Who can DM you',
+  'settings.disclosureP2pIp': 'What room peers can see',
+  'settings.disclosureTurnAtRest': 'TURN credentials on this device',
+  'settings.disclosureIdentityAtRest': 'Your identity key on this device',
+  'settings.disclosureTransportReset': 'What the transport reset clears',
 
   /** Privacy tab — the notifications toggle with its permission-request flow.
    * The hint mirrors the browser's NotificationPermission state. */

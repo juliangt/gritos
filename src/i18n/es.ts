@@ -320,6 +320,20 @@ export const es: Translations = {
   /** Audit F1 — the collapsed-disclosure control: the long disclosures stay
    * complete behind a native <details>/<summary> «Read more». */
   'settings.readMore': 'Leer más',
+  /**
+   * Issue #411 — el tema breve que nombra el summary de cada disclosure
+   * plegado de la pestaña Privacidad («Leer más: <tema>»), para que filas
+   * plegadas contiguas se distingan antes de abrirlas. Ocho temas, uno por
+   * Disclosure.
+   */
+  'settings.disclosureMutedRules': 'Cómo funciona la lista de silenciados',
+  'settings.disclosureHistoryShare': 'Qué cubre compartir el historial',
+  'settings.disclosureGlobalDm': 'Qué expone el canal DM global',
+  'settings.disclosureDmPolicy': 'Quién puede enviarte mensajes directos',
+  'settings.disclosureP2pIp': 'Qué pueden ver los pares de la sala',
+  'settings.disclosureTurnAtRest': 'Credenciales TURN en este dispositivo',
+  'settings.disclosureIdentityAtRest': 'Tu clave de identidad en este dispositivo',
+  'settings.disclosureTransportReset': 'Qué borra el reinicio de identidad de transporte',
 
   'settings.notificationsLabel': 'Notificaciones de escritorio',
   'settings.allowNotifications': 'Permitir notificaciones',

@@ -301,6 +301,20 @@ export const pt: Translations = {
   // Auditoria F1 — o controle de divulgação recolhido: as divulgações longas
   // ficam completas atrás de um <details>/<summary> nativo «Ler mais».
   'settings.readMore': 'Ler mais',
+  /**
+   * Issue #411 — o tópico curto nomeado no summary de cada disclosure
+   * recolhido da aba Privacidade («Ler mais: <tópico>»), para que linhas
+   * recolhidas adjacentes se distingam antes de abri-las. Oito tópicos, um
+   * por Disclosure.
+   */
+  'settings.disclosureMutedRules': 'Como funciona a lista de silenciados',
+  'settings.disclosureHistoryShare': 'O que compartilhar o histórico abrange',
+  'settings.disclosureGlobalDm': 'O que o canal de DM global expõe',
+  'settings.disclosureDmPolicy': 'Quem pode enviar mensagens diretas',
+  'settings.disclosureP2pIp': 'O que os pares da sala podem ver',
+  'settings.disclosureTurnAtRest': 'Credenciais TURN neste dispositivo',
+  'settings.disclosureIdentityAtRest': 'Sua chave de identidade neste dispositivo',
+  'settings.disclosureTransportReset': 'O que a redefinição de identidade de transporte apaga',
 
   'settings.notificationsLabel': 'Notificações da área de trabalho',
   'settings.allowNotifications': 'Permitir notificações',

@@ -1632,7 +1632,7 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     expect(screen.getByText(SHARE_HISTORY_LABEL)).toBeInTheDocument()
     const disclosure = screen.getByText(SHARE_HISTORY_HINT).closest('details')
     expect(disclosure).not.toHaveAttribute('open')
-    fireEvent.click(within(disclosure as HTMLElement).getByText('Read more'))
+    fireEvent.click(within(disclosure as HTMLElement).getByText(/Read more:/))
     expect(disclosure).toHaveAttribute('open')
 
     // Default silence, and flipping the toggle writes the store and the
@@ -1655,7 +1655,12 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     // reveals the full disclosure, including the Network-tab pointer.
     const disclosure = screen.getByText(/stored unencrypted in this browser/).closest('details')
     expect(disclosure).not.toHaveAttribute('open')
-    fireEvent.click(within(disclosure as HTMLElement).getByText('Read more'))
+    // Issue #411 — the summary names its topic, so the collapsed row is
+    // identifiable before opening; the click target matches that line.
+    expect(within(disclosure as HTMLElement).getByText(/Read more:/)).toHaveTextContent(
+      'TURN credentials on this device',
+    )
+    fireEvent.click(within(disclosure as HTMLElement).getByText(/Read more:/))
     expect(screen.getByText(/stored unencrypted in this browser/)).toBeVisible()
     expect(screen.getByText(/Remember TURN credentials in this browser/)).toBeInTheDocument()
   })
@@ -1666,7 +1671,7 @@ describe('Privacy tab (RF-07/RF-08)', () => {
     // The note collapses behind Read more (audit F1); the summary reveals it.
     const disclosure = screen.getByText(P2P_IP_EXPOSURE_NOTE).closest('details')
     expect(disclosure).not.toHaveAttribute('open')
-    fireEvent.click(within(disclosure as HTMLElement).getByText('Read more'))
+    fireEvent.click(within(disclosure as HTMLElement).getByText(/Read more:/))
     expect(screen.getByText(P2P_IP_EXPOSURE_NOTE)).toBeVisible()
   })
 
@@ -1936,11 +1941,18 @@ describe('Privacy tab structure (audit F1)', () => {
     // Seven long disclosures collapse by default (the mute-list hint only
     // exists once a peer is muted — see the #95 suite; issue #405 task 1
     // added the DM-gate disclosure): every summary starts closed.
-    const summaries = screen.getAllByText('Read more')
+    const summaries = screen.getAllByText(/Read more:/)
     expect(summaries).toHaveLength(7)
     for (const summary of summaries) {
       expect(summary.closest('details')).not.toHaveAttribute('open')
     }
+
+    // Issue #411 — every collapsed summary NAMES its topic ("Read more:
+    // <topic>"), and no two rows share one: the user can tell the rows
+    // apart before opening any of them.
+    const topics = summaries.map((summary) => summary.textContent?.replace(/^Read more: /, ''))
+    expect(topics.every((topic) => topic !== undefined && topic.length > 0)).toBe(true)
+    expect(new Set(topics).size).toBe(7)
 
     // The native summary click toggles the disclosure open and closed.
     const first = summaries[0] as HTMLElement
@@ -2010,7 +2022,7 @@ describe('Privacy tab — DM acceptance gate (issue #405, task 1)', () => {
     // full disclosure stays in the DOM, closed until the summary opens it.
     const disclosure = screen.getByText(en['settings.dmPolicyHint']).closest('details')
     expect(disclosure).not.toHaveAttribute('open')
-    fireEvent.click(within(disclosure as HTMLElement).getByText('Read more'))
+    fireEvent.click(within(disclosure as HTMLElement).getByText(/Read more:/))
     expect(disclosure).toHaveAttribute('open')
 
     // Placement: the gate sits inside the "Network exposure" section — the
