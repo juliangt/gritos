@@ -62,6 +62,9 @@ describe('settings store defaults (spec §8.1)', () => {
       // default (the engine only pins a deviceId when one was chosen).
       preferredCameraId: null,
       preferredMicId: null,
+      // Issue #405 — the DM acceptance gate: 'everyone' is the untouched
+      // behavior; 'contacts' is an explicit, persisted privacy decision.
+      dmPolicy: 'everyone',
     })
   })
 

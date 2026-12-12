@@ -284,6 +284,36 @@ describe('settings persistence (spec §8.2)', () => {
     expect(freshStore.getState().settings.preferredMicId).toBe('mic-1')
   })
 
+  it('persists and rehydrates the DM acceptance policy, and the panic wipe restores everyone (issue #405)', async () => {
+    // 'everyone' (the untouched behavior) rides `gritos:settings` from the
+    // start, like every other field — no sixth `gritos:*` key.
+    expect(useSettingsStore.getState().settings.dmPolicy).toBe('everyone')
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { dmPolicy: string })
+        .dmPolicy,
+    ).toBe('everyone')
+
+    // The Privacy tab's write is ONE setSettings call — same single-key
+    // record as every other field.
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { dmPolicy: string })
+        .dmPolicy,
+    ).toBe('contacts')
+
+    // A reload restores the stricter gate.
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.dmPolicy).toBe('contacts')
+
+    // RF-08 — the panic wipe removes the whole `gritos:settings` record and
+    // resets the in-memory defaults, so the wiped profile boots open again
+    // (`reload: false` keeps the test in this document, the #292 mold).
+    await panicWipe({ reload: false })
+    expect(localStorage.getItem(SETTINGS_STORAGE_KEY)).toBeNull()
+    expect(useSettingsStore.getState().settings.dmPolicy).toBe('everyone')
+  })
+
   it('normalizes empty-string device ids on disk back to null (issue #400)', async () => {
     // '' is junk, not "default": rehydration nulls it so the capture
     // constraints can never carry a `deviceId: { exact: '' }` that no

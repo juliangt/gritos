@@ -53,7 +53,11 @@
  * own strict string-or-null rule (`normalizePreferredDeviceId`) — null is a
  * VALUE there (the browser default), a non-empty string survives verbatim,
  * and everything else, the empty string included, falls back so the wire
- * constraints never carry a deviceId that cannot match a device.
+ * constraints never carry a deviceId that cannot match a device. Issue #405:
+ * the DM acceptance policy joins the enum pass like `callQuality` — only
+ * 'everyone'/'contacts' survive verbatim, anything else falls back to
+ * 'everyone' (the untouched behavior — an unknown value is never promoted
+ * to the stricter gate).
  */
 
 import { canonicalFingerprint } from './crypto/dm'
@@ -61,6 +65,7 @@ import type { LanguageSetting } from '../i18n/index'
 import type { CallQualityPref } from './p2p/call'
 import type {
   ComposerEnterChoice,
+  DmPolicy,
   Settings,
   TextSizeChoice,
   ThemeChoice,
@@ -116,6 +121,15 @@ export const CALL_QUALITY_PREFS: readonly CallQualityPref[] = [
   'medium',
   'high',
 ]
+
+/**
+ * Issue #405 — the only DM acceptance-policy values the app knows: 'everyone'
+ * (the untouched behavior — any peer sharing a room can open a room-backed DM
+ * cold) and 'contacts' (the gate: a first room-shared DM from a non-contact
+ * peer is dropped silently). Exported for the PrivacyTab control and the test
+ * suites; the type itself lives in the settings schema (useAppStore).
+ */
+export const DM_POLICIES: readonly DmPolicy[] = ['everyone', 'contacts']
 
 /**
  * Issue #400 — the strict string-or-null pass for one preferred media-device
@@ -510,5 +524,14 @@ export function normalizeSettings(raw: unknown, fallback: Settings): Settings {
       fallback.preferredCameraId,
     ),
     preferredMicId: normalizePreferredDeviceId(record.preferredMicId, fallback.preferredMicId),
+    // Issue #405 — same enum pass as `theme`/`language`/`textSize`/
+    // `composerEnter`/`callQuality`: only the two DM_POLICIES literals
+    // survive verbatim, anything else (garbage, a guessed neighbor, a
+    // number) falls back to 'everyone' — the untouched behavior. An unknown
+    // value is never promoted to the stricter gate: the default must stay
+    // open, the restriction is always the user's explicit choice.
+    dmPolicy: DM_POLICIES.includes(record.dmPolicy as DmPolicy)
+      ? (record.dmPolicy as DmPolicy)
+      : fallback.dmPolicy,
   }
 }

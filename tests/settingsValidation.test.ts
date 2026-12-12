@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  DM_POLICIES,
   isValidRelayUrl,
   LEGACY_WEBTORRENT_TRACKERS,
   MAX_MUTED_FINGERPRINTS,
@@ -239,6 +240,32 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     expect(normalizeSettings({ callQuality: undefined }, FALLBACK).callQuality).toBe('auto')
   })
 
+  it('accepts only the DM-policy enum and falls back to everyone (issue #405)', () => {
+    // Issue #405 (task 1) — same enum pass as `theme`/`language`/`textSize`
+    // /`composerEnter`/`callQuality`: only the two DM_POLICIES literals
+    // survive verbatim; anything else — a guessed neighbor, a number, a
+    // boolean, an object — falls back to 'everyone', the untouched
+    // behavior. An unknown value is never promoted to the stricter gate:
+    // the default stays open, the restriction is always the user's
+    // explicit choice.
+    expect(DM_POLICIES).toEqual(['everyone', 'contacts'])
+    expect(DEFAULT_SETTINGS.dmPolicy).toBe('everyone')
+    expect(normalizeSettings({}, FALLBACK).dmPolicy).toBe('everyone')
+    // Both valid values survive verbatim.
+    expect(normalizeSettings({ dmPolicy: 'everyone' }, FALLBACK).dmPolicy).toBe('everyone')
+    expect(normalizeSettings({ dmPolicy: 'contacts' }, FALLBACK).dmPolicy).toBe('contacts')
+    // Junk of every shape falls back to 'everyone'.
+    expect(normalizeSettings({ dmPolicy: 'junk' }, FALLBACK).dmPolicy).toBe('everyone')
+    expect(normalizeSettings({ dmPolicy: 'CONTACTS' }, FALLBACK).dmPolicy).toBe('everyone')
+    expect(normalizeSettings({ dmPolicy: 'contact' }, FALLBACK).dmPolicy).toBe('everyone')
+    expect(normalizeSettings({ dmPolicy: 42 }, FALLBACK).dmPolicy).toBe('everyone')
+    expect(normalizeSettings({ dmPolicy: true }, FALLBACK).dmPolicy).toBe('everyone')
+    expect(normalizeSettings({ dmPolicy: null }, FALLBACK).dmPolicy).toBe('everyone')
+    expect(normalizeSettings({ dmPolicy: {} }, FALLBACK).dmPolicy).toBe('everyone')
+    expect(normalizeSettings({ dmPolicy: ['contacts'] }, FALLBACK).dmPolicy).toBe('everyone')
+    expect(normalizeSettings({ dmPolicy: undefined }, FALLBACK).dmPolicy).toBe('everyone')
+  })
+
   it('accepts null or a non-empty device id and nulls junk (issue #400)', () => {
     // Absent or hostile → the documented default: null (the browser default
     // — no deviceId on the capture constraints). null is a VALUE here, the
@@ -386,6 +413,7 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
       callQuality: 'low',
       preferredCameraId: 'cam-device',
       preferredMicId: 'mic-device',
+      dmPolicy: 'contacts',
     }
     expect(normalizeSettings(valid, FALLBACK)).toEqual(valid)
   })
@@ -891,6 +919,19 @@ describe('settings rehydration falls back to safe defaults (issue #29)', () => {
 
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ language: 'fr' }))
     expect((await rehydrate()).settings.language).toBe('auto')
+  })
+
+  it('loads a persisted DM policy and falls back to everyone when it is junk (issue #405)', async () => {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ dmPolicy: 'contacts' }))
+    expect((await rehydrate()).settings.dmPolicy).toBe('contacts')
+
+    // A record written before the field existed (or by hand) stays on the
+    // untouched behavior after an upgrade — nothing is gated silently.
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ theme: 'dark' }))
+    expect((await rehydrate()).settings.dmPolicy).toBe('everyone')
+
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ dmPolicy: 'only-friends' }))
+    expect((await rehydrate()).settings.dmPolicy).toBe('everyone')
   })
 
   it('loads a persisted device preference and nulls junk on the way in (issue #400)', async () => {

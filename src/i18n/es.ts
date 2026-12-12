@@ -217,6 +217,23 @@ export const es: Translations = {
   'settings.shareHistoryHint':
     'Solo si lo activas, quien se una tarde a una sala y lo pida explícitamente puede recibir hasta los últimos 50 mensajes de chat que esta pestaña mantiene en memoria. Nada se guarda ni se envía sin una petición; en las salas con contraseña, los cuerpos viajan re-sellados con la clave de la sala, de modo que solo alguien que la conozca pueda leerlos.',
 
+  /**
+   * Issue #405 (tarea 1) — la compuerta de aceptación de DM, el toggle de la
+   * pestaña Privacidad con la forma del toggle del canal global. La pista
+   * bajo la etiqueta nombra la opción ACTUAL de las dos (`dmPolicyOption*`);
+   * la divulgación extensa es texto de confianza load-bearing (fijado
+   * verbatim en las suites es/pt): qué es un contacto, el descarte
+   * silencioso del primer DM de sala de un desconocido, las respuestas que
+   * siempre fluyen en las conversaciones que tú abriste, el conjunto de
+   * contactos limitado a la sesión (la compuerta se rearma al recargar) y
+   * el consentimiento de solicitudes + los DM manuales intactos.
+   */
+  'settings.dmPolicyLabel': 'Mensajes directos',
+  'settings.dmPolicyOptionEveryone': 'Todos',
+  'settings.dmPolicyOptionContacts': 'Solo contactos verificados y aceptados',
+  'settings.dmPolicyHint':
+    'Con «solo contactos», el primer mensaje directo de un par que comparta una sala contigo se descarta en silencio, a menos que sea un contacto: alguien cuya huella verificaste con la marca ✓, alguien cuya solicitud de contacto aceptaste en esta sesión, o cualquier persona con la que ya tienes una conversación abierta — las respuestas en las conversaciones que tú iniciaste siempre llegan. Los contactos se recuerdan solo durante esta sesión: tras recargar, los primeros mensajes vuelven a bloquearse hasta que tus conversaciones se restablezcan. Las solicitudes del canal global conservan su tarjeta de consentimiento, y los DM manuales no se ven afectados.',
+
   'settings.historyAskLabel': 'Pedir mensajes recientes',
   'settings.historyAskText': '¿Pedir a la sala los últimos mensajes?',
   // Auditoría I2 — el rechazo usa el verbo compartido `common.decline`

@@ -67,6 +67,12 @@ export const DEFAULT_SETTINGS: Settings = {
   // the panic button wipes it with the rest.
   preferredCameraId: null,
   preferredMicId: null,
+  // Issue #405: the DM acceptance gate — 'everyone' is the untouched
+  // behavior (any peer sharing a room can open a room-backed DM cold);
+  // 'contacts' is an explicit, persisted privacy decision, never a silent
+  // default. Rides inside this same record (spec §8.2: no sixth
+  // `gritos:*` key), so the panic button wipes it with the rest.
+  dmPolicy: 'everyone',
 }
 
 export interface SettingsStore {

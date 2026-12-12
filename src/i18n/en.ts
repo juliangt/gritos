@@ -322,6 +322,22 @@ export const en = {
     'Only if you turn it on, whoever joins a room late and explicitly asks for it may receive up to the last 50 chat messages this tab holds in memory. Nothing is stored or sent without a request; in password rooms the bodies travel re-sealed with the room key, so only someone who knows it can read them.',
 
   /**
+   * Issue #405 (task 1) — the DM acceptance gate, the Privacy-tab toggle in
+   * the global-DM toggle's shape. The hint under the label names the CURRENT
+   * option of the two (`dmPolicyOption*`); the long disclosure below is
+   * load-bearing trust copy (pinned verbatim in the es/pt suites): what a
+   * contact is, the silent drop of a stranger's first room-shared DM, the
+   * always-flowing replies inside conversations the user opened, the
+   * session-scoped contact set (the gate re-arms on reload) and the
+   * untouched knock consent + manual DMs.
+   */
+  'settings.dmPolicyLabel': 'Direct messages',
+  'settings.dmPolicyOptionEveryone': 'Everyone',
+  'settings.dmPolicyOptionContacts': 'Only verified & accepted contacts',
+  'settings.dmPolicyHint':
+    'With contacts-only, a first direct message from a peer who shares a room with you is dropped silently unless they are a contact: someone whose fingerprint you verified with the ✓ mark, someone whose knock you accepted this session, or anyone with whom you already have a conversation open — replies in conversations you started always arrive. Contacts are remembered for this session only: after a reload, first messages are blocked again until your conversations are re-established. Knocks on the global channel keep their consent card, and manual DMs are unaffected.',
+
+  /**
    * Issue #102 phase 3 — the in-feed history-request card (empty room feed):
    * one explicit tap asks the room for its recent messages, the other
    * dismisses the offer for this join. Repeated asks are rate-limited by the

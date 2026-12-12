@@ -37,6 +37,18 @@ export type TextSizeChoice = 's' | 'm' | 'l'
  */
 export type ComposerEnterChoice = 'send' | 'newline'
 
+/**
+ * Issue #405 (task 1) — the DM acceptance policy. 'everyone' (the default)
+ * keeps today's behavior: any peer sharing a room can open a room-backed DM
+ * cold. 'contacts' gates that one path: a first room-shared DM from a peer
+ * who is neither an open channel, a TOFU-verified fingerprint nor a
+ * knock-accepted peer of this session is dropped silently (replies in
+ * conversations the user opened always flow; the contact set is
+ * session-scoped and the signal-swarm knock consent + manual DMs are
+ * untouched by the gate).
+ */
+export type DmPolicy = 'everyone' | 'contacts'
+
 export interface Settings {
   /** Join #lobby automatically on start. Default: true */
   autoJoinLobby: boolean
@@ -181,6 +193,15 @@ export interface Settings {
    * the panic button like the rest of the record. Default: null.
    */
   preferredMicId: string | null
+  /**
+   * Issue #405 (task 1) — the DM acceptance gate (see `DmPolicy` above for
+   * the semantics; enforcement lands in task 2 at the DM receive seam).
+   * 'everyone' is the untouched behavior and the documented default; the
+   * stricter 'contacts' is an explicit, persisted privacy decision. Rides
+   * inside `gritos:settings` (spec §8.2: no sixth localStorage key) and is
+   * wiped by the panic button like the rest of the record.
+   */
+  dmPolicy: DmPolicy
 }
 
 export interface Identity {
