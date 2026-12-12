@@ -88,8 +88,19 @@ export interface RoomManagerApi {
    * is not whitelisted or the message id is unknown.
    */
   toggleReaction: (roomId: string, messageId: string, emo: string, to?: string) => boolean
-  /** M3 (RF-04) — encrypts and broadcasts a DM; null when it cannot send. */
-  sendDm: (peerId: string, text: string, ttl?: number) => Promise<boolean>
+  /**
+   * M3 (RF-04) — encrypts and broadcasts a DM; false when it cannot send.
+   * Issue #388 (task 4) — the optional `ttl` (seconds) and the reply opts
+   * `{ replyTo, replyExcerpt, replyAuthor }` thread through to the manager's
+   * sendDm, which stamps the v4 envelope header and mirrors both echo rows.
+   * Pure pass-through, byte-identical wire when absent.
+   */
+  sendDm: (
+    peerId: string,
+    text: string,
+    ttl?: number,
+    opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+  ) => Promise<boolean>
   /** M3 — directed DM typing signal. */
   sendDmTyping: (peerId: string, on: boolean) => void
   /** M3 — opens the DM channel with a peer and focuses it. */
@@ -259,9 +270,16 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     return toggleReaction(roomId, messageId, emo, to)
   }, [])
 
+  // Issue #96/#388 (task 4) — the ttl pick and the reply opts pass through
+  // verbatim (the manager's own docblock owns the stamping/echo contract;
+  // the boolean is the sent-or-not surface the composer needs).
   const dm = useCallback(
-    (peerId: string, text: string, ttl?: number) =>
-      sendDm(peerId, text, ttl).then((envelope) => envelope !== null),
+    (
+      peerId: string,
+      text: string,
+      ttl?: number,
+      opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+    ) => sendDm(peerId, text, ttl, opts).then((envelope) => envelope !== null),
     [],
   )
 

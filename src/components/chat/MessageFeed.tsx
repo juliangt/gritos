@@ -160,6 +160,10 @@ export function MessageFeed(props: {
   // here — once per feed, never per message row.
   const ownNickname = useAppStore((state) => state.identity?.nickname ?? '')
   const mentionCandidates = useMentionCandidates(props.peers)
+  // Issue #388 (task 4) — the id → row index of the in-memory window, for
+  // the quoted context line's resolution (see the MessageItem prop below).
+  // Rebuilt per render like the grouping; the 500-row cap bounds the cost.
+  const quotedById = new Map(props.messages.map((message) => [message.id, message] as const))
 
   const scrollToBottom = useCallback(() => {
     const element = scrollRef.current
@@ -420,6 +424,19 @@ export function MessageFeed(props: {
                   peers={props.peers}
                   mentionCandidates={mentionCandidates}
                   ownNickname={ownNickname}
+                  /* Issue #388 (task 4) — the quoted context line's
+                     resolution: this feed's in-memory window decides whether
+                     a reply row's `replyTo` names a row that is still here.
+                     Rows without `replyTo` get `undefined` (the prop stays
+                     absent — the memo contract is untouched for them); a
+                     reply row gets the resolved row or `null`, so its quote
+                     upgrades to the jump button exactly when the target
+                     arrives and back when the window trims it away. */
+                  quotedOriginal={
+                    message.replyTo !== undefined
+                      ? (quotedById.get(message.replyTo) ?? null)
+                      : undefined
+                  }
                 />
               </Fragment>
             )

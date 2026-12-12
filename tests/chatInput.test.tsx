@@ -30,16 +30,38 @@ import { useUiStore } from '../src/stores/useUiStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 import type { Peer, Room } from '../src/stores/useAppStore'
 
-const { sendChat, sendTyping, sendDm, sendDmTyping } = vi.hoisted(() => ({
+const {
+  sendChat,
+  sendTyping,
+  sendDm,
+  sendDmTyping,
+  sendManualDm,
+  sendManualDmTyping,
+  sendGlobalDm,
+  sendGlobalDmTyping,
+} = vi.hoisted(() => ({
   sendChat: vi.fn(),
   sendTyping: vi.fn(),
   sendDm: vi.fn(async () => true),
   sendDmTyping: vi.fn(),
+  sendManualDm: vi.fn(async () => true),
+  sendManualDmTyping: vi.fn(),
+  sendGlobalDm: vi.fn(async () => true),
+  sendGlobalDmTyping: vi.fn(),
 }))
 
 vi.mock('../src/hooks/useRoomManager', () => ({
   // Stable references: the component's cleanup effects depend on them.
-  useRoomManager: () => ({ sendChat, sendTyping, sendDm, sendDmTyping }),
+  useRoomManager: () => ({
+    sendChat,
+    sendTyping,
+    sendDm,
+    sendDmTyping,
+    sendManualDm,
+    sendManualDmTyping,
+    sendGlobalDm,
+    sendGlobalDmTyping,
+  }),
 }))
 
 // ---------------------------------------------------------------------------
@@ -133,6 +155,10 @@ beforeEach(() => {
   sendTyping.mockClear()
   sendDm.mockClear()
   sendDmTyping.mockClear()
+  sendManualDm.mockClear()
+  sendManualDmTyping.mockClear()
+  sendGlobalDm.mockClear()
+  sendGlobalDmTyping.mockClear()
   sendRoomFileStub.mockClear()
   sendDmFileStub.mockClear()
 })
@@ -2380,5 +2406,114 @@ describe('ChatInput reply send (issue #388, task 3)', () => {
     })
     expect(useUiStore.getState().replyTarget).toBeNull()
     expect(screen.queryByRole('note', { name: /Replying to/ })).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 4) — the DM branches stamp and disarm with the room
+// branch's exact timing: every DM transport's seam (the room-backed sendDm,
+// the manual sendManualDm, the signal sendGlobalDm) takes the three-field
+// opts, and the chip closes on the send attempt in every conversation kind.
+// The no-reply calls keep the byte-identical two/three-argument forms.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput DM reply send (issue #388, task 4)', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+    useUiStore.getState().clearReply()
+  })
+
+  afterEach(() => {
+    if (useUiStore.getState().replyTarget !== null) useUiStore.getState().clearReply()
+  })
+
+  it('an armed reply stamps the three fields on the DM seam and closes the chip', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola dm' })
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true }} />)
+    fireEvent.change(textarea(), { target: { value: 'respuesta dm' } })
+
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(sendDm).toHaveBeenCalledWith('peer-9', 'respuesta dm', undefined, {
+      replyTo: 'm0',
+      replyExcerpt: 'hola dm',
+      replyAuthor: 'luna-cauta',
+    })
+    expect(useUiStore.getState().replyTarget).toBeNull()
+    expect(screen.queryByRole('note', { name: /Replying to/ })).not.toBeInTheDocument()
+  })
+
+  it('a DM send with ttl and an armed reply keeps all four arguments', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true }} />)
+    // Pick a TTL (30 s) before sending (the #349 reveal-then-change mold).
+    pickTtl('30')
+    fireEvent.change(textarea(), { target: { value: 'con todo' } })
+
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(sendDm).toHaveBeenCalledWith('peer-9', 'con todo', 30, {
+      replyTo: 'm0',
+      replyExcerpt: 'hola',
+      replyAuthor: 'luna-cauta',
+    })
+    expect(useUiStore.getState().replyTarget).toBeNull()
+  })
+
+  it('the next DM send after a reply carries no reply fields (disarmed)', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true }} />)
+    fireEvent.change(textarea(), { target: { value: 'con cita' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(sendDm).toHaveBeenCalledTimes(1)
+
+    fireEvent.change(textarea(), { target: { value: 'sin cita' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    // The exact two-argument form — the byte-identical no-reply pin.
+    expect(sendDm).toHaveBeenNthCalledWith(2, 'peer-9', 'sin cita')
+  })
+
+  it('a DM send that refuses the empty text keeps the target armed (draft parity)', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true }} />)
+
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(sendDm).not.toHaveBeenCalled()
+    expect(useUiStore.getState().replyTarget).not.toBeNull()
+  })
+
+  it('the manual-channel branch stamps the fields on sendManualDm (the separate seam, extended identically)', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'zorro-b', excerpt: 'manual' })
+    render(<ChatInput dm={{ peerId: 'manual:abc', available: true, manual: true }} />)
+    fireEvent.change(textarea(), { target: { value: 'respuesta manual' } })
+
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(sendManualDm).toHaveBeenCalledWith('manual:abc', 'respuesta manual', undefined, {
+      replyTo: 'm0',
+      replyExcerpt: 'manual',
+      replyAuthor: 'zorro-b',
+    })
+    expect(sendDm).not.toHaveBeenCalled()
+    expect(useUiStore.getState().replyTarget).toBeNull()
+    expect(screen.queryByRole('note', { name: /Replying to/ })).not.toBeInTheDocument()
+  })
+
+  it('the signal-channel branch stamps the fields on sendGlobalDm', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'zorro-b', excerpt: 'global' })
+    render(<ChatInput dm={{ peerId: 'fp-9', available: true, global: true }} />)
+    fireEvent.change(textarea(), { target: { value: 'respuesta global' } })
+
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(sendGlobalDm).toHaveBeenCalledWith('fp-9', 'respuesta global', undefined, {
+      replyTo: 'm0',
+      replyExcerpt: 'global',
+      replyAuthor: 'zorro-b',
+    })
+    expect(sendDm).not.toHaveBeenCalled()
+    expect(useUiStore.getState().replyTarget).toBeNull()
   })
 })

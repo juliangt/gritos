@@ -1161,6 +1161,18 @@ export const en = {
   'chat.receiptUnconfirmed': 'not confirmed',
   'chat.receiptUnconfirmedAria': 'Sent — not confirmed yet',
 
+  /**
+   * Issue #388 (task 4) — the quoted context line of a reply row
+   * (MessageItem, above the body): `quoteGoTo` is the jump button's
+   * accessible name and tooltip (shown only while the original message is
+   * still in the feed's in-memory window), and `quoteUnavailable` is the
+   * honest fallback line for a reply that lost BOTH its original and its
+   * shipped excerpt — lowercase like the receipts family (copy-style rule
+   * 4), a state description rather than a sentence.
+   */
+  'chat.quoteGoTo': 'Go to the replied message',
+  'chat.quoteUnavailable': 'original message no longer available',
+
   // -------------------------------------------------------------------------
   // feed — system lines, separators and empty states (RF-03/RF-06, §10.4).
   // Local-only lines (mute, separators) are never sent over the wire.

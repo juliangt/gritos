@@ -196,8 +196,14 @@ async function keyFromBSide(peer: FakeRemotePeer, room: FakeTrysteroRoom): Promi
 }
 
 /** Seals a dm envelope from B's side with the shared v2 key, binding the
- * envelope header as AES-GCM additional data (issue #152). */
-async function sealFromB(key: CryptoKey, text: string): Promise<Envelope> {
+ * envelope header as AES-GCM additional data (issue #152). The optional
+ * reply fields ride the header BESIDE the seal (issue #388, task 4 — the
+ * AAD deliberately excludes the quote decoration). */
+async function sealFromB(
+  key: CryptoKey,
+  text: string,
+  reply?: { replyTo: string; replyExcerpt: string; replyAuthor: string },
+): Promise<Envelope> {
   const envelope = createEnvelope({
     from: 'peer-b',
     nick: 'zorro-b',
@@ -210,6 +216,7 @@ async function sealFromB(key: CryptoKey, text: string): Promise<Envelope> {
     iv: '',
     body: '',
     v: DM_PROTOCOL_VERSION,
+    ...(reply !== undefined ? reply : {}),
   })
   const sealed = await encryptDm(key, text, dmHeaderAad(envelope))
   envelope.iv = sealed.iv
@@ -1129,6 +1136,46 @@ describe('DM over the signal swarm (E2EE v2 round trip)', () => {
     const receipt = room.action('receipt').sends[0]
     expect(receipt?.options).toEqual({ target: peer.id })
     expect((receipt?.data as { ids: string[] }).ids).toContain(reply.id)
+  }, 15_000)
+
+  it('sendSignalDm takes the reply opts: the wire envelope and the echo row carry them (issue #388, task 4)', async () => {
+    const { room, peer } = await connectPair()
+
+    expect(
+      await sendSignalDm(peer.fingerprint, 'con cita', undefined, {
+        replyTo: 'id-original',
+        replyExcerpt: 'el texto original',
+        replyAuthor: 'luna-cauta',
+      }),
+    ).toBe(true)
+
+    const wire = room.action('dm').sends[0]?.data as Envelope
+    expect(wire.replyTo).toBe('id-original')
+    expect(wire.replyExcerpt).toBe('el texto original')
+    expect(wire.replyAuthor).toBe('luna-cauta')
+    const echo = useAppStore.getState().dms[canon(peer.fingerprint)]?.messages[0]
+    expect(echo?.replyTo).toBe('id-original')
+    expect(echo?.replyExcerpt).toBe('el texto original')
+    expect(echo?.replyAuthor).toBe('luna-cauta')
+  }, 15_000)
+
+  it('a received dm carrying the reply fields mirrors them onto the channel row (issue #388, task 4)', async () => {
+    const { room, peer, key } = await connectPair()
+
+    const reply = await sealFromB(key, 'con cita', {
+      replyTo: 'id-original',
+      replyExcerpt: 'el texto original',
+      replyAuthor: 'luna-cauta',
+    })
+    room.receive('dm', reply, peer.id)
+    await flushCrypto()
+
+    const row = useAppStore
+      .getState()
+      .dms[canon(peer.fingerprint)]?.messages.find((message) => message.text === 'con cita')
+    expect(row?.replyTo).toBe('id-original')
+    expect(row?.replyExcerpt).toBe('el texto original')
+    expect(row?.replyAuthor).toBe('luna-cauta')
   }, 15_000)
 
   it('typing flows both ways and expires like the room path', async () => {

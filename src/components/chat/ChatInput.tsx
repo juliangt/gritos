@@ -914,8 +914,8 @@ export function ChatInput(props: {
    * canSend gate — a directive's text is never longer than the typed
    * value), the TTL pick rides along, and the mode decides the manager
    * seam. Room sends forward `isAction` so a /me echoes italic locally
-   * (Message.isAction, wire-clean); the DM seams have no opts parameter,
-   * so a DM-mode /me sends the action prose as a normal (plain) DM.
+   * (Message.isAction, wire-clean); the DM seams take no isAction, so a
+   * DM-mode /me sends the action prose as a normal (plain) DM.
    *
    * Issue #388 (task 3) — the armed reply rides the ROOM send: the target's
    * three fields stamp into sendChat's opts (`id` → replyTo, the arm-time
@@ -933,30 +933,41 @@ export function ChatInput(props: {
    * queued case (the manager parks the ALREADY-STAMPED envelope in
    * pendingChats and the queued row keeps its reply fields for task 4's
    * quote), so the disarm happens on the room send attempt unconditionally.
-   * The DM seams carry no reply fields (Task 1's scope is the room path),
-   * so a DM send neither stamps nor disarms — the ✕, Escape and
-   * conversation-switch cancels remain the ways out there.
+   *
+   * Issue #388 (task 4) — the DM branches stamp and disarm with the SAME
+   * timing: every DM transport's seam (the room-backed sendDm, the manual
+   * sendManualDm, the signal sendGlobalDm) now takes the three-field opts
+   * — the manager stamps the v4 header and mirrors the echo row, and a
+   * queued DM echoes now carrying the fields while the flip-time flush
+   * stamps the eventual envelope — so the chip closes on the send attempt
+   * in every conversation kind (the draft-clear parity: the async seal/send
+   * tail never leaves the chip hanging). The no-reply calls keep the exact
+   * two/three-argument byte-identical forms; a reply rides as the fourth
+   * argument (an absent ttl keeps its positional slot).
    */
   const sendText = (text: string, isAction?: true) => {
     const ttl = ttlDraft === '' ? undefined : Number(ttlDraft)
+    // The render-scope subscription read at the send attempt: the plain
+    // send stamps the target as-is, and a directive send — runSlash
+    // resolving after the draft cleared — stamps the SAME submit-time
+    // target (this closure captured it; nothing can re-arm inside the
+    // executor's microtask gap). Shared by every mode branch: the armed
+    // target is conversation-kind-agnostic (the chip already is).
+    const reply = replyTarget
+    const replyOpts =
+      reply !== null
+        ? {
+            replyTo: reply.id,
+            replyExcerpt: reply.excerpt,
+            replyAuthor: reply.authorNick,
+          }
+        : undefined
     if (room !== undefined) {
-      // The render-scope subscription read at the send attempt: the plain
-      // send stamps the target as-is, and a directive send — runSlash
-      // resolving after the draft cleared — stamps the SAME submit-time
-      // target (this closure captured it; nothing can re-arm inside the
-      // executor's microtask gap).
-      const reply = replyTarget
       const opts =
-        isAction === true || reply !== null
+        isAction === true || replyOpts !== undefined
           ? {
               ...(isAction === true ? { isAction: true } : {}),
-              ...(reply !== null
-                ? {
-                    replyTo: reply.id,
-                    replyExcerpt: reply.excerpt,
-                    replyAuthor: reply.authorNick,
-                  }
-                : {}),
+              ...(replyOpts !== undefined ? replyOpts : {}),
             }
           : undefined
       // The no-ttl/no-opts call keeps the two-argument byte-identical form
@@ -968,15 +979,34 @@ export function ChatInput(props: {
       if (reply !== null) clearReply()
     } else if (dm !== undefined && dm.manual === true) {
       // Issue #97 — manual channels route through the manual manager.
-      if (ttl === undefined) void sendManualDm(dm.peerId, text)
-      else void sendManualDm(dm.peerId, text, ttl)
+      if (replyOpts === undefined) {
+        if (ttl === undefined) void sendManualDm(dm.peerId, text)
+        else void sendManualDm(dm.peerId, text, ttl)
+      } else {
+        void sendManualDm(dm.peerId, text, ttl, replyOpts)
+      }
+      // Draft-clear == reply-clear, the room branch's timing.
+      if (reply !== null) clearReply()
     } else if (dm !== undefined && dm.global === true) {
-      // Issue #105 — signal-backed channels route through the signal manager.
-      if (ttl === undefined) void sendGlobalDm(dm.peerId, text)
-      else void sendGlobalDm(dm.peerId, text, ttl)
+      // Issue #105 — signal-backed channels route through the signal
+      // manager; the reply rides exactly like the manual branch above.
+      if (replyOpts === undefined) {
+        if (ttl === undefined) void sendGlobalDm(dm.peerId, text)
+        else void sendGlobalDm(dm.peerId, text, ttl)
+      } else {
+        void sendGlobalDm(dm.peerId, text, ttl, replyOpts)
+      }
+      if (reply !== null) clearReply()
     } else if (dm !== undefined) {
-      if (ttl === undefined) void sendDm(dm.peerId, text)
-      else void sendDm(dm.peerId, text, ttl)
+      // The room-backed DM seam (M3); the reply rides exactly like the
+      // manual branch above.
+      if (replyOpts === undefined) {
+        if (ttl === undefined) void sendDm(dm.peerId, text)
+        else void sendDm(dm.peerId, text, ttl)
+      } else {
+        void sendDm(dm.peerId, text, ttl, replyOpts)
+      }
+      if (reply !== null) clearReply()
     }
   }
 

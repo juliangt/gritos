@@ -823,6 +823,15 @@ export const pt: Translations = {
   'chat.receiptUnconfirmed': 'não confirmada',
   'chat.receiptUnconfirmedAria': 'Enviada — ainda não confirmada',
 
+  // Issue #388 (tarefa 4) — a linha de citação de uma resposta (MessageItem,
+  // acima do corpo): `quoteGoTo` é o nome acessível e o tooltip do botão
+  // que salta para a mensagem original (só enquanto ela seguir na janela do
+  // feed), e `quoteUnavailable` é a linha honesta para uma resposta que
+  // perdeu o original E o seu excerto — em minúsculas, como a família das
+  // confirmações.
+  'chat.quoteGoTo': 'Ir para a mensagem respondida',
+  'chat.quoteUnavailable': 'a mensagem original já não está disponível',
+
   // -------------------------------------------------------------------------
   // feed — system lines, separators and empty states (RF-03/RF-06, §10.4).
   // Local-only lines (mute, separators) never travel over the wire. System

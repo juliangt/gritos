@@ -115,6 +115,40 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
 }
 
 /**
+ * Issue #388 (task 4) — the quoted context line a reply row renders above
+ * its body. `original` is MessageFeed's in-window resolution of the row's
+ * `replyTo` (undefined when the row quotes nothing or the feed did not
+ * resolve — standalone mounts; null when the id is not in the in-memory
+ * window). The original is a valid jump target only when it is a REAL user
+ * row: system lines and failed-decrypt placeholders are never reply
+ * targets (task 2's arming gate mirrored on the render side), so resolving
+ * to one keeps the quote non-interactive.
+ */
+function quoteTargetOf(
+  original: Message | null | undefined,
+): Message | null {
+  if (original === undefined || original === null) return null
+  if (original.kind !== 'user' || original.encrypted === true) return null
+  return original
+}
+
+/**
+ * Issue #388 (task 4) — the quote's excerpt, single-line and capped: the
+ * payload's `replyExcerpt` (the sender's send-time copy — it survives the
+ * original's expiry, the issue's O(1)-rendering decision) with the
+ * resolvable original's text as the field-level-dropped fallback, sliced to
+ * REPLY_EXCERPT_MAX_LENGTH. `truncatedByCap` flags the cap's own cut (an
+ * excerpt AT the cap may have been shortened — the ellipsis below marks it
+ * honestly; an exactly-cap-length original is a benign false positive).
+ */
+function quoteExcerptOf(message: Message, original: Message | null): string | null {
+  const raw = message.replyExcerpt ?? (original !== null ? original.text : undefined)
+  if (raw === undefined) return null
+  const excerpt = raw.slice(0, REPLY_EXCERPT_MAX_LENGTH)
+  return excerpt.length >= REPLY_EXCERPT_MAX_LENGTH ? `${excerpt}…` : excerpt
+}
+
+/**
  * One feed row (spec §10.4). Issue #311 — every user message renders inside
  * a soft, theme-aware bubble: the row's first element carries `data-bubble`
  * and the `--gritos-bubble-*` surface + border pair (`bg-bubble-other` /
@@ -285,6 +319,27 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * reaction/mute/copy imports) that ChatInput's preview chip reads; task 3
  * consumes it at send time.
  *
+ * Issue #388 (task 4) — the quoted context line: a row carrying reply
+ * fields (`replyTo`/`replyExcerpt`/`replyAuthor`, the mirrored envelope
+ * fields) renders a calm, muted header line ABOVE its body, INSIDE the
+ * bubble — ↩ glyph (the shared ReplyIcon), the quoted author's nick
+ * (payload `replyAuthor` first — it survives the original's expiry — with
+ * the resolvable original's `authorNick` as the field-level-dropped
+ * fallback) and a single-line plain-text excerpt capped at
+ * REPLY_EXCERPT_MAX_LENGTH with an ellipsis when the cap did the cutting.
+ * The excerpt is NEVER markdown: plain text nodes only. When the original
+ * is still in the feed's in-memory window (MessageFeed resolves `replyTo`
+ * and passes the row down), the quote is a real button (accessible name
+ * «Go to the replied message») whose click scrolls the original row into
+ * view (the row root carries `data-message-id`, the scroll is a plain
+ * `scrollIntoView` over the feed's scroller semantics); when it is not,
+ * the quote is a non-interactive line — the excerpt IS the content. Only a
+ * reply that lost BOTH the original AND its excerpt (a field-level-dropped
+ * payload) renders the honest fallback line «original message no longer
+ * available». Own rows render the quote identically; system lines
+ * early-return before any of it, and `encrypted` placeholders are excluded
+ * from the resolvable-target set (never reply targets, task 2).
+ *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
  * rendered slightly dimmed (an opacity step, the system lines' muted
@@ -323,6 +378,16 @@ export const MessageItem = memo(function MessageItem(props: {
   peers: readonly Peer[]
   mentionCandidates: readonly string[]
   ownNickname: string
+  /**
+   * Issue #388 (task 4) — MessageFeed's resolution of this row's `replyTo`
+   * against the in-memory window: the original row, `null` when the id is
+   * absent, and `undefined` when there is nothing to resolve (no `replyTo`,
+   * or a standalone mount without the feed). A primitive-presence prop on
+   * purpose: rows without `replyTo` always get `undefined`, so the memo
+   * contract stays untouched for them, and a resolution flip re-renders
+   * exactly the quote rows whose affordance changes.
+   */
+  quotedOriginal?: Message | null
 }) {
   // Issue #98 — bar visibility lives in two orthogonal flags: `hovered`
   // follows the pointer, `pinned` is the click/focus-open state. Hooks run
@@ -482,6 +547,69 @@ export const MessageItem = memo(function MessageItem(props: {
       excerpt: props.message.text.slice(0, REPLY_EXCERPT_MAX_LENGTH),
     })
   }
+
+  // Issue #388 (task 4) — the quoted context line (the derivation the
+  // helpers above keep pure). The quote renders on any user row carrying
+  // reply fields; the resolvable original upgrades it to a jump button.
+  const quotedOriginal = quoteTargetOf(props.quotedOriginal)
+  const quoteNick =
+    props.message.replyAuthor ?? (quotedOriginal !== null ? quotedOriginal.authorNick : undefined)
+  const quoteExcerpt = quoteExcerptOf(props.message, quotedOriginal)
+  // The same honest gate as the Reply affordance above: a failed-decrypt
+  // placeholder never renders a quote (the 🔒 row has no quoted context to
+  // show), and system lines never reach this code (the early return).
+  const quoteOffered =
+    props.message.encrypted !== true &&
+    (props.message.replyTo !== undefined || props.message.replyExcerpt !== undefined)
+  // The jump: scroll the ORIGINAL row into view. The row root carries
+  // `data-message-id` (the only DOM anchor the feed rows expose), so the
+  // feed's scroller semantics decide the rest — a plain scrollIntoView.
+  const goToQuotedOriginal = () => {
+    if (props.message.replyTo === undefined) return
+    document
+      .querySelector(`[data-message-id="${CSS.escape(props.message.replyTo)}"]`)
+      ?.scrollIntoView({ block: 'center' })
+  }
+  const quoteLine =
+    quoteOffered &&
+    (quoteExcerpt !== null ? (
+      quotedOriginal !== null ? (
+        /* Resolvable original: a real button — the a11y name is the
+           action («Go to the replied message»), the visible content is
+           the quote itself. Calm and muted, inside the bubble's top; the
+           single-line excerpt truncates via CSS too (a narrow bubble). */
+        <button
+          type="button"
+          aria-label={t('chat.quoteGoTo')}
+          title={t('chat.quoteGoTo')}
+          onClick={goToQuotedOriginal}
+          className="mb-1 flex w-full min-w-0 items-center gap-1 border-l-2 border-border pl-2 text-left text-xs text-muted hover:text-text"
+        >
+          <ReplyIcon size={12} className="shrink-0" />
+          {quoteNick !== undefined && (
+            <span className="shrink-0 font-medium">{quoteNick}</span>
+          )}
+          <span className="min-w-0 flex-1 truncate">{quoteExcerpt}</span>
+        </button>
+      ) : (
+        /* Unresolvable original WITH an excerpt: the excerpt IS the
+           content — the same line, non-interactive. */
+        <span className="mb-1 flex w-full min-w-0 items-center gap-1 border-l-2 border-border pl-2 text-xs text-muted">
+          <ReplyIcon size={12} className="shrink-0" />
+          {quoteNick !== undefined && (
+            <span className="shrink-0 font-medium">{quoteNick}</span>
+          )}
+          <span className="min-w-0 flex-1 truncate">{quoteExcerpt}</span>
+        </span>
+      )
+    ) : (
+      /* No excerpt AND unresolvable (a field-level-dropped reply): the
+         honest fallback line, non-interactive like its sibling above. */
+      <span className="mb-1 flex w-full min-w-0 items-center gap-1 border-l-2 border-border pl-2 text-xs text-muted">
+        <ReplyIcon size={12} className="shrink-0" />
+        {t('chat.quoteUnavailable')}
+      </span>
+    ))
 
   // Audit D4 — the row chrome that BOTH row shapes render, extracted once:
   // other-author rows keep every piece on the author line, own rows carry
@@ -761,6 +889,12 @@ export const MessageItem = memo(function MessageItem(props: {
   return (
     <div
       ref={rowRef}
+      // Issue #388 (task 4) — the quote button's scroll target anchor: the
+      // row's only DOM address, resolved by the original's message id (a
+      // UUID — unique across conversations, so the document-level query
+      // cannot cross feeds). System lines carry no anchor: they are never
+      // reply targets, and a rogue `replyTo` naming one simply no-ops.
+      data-message-id={props.message.id}
       className={`group relative flex flex-col ${own ? 'items-end' : 'items-start'}${
         props.message.recovered === true ? ' opacity-70' : ''
       }${props.grouped ? ' -mt-0.5' : ''}`}
@@ -829,6 +963,11 @@ export const MessageItem = memo(function MessageItem(props: {
             {touchTrigger}
           </div>
         )}
+        {/* Issue #388 (task 4) — the quoted context line rides INSIDE the
+            bubble's top, above the body, on BOTH row shapes (own rows
+            render it identically — the issue's contract). It never renders
+            on system lines (the early return above) or placeholders. */}
+        {quoteLine}
         {bodyContent}
         {own && (
           /* Audit D4 — the own row's trailing meta: HH:MM + the ✓/✓✓
