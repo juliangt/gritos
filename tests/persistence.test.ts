@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import './dom-setup'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import spec from '../docs/spec.md?raw'
 import { IDENTITY_STORAGE_KEY, loadIdentity, persistIdentity } from '../src/lib/crypto/identity'
 import {
   loadRecentRooms,
@@ -188,5 +189,22 @@ describe('UI state persistence (§8.2 gritos:ui)', () => {
     expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
       sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
     })
+  })
+
+  it('spec §8.1 documents the panic chain as a memory-only session seam (issue #394, task 3)', () => {
+    // The docs mirror of this describe: §8.1's trailing-paragraph mold
+    // (state that lives in NEITHER AppState NOR a persistence key) names
+    // the `panicStage` chain, the no-sixth-key fact and the two-door
+    // design, while §8.2's key table stays untouched at five keys.
+    expect(spec).toContain(
+      "**The ui store's session seams (issues #99, #386, #396, #394): the shell's dialog state lives in a second Zustand store and NEVER persists.**",
+    )
+    expect(spec).toContain("`panicStage: 'confirm' | 'final' | null`")
+    expect(spec).toContain('partialize` persists exactly one field, `sidebarCollapsed`')
+    expect(spec).toContain('It introduces no sixth `gritos:*` key')
+    expect(spec).toContain('two doors and one ritual')
+    expect(spec).toContain('the wipe itself still requires BOTH explicit confirms')
+    const storageKeyRows = spec.match(/^\| `gritos:/gm) ?? []
+    expect(storageKeyRows).toHaveLength(5)
   })
 })

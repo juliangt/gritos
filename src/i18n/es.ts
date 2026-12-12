@@ -1168,7 +1168,10 @@ export const es: Translations = {
    * documenta la capa de navegación (barra lateral, cambiador rápido,
    * circular salas). Las combinaciones de teclas son texto literal en ambas
    * locales (el precedente de `chat.toggleSidebarTitle`: el nombre de una
-   * tecla no es prosa); solo las descripciones se traducen.
+   * tecla no es prosa); solo las descripciones se traducen. El issue #394
+   * añade la combinación de pánico como cuarta fila: su descripción lleva
+   * la propiedad de seguridad — el atajo solo ABRE la cadena de doble
+   * confirmación; el borrado en sí sigue requiriendo ambas confirmaciones.
    */
   'slash.helpShortcutsTitle': 'Atajos de teclado',
   'slash.shortcutSidebarKey': 'Ctrl/Cmd+B',
@@ -1178,6 +1181,9 @@ export const es: Translations = {
     'Abrir el cambiador rápido y saltar a cualquier sala o mensaje directo abierto',
   'slash.shortcutCycleKey': 'Alt+↑/↓',
   'slash.shortcutCycleDesc': 'Circular entre tus salas abiertas',
+  'slash.shortcutPanicKey': 'Ctrl/Cmd+Shift+P',
+  'slash.shortcutPanicDesc':
+    'Abrir la doble confirmación de «Borrarlo todo y salir» — el borrado en sí sigue requiriendo ambas confirmaciones',
 
   'slash.clearDialogTitle': 'Borrar el historial local',
   'slash.clearDialogBody':

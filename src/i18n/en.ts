@@ -1525,6 +1525,9 @@ export const en = {
    * navigation layer (sidebar toggle, quick switcher, room cycling). The key
    * combos are literal chrome in both locales (the `chat.toggleSidebarTitle`
    * precedent — a key name is not prose); only the descriptions translate.
+   * Issue #394 adds the panic combo as a fourth row: its description carries
+   * the safety property — the shortcut only OPENS the double-confirmation
+   * chain, the wipe itself still requires both explicit confirms.
    */
   'slash.helpShortcutsTitle': 'Keyboard shortcuts',
   'slash.shortcutSidebarKey': 'Ctrl/Cmd+B',
@@ -1534,6 +1537,9 @@ export const en = {
     'Open the quick switcher and jump to any open room or direct message',
   'slash.shortcutCycleKey': 'Alt+↑/↓',
   'slash.shortcutCycleDesc': 'Cycle through your open rooms',
+  'slash.shortcutPanicKey': 'Ctrl/Cmd+Shift+P',
+  'slash.shortcutPanicDesc':
+    "Open the panic wipe's double-confirmation chain — the wipe itself still requires both confirms",
 
   /** /clear — ConfirmDialog: what is (and is not) destroyed. */
   'slash.clearDialogTitle': 'Clear local history',

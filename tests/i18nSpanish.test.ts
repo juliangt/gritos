@@ -85,6 +85,18 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     )
   })
 
+  it('pins the panic combo row of the /help shortcuts block (issue #394)', () => {
+    // The combo is literal chrome in both locales; the es description quotes
+    // the wipe button verbatim and carries the safety property: the shortcut
+    // only opens the confirmation chain — el borrado en sí sigue
+    // requiriendo ambas confirmaciones.
+    expect(es['slash.shortcutPanicKey']).toBe('Ctrl/Cmd+Shift+P')
+    expect(es['slash.shortcutPanicDesc']).toBe(
+      'Abrir la doble confirmación de «Borrarlo todo y salir» — el borrado en sí sigue requiriendo ambas confirmaciones',
+    )
+    expect(es['slash.shortcutPanicDesc']).toContain(es['panic.buttonLabel'])
+  })
+
   it('pins the TOFU fingerprint-change warning (#22)', () => {
     expect(es['dm.keyChangedWarning']).toBe('⚠ La huella cambió desde tu última verificación')
     expect(es['dm.keyChangedHint']).toBe(

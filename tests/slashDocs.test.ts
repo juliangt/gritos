@@ -23,6 +23,11 @@ import { SLASH_COMMANDS } from '../src/lib/slashCommands'
  *     documented with its usage in the spec entry and named in the features reference
  *     bullet, so adding a command without documenting it fails here.
  *
+ * The suite also pins the later additions that ride the same docs surfaces:
+ * the panic-combo row (issue #394) in the features reference's audit-E3
+ * "Keyboard shortcuts" bullet — combo literal, the safety-property phrase
+ * and the held-key repeat guard — plus its manual QA matrix.
+ *
  * All three files are read through vite's `?raw` transform (no `node:fs` —
  * the project deliberately ships no Node types), so the assertions run
  * against the exact bytes on disk.
@@ -85,6 +90,22 @@ describe('slash commands documentation (issue #99)', () => {
     expect(qaChecklist.match(/QA-99-\d+/g) ?? []).toHaveLength(12)
     for (let n = 1; n <= 12; n += 1) {
       expect(qaChecklist).toContain(`QA-99-${n}`)
+    }
+  })
+
+  it('documents the panic hotkey in the audit-E3 shortcuts bullet and ships its QA rows (issue #394)', () => {
+    // The Keyboard shortcuts bullet carries the combo literal, the required
+    // safety-property sentence (the shortcut is a door to the ritual, never
+    // a replacement) and the held-key repeat guard — dense house voice.
+    expect(features).toContain('`Ctrl/Cmd+Shift+P`')
+    expect(features).toContain('opens the double-confirmed panic wipe from anywhere')
+    expect(features).toContain('the wipe itself still requires both explicit confirmations')
+    expect(features).toContain('the shortcut is a door to the ritual, never a replacement')
+    expect(features).toContain('A held-key auto-repeat opens nothing')
+    // The manual matrix ships: combo reach + safety property.
+    expect(qaChecklist).toContain('## Panic hotkey (issue #394)')
+    for (let n = 1; n <= 2; n += 1) {
+      expect(qaChecklist).toContain(`QA-394-${n}`)
     }
   })
 })
