@@ -211,7 +211,8 @@ describe('migrated builders resolve the exact legacy strings (en)', () => {
   })
 
   it('resolves every slash help row live through its getter', () => {
-    expect(SLASH_COMMANDS.length).toBe(8)
+    // Nine verbs: the v1 set (issue #99) plus /topic (issue #389, task 3).
+    expect(SLASH_COMMANDS.length).toBe(9)
     for (const def of SLASH_COMMANDS) {
       expect(def.help).toBe(t(`slash.${def.verb}Help` as keyof typeof en))
       expect(def.help).not.toHaveLength(0)
@@ -222,6 +223,7 @@ describe('migrated builders resolve the exact legacy strings (en)', () => {
     )
     // usage/verb stay literal English (protocol grammar) in both locales.
     expect(SLASH_COMMANDS[0]?.usage).toBe('/nick <name>')
+    expect(SLASH_COMMANDS[4]?.usage).toBe('/topic <text…>')
   })
 
   it('keeps the slash feedback lines', () => {

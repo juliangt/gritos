@@ -1658,6 +1658,8 @@ export const en = {
   /** /dm error: several peers share the nickname; the peer list disambiguates. */
   'slash.dmAmbiguous':
     'Several peers are named "{nickname}": open the conversation from the peer list.',
+  /** /topic error: the topic exceeds the wire cap (TOPIC_MAX_LENGTH) after trim (issue #389). */
+  'slash.topicTooLong': 'The topic is too long (200 characters max).',
 
   /**
    * 'Usage: /nick <name>' — prefix for arity and validation error lines. The
@@ -1677,6 +1679,8 @@ export const en = {
   'slash.roomHelp': 'Joins a room by its name (normalized to lowercase with hyphens).',
   'slash.dmHelp': 'Opens an encrypted direct conversation with a peer.',
   'slash.meHelp': 'Sends an action: rendered in italics as "* nickname action".',
+  'slash.topicHelp':
+    'Sets the topic line shown in the room header (200 characters max); run it with no text to clear it.',
   'slash.roomsHelp': 'Lists the active rooms and their unread counts.',
   'slash.clearHelp': 'Clears the local history of this room (your browser only).',
   'slash.leaveHelp': 'Leaves the active room.',

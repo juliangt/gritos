@@ -1170,6 +1170,9 @@ export const pt: Translations = {
   'slash.dmPeerNotFound': 'Ninguém entre seus pares se chama "{nickname}".',
   'slash.dmAmbiguous':
     'Vários pares se chamam "{nickname}": abra a conversa pela lista de pares.',
+  // Número 389 — erro de /topic: o tópico excede o limite do protocolo
+  // (TOPIC_MAX_LENGTH) após remover os espaços das pontas.
+  'slash.topicTooLong': 'O tópico é longo demais (200 caracteres no máximo).',
 
   'slash.usageLine': 'Uso: {usage}',
   'slash.errorWithUsage': '{error} {usage}',
@@ -1182,6 +1185,8 @@ export const pt: Translations = {
   'slash.roomHelp': 'Entra em uma sala pelo nome (normalizado para minúsculas com hífens).',
   'slash.dmHelp': 'Abre uma conversa direta criptografada com um par.',
   'slash.meHelp': 'Envia uma ação: exibida em itálico como "* apelido ação".',
+  'slash.topicHelp':
+    'Define a linha de tópico exibida no cabeçalho da sala (200 caracteres no máximo); execute sem texto para limpá-la.',
   'slash.roomsHelp': 'Lista as salas ativas e o número de mensagens não lidas de cada uma.',
   'slash.clearHelp': 'Limpa o histórico local desta sala (apenas o seu navegador).',
   'slash.leaveHelp': 'Sai da sala ativa.',

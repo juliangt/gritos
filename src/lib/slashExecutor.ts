@@ -14,7 +14,12 @@
  * forwards to sendChat so the LOCAL echo renders as the italic
  * "*nick action*" row (Message.isAction, memory-only; the wire envelope is
  * byte-identical, so peers see plain text — the documented asymmetry of the
- * no-protocol-change rendering convention).
+ * no-protocol-change rendering convention). Issue #389's /topic is the one
+ * deliberate store exception: its local fold is a DIRECT guarded
+ * `setRoomTopic` write in the dispatch (deterministic, headless — the same
+ * fold the wire receive path applies), while the broadcast rides the
+ * `sendRoomTopic` context seam, so the local-set → broadcast ordering stays
+ * visible in one place and last write wins.
  *
  * ERROR/FEEDBACK MODEL: every local line goes through
  * `ctx.appendSystemLine` (the issue-#95 mute-line pattern: a local system
@@ -35,7 +40,8 @@
  * the popover flow, triggered exactly when the password is actually needed.
  */
 
-import { joinRoom, leaveRoom, openDmChannel, setNickname } from './p2p/roomManager'
+import { joinRoom, leaveRoom, openDmChannel, sendRoomTopic, setNickname } from './p2p/roomManager'
+import { TOPIC_MAX_LENGTH } from './p2p/protocol'
 import { t } from '../i18n/index'
 import {
   activeRoomsLine,
@@ -96,6 +102,19 @@ export interface SlashExecutorContext {
   requestClearConfirmation(): void
   /** Leaves a room — the same manager path the sidebar menu action uses. */
   leaveRoom(roomId: string): void
+  /**
+   * Issue #389 (task 3) — broadcasts the session room topic to the swarm
+   * (`null` clears), the manager's fire-and-forget safeSend path (the
+   * sendTyping mold: best-effort scalar, no resend, no receipt). The LOCAL
+   * fold is deliberately NOT part of the seam — the executor writes the
+   * store directly (the guarded `setRoomTopic`, last write wins, the local
+   * author included) so the local-set → broadcast ordering stays visible in
+   * one place and tests can assert the real store write against a fake
+   * seam. Required (not optional): every existing construction site is
+   * updated — strict TS makes a missed site a compile error, which beats an
+   * optional seam's silent no-op hiding a wiring drift in production.
+   */
+  sendRoomTopic(roomId: string, topic: string | null): void
   /** Opens the /help overlay. */
   openHelp(): void
 }
@@ -199,6 +218,44 @@ export async function executeSlashCommand(
       // action text as a normal chat envelope and forwards isAction so the
       // LOCAL echo renders italic (see module docblock).
       return { type: 'send-chat', text: result.action, isAction: true }
+    case 'topic': {
+      // Issue #389 (task 3) — a room-scoped command with the /clear//leave
+      // guard: in a DM (or with no focused view) it refuses with the same
+      // local line — nothing sent, no store write.
+      const room = ctx.activeRoom()
+      if (room === null) {
+        ctx.appendSystemLine(t('slash.noActiveRoom'))
+        return { type: 'none' }
+      }
+      // The wire validator's own rules, mirrored (parseTopic): trim, then
+      // the TOPIC_MAX_LENGTH cap measured AFTER trim — oversized prints an
+      // inline error line and NOTHING happens (no store write, no send; a
+      // truncated topic would show peers a different one than the author
+      // typed). The parser already end-trimmed, so an empty rest here is
+      // the explicit CLEAR — the wire payload's `null` path (an empty
+      // string is never broadcast, mirroring the honest-sender rule).
+      const topic = result.topic.trim()
+      if (topic.length > TOPIC_MAX_LENGTH) {
+        ctx.appendSystemLine(
+          t('slash.errorWithUsage', {
+            error: t('slash.topicTooLong'),
+            usage: slashUsageText('topic'),
+          }),
+        )
+        return { type: 'none' }
+      }
+      const payload = topic === '' ? null : topic
+      // Local fold FIRST, then the broadcast: the guarded store write is
+      // last-write-wins with the local author included, so the author's
+      // header updates immediately (a peer topic landing after this one
+      // wins by simple arrival order). The fold is a DIRECT store write —
+      // deterministic and headless, like the wire receive path's fold —
+      // while the broadcast rides the context seam (the manager's
+      // safeSend discipline).
+      useAppStore.getState().setRoomTopic(room.id, payload)
+      ctx.sendRoomTopic(room.id, payload)
+      return { type: 'none' }
+    }
     case 'rooms':
       ctx.appendSystemLine(activeRoomsLine(ctx.activeRooms()))
       return { type: 'none' }
@@ -325,6 +382,7 @@ export function createSlashExecutorContext(): SlashExecutorContext {
     leaveRoom: (roomId) => {
       void leaveRoom(roomId)
     },
+    sendRoomTopic: sendRoomTopic,
     openHelp: () => useUiStore.getState().openHelp(),
   }
 }

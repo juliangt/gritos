@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeRoomName } from '../src/lib/p2p/roomManager'
+import { TOPIC_MAX_LENGTH } from '../src/lib/p2p/protocol'
 import {
   getSlashCommandDef,
   parseSlashCommand,
@@ -271,6 +272,49 @@ describe('parseSlashCommand — /dm', () => {
   })
 })
 
+describe('parseSlashCommand — /topic (issue #389, task 3)', () => {
+  it('carries the rest of the line; the EMPTY rest is the valid CLEAR payload', () => {
+    expect(parseSlashCommand('/topic hola mundo')).toEqual({
+      kind: 'command',
+      verb: 'topic',
+      topic: 'hola mundo',
+    })
+    // Unlike /me, no missing-arg error: clearing is the explicit empty rest
+    // (the wire action's `null` path, resolved by the executor).
+    expect(parseSlashCommand('/topic')).toEqual({ kind: 'command', verb: 'topic', topic: '' })
+    expect(parseSlashCommand('/topic   ')).toEqual({ kind: 'command', verb: 'topic', topic: '' })
+  })
+
+  it('trims the ends and preserves internal whitespace like /me', () => {
+    expect(parseSlashCommand('/topic   salto   alto   ')).toEqual({
+      kind: 'command',
+      verb: 'topic',
+      topic: 'salto   alto',
+    })
+    expect(parseSlashCommand('/topic  corre\tentre\ttejas')).toEqual({
+      kind: 'command',
+      verb: 'topic',
+      topic: 'corre\tentre\ttejas',
+    })
+  })
+
+  it('does NOT enforce the length cap at parse level — the executor owns it', () => {
+    // The grammar passes any rest through; the wire cap (TOPIC_MAX_LENGTH,
+    // measured after trim) is the executor's validated send, so the parser
+    // rejecting it here would desync the two layers' single source of truth.
+    const oversize = 'a'.repeat(TOPIC_MAX_LENGTH + 1)
+    expect(parseSlashCommand(`/topic ${oversize}`)).toEqual({
+      kind: 'command',
+      verb: 'topic',
+      topic: oversize,
+    })
+  })
+
+  it('stays lowercase-only: /TOPIC is an unknown verb (the table\'s normalization)', () => {
+    expect(parseSlashCommand('/TOPIC hola')).toEqual({ kind: 'unknown', verb: 'TOPIC' })
+  })
+})
+
 describe('SLASH_COMMANDS table', () => {
   it('holds exactly the v1 set with unique verbs', () => {
     expect(SLASH_COMMANDS.map((def) => def.verb)).toEqual([
@@ -278,6 +322,7 @@ describe('SLASH_COMMANDS table', () => {
       'room',
       'dm',
       'me',
+      'topic',
       'rooms',
       'clear',
       'leave',
@@ -300,6 +345,7 @@ describe('SLASH_COMMANDS table', () => {
       room: 'value',
       dm: 'value',
       me: 'rest',
+      topic: 'rest',
       rooms: 'none',
       clear: 'none',
       leave: 'none',
@@ -309,8 +355,10 @@ describe('SLASH_COMMANDS table', () => {
 
   it('exposes lookup and usage text helpers for the executor', () => {
     expect(getSlashCommandDef('nick')?.usage).toBe('/nick <name>')
+    expect(getSlashCommandDef('topic')?.usage).toBe('/topic <text…>')
     expect(getSlashCommandDef('nope')).toBeUndefined()
     expect(slashUsageText('room')).toBe('Usage: /room <name>')
     expect(slashUsageText('leave')).toBe('Usage: /leave')
+    expect(slashUsageText('topic')).toBe('Usage: /topic <text…>')
   })
 })

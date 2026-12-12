@@ -3540,6 +3540,22 @@ export function sendTyping(roomId: string, on: boolean): void {
   safeSend(connection.actions.typing, { on } satisfies TypingPayload)
 }
 
+/**
+ * Issue #389 (task 3) — the /topic command's outgoing half: broadcasts one
+ * `topic` payload to the room's swarm (`null` clears), riding the same
+ * fire-and-forget safeSend discipline as `sendTyping` — a topic, like a
+ * typing flag, is a best-effort scalar (last write wins, no resend engine,
+ * no receipt) and an unknown roomId is a silent no-op, never an error. The
+ * LOCAL fold is NOT here: the executor's store write keeps the author's
+ * header immediate and makes the local-set → broadcast ordering visible in
+ * one place.
+ */
+export function sendRoomTopic(roomId: string, topic: string | null): void {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return
+  safeSend(connection.actions.topic, { topic } satisfies TopicPayload)
+}
+
 // ---------------------------------------------------------------------------
 // DM path (RF-04, §9.2)
 // ---------------------------------------------------------------------------
