@@ -179,7 +179,7 @@ export const pt: Translations = {
   'settings.turnCredentialMemoryHint':
     'As credenciais TURN ficam apenas na memória e se perdem quando a aba é fechada.',
   'settings.turnCredentialAtRestNote':
-    'As credenciais TURN são armazenadas sem criptografia neste navegador. Elas são configuradas na aba Rede; desative lá «Lembrar as credenciais TURN neste navegador» para que existam apenas na memória da sessão.',
+    'As credenciais TURN são armazenadas sem criptografia neste navegador. Elas são configuradas na aba Rede; desative lá a opção «Lembrar as credenciais TURN neste navegador» para que permaneçam apenas na memória da sessão.',
 
   'settings.p2pDisclosure':
     'As conexões são P2P: quem compartilhar uma sala com você pode ver seu endereço IP.',
@@ -1021,7 +1021,7 @@ export const pt: Translations = {
   'sidebar.sealedMetadataNote':
     'Uma sala selada não é oculta: quem tem o link (ou adivinha o nome) vê seu apelido, quando você entra ou sai, quando você digita e seu endereço IP — apenas as mensagens, os arquivos e o histórico recuperado permanecem selados.',
   'sidebar.sealedShareCaveat':
-    'O link não contém senha: quem abri-lo terá que digitar a senha da sala para ler as mensagens.',
+    'O link não contém senha: quem o abrir terá que digitar a senha da sala para ler as mensagens.',
 
   // Auditoria E7 (RF-02) — ao alcançar o limite de salas ativas, o popover
   // oferece a troca em um só passo abaixo do aviso: a linha de ajuda nomeia
