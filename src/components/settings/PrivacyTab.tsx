@@ -89,8 +89,15 @@ function PrivacySection(props: {
  * multi-line disclosures (the §9.5 global-DM exposure, the history-gossip
  * consent, the P2P IP note, the at-rest storage notes, the mute-list rules)
  * collapse; short one-line hints stay visible on their controls.
+ *
+ * Issue #411 — the summary no longer reads as a bare "Read more": every
+ * disclosure carries a short `topicKey` naming what it expands ("Read
+ * more: TURN credentials on this device"), so adjacent collapsed rows are
+ * distinguishable — and their purpose readable — BEFORE opening. The AT
+ * name rides the same text (the summary's accessible name is the whole
+ * line), so screen-reader users get the topic for free too.
  */
-function Disclosure(props: { noteKey: TranslationKey }) {
+function Disclosure(props: { topicKey: TranslationKey; noteKey: TranslationKey }) {
   const t = useT()
   return (
     <details className="group text-xs text-muted">
@@ -98,7 +105,9 @@ function Disclosure(props: { noteKey: TranslationKey }) {
         <span aria-hidden="true" className="group-open:rotate-90">
           ▸
         </span>
-        {t('settings.readMore')}
+        <span>
+          {t('settings.readMore')}: {t(props.topicKey)}
+        </span>
       </summary>
       <p className="mt-1">{t(props.noteKey)}</p>
     </details>
@@ -278,7 +287,7 @@ export function PrivacyTab() {
           <p className="text-xs text-muted">{t('settings.emptyMutedPeers')}</p>
         ) : (
           <>
-            <Disclosure noteKey="settings.mutedPeersHint" />
+            <Disclosure topicKey="settings.disclosureMutedRules" noteKey="settings.mutedPeersHint" />
             <ul className="flex flex-col gap-1">
               {settings.mutedFingerprints.map((fingerprint) => {
                 const nickname = getMutedNickname(fingerprint)
@@ -318,7 +327,7 @@ export function PrivacyTab() {
             checked={settings.shareHistory}
             onChange={(shareHistory) => setSettings({ shareHistory })}
           />
-          <Disclosure noteKey="settings.shareHistoryHint" />
+          <Disclosure topicKey="settings.disclosureHistoryShare" noteKey="settings.shareHistoryHint" />
         </div>
 
         {/* Issue #105 (spec §12.5) — the global-DM opt-in: flipping the
@@ -333,7 +342,7 @@ export function PrivacyTab() {
             checked={settings.globalDm}
             onChange={(globalDm) => setSettings({ globalDm })}
           />
-          <Disclosure noteKey="contact.toggleHint" />
+          <Disclosure topicKey="settings.disclosureGlobalDm" noteKey="contact.toggleHint" />
         </div>
 
         {/* Issue #405 (task 1) — the DM acceptance gate, in the global-DM
@@ -358,11 +367,11 @@ export function PrivacyTab() {
               setSettings({ dmPolicy: contactsOnly ? 'contacts' : 'everyone' })
             }
           />
-          <Disclosure noteKey="settings.dmPolicyHint" />
+          <Disclosure topicKey="settings.disclosureDmPolicy" noteKey="settings.dmPolicyHint" />
         </div>
 
         {/* Issue #35 — P2P transparency: what room peers (and trackers) see. */}
-        <Disclosure noteKey="settings.p2pIpExposureNote" />
+        <Disclosure topicKey="settings.disclosureP2pIp" noteKey="settings.p2pIpExposureNote" />
       </PrivacySection>
 
       {/* Audit F1 — Data on this device: what the app persists locally.
@@ -376,10 +385,16 @@ export function PrivacyTab() {
         />
         {/* Issue #30 — TURN credentials at rest (the note points at the
             Network-tab toggle that keeps them memory-only). */}
-        <Disclosure noteKey="settings.turnCredentialAtRestNote" />
+        <Disclosure
+          topicKey="settings.disclosureTurnAtRest"
+          noteKey="settings.turnCredentialAtRestNote"
+        />
         <div className="flex flex-col gap-1">
           {/* Issue #24 — the wrapped identity key at rest. */}
-          <Disclosure noteKey="settings.identityKeyAtRestNote" />
+          <Disclosure
+            topicKey="settings.disclosureIdentityAtRest"
+            noteKey="settings.identityKeyAtRestNote"
+          />
           {/* Issue #155 — the degraded-storage notice: rendered only while
               the persisted record actually holds the private key
               unencrypted (a transient vault failure wrote it, and the vault
@@ -425,7 +440,10 @@ export function PrivacyTab() {
             reloads so every peer sees a fresh transport identity. Its long
             note collapses behind Read more (audit F1). */}
         <div className="flex flex-col gap-1">
-          <Disclosure noteKey="settings.transportIdentityNote" />
+          <Disclosure
+            topicKey="settings.disclosureTransportReset"
+            noteKey="settings.transportIdentityNote"
+          />
           {/* Audit H5 — same D17 busy idiom: the button stays disabled with
               the state label until the record clears and the reload fires. */}
           <button
