@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { pt } from '../src/i18n/pt'
 import { getLocale, setLocale, t, tPlural } from '../src/i18n/index'
 import { connectionStatusText } from '../src/stores/useAppStore'
 import {
@@ -65,8 +66,9 @@ afterEach(() => {
 })
 
 describe('dictionary parity and seed shape', () => {
-  it('mirrors every en key in es (compile contract, made visible)', () => {
+  it('mirrors every en key in es and pt (compile contract, made visible)', () => {
     expect(Object.keys(es).sort()).toEqual(Object.keys(en).sort())
+    expect(Object.keys(pt).sort()).toEqual(Object.keys(en).sort())
   })
 
   it('migrated the copy at scale (the dictionaries are no longer the seed)', () => {

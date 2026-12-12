@@ -170,9 +170,10 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     // browser language). Same enum pass as `theme`.
     expect(DEFAULT_SETTINGS.language).toBe('auto')
     expect(normalizeSettings({}, FALLBACK).language).toBe('auto')
-    // The three valid values survive verbatim.
+    // The valid values survive verbatim ('pt' joins with issue #393).
     expect(normalizeSettings({ language: 'en' }, FALLBACK).language).toBe('en')
     expect(normalizeSettings({ language: 'es' }, FALLBACK).language).toBe('es')
+    expect(normalizeSettings({ language: 'pt' }, FALLBACK).language).toBe('pt')
     expect(normalizeSettings({ language: 'auto' }, FALLBACK).language).toBe('auto')
     // Anything else — unknown string, wrong type — falls back.
     expect(normalizeSettings({ language: 'fr' }, FALLBACK).language).toBe('auto')

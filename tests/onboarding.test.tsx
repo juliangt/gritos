@@ -124,6 +124,7 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
       'Auto',
       'English',
       'Español',
+      'Português',
     ])
     expect([...theme.options].map((option) => option.textContent)).toEqual([
       'Light',

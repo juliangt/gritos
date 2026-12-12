@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { en, type TranslationKey } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { pt } from '../src/i18n/pt'
 import { NICKNAME_ADJECTIVES, NICKNAME_NOUNS } from '../src/lib/nickname'
 
 /**
@@ -18,12 +19,15 @@ import { NICKNAME_ADJECTIVES, NICKNAME_NOUNS } from '../src/lib/nickname'
  *     opt-in is «activación voluntaria»), with a dictionary-wide ban on
  *     the rejected mistranslations,
  *  3. the FROZEN fragments (the 'gritos — ' prefix, the 'zorro-bravo'
- *     example) and the per-key `{placeholder}` token set — Spanish may
- *     reflow word order, never lose or retokenize a placeholder,
+ *     example) and the per-key `{placeholder}` token set — a locale may
+ *     reflow word order, never lose or retokenize a placeholder (the
+ *     token sweep runs over EVERY shipped dictionary: en/es/pt, issue
+ *     #393),
  *  4. register consistency: tuteo everywhere, no vosotros forms.
  *
- * The en↔es key parity and the runtime call-time liveness stay pinned by
- * tests/i18nCopy.test.ts; this file only judges the Spanish side.
+ * The en↔es↔pt key parity is compile-enforced by `Translations` (and made
+ * visible by tests/i18nCopy.test.ts); this file only judges the Spanish
+ * side beyond the shared token sweep.
  */
 
 const keys = Object.keys(en) as TranslationKey[]
@@ -40,10 +44,21 @@ const frozenRoomKeys = new Set<TranslationKey>([
   'notifications.mentionTitle', // '#{room}' is a placeholder token, not prose
 ])
 
-describe('placeholder tokens survive the Spanish reflow', () => {
-  it('every es value carries exactly the {tokens} of its en template', () => {
-    for (const key of keys) {
-      expect(tokens(es[key]), `token drift on ${key}`).toEqual(tokens(en[key]))
+describe('placeholder tokens survive every locale reflow', () => {
+  it('every shipped dictionary value carries exactly the {tokens} of its en template', () => {
+    // One sweep over ALL shipped dictionaries (issue #393): any locale may
+    // reflow word order, never lose or retokenize a placeholder. The
+    // DICTIONARIES registry in src/i18n/index.ts holds exactly these.
+    const shipped = [
+      ['es', es],
+      ['pt', pt],
+    ] as const
+    for (const [locale, dictionary] of shipped) {
+      for (const key of keys) {
+        expect(tokens(dictionary[key]), `token drift on ${key} (${locale})`).toEqual(
+          tokens(en[key]),
+        )
+      }
     }
   })
 })

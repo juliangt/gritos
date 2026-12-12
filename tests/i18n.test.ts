@@ -6,6 +6,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
 import { en, type TranslationKey } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { pt } from '../src/i18n/pt'
 import { getLocale, resolveLocale, setLocale, t, tPlural, useT } from '../src/i18n/index'
 
 /**
@@ -13,8 +14,8 @@ import { getLocale, resolveLocale, setLocale, t, tPlural, useT } from '../src/i1
  * locale store (`<html lang>` side effect included), the `t` translator
  * (live snapshot reads, en fallback, dev warn + key echo, `{name}`
  * interpolation), the `…One`/`…Other` plural helper and the `useT` React
- * binding (re-render on switch, no remount). The es key parity side is
- * compile-enforced by `Translations` (verified by `tsc -b`, not here).
+ * binding (re-render on switch, no remount). The es/pt key parity sides
+ * are compile-enforced by `Translations` (verified by `tsc -b`, not here).
  */
 
 /**
@@ -35,10 +36,13 @@ afterEach(() => {
 })
 
 describe('resolveLocale (pure)', () => {
-  it("resolves 'auto' by the es* prefix of the browser language, else en", () => {
-    const matrix: readonly (readonly [string | undefined, 'en' | 'es'])[] = [
+  it("resolves 'auto' by the pt*/es* prefixes of the browser language, else en", () => {
+    const matrix: readonly (readonly [string | undefined, 'en' | 'es' | 'pt'])[] = [
       ['es-ES', 'es'],
       ['es', 'es'],
+      ['pt-BR', 'pt'],
+      ['pt-PT', 'pt'],
+      ['pt', 'pt'],
       ['en-US', 'en'],
       ['en', 'en'],
       ['fr-FR', 'en'],
@@ -50,11 +54,13 @@ describe('resolveLocale (pure)', () => {
     }
   })
 
-  it('passes a pinned en/es through regardless of the browser language', () => {
+  it('passes a pinned en/es/pt through regardless of the browser language', () => {
     expect(resolveLocale('en', 'es-ES')).toBe('en')
     expect(resolveLocale('en', undefined)).toBe('en')
     expect(resolveLocale('es', 'en-US')).toBe('es')
     expect(resolveLocale('es', undefined)).toBe('es')
+    expect(resolveLocale('pt', 'es-ES')).toBe('pt')
+    expect(resolveLocale('pt', undefined)).toBe('pt')
   })
 })
 
@@ -72,11 +78,21 @@ describe('setLocale / getLocale', () => {
     expect(document.documentElement.lang).toBe('en')
   })
 
-  it("resolves 'auto' against the live navigator.language (es-ES → es)", () => {
+  it("resolves 'auto' against the live navigator.language (es-ES → es, pt-BR → pt)", () => {
     stubNavigatorLanguage('es-ES')
     setLocale('auto')
     expect(getLocale()).toBe('es')
     expect(document.documentElement.lang).toBe('es')
+    stubNavigatorLanguage('pt-BR')
+    setLocale('auto')
+    expect(getLocale()).toBe('pt')
+    expect(document.documentElement.lang).toBe('pt')
+  })
+
+  it("applies an explicit 'pt' to the store and to <html lang>", () => {
+    setLocale('pt')
+    expect(getLocale()).toBe('pt')
+    expect(document.documentElement.lang).toBe('pt')
   })
 })
 
@@ -92,6 +108,14 @@ describe('t', () => {
     setLocale('es')
     expect(t('common.cancel')).toBe(es['common.cancel'])
     expect(t('common.cancel')).toBe('Cancelar')
+  })
+
+  it('returns the Portuguese string from the registry under pt (issue #393)', () => {
+    setLocale('pt')
+    expect(t('common.cancel')).toBe(pt['common.cancel'])
+    expect(t('common.cancel')).toBe('Cancelar')
+    expect(t('common.settings')).toBe('Configurações')
+    expect(t('chat.searchingStatus')).toBe('Procurando pessoas…')
   })
 
   it('interpolates {name} placeholders from params', () => {
@@ -149,6 +173,9 @@ describe('tPlural', () => {
 
   it('resolves the plural pair in the active locale', () => {
     setLocale('es')
+    expect(tPlural('common.peerCount', 1)).toBe('1 par')
+    expect(tPlural('common.peerCount', 3)).toBe('3 pares')
+    setLocale('pt')
     expect(tPlural('common.peerCount', 1)).toBe('1 par')
     expect(tPlural('common.peerCount', 3)).toBe('3 pares')
   })
