@@ -665,6 +665,19 @@ export function ChatLayout() {
   //   both). Skipped while the event target is an input/textarea/select
   //   (or contentEditable): the composer owns plain and shifted arrows
   //   there, and Alt+arrows never hijack text entry.
+  // - Ctrl/Cmd+Shift+P opens the panic wipe's DOUBLE-confirmation chain
+  //   (issue #394, task 2): P for panic — the same ritual the Privacy
+  //   tab's button arms through the shared `panicStage` seam, now one
+  //   keystroke away from anywhere. The safety property: the hotkey only
+  //   OPENS the first confirm — the wipe itself still requires BOTH
+  //   explicit confirmations — so it is a shortcut to the ritual, never a
+  //   replacement. No input guard (same reasoning as Ctrl/Cmd+K): with
+  //   Ctrl/Cmd+Shift held, P cannot be ordinary typing, and preventDefault
+  //   keeps the browser from eating the combo (Firefox maps it to the
+  //   private window). The branch sits AFTER the existing ones so B/K and
+  //   the Alt-cycling behavior is untouched: both of those exclude shift
+  //   (and the arrows exclude Ctrl/Cmd), so nothing above can shadow the
+  //   combo.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -725,6 +738,29 @@ export function ChatLayout() {
         const next = rooms[nextIndex]
         if (next === undefined) return
         state.setActiveView({ kind: 'room', id: next.id })
+      }
+      // Issue #394 (task 2) — Ctrl/Cmd+Shift+P arms the panic chain's first
+      // confirm through the shared store seam, in the getState() form of
+      // the Alt+↑/↓ sibling above: the handler's reads stay dependency-free
+      // (no new effect deps). Held-key auto-repeat is dropped at the event
+      // layer so holding the combo cannot spam the dialog state machine —
+      // `openPanicConfirm` is already a no-op while the chain is open
+      // (idempotent from any non-null stage, so a repeated tap never
+      // restarts or rewinds an in-flight confirmation), but the guard makes
+      // the intent explicit where the repeats arrive. The B/K branches take
+      // no such guard by decision — their toggles predate this issue and
+      // are pinned as-is by the audit-E3 suites; no behavior change outside
+      // this issue's scope.
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'p'
+      ) {
+        event.preventDefault()
+        if (event.repeat) return
+        useUiStore.getState().openPanicConfirm()
+        return
       }
     }
     window.addEventListener('keydown', onKeyDown)
