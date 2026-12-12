@@ -2254,3 +2254,131 @@ describe('ChatInput reply chip (issue #388, task 2)', () => {
     expect(useUiStore.getState().replyTarget).toBeNull()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 3) — the send path stamps the armed reply and disarms.
+// The composer's ONE send path (sendText) serves the plain submit AND the
+// executor's send-chat directives (/me, the '\/' escape hatch), so a reply
+// armed for a /me rides for free — the three fields go through the
+// useRoomManager.sendChat opts (the seam the TTL pick rides; the executor
+// stays reply-blind, no SlashExecutorContext member needed). The manager
+// stamps the envelope and mirrors the echo (pinned at the manager level in
+// tests/roomManager.test.ts, queued path included); the disarm follows the
+// send attempt — the point where the draft clears — so a queued send
+// disarms too (its row keeps the fields), and refusals (empty text, unknown
+// verb, over-cap) leave the target armed exactly as they leave the draft.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput reply send (issue #388, task 3)', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+    useUiStore.getState().clearReply()
+  })
+
+  afterEach(() => {
+    if (useUiStore.getState().replyTarget !== null) useUiStore.getState().clearReply()
+  })
+
+  it('an armed reply stamps the three fields on the send seam and closes the chip', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola mundo' })
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: 'respuesta' } })
+
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(sendChat).toHaveBeenCalledWith('room-1', 'respuesta', undefined, {
+      replyTo: 'm0',
+      replyExcerpt: 'hola mundo',
+      replyAuthor: 'luna-cauta',
+    })
+    // Draft-clear == reply-clear: the chip closes with the send, the store
+    // seam disarmed.
+    expect(useUiStore.getState().replyTarget).toBeNull()
+    expect(screen.queryByRole('note', { name: /Replying to/ })).not.toBeInTheDocument()
+    expect(textarea().value).toBe('')
+  })
+
+  it('the next send after a reply carries no reply fields (disarmed)', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: 'con cita' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(sendChat).toHaveBeenCalledTimes(1)
+
+    fireEvent.change(textarea(), { target: { value: 'sin cita' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    // The exact two-argument form — the byte-identical no-reply pin.
+    expect(sendChat).toHaveBeenNthCalledWith(2, 'room-1', 'sin cita')
+  })
+
+  it('a send with empty text while armed refuses and does NOT disarm', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput room={makeRoom()} />)
+
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(sendChat).not.toHaveBeenCalled()
+    expect(useUiStore.getState().replyTarget).not.toBeNull()
+    expect(screen.getByRole('note', { name: /Replying to/ })).toBeInTheDocument()
+  })
+
+  it('a queued send (searching room) stamps the fields and disarms too', () => {
+    // The manager parks the ALREADY-STAMPED envelope in pendingChats and
+    // the queued echo row keeps its reply fields (pinned with the store row
+    // in tests/roomManager.test.ts); the composer still returns to rest.
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput room={makeRoom({ status: 'searching' })} />)
+    fireEvent.change(textarea(), { target: { value: 'en cola' } })
+
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    expect(sendChat).toHaveBeenCalledWith('room-1', 'en cola', undefined, {
+      replyTo: 'm0',
+      replyExcerpt: 'hola',
+      replyAuthor: 'luna-cauta',
+    })
+    expect(useUiStore.getState().replyTarget).toBeNull()
+    expect(screen.queryByRole('note', { name: /Replying to/ })).not.toBeInTheDocument()
+  })
+
+  it('a conversation switch mid-armed leaves no stale fields on the new conversation send', () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    const view = render(<ChatInput room={makeRoom({ id: 'room-1' })} />)
+    expect(screen.getByRole('note', { name: /Replying to/ })).toBeInTheDocument()
+
+    view.rerender(<ChatInput room={makeRoom({ id: 'room-2' })} />)
+    expect(useUiStore.getState().replyTarget).toBeNull() // the switch cleared it
+
+    fireEvent.change(textarea(), { target: { value: 'nueva sala' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+
+    // The exact two-argument form to room-2: no stale fields rode over.
+    expect(sendChat).toHaveBeenCalledWith('room-2', 'nueva sala')
+  })
+
+  it('/me with an armed reply rides the fields through the SAME send path', async () => {
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    render(<ChatInput room={makeRoom()} />)
+    fireEvent.change(textarea(), { target: { value: '/me saluda' } })
+
+    // The Enter dispatch and the executor's microtask (sendText + the
+    // clearReply store write) flush inside ONE act scope — the disarm's
+    // re-render must not land outside act (the react act-environment warning).
+    await act(async () => {
+      fireEvent.keyDown(textarea(), { key: 'Enter' })
+    })
+    await flushExecutor()
+
+    // The directive resolved to the shared sendText call: isAction AND the
+    // reply fields ride the one opts object.
+    expect(sendChat).toHaveBeenCalledWith('room-1', 'saluda', undefined, {
+      isAction: true,
+      replyTo: 'm0',
+      replyExcerpt: 'hola',
+      replyAuthor: 'luna-cauta',
+    })
+    expect(useUiStore.getState().replyTarget).toBeNull()
+    expect(screen.queryByRole('note', { name: /Replying to/ })).not.toBeInTheDocument()
+  })
+})

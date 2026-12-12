@@ -67,7 +67,20 @@ export interface RoomManagerApi {
    * discipline reconnectAll uses). Fire-and-forget callers are unaffected.
    */
   leaveRoom: (roomId: string) => Promise<void>
-  sendChat: (roomId: string, text: string, ttl?: number, opts?: { isAction?: boolean }) => void
+  /**
+   * Issue #96 — the optional `ttl` (seconds) threads through to the
+   * envelope. Issue #99 — `opts.isAction` marks a /me's LOCAL italic echo.
+   * Issue #388 (task 3) — `opts.replyTo`/`opts.replyExcerpt`/`opts.replyAuthor`
+   * carry the composer's armed reply target (the ui-store session field) to
+   * the manager's seam, which stamps the outgoing envelope and mirrors the
+   * local echo. Pure pass-through, byte-identical wire when absent.
+   */
+  sendChat: (
+    roomId: string,
+    text: string,
+    ttl?: number,
+    opts?: { isAction?: boolean; replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+  ) => void
   sendTyping: (roomId: string, on: boolean) => void
   /**
    * Issue #98 — optimistic local reaction toggle; also sends the `react`
@@ -223,8 +236,15 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
   // Issue #96 — the optional ttl (seconds) threads through to the envelope;
   // Phase 3 wires the composer selector to it. Issue #99 — the /me options
   // (local isAction echo marker) ride along; the envelope stays untouched.
+  // Issue #388 (task 3) — the reply fields pass through verbatim (the
+  // manager's own docblock owns the stamping/echo contract).
   const chat = useCallback(
-    (roomId: string, text: string, ttl?: number, opts?: { isAction?: boolean }) => {
+    (
+      roomId: string,
+      text: string,
+      ttl?: number,
+      opts?: { isAction?: boolean; replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+    ) => {
       sendChat(roomId, text, ttl, opts)
     },
     [],

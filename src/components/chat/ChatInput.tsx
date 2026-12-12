@@ -916,14 +916,56 @@ export function ChatInput(props: {
    * seam. Room sends forward `isAction` so a /me echoes italic locally
    * (Message.isAction, wire-clean); the DM seams have no opts parameter,
    * so a DM-mode /me sends the action prose as a normal (plain) DM.
+   *
+   * Issue #388 (task 3) — the armed reply rides the ROOM send: the target's
+   * three fields stamp into sendChat's opts (`id` → replyTo, the arm-time
+   * excerpt → replyExcerpt, the arm-time nick → replyAuthor; the manager
+   * seam stamps the envelope and mirrors the echo — Task 1). Because this
+   * function is ALSO the executor's send path, a /me (or the '\/' escape
+   * hatch) sent while a reply is armed carries the fields for free — the
+   * directive resolves to the same sendText call, so no SlashExecutorContext
+   * member is needed (the #389 sendRoomTopic required-seam mold stays
+   * unused here; the executor stays reply-blind). The disarm rides the send
+   * attempt itself, the same point where the draft clears (the plain
+   * submit's clearComposer runs right after this call; a directive's draft
+   * cleared first in submit — this call is the moment its content actually
+   * leaves). sendChat's local echo is the synchronous "success" even in the
+   * queued case (the manager parks the ALREADY-STAMPED envelope in
+   * pendingChats and the queued row keeps its reply fields for task 4's
+   * quote), so the disarm happens on the room send attempt unconditionally.
+   * The DM seams carry no reply fields (Task 1's scope is the room path),
+   * so a DM send neither stamps nor disarms — the ✕, Escape and
+   * conversation-switch cancels remain the ways out there.
    */
   const sendText = (text: string, isAction?: true) => {
     const ttl = ttlDraft === '' ? undefined : Number(ttlDraft)
     if (room !== undefined) {
-      if (ttl === undefined && isAction === undefined) sendChat(room.id, text)
-      else if (ttl === undefined) sendChat(room.id, text, undefined, { isAction: true })
-      else if (isAction === undefined) sendChat(room.id, text, ttl)
-      else sendChat(room.id, text, ttl, { isAction: true })
+      // The render-scope subscription read at the send attempt: the plain
+      // send stamps the target as-is, and a directive send — runSlash
+      // resolving after the draft cleared — stamps the SAME submit-time
+      // target (this closure captured it; nothing can re-arm inside the
+      // executor's microtask gap).
+      const reply = replyTarget
+      const opts =
+        isAction === true || reply !== null
+          ? {
+              ...(isAction === true ? { isAction: true } : {}),
+              ...(reply !== null
+                ? {
+                    replyTo: reply.id,
+                    replyExcerpt: reply.excerpt,
+                    replyAuthor: reply.authorNick,
+                  }
+                : {}),
+            }
+          : undefined
+      // The no-ttl/no-opts call keeps the two-argument byte-identical form
+      // (the #96 pin): opts stays undefined unless something rides it.
+      if (ttl === undefined && opts === undefined) sendChat(room.id, text)
+      else if (opts === undefined) sendChat(room.id, text, ttl)
+      else sendChat(room.id, text, ttl, opts)
+      // Draft-clear == reply-clear: the chip closes on the send attempt.
+      if (reply !== null) clearReply()
     } else if (dm !== undefined && dm.manual === true) {
       // Issue #97 — manual channels route through the manual manager.
       if (ttl === undefined) void sendManualDm(dm.peerId, text)

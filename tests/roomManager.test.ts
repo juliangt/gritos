@@ -1382,6 +1382,35 @@ describe('M2 outgoing chat (RF-03, §10.3)', () => {
     }
   })
 
+  it('a queued send keeps the reply fields: the parked envelope and the queued echo row both carry them (issue #388)', async () => {
+    const { room, roomId } = await join('lobby')
+    expect(manager.getRoomConnection(roomId)?.status).toBe('searching')
+
+    manager.sendChat(roomId, 'en cola', undefined, {
+      replyTo: '0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      replyExcerpt: 'the original text',
+      replyAuthor: 'luna',
+    })
+
+    // The queued echo row mirrors the fields already (task 4 renders the
+    // quote on the queued row)…
+    const queued = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    expect(queued?.queued).toBe(true)
+    expect(queued?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(queued?.replyExcerpt).toBe('the original text')
+    expect(queued?.replyAuthor).toBe('luna')
+    // …nothing has gone out yet, and the flush dispatches the stamped
+    // envelope unchanged — queued/resend keep the fields because the whole
+    // envelope parks as one unit.
+    expect(room.action('chat').sends).toHaveLength(0)
+    room.peerJoin('peer-1')
+    await flushMicrotasks()
+    const wire = room.lastSend('chat').data as Envelope
+    expect(wire.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(wire.replyExcerpt).toBe('the original text')
+    expect(wire.replyAuthor).toBe('luna')
+  })
+
   it('emits typing signals via sendTyping', async () => {
     const { room, roomId } = await join('lobby')
     manager.sendTyping(roomId, true)
