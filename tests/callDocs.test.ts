@@ -53,6 +53,17 @@ import { en } from '../src/i18n/en'
  * `CALL_SCREEN_MAX_BITRATE` interpolated from the engine), the security.md
  * screen-share posture, and the QA-395 matrix rows.
  *
+ * Issue #400 (media device selection) adds the guard at the bottom: the
+ * features.md media-devices bullet (both moments — the pre-call settings
+ * section and the in-call popover — plus the stale honesty, the rollback
+ * guarantee and the no-op), the §12.8 device-selection contract paragraph
+ * (preference fields + validation, the three-site constraint merge, the
+ * one-shot stale fallback, the switch discipline and its ladder interplay,
+ * the R5/R7 posture), the security.md device-id posture line and the
+ * QA-400 matrix rows — mostly prose pins, honestly: #400 ships no new
+ * engine constant, so there is nothing to interpolate (the shipped numbers
+ * the docs name — ONE retry, "Default" first — are frozen as phrases).
+ *
  * The markdown is read through vite's `?raw` transform (no `node:fs` — the
  * project deliberately ships no Node types), so the assertions run against
  * the exact bytes on disk.
@@ -339,5 +350,132 @@ describe('call documentation (issue #395, task 5 docs guard)', () => {
     expect(qaChecklist).toContain('zero live tracks left')
     expect(qaChecklist).toContain('the ladder never blanks the share')
     expect(qaChecklist).toContain('Still exactly the five `gritos:*` keys')
+  })
+})
+
+describe('call documentation (issue #400, task 5 docs guard)', () => {
+  it('adds the features.md media-devices bullet covering both moments', () => {
+    expect(features).toContain('**Media devices — the camera and microphone your calls use (issue #400)**')
+    expect(features).toContain('"Devices" control joins the call controls on BOTH surfaces')
+    expect(features).toContain('"Media devices" section sits in Settings → Network directly below the call-quality picker')
+    expect(features).toContain('"Default" first (`null` — the browser default)')
+    // The pre-call surface is write-only, the hint names the in-call live path.
+    expect(features).toContain('the pre-call surface deliberately WRITE-ONLY')
+    expect(features).toContain('Applies to your next call. You can also switch devices during a call from the call controls.')
+    // The live switch: write-then-switch, honest revert, the no-op.
+    expect(features).toContain('writes the preference and switches live in one tap')
+    expect(features).toContain('reverts the select and the preference together with the honest warning toast')
+    expect(features).toContain('The device could not be switched — the call continues on the previous one.')
+    expect(features).toContain('Selecting the already-active device is a no-op: no capture, no toast, no renegotiation')
+    // The honest enumeration rendering, shared by both surfaces.
+    expect(features).toContain('a pre-permission device numbered by its list position ("Camera 2")')
+    expect(features).toContain('"(unavailable)" — visible and revertible, never silently gone')
+    expect(features).toContain('refresh on `devicechange` only while a surface is open')
+    // Capture merge + stale fallback + rollback + ladder interplay.
+    expect(features).toContain('pins the preference as `deviceId: { exact }`')
+    expect(features).toContain('gets ONE plain-constraints retry')
+    expect(features).toContain('the preference is KEPT (a re-attached device is honored again)')
+    expect(features).toContain('the old track stays live until the new one is attached')
+    expect(features).toContain("re-resolves the sender so the active tier's constraints and ceiling re-apply to the switched-in track")
+    expect(features).toContain('audio switches never touch the tier machinery')
+    // Posture.
+    expect(features).toContain('they never ride the wire (no new action)')
+    expect(features).toContain('the panic wipe takes them with the record')
+  })
+
+  it('adds the §12.8 device-selection contract paragraph following the screen-share mold', () => {
+    expect(spec).toContain('**The device selection (issue #400).**')
+    // Preference fields, home and validation.
+    expect(spec).toContain('NO new §7.1 action row for it (R5)')
+    expect(spec).toContain('`preferredCameraId`/`preferredMicId`, `string | null`, `null` meaning the browser default')
+    expect(spec).toContain('no sixth `gritos:*` key, wiped by the panic button with the record')
+    expect(spec).toContain('under a strict string-or-null validation')
+    expect(spec).toContain('the capture constraints never pin a `deviceId: { exact }` that cannot match a device')
+    // The constraint merge at all three sites, behind the widened seam.
+    expect(spec).toContain('EVERY capture site — `placeCall`, `acceptCall` and the mid-call camera upgrade')
+    expect(spec).toContain('ONE capture helper (`captureWithDeviceFallback`)')
+    expect(spec).toContain('boolean-or-constraints')
+    expect(spec).toContain('voice notes (#391) keep their own capture path untouched')
+    // The stale fallback semantics: ONE retry, preference kept, honest pickers.
+    expect(spec).toContain('`OverconstrainedError` or `NotFoundError`')
+    expect(spec).toContain("retries ONCE with the caller's plain constraints")
+    expect(spec).toContain('the PREFERENCE IS KEPT (the next capture re-merges, so a re-attached device is honored again)')
+    expect(spec).toContain('any other rejection — a permission denial included — propagates as today\'s honest capture failure with no retry')
+    // The switch discipline's steps.
+    expect(spec).toContain('The live switch (`switchCallDevice(peerId, kind)`, audio and video) follows the camera-upgrade mold EXACTLY')
+    expect(spec).toContain('a live `connecting`/`active` session — R6')
+    expect(spec).toContain('the positive-evidence no-op')
+    expect(spec).toContain('`getSettings().deviceId` provably equals the current preference')
+    expect(spec).toContain('MERGED WITH the active tier\'s clamps recomputed at switch time')
+    expect(spec).toContain('the post-await race check')
+    expect(spec).toContain('the swap that keeps the OLD track live until the new one is attached')
+    expect(spec).toContain("the re-attach with the SAME `{ callId, kind: 'call' }` metadata")
+    expect(spec).toContain('Trystero renegotiates — the acceptable one-beat media pause')
+    // Ladder interplay.
+    expect(spec).toContain('finds the cached video sender track-identity-stale after the swap')
+    expect(spec).toContain('re-applies the tier with the applied-tier latch cleared')
+    expect(spec).toContain('AUDIO switches do no sender bookkeeping at all (R9')
+    expect(spec).toContain('zero live tracks after a switch, a stop or a teardown')
+    // UI moments.
+    expect(spec).toContain('WRITE the preference first and switch second')
+    expect(spec).toContain('the lists refreshed on `devicechange` ONLY while the popover is open')
+    expect(spec).toContain('Settings → Network → "Media devices" section (WRITE-ONLY')
+    // Enumeration seam + posture.
+    expect(spec).toContain('the R1 one-`navigator.mediaDevices`-surface rule now covers `enumerateDevices` and `devicechange` too')
+    expect(spec).toContain('The posture stays R5/R7-clean throughout')
+    expect(spec).toContain('no wire action (device ids never ride the wire — an old build\'s traffic is byte-for-byte unaffected)')
+    expect(spec).toContain('ids local-only (they never leave the device)')
+    expect(spec).toContain('memory-only media')
+  })
+
+  it('extends the security.md media note with the device-id posture', () => {
+    expect(security).toContain('Media device selection (issue #400) is local posture too')
+    expect(security).toContain('device ids held as local preferences inside `gritos:settings`')
+    expect(security).toContain('never transmitted (the feature adds no wire action')
+    expect(security).toContain('a peer learns nothing about which hardware you own')
+    expect(security).toContain('wiped by the panic button with the settings record')
+    expect(security).toContain('the capture surface itself is unchanged')
+    expect(security).toContain('the same `getUserMedia` factories at the same gestures')
+    expect(security).toContain("the media path's DTLS-SRTP confidentiality and its memory-only premise are exactly the call's own")
+  })
+
+  it('adds the media-device QA matrix with all ten rows, honesty rows verbatim', () => {
+    expect(qaChecklist).toContain('## Media devices (issue #400)')
+    for (let i = 1; i <= 10; i++) {
+      expect(qaChecklist).toContain(`| QA-400-${i} |`)
+    }
+    // The honesty-critical rows the task names, verbatim fragments.
+    expect(qaChecklist).toContain('The capture retries ONCE with plain constraints')
+    expect(qaChecklist).toContain('the PREFERENCE IS KEPT')
+    expect(qaChecklist).toContain('marked "(unavailable)" in the picker')
+    expect(qaChecklist).toContain('The device could not be switched — the call continues on the previous one.')
+    expect(qaChecklist).toContain('the sender ceiling is re-applied against the re-resolved sender')
+    expect(qaChecklist).toContain('audio never drops, R9')
+    expect(qaChecklist).toContain('resolves as a no-op: no capture, no toast, no renegotiation')
+    expect(qaChecklist).toContain('Every teardown leaves zero live tracks')
+    expect(qaChecklist).toContain('NO new action ever crosses the wire')
+    expect(qaChecklist).toContain('exactly the five `gritos:*` keys')
+    expect(qaChecklist).toContain("refresh their device lists on the browser's `devicechange` event")
+    expect(qaChecklist).toContain('no background polling while nothing is open')
+  })
+
+  it('freezes the device copy the docs quote, verbatim in both dictionaries', () => {
+    // The stale marker, the failed-switch toast and the settings hint are
+    // the three strings the docs quote; both dictionaries carry them
+    // (tuteo for es).
+    expect(en['call.device.unavailable']).toBe('(unavailable)')
+    expect(es['call.device.unavailable']).toBe('(no disponible)')
+    expect(en['call.device.switchFailed']).toBe(
+      'The device could not be switched — the call continues on the previous one.',
+    )
+    expect(es['call.device.switchFailed']).toBe(
+      'No se pudo cambiar el dispositivo — la llamada continúa en el anterior.',
+    )
+    expect(en['settings.mediaDevicesHint']).toBe(
+      'Applies to your next call. You can also switch devices during a call from the call controls.',
+    )
+    expect(es['settings.mediaDevicesHint']).toBe(
+      'Se aplicará en tu próxima llamada. También puedes cambiar de dispositivo durante una llamada desde los controles de la llamada.',
+    )
   })
 })
