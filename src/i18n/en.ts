@@ -562,6 +562,19 @@ export const en = {
   'settings.callQualityAuto': 'Auto',
   'settings.callQualityHelp': 'Auto adapts the quality to your connection.',
 
+  /**
+   * Issue #400 (task 4) — the Settings → Network pre-call "Media devices"
+   * section beside the call-quality picker. The heading names the section;
+   * the hint states the honest pre-call semantics: this surface only
+   * PREFERS (the choice applies at the next capture — place/accept/
+   * upgrade), and the in-call Devices popover is the live path. The two
+   * select labels and every option label REUSE the `call.device.*` keys —
+   * the same vocabulary the in-call popover renders (no forks).
+   */
+  'settings.mediaDevicesTitle': 'Media devices',
+  'settings.mediaDevicesHint':
+    'Applies to your next call. You can also switch devices during a call from the call controls.',
+
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
    * and the per-row accessible names live here. */

@@ -32,6 +32,7 @@ import {
 } from '../src/components/settings/messages'
 import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { pt } from '../src/i18n/pt'
 import { setLocale, t } from '../src/i18n/index'
 import { LEGACY_WEBTORRENT_TRACKERS, MAX_RELAYS } from '../src/lib/validateSettings'
 import {
@@ -1134,6 +1135,238 @@ describe('Network tab — call quality picker (issue #320, task 5)', () => {
     ])
     fireEvent.change(picker, { target: { value: 'high' } })
     expect(useSettingsStore.getState().settings.callQuality).toBe('high')
+  })
+})
+
+describe('Network tab — pre-call media devices (issue #400, task 4)', () => {
+  /** A raw MediaDeviceInfo exactly as the enumeration seam produces them. */
+  function fakeDevice(kind: string, deviceId: string, label: string): MediaDeviceInfo {
+    return { deviceId, kind, label, groupId: 'g', toJSON: () => null } as unknown as MediaDeviceInfo
+  }
+
+  /**
+   * The callUi testbed mold (issue #400 task 3): installs the engine's REAL
+   * enumeration seam — the section's `listMediaDevices`/
+   * `onMediaDevicesChanged` path runs for real against the engine module,
+   * and the tests drive the seam directly. The device list stays mutable
+   * mid-test (a device plugged in while the tab is mounted); the recorded
+   * relay callbacks + the detach counter pin the devicechange lifecycle.
+   */
+  function installDeviceSeam(initial: MediaDeviceInfo[]) {
+    let devices = initial
+    const relayListeners: (() => void)[] = []
+    let detachCalls = 0
+    manager.setMediaDeviceEnumerationSeam({
+      listDevices: async () => devices,
+      onDeviceChange: (cb) => {
+        relayListeners.push(cb)
+        return () => {
+          detachCalls += 1
+        }
+      },
+    })
+    return {
+      fire: () => {
+        for (const listener of [...relayListeners]) listener()
+      },
+      setDevices: (next: MediaDeviceInfo[]) => {
+        devices = next
+      },
+      getDetachCalls: () => detachCalls,
+    }
+  }
+
+  function sectionSelects(): { camera: HTMLSelectElement; mic: HTMLSelectElement } {
+    return {
+      camera: screen.getByLabelText(en['call.device.camera']) as HTMLSelectElement,
+      mic: screen.getByLabelText(en['call.device.microphone']) as HTMLSelectElement,
+    }
+  }
+
+  it('renders the section: both selects, Default first, the fake-enumerated devices, the hint line', async () => {
+    installDeviceSeam([
+      fakeDevice('videoinput', 'cam-1', 'External Camera'),
+      fakeDevice('videoinput', 'cam-2', ''),
+      fakeDevice('audioinput', 'mic-1', 'Built-in Microphone'),
+      fakeDevice('audioinput', 'mic-2', ''),
+      fakeDevice('audiooutput', 'spk-1', 'Speakers'),
+    ])
+    renderNetworkModal()
+    expect(
+      screen.getByRole('heading', { name: en['settings.mediaDevicesTitle'] }),
+    ).toBeInTheDocument()
+    const { camera, mic } = sectionSelects()
+    await act(async () => {}) // the enumeration lands
+    const cameraOptions = Array.from(camera.options).map((option) => ({
+      value: option.value,
+      text: option.textContent,
+    }))
+    // Default leads (value ''), the labeled device renders verbatim, and the
+    // label-less ones render numbered by their list position — the SHARED
+    // deviceOptions helpers (the in-call popover renders identically). The
+    // audiooutput device is out of scope (no setSinkId in v1).
+    expect(cameraOptions).toEqual([
+      { value: '', text: en['call.device.default'] },
+      { value: 'cam-1', text: 'External Camera' },
+      { value: 'cam-2', text: 'Camera 2' },
+    ])
+    const micOptions = Array.from(mic.options).map((option) => option.textContent)
+    expect(micOptions).toEqual([en['call.device.default'], 'Built-in Microphone', 'Microphone 2'])
+    expect(micOptions.join(' ')).not.toContain('Speakers')
+    // No preference seeded: both selects sit on Default (the null
+    // preference), and the honest pre-call hint renders under the selects.
+    expect(camera.value).toBe('')
+    expect(mic.value).toBe('')
+    expect(screen.getByText(en['settings.mediaDevicesHint'])).toBeInTheDocument()
+  })
+
+  it('picking a camera/mic writes the exact preference (store + persisted JSON); Default writes null', async () => {
+    installDeviceSeam([
+      fakeDevice('videoinput', 'cam-1', 'External Camera'),
+      fakeDevice('audioinput', 'mic-1', 'Built-in Microphone'),
+    ])
+    renderNetworkModal()
+    await act(async () => {})
+    const { camera, mic } = sectionSelects()
+
+    fireEvent.change(camera, { target: { value: 'cam-1' } })
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBe('cam-1')
+    expect(rawSettings().preferredCameraId).toBe('cam-1')
+    expect(useSettingsStore.getState().settings.preferredMicId).toBeNull()
+
+    fireEvent.change(mic, { target: { value: 'mic-1' } })
+    expect(useSettingsStore.getState().settings.preferredMicId).toBe('mic-1')
+    expect(rawSettings().preferredMicId).toBe('mic-1')
+
+    // Default is value '': the write is `null` — the browser default at the
+    // next capture — and the persisted JSON carries the null verbatim.
+    fireEvent.change(camera, { target: { value: '' } })
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBeNull()
+    expect(rawSettings().preferredCameraId).toBeNull()
+    // Only the touched field moved.
+    expect(useSettingsStore.getState().settings.preferredMicId).toBe('mic-1')
+    expect(rawSettings().preferredMicId).toBe('mic-1')
+  })
+
+  it('is WRITE-ONLY pre-call: the live-switch seam is never called, the engine stays idle', async () => {
+    installDeviceSeam([
+      fakeDevice('videoinput', 'cam-1', 'External Camera'),
+      fakeDevice('audioinput', 'mic-1', 'Built-in Microphone'),
+    ])
+    // The honest assertion: the live-switch seam is spied on the REAL engine
+    // module and must NEVER fire from this surface (no call is up here — the
+    // preference applies at the NEXT capture; the in-call popover is the
+    // live path). The engine-state guard rides along: still idle throughout.
+    const switchSpy = vi.spyOn(manager, 'switchCallDevice')
+    renderNetworkModal()
+    await act(async () => {})
+    const { camera, mic } = sectionSelects()
+    fireEvent.change(camera, { target: { value: 'cam-1' } })
+    fireEvent.change(mic, { target: { value: 'mic-1' } })
+    fireEvent.change(camera, { target: { value: '' } })
+    expect(switchSpy).not.toHaveBeenCalled()
+    expect(manager.getCallSnapshot().livePeerId).toBeNull()
+  })
+
+  it('renders (unavailable) for a stored preference the enumeration no longer shows', async () => {
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-gone' })
+    installDeviceSeam([fakeDevice('videoinput', 'cam-1', 'External Camera')])
+    renderNetworkModal()
+    await act(async () => {})
+    const { camera } = sectionSelects()
+    const options = Array.from(camera.options).map((option) => ({
+      value: option.value,
+      text: option.textContent,
+    }))
+    // The gone device stays in the select — the current preference remains
+    // visible and revertible — honestly marked, never silently vanished.
+    expect(options).toEqual([
+      { value: '', text: en['call.device.default'] },
+      { value: 'cam-1', text: 'External Camera' },
+      {
+        value: 'cam-gone',
+        text: `${en['call.device.camera']} ${en['call.device.unavailable']}`,
+      },
+    ])
+    expect(camera.value).toBe('cam-gone')
+    // Revertible: picking Default clears the stale preference (pre-call
+    // semantics — the write alone, no live anything).
+    fireEvent.change(camera, { target: { value: '' } })
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBeNull()
+  })
+
+  it('refreshes on devicechange while mounted; unmount unsubscribes', async () => {
+    const seam = installDeviceSeam([fakeDevice('videoinput', 'cam-1', 'External Camera')])
+    const { unmount } = render(<SettingsModal open onClose={() => {}} initialTab="network" />)
+    await act(async () => {})
+    expect(sectionSelects().camera.options).toHaveLength(2)
+
+    // A camera is plugged in while the tab is mounted: the list refreshes
+    // through the one devicechange subscription (no background polling).
+    seam.setDevices([
+      fakeDevice('videoinput', 'cam-1', 'External Camera'),
+      fakeDevice('videoinput', 'cam-2', 'New Camera'),
+    ])
+    act(() => {
+      seam.fire()
+    })
+    await act(async () => {})
+    const camera = sectionSelects().camera
+    expect(camera.options).toHaveLength(3)
+    expect(
+      Array.from(camera.options).some((option) => option.textContent === 'New Camera'),
+    ).toBe(true)
+
+    // Unmount releases the ONE subscription — the engine's relay detach
+    // hits the seam's unsubscribe exactly once.
+    expect(seam.getDetachCalls()).toBe(0)
+    unmount()
+    expect(seam.getDetachCalls()).toBe(1)
+  })
+
+  it('is locale-live (es): the heading, the labels and the hint flip with the locale', async () => {
+    setLocale('es')
+    installDeviceSeam([fakeDevice('videoinput', 'cam-1', 'External Camera')])
+    renderNetworkModal()
+    expect(
+      screen.getByRole('heading', { name: es['settings.mediaDevicesTitle'] }),
+    ).toBeInTheDocument()
+    const camera = screen.getByLabelText(es['call.device.camera']) as HTMLSelectElement
+    await act(async () => {})
+    expect(Array.from(camera.options).map((option) => option.textContent)).toEqual([
+      es['call.device.default'],
+      'External Camera',
+    ])
+    expect(screen.getByText(es['settings.mediaDevicesHint'])).toBeInTheDocument()
+    fireEvent.change(camera, { target: { value: 'cam-1' } })
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBe('cam-1')
+  })
+})
+
+describe('media devices i18n (issue #400, task 4)', () => {
+  it('pins the settings.mediaDevices* keys verbatim in en, es and pt (compile parity + runtime truth)', () => {
+    const keys = ['settings.mediaDevicesTitle', 'settings.mediaDevicesHint'] as const
+    for (const key of keys) {
+      for (const dictionary of [en, es, pt]) {
+        expect(typeof dictionary[key]).toBe('string')
+        expect((dictionary[key] as string).length).toBeGreaterThan(0)
+      }
+    }
+    // The exact copy, pinned in all three dictionaries. The select labels
+    // and option labels REUSE the `call.device.*` keys — pinned by the
+    // devices-i18n suite of task 3, so they are not re-pinned here.
+    expect(en['settings.mediaDevicesTitle']).toBe('Media devices')
+    expect(en['settings.mediaDevicesHint']).toBe(
+      'Applies to your next call. You can also switch devices during a call from the call controls.',
+    )
+    expect(es['settings.mediaDevicesTitle']).toBe('Dispositivos multimedia')
+    expect(es['settings.mediaDevicesHint']).toBe(
+      'Se aplicará en tu próxima llamada. También puedes cambiar de dispositivo durante una llamada desde los controles de la llamada.',
+    )
+    expect(pt['settings.mediaDevicesTitle']).toBe('Dispositivos de mídia')
+    expect(pt['settings.mediaDevicesHint']).toBe(
+      'Vale para a sua próxima chamada. Você também pode trocar de dispositivo durante uma chamada pelos controles da chamada.',
+    )
   })
 })
 

@@ -3,6 +3,11 @@ import { renderInPortal, useAnchoredPopover } from '../../hooks/useAnchoredPopov
 import { listMediaDevices, onMediaDevicesChanged } from '../../hooks/useCall'
 import { useT } from '../../i18n/index'
 import { useSettingsStore } from '../../stores/useSettingsStore'
+import {
+  deviceOptionLabel,
+  preferenceIsStale,
+  stalePreferenceOptionLabel,
+} from './deviceOptions'
 import { buttonStyle } from '../common/buttonStyles'
 import { ACTION_AREA } from '../common/hitArea'
 import { StyledSelect } from '../common/StyledSelect'
@@ -38,7 +43,9 @@ import { showToast } from '../common/toastStore'
  *
  * HONEST DEVICE NAMING — the engine passes the raw `MediaDeviceInfo`s
  * through (pre-permission labels may be empty; the engine fabricates
- * nothing), so this component owns the rendering:
+ * nothing), so the rendering follows the shared `deviceOptions.ts` rules
+ * (issue #400 task 4 extracted them here from this popover's private
+ * helpers so the pre-call settings section renders identically):
  *  - a device with a `label` renders it verbatim;
  *  - a device with an EMPTY label renders numbered by its 1-based
  *    position in the enumeration — "Camera 2" / "Microphone 2" — the only
@@ -159,18 +166,9 @@ export function CallDevicesPopover(props: {
       })
   }
 
-  /** One device option's honest label (see the docblock's naming rules). */
-  const deviceLabel = (device: MediaDeviceInfo, kind: 'video' | 'audio', position: number) => {
-    if (device.label !== '') return device.label
-    return kind === 'video'
-      ? t('call.device.cameraFallback', { position })
-      : t('call.device.micFallback', { position })
-  }
-
-  /** Whether the preference's device is missing from the enumeration. */
-  const preferenceIsStale = (preference: string | null, list: MediaDeviceInfo[]) =>
-    preference !== null && !list.some((device) => device.deviceId === preference)
-
+  // The honest naming rules live in the SHARED deviceOptions.ts (issue #400
+  // task 4 extracted them here so the pre-call settings section renders the
+  // enumeration identically — one implementation, never forked).
   const staleCamera = preferenceIsStale(preferredCameraId, devices.cameras)
   const staleMic = preferenceIsStale(preferredMicId, devices.microphones)
 
@@ -233,14 +231,14 @@ export function CallDevicesPopover(props: {
                   <option value="">{t('call.device.default')}</option>
                   {devices.cameras.map((device, index) => (
                     <option key={`${device.deviceId}-${index}`} value={device.deviceId}>
-                      {deviceLabel(device, 'video', index + 1)}
+                      {deviceOptionLabel(t, device, 'video', index + 1)}
                     </option>
                   ))}
                   {staleCamera && (
                     // The staleCamera guard implies the preference is a
                     // string; `?? ''` only closes the type for TS.
                     <option value={preferredCameraId ?? ''}>
-                      {`${t('call.device.camera')} ${t('call.device.unavailable')}`}
+                      {stalePreferenceOptionLabel(t, 'video')}
                     </option>
                   )}
                 </StyledSelect>
@@ -258,13 +256,13 @@ export function CallDevicesPopover(props: {
                   <option value="">{t('call.device.default')}</option>
                   {devices.microphones.map((device, index) => (
                     <option key={`${device.deviceId}-${index}`} value={device.deviceId}>
-                      {deviceLabel(device, 'audio', index + 1)}
+                      {deviceOptionLabel(t, device, 'audio', index + 1)}
                     </option>
                   ))}
                   {staleMic && (
                     // Same narrowing note as the camera option above.
                     <option value={preferredMicId ?? ''}>
-                      {`${t('call.device.microphone')} ${t('call.device.unavailable')}`}
+                      {stalePreferenceOptionLabel(t, 'audio')}
                     </option>
                   )}
                 </StyledSelect>

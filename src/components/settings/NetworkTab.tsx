@@ -1,8 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useAppStore, type Settings } from '../../stores/useAppStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useLiveNetworkStatus } from '../../hooks/useLiveNetworkStatus'
+import { listMediaDevices, onMediaDevicesChanged } from '../../hooks/useCall'
+import {
+  deviceOptionLabel,
+  preferenceIsStale,
+  stalePreferenceOptionLabel,
+} from '../call/deviceOptions'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -70,6 +76,11 @@ import { Toggle } from './Toggle'
  * count above 0). No actions, no editing; undeterminable transport renders
  * nothing (R6's honesty rule); when no relays are configured and none are
  * pooled, the section reuses the relay group's defaults note verbatim.
+ *
+ * Issue #400 (task 4): the pre-call "Media devices" section — camera/mic
+ * preference selects beside the call-quality picker, write-only pre-call
+ * (the preference applies at the next capture; the in-call popover is the
+ * live path). See the MediaDevicesSection docblock.
  */
 
 /**
@@ -178,6 +189,129 @@ function LiveStatusSection() {
         )
       })}
     </section>
+  )
+}
+
+/**
+ * Issue #400 (task 4) — the PRE-CALL "Media devices" section, directly
+ * below the call-quality picker (both answer "how should calls behave on
+ * this machine/network"). Two `StyledSelect`s — camera and microphone,
+ * "Default" first (value '') — write the `preferredCameraId`/
+ * `preferredMicId` settings preferences (Task 1's fields) through the
+ * store's instant `setSettings` path, the same single-truth write every
+ * control in this tab uses.
+ *
+ * PRE-CALL SEMANTICS — WRITE ONLY: no call is up here, so nothing live
+ * happens on change (no `switchCallDevice`, no capture — the engine seam
+ * is never touched from this surface). The preference applies at the NEXT
+ * capture (place/accept/upgrade, per Task 1's constraint merge), and the
+ * section's hint line says exactly that, including the in-call popover as
+ * the live path.
+ *
+ * HONEST NAMING — the enumeration rides Task 2's seam
+ * (`listMediaDevices`/`onMediaDevicesChanged` through the useCall
+ * re-exports, the same path the in-call popover runs) and renders through
+ * the SHARED `../call/deviceOptions` helpers (extracted from Task 3's
+ * popover so both surfaces render identically — one implementation of the
+ * numbered empty-label fallbacks and the "(unavailable)" stale marker,
+ * never a fork).
+ *
+ * LIFECYCLE — the lists load on mount and refresh on `devicechange` while
+ * the tab is mounted (one subscription armed on mount, released on
+ * unmount — no background polling while the modal is closed).
+ */
+function MediaDevicesSection() {
+  const t = useT()
+  const preferredCameraId = useSettingsStore((state) => state.settings.preferredCameraId)
+  const preferredMicId = useSettingsStore((state) => state.settings.preferredMicId)
+  const setSettings = useSettingsStore((state) => state.setSettings)
+  // The raw enumeration, fetched on mount and refreshed on `devicechange`
+  // while mounted (no cache, no background polling).
+  const [devices, setDevices] = useState<{
+    cameras: MediaDeviceInfo[]
+    microphones: MediaDeviceInfo[]
+  }>({ cameras: [], microphones: [] })
+
+  useEffect(() => {
+    let cancelled = false
+    const refresh = () => {
+      void listMediaDevices().then((result) => {
+        if (!cancelled) setDevices(result)
+      })
+    }
+    refresh()
+    const unsubscribe = onMediaDevicesChanged(refresh)
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [])
+
+  /** The one change path of both selects — the preference write, nothing else. */
+  const applyDevice = (kind: 'video' | 'audio', deviceId: string): void => {
+    const previous = kind === 'video' ? preferredCameraId : preferredMicId
+    // '' is "Default" → `null` (the browser default — null is a VALUE in
+    // these fields, see useSettingsStore). An idempotent re-select writes
+    // nothing. No live switch: the next capture merges the preference in.
+    const target = deviceId === '' ? null : deviceId
+    if (previous === target) return
+    if (kind === 'video') setSettings({ preferredCameraId: target })
+    else setSettings({ preferredMicId: target })
+  }
+
+  const staleCamera = preferenceIsStale(preferredCameraId, devices.cameras)
+  const staleMic = preferenceIsStale(preferredMicId, devices.microphones)
+
+  return (
+    <div className="flex flex-col gap-1">
+      <h3 className="text-sm font-semibold">{t('settings.mediaDevicesTitle')}</h3>
+      <label className="text-sm font-medium" htmlFor="preferred-camera">
+        {t('call.device.camera')}
+      </label>
+      <StyledSelect
+        id="preferred-camera"
+        value={preferredCameraId ?? ''}
+        onChange={(event) => applyDevice('video', event.target.value)}
+        className="text-sm"
+      >
+        <option value="">{t('call.device.default')}</option>
+        {devices.cameras.map((device, index) => (
+          <option key={`${device.deviceId}-${index}`} value={device.deviceId}>
+            {deviceOptionLabel(t, device, 'video', index + 1)}
+          </option>
+        ))}
+        {staleCamera && (
+          // The staleCamera guard implies the preference is a string;
+          // `?? ''` only closes the type for TS (the popover's note).
+          <option value={preferredCameraId ?? ''}>
+            {stalePreferenceOptionLabel(t, 'video')}
+          </option>
+        )}
+      </StyledSelect>
+      <label className="text-sm font-medium" htmlFor="preferred-mic">
+        {t('call.device.microphone')}
+      </label>
+      <StyledSelect
+        id="preferred-mic"
+        value={preferredMicId ?? ''}
+        onChange={(event) => applyDevice('audio', event.target.value)}
+        className="text-sm"
+      >
+        <option value="">{t('call.device.default')}</option>
+        {devices.microphones.map((device, index) => (
+          <option key={`${device.deviceId}-${index}`} value={device.deviceId}>
+            {deviceOptionLabel(t, device, 'audio', index + 1)}
+          </option>
+        ))}
+        {staleMic && (
+          // Same narrowing note as the camera option above.
+          <option value={preferredMicId ?? ''}>{stalePreferenceOptionLabel(t, 'audio')}</option>
+        )}
+      </StyledSelect>
+      {/* The honest pre-call hint: this surface only PREFERS; the live
+          switch lives in the call controls (the popover). */}
+      <p className="text-xs text-muted">{t('settings.mediaDevicesHint')}</p>
+    </div>
   )
 }
 
@@ -608,6 +742,14 @@ export function NetworkTab() {
         </StyledSelect>
         <p className="text-xs text-muted">{t('settings.callQualityHelp')}</p>
       </div>
+
+      {/* Issue #400 (task 4) — the pre-call media devices section: the
+          camera/mic preferences live beside the call-quality picker (both
+          answer "how should calls behave here"), WRITE-ONLY pre-call (no
+          live switch — the preference applies at the next capture; the
+          section's hint names the in-call popover as the live path). See
+          the MediaDevicesSection docblock. */}
+      <MediaDevicesSection />
 
       <div className="flex flex-col gap-1">
         <label className="text-sm font-medium" htmlFor="max-active-rooms">

@@ -381,6 +381,16 @@ export const pt: Translations = {
   'settings.callQualityAuto': 'Auto',
   'settings.callQualityHelp': 'O Auto adapta a qualidade à sua conexão.',
 
+  // Número 400 (tarefa 4) — a seção pré-chamada «Dispositivos de mídia» de
+  // Configurações → Rede, junto ao seletor de qualidade. A dica declara a
+  // semântica honesta: esta superfície só PREFERE (a escolha vale para a
+  // próxima captura) e o popover «Dispositivos» em chamada é o caminho ao
+  // vivo. Os rótulos dos seletores e de todas as opções REUTILIZAM as chaves
+  // `call.device.*` (sem duplicar).
+  'settings.mediaDevicesTitle': 'Dispositivos de mídia',
+  'settings.mediaDevicesHint':
+    'Vale para a sua próxima chamada. Você também pode trocar de dispositivo durante uma chamada pelos controles da chamada.',
+
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
   'settings.turnOption': 'TURN',
