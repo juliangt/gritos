@@ -377,6 +377,21 @@ export function PencilIcon(props: IconProps) {
 }
 
 /**
+ * Composer voice-note action (issue #391, task 2): the mic glyph beside the
+ * attach entry. Decoration only: the button keeps its localized accessible
+ * name and tooltip (`voice.micAria`).
+ */
+export function MicIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="8" y="3" width="4" height="8" rx="2" />
+      <path d="M5.5 9.5v1a4.5 4.5 0 0 0 9 0v-1" />
+      <path d="M10 15v2" />
+    </IconBase>
+  )
+}
+
+/**
  * Sealed room-mode marker (issue #396, task 3): a shield — the room is
  * findable by name while its messages stay sealed, so the glyph must NOT be
  * the "hidden" eye-off (a sealed room is not hidden, sidebar.sealedMetadataNote).

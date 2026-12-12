@@ -2004,4 +2004,44 @@ export const es: Translations = {
   'call.error.mediaUnavailable': 'Micrófono o cámara no disponibles — la llamada no se inició',
   'call.error.inCall': 'Ya estás en una llamada',
   'call.error.cooldown': 'El par rechazó una llamada reciente — espera un minuto',
+
+  // -------------------------------------------------------------------------
+  // voice — grabación de notas de voz en el compositor (número 391, tarea 2):
+  // el nombre del botón del micrófono, la barra de grabación (cronómetro +
+  // nota del límite + las dos salidas) y la vista previa del clip (reproducción,
+  // las tres salidas, el aviso honesto del límite). Honestidad de solo memoria:
+  // una toma descartada o regrabada se pierde; nada persiste hasta enviar.
+  // -------------------------------------------------------------------------
+
+  /** Nombre accesible Y tooltip del botón del micrófono (una sola redacción,
+   * el patrón de solo icono). El verbo primero. */
+  'voice.micAria': 'Grabar una nota de voz',
+  /** Título visible de la barra de grabación y nombre accesible del grupo. */
+  'voice.recordingTitle': 'Grabando nota de voz',
+  /** Nota estática del límite: la grabación termina sola al alcanzarlo. */
+  'voice.capNote': 'Se detiene automáticamente a los 5 minutos',
+  /** Las dos salidas de la barra de grabación: descartar la toma o finalizarla. */
+  'voice.cancel': 'Cancelar',
+  'voice.stop': 'Detener',
+  /** Plantilla del aviso sr-only educado: se repite cada ~15 s mientras se
+   * graba ({duration} es mm:ss) — nunca por cada tic de 1 s (sin spam). */
+  'voice.recordingAnnounce': 'Grabando, {duration}',
+  /** Título visible de la vista previa y nombre accesible del grupo. */
+  'voice.previewTitle': 'Nota de voz lista',
+  /** El aviso honesto que sustituye al título cuando el límite detuvo la
+   * grabación automáticamente. */
+  'voice.autoStopped': 'Detenida — se alcanzó el límite de 5 minutos',
+  /** La duración en la vista previa: el nombre accesible del elemento de
+   * audio ({duration} es mm:ss; la misma cifra se muestra como texto visible). */
+  'voice.durationAria': 'Nota de voz, {duration}',
+  /** Las tres salidas de la vista previa: entregar el archivo al flujo de
+   * envío, descartar para volver al reposo y volver a grabar, o descartar. */
+  'voice.send': 'Enviar nota de voz',
+  'voice.rerecord': 'Grabar de nuevo',
+  'voice.discard': 'Descartar',
+  /** Los avisos honestos de fallo: un inicio de micrófono rechazado (permiso
+   * denegado o micrófono ausente — el rechazo crudo de getUserMedia nunca se
+   * muestra) y un error del grabador a mitad de toma (no se guarda nada). */
+  'voice.startFailed': 'No se pudo iniciar el micrófono — revisa el permiso e inténtalo de nuevo.',
+  'voice.recordFailed': 'La grabación falló — no se guardó nada.',
 }

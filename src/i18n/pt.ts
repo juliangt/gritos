@@ -1854,4 +1854,44 @@ export const pt: Translations = {
   'call.error.mediaUnavailable': 'Microfone ou câmera indisponíveis — a chamada não foi iniciada',
   'call.error.inCall': 'Você já está em uma chamada',
   'call.error.cooldown': 'O par recusou uma chamada recente — tente novamente em um minuto',
+
+  // -------------------------------------------------------------------------
+  // voice — gravação de notas de voz no compositor (número 391, tarefa 2): o
+  // nome do botão do microfone, a barra de gravação (cronômetro + nota do
+  // limite + as duas saídas) e a prévia do clipe (reprodução, as três saídas,
+  // o aviso honesto do limite). Honestidade de somente memória: uma tomada
+  // descartada ou regravada se perde; nada persiste até enviar.
+  // -------------------------------------------------------------------------
+
+  /** Nome acessível E tooltip do botão do microfone (uma só redação, o
+   * padrão de somente ícone). O verbo primeiro. */
+  'voice.micAria': 'Gravar uma nota de voz',
+  /** Título visível da barra de gravação e nome acessível do grupo. */
+  'voice.recordingTitle': 'Gravando nota de voz',
+  /** Nota estática do limite: a gravação termina sozinha ao alcançá-lo. */
+  'voice.capNote': 'Para automaticamente aos 5 minutos',
+  /** As duas saídas da barra de gravação: descartar a tomada ou finalizá-la. */
+  'voice.cancel': 'Cancelar',
+  'voice.stop': 'Parar',
+  /** Modelo do anúncio sr-only educado: repetido a cada ~15 s durante a
+   * gravação ({duration} é mm:ss) — nunca a cada tique de 1 s (sem spam). */
+  'voice.recordingAnnounce': 'Gravando, {duration}',
+  /** Título visível da prévia e nome acessível do grupo. */
+  'voice.previewTitle': 'Nota de voz pronta',
+  /** O aviso honesto que substitui o título quando o limite parou a
+   * gravação automaticamente. */
+  'voice.autoStopped': 'Parada — limite de 5 minutos atingido',
+  /** A duração na prévia: o nome acessível do elemento de áudio ({duration}
+   * é mm:ss; o mesmo número aparece como texto visível). */
+  'voice.durationAria': 'Nota de voz, {duration}',
+  /** As três saídas da prévia: entregar o arquivo ao fluxo de envio,
+   * descartar para voltar ao repouso e gravar de novo, ou descartar. */
+  'voice.send': 'Enviar nota de voz',
+  'voice.rerecord': 'Gravar de novo',
+  'voice.discard': 'Descartar',
+  /** Os avisos honestos de falha: um início de microfone recusado (permissão
+   * negada ou microfone ausente — a recusa crua de getUserMedia nunca é
+   * mostrada) e um erro do gravador no meio da tomada (nada é mantido). */
+  'voice.startFailed': 'Não foi possível iniciar o microfone — verifique a permissão e tente de novo.',
+  'voice.recordFailed': 'A gravação falhou — nada foi mantido.',
 }
