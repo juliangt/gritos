@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ChatLayout } from '../src/components/chat/ChatLayout'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
+import { useToastStore } from '../src/components/common/toastStore'
 import { InboundCallCard } from '../src/components/call/InboundCallCard'
 import { CallBar } from '../src/components/call/CallBar'
 import { CallControls } from '../src/components/call/CallControls'
@@ -14,6 +15,7 @@ import type { CallEngineSnapshot } from '../src/lib/p2p/roomManager'
 import type { CallSession } from '../src/lib/p2p/call'
 import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { pt } from '../src/i18n/pt'
 import { setLocale } from '../src/i18n/index'
 import {
   INITIAL_APP_STATE,
@@ -80,6 +82,7 @@ vi.mock('../src/lib/p2p/roomManager', async (importOriginal) => {
     toggleMicrophone: vi.fn(() => true),
     startScreenShare: vi.fn(async () => true),
     stopScreenShare: vi.fn(() => true),
+    switchCallDevice: vi.fn(async () => true),
     getCallSnapshot: vi.fn(),
     onCallChange: vi.fn(() => () => {}),
   }
@@ -106,6 +109,7 @@ const toggleCamera = vi.mocked(manager.toggleCamera)
 const toggleMicrophone = vi.mocked(manager.toggleMicrophone)
 const startScreenShare = vi.mocked(manager.startScreenShare)
 const stopScreenShare = vi.mocked(manager.stopScreenShare)
+const switchCallDevice = vi.mocked(manager.switchCallDevice)
 const getCallSnapshot = vi.mocked(manager.getCallSnapshot)
 
 const IDENTITY: Identity = {
@@ -165,6 +169,43 @@ function fakeStream(kinds: ('audio' | 'video')[]): MediaStream {
   } as unknown as MediaStream
 }
 
+/** A raw MediaDeviceInfo exactly as the enumeration seam produces them. */
+function fakeDevice(kind: string, deviceId: string, label: string): MediaDeviceInfo {
+  return { deviceId, kind, label, groupId: 'g', toJSON: () => null } as unknown as MediaDeviceInfo
+}
+
+/**
+ * Installs the engine's REAL enumeration seam (issue #400 task 3 — not a
+ * vi.mock: the component's `listMediaDevices`/`onMediaDevicesChanged` path
+ * runs for real against the engine module, and the tests drive the seam
+ * directly). The device list stays mutable mid-test (a device plugged in
+ * while the popover is open); the recorded relay callbacks + the detach
+ * spy pin the devicechange lifecycle.
+ */
+function installDeviceSeam(initial: MediaDeviceInfo[]) {
+  let devices = initial
+  const relayListeners: (() => void)[] = []
+  let detachCalls = 0
+  manager.setMediaDeviceEnumerationSeam({
+    listDevices: async () => devices,
+    onDeviceChange: (cb) => {
+      relayListeners.push(cb)
+      return () => {
+        detachCalls += 1
+      }
+    },
+  })
+  return {
+    fire: () => {
+      for (const listener of [...relayListeners]) listener()
+    },
+    setDevices: (next: MediaDeviceInfo[]) => {
+      devices = next
+    },
+    getDetachCalls: () => detachCalls,
+  }
+}
+
 function peer(id: string, nickname: string): Peer {
   return { id, nickname, fingerprint: null, latencyMs: null, degraded: false }
 }
@@ -215,6 +256,9 @@ beforeEach(() => {
   useAppStore.setState({ ...INITIAL_APP_STATE })
   useSettingsStore.getState().resetSettings()
   useUiStore.setState({ callOverlayOpen: false })
+  // The toast store is module-global and its auto-dismiss timer is frozen
+  // by the fake timers: dismiss any leftover from a previous test here.
+  useToastStore.getState().dismiss()
   installFakeTrystero()
   setLocale('en')
   currentSnapshot = emptySnapshot()
@@ -229,6 +273,7 @@ beforeEach(() => {
   acceptCall.mockResolvedValue(true)
   startScreenShare.mockResolvedValue(true)
   stopScreenShare.mockReturnValue(true)
+  switchCallDevice.mockResolvedValue(true)
   signalDmTransportMock.mockReturnValue(null)
   getSignalPresenceMock.mockReturnValue([])
 })
@@ -789,6 +834,7 @@ describe('CallControls screen share (issue #395, task 3)', () => {
       onToggleMicrophone: vi.fn((_peerId: string) => true),
       onToggleCamera: vi.fn((_peerId: string) => Promise.resolve(true)),
       onToggleScreenShare: vi.fn((_peerId: string) => Promise.resolve(true)),
+      onSwitchDevice: vi.fn((_peerId: string, _kind: 'audio' | 'video') => Promise.resolve(true)),
       onHangup: vi.fn((_peerId: string) => true),
     }
   }
@@ -861,6 +907,279 @@ describe('CallControls screen share (issue #395, task 3)', () => {
     expect(screen.getByRole('button', { name: 'Share screen' })).toBeInTheDocument()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The Devices affordance + popover (issue #400, task 3)
+// ---------------------------------------------------------------------------
+
+describe('the Devices affordance (issue #400, task 3)', () => {
+  /** A live-call snapshot with the media row up (the bar/overlay mold). */
+  function liveSnapshot(): CallEngineSnapshot {
+    return snapshotWith({
+      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9' }) },
+      livePeerId: 'peer-9',
+      micEnabled: true,
+      cameraEnabled: true,
+      media: {
+        'peer-9': {
+          local: fakeStream(['audio', 'video']),
+          remote: fakeStream(['audio', 'video']),
+          localScreen: null,
+          screenSharing: false,
+          remoteScreen: null,
+        },
+      },
+    })
+  }
+
+  it('renders on a live call in BOTH surfaces from the one CallControls wiring', () => {
+    seedRoomDm()
+    currentSnapshot = liveSnapshot()
+    // The compact bar: the ghost labeled trigger — visible text IS the
+    // accessible name (no aria-label override), the title names the ACTION,
+    // the row's ACTION_AREA hit floor.
+    const { unmount } = render(<CallBar peerId="peer-9" />)
+    const trigger = screen.getByRole('button', { name: 'Devices' })
+    expect(trigger).toHaveAttribute('title', 'Choose camera and microphone')
+    expect(trigger).not.toHaveAttribute('aria-label')
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveClass('min-h-10')
+    expect(trigger).toHaveClass('hover:bg-bg') // the ghost identity
+    expect(trigger).not.toHaveClass('text-muted') // the #333 discoverability lesson
+    unmount()
+
+    // The expanded overlay: the SAME row mount renders it inside the dialog.
+    useUiStore.setState({ callOverlayOpen: true })
+    render(<CallOverlay />)
+    const dialog = screen.getByRole('dialog', { name: 'Call with zorro-bravo, active' })
+    expect(within(dialog).getByRole('button', { name: 'Devices' })).toBeInTheDocument()
+  })
+
+  it('opens the popover in the overlay through the portal, outside the dialog', async () => {
+    seedRoomDm()
+    installDeviceSeam([fakeDevice('videoinput', 'cam-1', 'External Camera')])
+    currentSnapshot = liveSnapshot()
+    useUiStore.setState({ callOverlayOpen: true })
+    render(<CallOverlay />)
+    const overlay = screen.getByRole('dialog', { name: 'Call with zorro-bravo, active' })
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Devices' }))
+    await act(async () => {})
+    const surface = screen.getByRole('dialog', { name: 'Call devices' })
+    // Portaled to body — the z-40 overlay backdrop never paints over it.
+    expect(overlay.contains(surface)).toBe(false)
+    expect(within(surface).getByRole('combobox', { name: 'Camera' })).toBeInTheDocument()
+  })
+})
+
+describe('the devices popover (issue #400, task 3)', () => {
+  const SWITCH_FAILED = 'The device could not be switched — the call continues on the previous one.'
+
+  /** The popover testbed: a live call in the bar + the shared toast
+   * renderer, with the enumeration seam installed. Returns the seam handle. */
+  function renderPopoverTestbed(devices: MediaDeviceInfo[]) {
+    seedRoomDm()
+    const seam = installDeviceSeam(devices)
+    currentSnapshot = snapshotWith({
+      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9' }) },
+      livePeerId: 'peer-9',
+      micEnabled: true,
+      cameraEnabled: true,
+      media: {
+        'peer-9': {
+          local: fakeStream(['audio', 'video']),
+          remote: null,
+          localScreen: null,
+          screenSharing: false,
+          remoteScreen: null,
+        },
+      },
+    })
+    render(
+      <>
+        <CallBar peerId="peer-9" />
+        <FeedbackToast />
+      </>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Devices' }))
+    return seam
+  }
+
+  it('lists Default FIRST plus the fake-enumerated devices, split by kind', async () => {
+    renderPopoverTestbed([
+      fakeDevice('videoinput', 'cam-1', 'External Camera'),
+      fakeDevice('videoinput', 'cam-2', ''),
+      fakeDevice('audioinput', 'mic-1', 'Built-in Microphone'),
+      fakeDevice('audioinput', 'mic-2', ''),
+      fakeDevice('audiooutput', 'spk-1', 'Speakers'),
+    ])
+    expect(screen.getByRole('dialog', { name: 'Call devices' })).toBeInTheDocument()
+    await act(async () => {}) // the enumeration lands
+    const cameraOptions = within(
+      screen.getByRole('combobox', { name: 'Camera' }),
+    )
+      .getAllByRole('option')
+      .map((option) => ({ value: (option as HTMLOptionElement).value, text: option.textContent }))
+    // Default leads (value ''), the labeled device renders verbatim, and the
+    // label-less one renders numbered by its list position — honest, never
+    // an invented brand. The audiooutput device is out of scope (no setSinkId).
+    expect(cameraOptions).toEqual([
+      { value: '', text: 'Default' },
+      { value: 'cam-1', text: 'External Camera' },
+      { value: 'cam-2', text: 'Camera 2' },
+    ])
+    const micOptions = within(screen.getByRole('combobox', { name: 'Microphone' }))
+      .getAllByRole('option')
+      .map((option) => option.textContent)
+    expect(micOptions).toEqual(['Default', 'Built-in Microphone', 'Microphone 2'])
+    expect(micOptions.join(' ')).not.toContain('Speakers')
+  })
+
+  it('selecting a camera writes the preference FIRST, then switches live with the id', async () => {
+    renderPopoverTestbed([fakeDevice('videoinput', 'cam-1', 'External Camera')])
+    await act(async () => {})
+    // The switch reads the CURRENT preference (the engine re-reads it at
+    // switch time): capture what the store holds at the exact moment the
+    // seam is invoked — the write must have landed BEFORE the call.
+    let preferenceAtSwitch: string | null | undefined
+    switchCallDevice.mockImplementation(async (_peerId, kind) => {
+      preferenceAtSwitch = useSettingsStore.getState().settings.preferredCameraId
+      expect(kind).toBe('video')
+      return true
+    })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Camera' }), {
+      target: { value: 'cam-1' },
+    })
+    await act(async () => {})
+    expect(preferenceAtSwitch).toBe('cam-1') // write-first sequencing
+    expect(switchCallDevice).toHaveBeenCalledWith('peer-9', 'video')
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBe('cam-1')
+    // Success keeps everything: the select holds the choice, no toast.
+    expect(
+      (screen.getByRole('combobox', { name: 'Camera' }) as HTMLSelectElement).value,
+    ).toBe('cam-1')
+    expect(screen.queryByText(SWITCH_FAILED)).not.toBeInTheDocument()
+  })
+
+  it('a failed switch reverts the preference AND the select, and toasts honestly', async () => {
+    renderPopoverTestbed([
+      fakeDevice('videoinput', 'cam-1', 'External Camera'),
+      fakeDevice('videoinput', 'cam-2', 'Other Camera'),
+    ])
+    await act(async () => {})
+    switchCallDevice.mockResolvedValue(false) // the engine's honest refusal
+    fireEvent.change(screen.getByRole('combobox', { name: 'Camera' }), {
+      target: { value: 'cam-2' },
+    })
+    await act(async () => {})
+    // The preference went back to null (the call continues on the old
+    // device) and the select — whose value IS the store — reverted with it.
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBeNull()
+    expect(
+      (screen.getByRole('combobox', { name: 'Camera' }) as HTMLSelectElement).value,
+    ).toBe('')
+    // The honest warning toast on the shared feedback store.
+    expect(screen.getByText(SWITCH_FAILED)).toBeInTheDocument()
+    expect(screen.getByText(SWITCH_FAILED).closest('[data-kind]')).toHaveAttribute(
+      'data-kind',
+      'warning',
+    )
+  })
+
+  it('a REJECTED switch folds into the same honest revert and toast', async () => {
+    renderPopoverTestbed([fakeDevice('videoinput', 'cam-1', 'External Camera')])
+    await act(async () => {})
+    switchCallDevice.mockRejectedValueOnce(new Error('dead call'))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Camera' }), {
+      target: { value: 'cam-1' },
+    })
+    await act(async () => {})
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBeNull()
+    expect(
+      (screen.getByRole('combobox', { name: 'Camera' }) as HTMLSelectElement).value,
+    ).toBe('')
+    expect(screen.getByText(SWITCH_FAILED)).toBeInTheDocument()
+  })
+
+  it('selecting Default clears the preference (null) and still switches live', async () => {
+    renderPopoverTestbed([fakeDevice('audioinput', 'mic-1', 'Built-in Microphone')])
+    await act(async () => {})
+    act(() => {
+      useSettingsStore.getState().setSettings({ preferredMicId: 'mic-1' })
+    })
+    expect(
+      (screen.getByRole('combobox', { name: 'Microphone' }) as HTMLSelectElement).value,
+    ).toBe('mic-1')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Microphone' }), {
+      target: { value: '' },
+    })
+    await act(async () => {})
+    expect(useSettingsStore.getState().settings.preferredMicId).toBeNull()
+    expect(switchCallDevice).toHaveBeenCalledWith('peer-9', 'audio')
+  })
+
+  it('re-selecting the already-active device rides the engine no-op: no toast, no revert (AC6)', async () => {
+    renderPopoverTestbed([fakeDevice('videoinput', 'cam-1', 'External Camera')])
+    await act(async () => {})
+    // The capture already comes from cam-1 (preference null, the select on
+    // Default): the engine's AC6 no-op resolves true without capturing.
+    fireEvent.change(screen.getByRole('combobox', { name: 'Camera' }), {
+      target: { value: 'cam-1' },
+    })
+    await act(async () => {})
+    expect(switchCallDevice).toHaveBeenCalledWith('peer-9', 'video')
+    // The preference write stands, the select stays, nothing is toasted.
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBe('cam-1')
+    expect(
+      (screen.getByRole('combobox', { name: 'Camera' }) as HTMLSelectElement).value,
+    ).toBe('cam-1')
+    expect(screen.queryByText(SWITCH_FAILED)).not.toBeInTheDocument()
+  })
+
+  it('marks the preferred device the enumeration no longer shows as (unavailable) (AC2)', async () => {
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-gone' })
+    renderPopoverTestbed([fakeDevice('videoinput', 'cam-1', 'External Camera')])
+    await act(async () => {})
+    const select = screen.getByRole('combobox', { name: 'Camera' }) as HTMLSelectElement
+    const options = within(select)
+      .getAllByRole('option')
+      .map((option) => ({ value: (option as HTMLOptionElement).value, text: option.textContent }))
+    // The gone device stays in the select — the current preference remains
+    // visible and revertible — honestly marked, never silently vanished.
+    expect(options).toEqual([
+      { value: '', text: 'Default' },
+      { value: 'cam-1', text: 'External Camera' },
+      { value: 'cam-gone', text: 'Camera (unavailable)' },
+    ])
+    expect(select.value).toBe('cam-gone')
+  })
+
+  it('refreshes the lists on devicechange while open; closing unsubscribes (the seam spy)', async () => {
+    const seam = renderPopoverTestbed([fakeDevice('videoinput', 'cam-1', 'External Camera')])
+    await act(async () => {})
+    expect(within(screen.getByRole('combobox', { name: 'Camera' })).getAllByRole('option')).toHaveLength(2)
+
+    // A camera is plugged in while the popover is open: the list refreshes.
+    seam.setDevices([
+      fakeDevice('videoinput', 'cam-1', 'External Camera'),
+      fakeDevice('videoinput', 'cam-2', 'New Camera'),
+    ])
+    act(() => {
+      seam.fire()
+    })
+    await act(async () => {})
+    const refreshed = screen.getByRole('combobox', { name: 'Camera' })
+    expect(within(refreshed).getAllByRole('option')).toHaveLength(3)
+    expect(within(refreshed).getByRole('option', { name: 'New Camera' })).toBeInTheDocument()
+
+    // Esc closes; the one devicechange subscription is released — the
+    // engine's relay detach hits the seam's unsubscribe spy exactly once.
+    expect(seam.getDetachCalls()).toBe(0)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Call devices' })).not.toBeInTheDocument()
+    expect(seam.getDetachCalls()).toBe(1)
   })
 })
 
@@ -1395,5 +1714,74 @@ describe('call i18n (issue #320, task 4)', () => {
     expect(es['call.action.videoCall']).toBe('Videollamada')
     expect(es['call.action.voiceCall']).toBe('Llamada de voz')
     expect(es['call.state.incomingVoice']).toContain('te está llamando')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// devices i18n (issue #400, task 3) — the device vocabulary verbatim in all
+// three dictionaries (one sweep: affordance label/title, popover label,
+// group labels, Default, the fallback naming, the unavailable marker, the
+// failed-switch toast). Compile parity rides the Translations type; these
+// pins freeze the copy the behavior tests assert.
+// ---------------------------------------------------------------------------
+
+describe('devices i18n (issue #400, task 3)', () => {
+  const DEVICE_KEYS = [
+    'call.device.button',
+    'call.device.title',
+    'call.device.popoverAria',
+    'call.device.camera',
+    'call.device.microphone',
+    'call.device.default',
+    'call.device.cameraFallback',
+    'call.device.micFallback',
+    'call.device.unavailable',
+    'call.device.switchFailed',
+  ] as const
+
+  it('resolves every call.device.* key in en, es and pt (compile parity + runtime truth)', () => {
+    for (const key of DEVICE_KEYS) {
+      for (const dictionary of [en, es, pt]) {
+        expect(typeof dictionary[key]).toBe('string')
+        expect((dictionary[key] as string).length).toBeGreaterThan(0)
+      }
+      // The {position} placeholder stays in lockstep across locales.
+      const enTokens = (en[key] as string).match(/\{[a-z]+\}/gu) ?? []
+      for (const dictionary of [es, pt]) {
+        const tokens = (dictionary[key] as string).match(/\{[a-z]+\}/gu) ?? []
+        expect(tokens.sort()).toEqual(enTokens.sort())
+      }
+    }
+  })
+
+  it('pins the exact copy the tests and components rely on', () => {
+    expect(en['call.device.button']).toBe('Devices')
+    expect(en['call.device.title']).toBe('Choose camera and microphone')
+    expect(en['call.device.popoverAria']).toBe('Call devices')
+    expect(en['call.device.camera']).toBe('Camera')
+    expect(en['call.device.microphone']).toBe('Microphone')
+    expect(en['call.device.default']).toBe('Default')
+    expect(en['call.device.cameraFallback']).toBe('Camera {position}')
+    expect(en['call.device.micFallback']).toBe('Microphone {position}')
+    expect(en['call.device.unavailable']).toBe('(unavailable)')
+    expect(en['call.device.switchFailed']).toBe(
+      'The device could not be switched — the call continues on the previous one.',
+    )
+    expect(es['call.device.button']).toBe('Dispositivos')
+    expect(es['call.device.default']).toBe('Predeterminado')
+    expect(es['call.device.camera']).toBe('Cámara')
+    expect(es['call.device.microphone']).toBe('Micrófono')
+    expect(es['call.device.unavailable']).toBe('(no disponible)')
+    expect(es['call.device.switchFailed']).toBe(
+      'No se pudo cambiar el dispositivo — la llamada continúa en el anterior.',
+    )
+    expect(pt['call.device.button']).toBe('Dispositivos')
+    expect(pt['call.device.default']).toBe('Padrão')
+    expect(pt['call.device.camera']).toBe('Câmera')
+    expect(pt['call.device.microphone']).toBe('Microfone')
+    expect(pt['call.device.unavailable']).toBe('(indisponível)')
+    expect(pt['call.device.switchFailed']).toBe(
+      'Não foi possível trocar o dispositivo — a chamada continua no anterior.',
+    )
   })
 })

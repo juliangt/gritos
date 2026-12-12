@@ -61,8 +61,15 @@ import { resolveCallPeerIdentity } from './callPeer'
  */
 export function CallOverlay() {
   const t = useT()
-  const { snapshot, toggleMicrophone, toggleCamera, hangup, startScreenShare, stopScreenShare } =
-    useCall()
+  const {
+    snapshot,
+    toggleMicrophone,
+    toggleCamera,
+    hangup,
+    startScreenShare,
+    stopScreenShare,
+    switchCallDevice,
+  } = useCall()
   const open = useUiStore((state) => state.callOverlayOpen)
   const openOverlay = useUiStore((state) => state.openCallOverlay)
   const closeOverlay = useUiStore((state) => state.closeCallOverlay)
@@ -220,6 +227,7 @@ export function CallOverlay() {
                 ? Promise.resolve(stopScreenShare(target))
                 : startScreenShare(target)
             }
+            onSwitchDevice={switchCallDevice}
             onHangup={hangup}
           />
         </div>
