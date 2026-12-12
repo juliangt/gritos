@@ -1,6 +1,7 @@
 /**
- * Audit C4 — the four button variants and their COMPLETE interaction-state
- * sets, defined once. Before this module the app had no interaction-state
+ * Audit C4 — the button variants and their COMPLETE interaction-state
+ * sets, defined once (issue #412 adds the quiet `dangerTinted` destructive
+ * outline to the original four). Before this module the app had no interaction-state
  * system: zero `active:` variants, hover semantics that differed per button
  * (opacity on some accent fills, border-color on others, nothing on the QR
  * /contact "Download PNG" or the knock "Send"), and two disabled opacity
@@ -18,8 +19,8 @@
  * hit-area constants never grew a glyph.
  */
 
-/** The four interaction styles. Everything user-visible picks exactly one. */
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
+/** The interaction styles. Everything user-visible picks exactly one. */
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'dangerTinted'
 
 /**
  * Shared across every variant (the unified disabled state):
@@ -46,6 +47,22 @@ const VARIANTS: Record<ButtonVariant, string> = {
   ghost: 'hover:bg-bg active:bg-fill-subtle',
   /** Destructive fill (panic, dangerous confirms; audit C8 tokens). */
   danger: 'bg-danger font-semibold text-accent-text hover:opacity-90 active:opacity-80',
+  /**
+   * Issue #412 — the quiet destructive control for STANDING buttons in
+   * settings (identity regeneration, the transport reset): a danger-hued
+   * outline on the surface, not a solid fill, so a tab full of destructive
+   * options stops reading as a wall of loud orange-red blocks. The loud
+   * `danger` fill stays reserved for the moment a destructive action
+   * actually fires (the panic button, ConfirmDialog confirms).
+   *
+   * Resting state is `text-danger` on `surface` — the exact pair the C8
+   * contrast suite already pins ≥ 4.5:1 in both themes (no tinted backdrop
+   * at rest to audit). The 40%-alpha danger border rides the danger box's
+   * established `border-danger/40` pattern (audit C8's section styling).
+   * Hover/press tint the fill subtly instead of mirroring the loud
+   * variants' opacity steps; disabled comes from BASE like everywhere else.
+   */
+  dangerTinted: 'border border-danger/40 text-danger hover:bg-danger/10 active:bg-danger/15',
 }
 
 /**

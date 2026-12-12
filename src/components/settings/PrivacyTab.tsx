@@ -417,11 +417,14 @@ export function PrivacyTab() {
           {/* Audit H5 — the D17 busy idiom on the action that runs after the
               dialog closes: Spinner (aria-hidden) + state label ride the
               disabled dim until regenerateIdentity resolves. */}
+          {/* Issue #412 — the standing destructive actions wear the quiet
+              dangerTinted outline; the solid danger fill stays on the panic
+              button below (the one loud destructive control). */}
           <button
             type="button"
             onClick={() => setRegenerateDialogOpen(true)}
             disabled={regenerating}
-            className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+            className={buttonStyle('dangerTinted', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
           >
             {regenerating ? (
               <span className="flex items-center gap-1.5">
@@ -450,7 +453,7 @@ export function PrivacyTab() {
             type="button"
             onClick={() => setTransportDialogOpen(true)}
             disabled={resettingTransport}
-            className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+            className={buttonStyle('dangerTinted', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
           >
             {resettingTransport ? (
               <span className="flex items-center gap-1.5">
