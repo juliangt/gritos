@@ -3244,6 +3244,29 @@ function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternal
 }
 
 /**
+ * Trigger (c)'s queued half ALONE: seal+dispatch every pending entry of
+ * `peerId` (the user's typing order), burst-capped. Idempotent by
+ * construction — flushQueuedDm's in-flight guard and envelope re-check make
+ * a repeated pass a no-op — which is what lets it ride BOTH async announce
+ * tails (issue #379): the queued flush converges from whichever of the two
+ * announce fingerprints lands last, and the firings that run before the
+ * material is complete fall through its guards for free.
+ */
+function flushQueuedDms(peerId: string, shared: RoomInternals, budget: { left: number }): void {
+  const entries = unackedDms.get(peerId)
+  if (budget.left <= 0 || entries === undefined || entries.size === 0) return
+  const channel = useAppStore.getState().dms[peerId]
+  if (channel === undefined || channel.global === true) return
+  sweepDeadUnacked(entries, Date.now())
+  const queued = [...entries.values()].filter((entry) => entry.pending !== null).sort(byFirstSentAt)
+  for (const entry of queued) {
+    if (budget.left <= 0) return
+    flushQueuedDm(peerId, entry, shared)
+    budget.left -= 1
+  }
+}
+
+/**
  * Trigger (c), whole (R3): the DM channel became REACHABLE — either its
  * availability flipped true or its compat transitioned into `compatible`
  * while available (the two room-swarm hooks in refreshDmAvailability). The
@@ -3253,22 +3276,10 @@ function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternal
  * for the next hook.
  */
 function resendDmsOnAvailability(peerId: string): void {
-  const entries = unackedDms.get(peerId)
-  if (entries === undefined || entries.size === 0) return
-  const channel = useAppStore.getState().dms[peerId]
-  if (channel === undefined || channel.global === true) return
-  const transport = roomDmTransport(peerId)
   const shared = findSharedConnection(peerId)
-  if (transport === null || shared === null) return
-  const now = Date.now()
-  sweepDeadUnacked(entries, now)
+  if (shared === null) return
   const budget = { left: MAX_RESEND_BURST }
-  const queued = [...entries.values()].filter((entry) => entry.pending !== null).sort(byFirstSentAt)
-  for (const entry of queued) {
-    if (budget.left <= 0) return
-    flushQueuedDm(peerId, entry, shared)
-    budget.left -= 1
-  }
+  flushQueuedDms(peerId, shared, budget)
   resendUnackedDms(peerId, budget)
 }
 
@@ -4727,6 +4738,18 @@ function createConnection(init: {
         // Refresh the DM header fingerprint of an existing channel (RF-04);
         // channels are only created on demand (open/send/receive).
         syncExistingDmTofuState(peerId, fingerprint)
+        // Issue #379 — the identity fingerprint is the OTHER half of the
+        // queued-DM seal's key material (the transport's peerIdentityKey
+        // reads it), and this tail is the last piece to land when the two
+        // announce hashes complete out of order: the ephemeral tail owns
+        // trigger (c)'s compat hook, so a flip whose pass ran while THIS
+        // hash was still in flight silently parked every queued entry with
+        // no future hook — the DM waited for a flip that never re-fired.
+        // Retrying the queued half HERE converges the flip from whichever
+        // tail lands last; it is idempotent (flushQueuedDm's guards), and
+        // the sent-but-unacked half keeps its one-shot-per-flip discipline
+        // (no attempts burn on this retry).
+        flushQueuedDms(peerId, connection, { left: MAX_RESEND_BURST })
       }
     })
   })
