@@ -1338,6 +1338,239 @@ describe('screen share (issue #395, task 1)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Screen share receive path (issue #395, task 2) — the fold branches on the
+// inbound metadata's `kind`: 'screen' lands on `remoteScreen` only (accepted
+// in both media phases, never the ring — R6, and never the established
+// transition, which stays gated on the camera streams both ways), 'call' or
+// NO kind keeps the pre-#395 connecting-only camera leg byte-for-byte, and
+// any other kind folds nothing (R7 — an unknown stream is never rendered).
+// Both delivery routes are driven, like the stream tests above: the room
+// connection's `peerStream` driver and the exported `engineHandleCallPeerStream`
+// seam for a registered auxiliary host.
+// ---------------------------------------------------------------------------
+
+describe('screen share receive path (issue #395, task 2)', () => {
+  /** Places + accepts, leaving the session in 'connecting' (no remote leg yet). */
+  async function startConnectingCall(room: FakeTrysteroRoom): Promise<string> {
+    room.setPeerConnection('peer-1', makeFakeRtcConnection())
+    const outcome = await manager.placeCall('peer-1', 'av')
+    expect(outcome).toEqual({ ok: true })
+    const callId = (lastSend(room, 'call-invite').data as { callId: string }).callId
+    room.receive('call-accept', { callId, media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+    return callId
+  }
+
+  it('a screen stream arriving during an ACTIVE call lands on remoteScreen only (camera-first order)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const { callId } = await establishActiveCall(room)
+    const remoteCamera = snapshot().media['peer-1']?.remote ?? null
+    expect(remoteCamera).not.toBeNull()
+    const changes: number[] = []
+    const unsubscribe = manager.onCallChange(() => changes.push(changes.length + 1))
+    const screen = makeFakeScreenStream()
+
+    room.peerStream(screen as unknown as MediaStream, 'peer-1', { callId, kind: 'screen' })
+
+    // The share is exposed through the snapshot, the UI was notified, and the
+    // camera leg plus the phase are untouched.
+    expect(snapshot().media['peer-1']?.remoteScreen).toBe(screen)
+    expect(snapshot().media['peer-1']?.remote).toBe(remoteCamera)
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    expect(changes.length).toBeGreaterThan(0)
+    unsubscribe()
+  })
+
+  it('a screen stream during connecting is accepted, alone never flips the phase, and the camera completes it after (screen-first order)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const callId = await startConnectingCall(room)
+    const screen = makeFakeScreenStream()
+
+    room.peerStream(screen as unknown as MediaStream, 'peer-1', { callId, kind: 'screen' })
+
+    // Screen-first: stored, but the established gate stays shut — a screen
+    // stream alone is never the media-established fact.
+    expect(snapshot().media['peer-1']?.remoteScreen).toBe(screen)
+    expect(snapshot().media['peer-1']?.remote).toBeNull()
+    expect(snapshot().sessions['peer-1']?.phase).toBe('connecting')
+
+    // The camera leg completes the handshake afterwards; the screen ref survives.
+    const camera = makeFakeStream(['audio', 'video'])
+    room.peerStream(camera as unknown as MediaStream, 'peer-1', { callId, kind: 'call' })
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    expect(snapshot().media['peer-1']?.remote).toBe(camera)
+    expect(snapshot().media['peer-1']?.remoteScreen).toBe(screen)
+  })
+
+  it('backward-compat pin: metadata with a callId but NO kind folds as the camera leg, connecting-only', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const callId = await startConnectingCall(room)
+    // Old builds never send `kind` — the exact pre-#395 delivery during
+    // 'connecting' stores the remote leg and flips the phase.
+    const remote = makeFakeStream(['audio', 'video'])
+    room.peerStream(remote as unknown as MediaStream, 'peer-1', { callId })
+    expect(snapshot().media['peer-1']?.remote).toBe(remote)
+    expect(snapshot().media['peer-1']?.remoteScreen).toBeNull()
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    // Today's connecting-only gate kept byte-for-byte: a late no-kind stream
+    // during 'active' folds nothing (the remote leg is never replaced).
+    const late = makeFakeStream(['audio', 'video'])
+    room.peerStream(late as unknown as MediaStream, 'peer-1', { callId })
+    expect(snapshot().media['peer-1']?.remote).toBe(remote)
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+  })
+
+  it('ignores a screen stream with a wrong callId, an unknown kind, or garbage metadata (R7)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const { callId } = await establishActiveCall(room)
+    const remoteCamera = snapshot().media['peer-1']?.remote ?? null
+    const changes: number[] = []
+    const unsubscribe = manager.onCallChange(() => changes.push(changes.length + 1))
+    const before = changes.length
+
+    // Wrong callId under the screen kind.
+    room.peerStream(makeFakeScreenStream() as unknown as MediaStream, 'peer-1', {
+      callId: 'other',
+      kind: 'screen',
+    })
+    // Unknown kind with the RIGHT callId: never folded, not even as a camera leg.
+    room.peerStream(makeFakeStream(['audio', 'video']) as unknown as MediaStream, 'peer-1', {
+      callId,
+      kind: 'bogus',
+    })
+    // Garbage metadata: a non-object, a missing callId, a non-string callId.
+    room.peerStream(makeFakeScreenStream() as unknown as MediaStream, 'peer-1', 'not-an-object')
+    room.peerStream(makeFakeScreenStream() as unknown as MediaStream, 'peer-1', { kind: 'screen' })
+    room.peerStream(makeFakeScreenStream() as unknown as MediaStream, 'peer-1', {
+      callId: 123,
+      kind: 'screen',
+    })
+
+    // None of it touched state, none of it notified.
+    expect(changes.length).toBe(before)
+    expect(snapshot().media['peer-1']?.remoteScreen).toBeNull()
+    expect(snapshot().media['peer-1']?.remote).toBe(remoteCamera)
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    unsubscribe()
+  })
+
+  it('a screen stream during ringing-out folds nothing (R6 — no media before consent)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await manager.placeCall('peer-1', 'av')
+    const callId = (lastSend(room, 'call-invite').data as { callId: string }).callId
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-out')
+    const changes: number[] = []
+    const unsubscribe = manager.onCallChange(() => changes.push(changes.length + 1))
+    const before = changes.length
+
+    room.peerStream(makeFakeScreenStream() as unknown as MediaStream, 'peer-1', {
+      callId,
+      kind: 'screen',
+    })
+
+    expect(changes.length).toBe(before)
+    expect(snapshot().media['peer-1']?.remoteScreen).toBeNull()
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-out')
+    unsubscribe()
+  })
+
+  it('a screen stream during ringing-in folds nothing (R6 — the callee side)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-a', media: 'av' }, 'peer-1')
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-in')
+    const changes: number[] = []
+    const unsubscribe = manager.onCallChange(() => changes.push(changes.length + 1))
+    const before = changes.length
+
+    room.peerStream(makeFakeScreenStream() as unknown as MediaStream, 'peer-1', {
+      callId: 'call-a',
+      kind: 'screen',
+    })
+
+    expect(changes.length).toBe(before)
+    expect(snapshot().media['peer-1']).toBeUndefined() // no media handles exist yet
+    expect(snapshot().sessions['peer-1']?.phase).toBe('ringing-in')
+    unsubscribe()
+  })
+
+  it('a second screen stream replaces the ref tolerantly and never stops the replaced tracks', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const { callId } = await establishActiveCall(room)
+    const first = makeFakeScreenStream()
+    room.peerStream(first as unknown as MediaStream, 'peer-1', { callId, kind: 'screen' })
+    expect(snapshot().media['peer-1']?.remoteScreen).toBe(first)
+
+    // Can't happen in v1 (one share per call), but the fold stays tolerant:
+    // the ref is replaced, nothing throws, the phase holds.
+    const second = makeFakeScreenStream()
+    room.peerStream(second as unknown as MediaStream, 'peer-1', { callId, kind: 'screen' })
+
+    expect(snapshot().media['peer-1']?.remoteScreen).toBe(second)
+    expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+    // The replaced stream is the peer's to end — no local track stop, no
+    // detach of remote-owned tracks.
+    for (const track of first.getTracks()) expect(track.stop).not.toHaveBeenCalled()
+  })
+
+  it('hangup drops the remote screen with the handles and stops its tracks (zero live tracks left)', async () => {
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    const { callId } = await establishActiveCall(room)
+    const screen = makeFakeScreenStream()
+    room.peerStream(screen as unknown as MediaStream, 'peer-1', { callId, kind: 'screen' })
+    expect(snapshot().media['peer-1']?.remoteScreen).toBe(screen)
+
+    expect(manager.hangupCall('peer-1')).toBe(true)
+
+    for (const track of screen.getTracks()) expect(track.stop).toHaveBeenCalled()
+    expect(snapshot().media['peer-1']).toBeUndefined()
+  })
+
+  it('the signal-swarm seam folds a screen stream the same way (registered auxiliary host)', async () => {
+    const host: manager.CallTransportHost = {
+      id: 'signal-screen',
+      isPeerPresent: (peerId) => peerId === 'signal-peer',
+      peerConnection: () => null,
+      sendCallAction: () => {},
+      addStream: () => {},
+      removeStream: () => {},
+    }
+    manager.registerCallTransportHost(host)
+    manager.engineHandleCallInvite('signal-screen', 'signal-peer', {
+      callId: 'call-s',
+      media: 'audio',
+    })
+    expect(await manager.acceptCall('signal-peer')).toBe(true)
+    // The camera leg first (the swarm's natural order) ...
+    manager.engineHandleCallPeerStream(
+      'signal-screen',
+      'signal-peer',
+      makeFakeStream(['audio']) as unknown as MediaStream,
+      { callId: 'call-s', kind: 'call' },
+    )
+    expect(snapshot().sessions['signal-peer']?.phase).toBe('active')
+    // ... then the screen leg folds identically to the room swarm's.
+    const screen = makeFakeScreenStream()
+    manager.engineHandleCallPeerStream(
+      'signal-screen',
+      'signal-peer',
+      screen as unknown as MediaStream,
+      { callId: 'call-s', kind: 'screen' },
+    )
+    expect(snapshot().media['signal-peer']?.remoteScreen).toBe(screen)
+    expect(snapshot().media['signal-peer']?.remote).not.toBeNull()
+    expect(snapshot().sessions['signal-peer']?.phase).toBe('active')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // The netWatch call branch (issue #320, task 5): the live call's honest
 // offline degradation, the online one-tick re-judge, and the no-auto-rering
 // rule on recovery. The transitions arrive through the injectable netWatch

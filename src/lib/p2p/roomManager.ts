@@ -6613,6 +6613,16 @@ interface CallMediaHandles {
    * installed. Cleared at every stop and every teardown sweep.
    */
   localScreenEndListener: (() => void) | null
+  /**
+   * Issue #395 (task 2) — the peer's live screen-share stream, folded from an
+   * inbound stream tagged metadata `kind: 'screen'` on the live callId; null
+   * while the peer is not sharing. The fold never lets it near the camera
+   * leg (`remote`, the video sender, the established transition), and a
+   * replaced ref's tracks are never stopped locally — the peer's own
+   * removeStream/hangup owns the remote lifecycle; the teardown sweep drops
+   * the reference with the handles.
+   */
+  remoteScreen: MediaStream | null
 }
 
 /** The pure per-call sessions (call.ts), by transport peerId. Ended rows stay. */
@@ -6938,7 +6948,14 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
   if (session === null) return { ok: false, reason: 'in-call' }
   callSessions.set(peerId, session)
   callConnections.set(peerId, host)
-  callMedia.set(peerId, { local, remote: null, videoSender: null, localScreen: null, localScreenEndListener: null })
+  callMedia.set(peerId, {
+    local,
+    remote: null,
+    videoSender: null,
+    localScreen: null,
+    localScreenEndListener: null,
+    remoteScreen: null,
+  })
   callHints.delete(peerId)
   host.sendCallAction('call-invite', { callId, media } satisfies CallInvitePayload, peerId)
   // Issue #342 (task 3) — the placed counter: the invite folded AND crossed
@@ -7029,7 +7046,14 @@ export async function acceptCall(peerId: string): Promise<boolean> {
   )
   if (next === null || next === session) return false
   callSessions.set(peerId, next)
-  callMedia.set(peerId, { local, remote: null, videoSender: null, localScreen: null, localScreenEndListener: null })
+  callMedia.set(peerId, {
+    local,
+    remote: null,
+    videoSender: null,
+    localScreen: null,
+    localScreenEndListener: null,
+    remoteScreen: null,
+  })
   ensureCallLadder(peerId, granted)
   clearCallTimer(peerId)
   host.sendCallAction(
@@ -7703,11 +7727,28 @@ function handleCallPeerStream(
 }
 
 /**
- * The shared inbound-stream fold (both swarms): the metadata must be a plain
- * object carrying the callId of THIS peer's live connecting session — a
- * stream whose metadata matches no live call is ignored, never rendered
- * (R7). A matching stream becomes the remote leg and the session goes active
- * when both directions are attached.
+ * The shared inbound-stream fold (both swarms), the two-kind matrix (issue
+ * #395, task 2). The metadata must be a plain object carrying a string
+ * callId that matches THIS peer's live session — a stream whose metadata
+ * matches no live call is ignored, never rendered (R7). Then the metadata's
+ * `kind` picks the branch:
+ *
+ *  - `kind: 'call'` or NO kind at all (old builds never send `kind` — the
+ *    strict backward-compat pin): the camera leg, accepted only while the
+ *    session is `connecting`. A matching stream becomes the remote leg and
+ *    the session goes active when both directions are attached.
+ *  - `kind: 'screen'`: the peer's screen share, accepted in BOTH media
+ *    phases (`connecting` and `active` — a share typically arrives after the
+ *    call is already active) and never during the ringing phases (R6 — no
+ *    media before consent). It lands ONLY on `media.remoteScreen`: the
+ *    camera leg, the video sender and the established transition stay
+ *    untouched (a screen stream alone never flips the phase — that gate is
+ *    the camera streams both ways). A second screen stream replaces the ref
+ *    tolerantly (can't happen in v1 — one share per call — but the fold
+ *    never throws), and the replaced stream's tracks are never stopped
+ *    locally: the peer's own removeStream/hangup owns the remote lifecycle.
+ *  - any other kind: ignored silently (an unknown stream is never rendered,
+ *    R7).
  */
 function foldCallPeerStream(
   host: CallTransportHost,
@@ -7715,17 +7756,26 @@ function foldCallPeerStream(
   stream: MediaStream,
   metadata: unknown,
 ): void {
-  const callId =
-    typeof metadata === 'object' &&
-    metadata !== null &&
-    typeof (metadata as { callId?: unknown }).callId === 'string'
-      ? (metadata as { callId: string }).callId
-      : null
-  if (callId === null) return
+  if (typeof metadata !== 'object' || metadata === null) return
+  const parsed = metadata as { callId?: unknown; kind?: unknown }
+  if (typeof parsed.callId !== 'string') return
+  const isScreen = parsed.kind === 'screen'
+  // The camera leg is `kind: 'call'` or the absent kind of the pre-#395
+  // builds; every other value is garbage/unknown and folds nothing.
+  if (!isScreen && parsed.kind !== 'call' && parsed.kind !== undefined) return
   const session = callSessions.get(peerId)
-  if (session === undefined || session.callId !== callId || session.phase !== 'connecting') return
+  if (session === undefined || session.callId !== parsed.callId) return
   const media = callMedia.get(peerId)
   if (media === undefined) return
+  if (isScreen) {
+    // Both media phases only — never during the ring (R6: no media before
+    // consent), and never the established transition (the camera gate).
+    if (session.phase !== 'connecting' && session.phase !== 'active') return
+    media.remoteScreen = stream
+    notifyCallListeners()
+    return
+  }
+  if (session.phase !== 'connecting') return
   media.remote = stream
   resolveCallVideoSender(host, peerId)
   tryFoldCallMediaEstablished(peerId)
@@ -8103,7 +8153,11 @@ function clearCallTimersAndMedia(peerId: string): void {
   const host = callConnections.get(peerId)
   const media = callMedia.get(peerId)
   if (media !== undefined) {
-    for (const stream of [media.local, media.remote]) {
+    // Issue #395 (task 2) — the remote screen ref dies with the handles here;
+    // its tracks join the same best-effort stop as the camera leg's (the
+    // peer's own removeStream/hangup owns the remote lifecycle — this local
+    // stop only guarantees zero live tracks left behind).
+    for (const stream of [media.local, media.remote, media.remoteScreen]) {
       if (stream === null) continue
       try {
         for (const track of stream.getTracks()) track.stop()
@@ -8190,10 +8244,10 @@ export interface CallEngineSnapshot {
   readonly livePeerId: string | null
   /**
    * The live media refs the UI renders via `srcObject` (never the tracks).
-   * Issue #395 (task 1) adds the screen state: `localScreen` is the local
-   * share's stream ref when live (the same discipline as `local`/`remote`),
-   * `screenSharing` its boolean read, and `remoteScreen` the remote screen
-   * stream (null until the receive-side extension lands it — task 2).
+   * Issue #395 adds the screen state: `localScreen` is the local share's
+   * stream ref when live (the same discipline as `local`/`remote`),
+   * `screenSharing` its boolean read, and `remoteScreen` the peer's screen
+   * stream once the receive path folds it (task 2).
    */
   readonly media: Readonly<
     Record<
@@ -8247,12 +8301,12 @@ export function getCallSnapshot(): CallEngineSnapshot {
     media[peerId] = {
       local: handles.local,
       remote: handles.remote,
-      // Issue #395 (task 1) — the local share's stream ref and its boolean
-      // read; the remote screen stream lands with the receive-side extension
-      // (task 2), so it is honestly null for now.
+      // Issue #395 — the local share's stream ref and its boolean read, plus
+      // (task 2) the peer's screen stream folded from the `kind: 'screen'`
+      // inbound leg.
       localScreen: handles.localScreen,
       screenSharing: handles.localScreen !== null,
-      remoteScreen: null,
+      remoteScreen: handles.remoteScreen,
     }
   }
   const quality: Record<
