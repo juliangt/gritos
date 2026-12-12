@@ -391,3 +391,28 @@ export function ShieldIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Verify-by-QR entry (issue #392, task 3): the QR pictogram — the three
+ * finder squares with their center dots plus a diagonal pair of data
+ * modules in the fourth quadrant. Added here (instead of reusing
+ * ChatHeader's legacy "QR" text-button idiom) so the DmHeader verify
+ * cluster stays one icon-only row at a single visual weight, exactly like
+ * its mark-verified sibling. Decoration only: the control that renders it
+ * carries the localized accessible name (`dm.qrVerify.entryAria`) and the
+ * ritual tooltip (`dm.qrVerify.entryHint`).
+ */
+export function QrCodeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="3.25" y="3.25" width="5.5" height="5.5" rx="1" />
+      <rect x="11.25" y="3.25" width="5.5" height="5.5" rx="1" />
+      <rect x="3.25" y="11.25" width="5.5" height="5.5" rx="1" />
+      <path d="M6 6h.01" strokeWidth={2} />
+      <path d="M14 6h.01" strokeWidth={2} />
+      <path d="M6 14h.01" strokeWidth={2} />
+      <path d="M13.75 13.75h.01" strokeWidth={2} />
+      <path d="M16.25 16.25h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}

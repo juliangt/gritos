@@ -1390,6 +1390,16 @@ export const en = {
   /** The ✕ button's accessible name (Esc/backdrop are the other close paths). */
   'dm.qrVerify.closeAria': 'Close the verification dialog',
 
+  // The DmHeader entry (issue #392, task 3): the accessible name states the
+  // ACTION (the dm.markVerified mold); the tooltip carries the ritual
+  // guidance — both codes shown and scanned in person, the match marks the
+  // pin (the same promise the compare hint makes, via the camera).
+  /** The fingerprint-row entry's accessible name (the action). */
+  'dm.qrVerify.entryAria': 'Verify by QR code',
+  /** The entry's tooltip — the ritual guidance. */
+  'dm.qrVerify.entryHint':
+    'Show your QR code and scan your contact’s in person — when the fingerprints match, the scan marks them verified.',
+
   // The "this is you" pane: my contact QR + the spaced analog fallback.
   'dm.qrVerify.showHeading': 'This is you',
   /** The QR-reading note: any camera app works — no gritos install needed. */

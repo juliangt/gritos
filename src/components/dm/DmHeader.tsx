@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { DmChannel } from '../../stores/useAppStore'
 import { useAppStore } from '../../stores/useAppStore'
 import { displayFingerprint } from '../../lib/crypto/identity'
@@ -8,9 +9,10 @@ import { useUiStore } from '../../stores/useUiStore'
 import { HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { showToast } from '../common/toastStore'
-import { CheckIcon, GearIcon, MenuIcon, PhoneIcon } from '../common/icons'
+import { CheckIcon, GearIcon, MenuIcon, PhoneIcon, QrCodeIcon } from '../common/icons'
 import { DirectModeChip } from '../chat/DirectModeBanner'
 import { callTargetForChannel, placeCallRefusalText } from '../call/callPeer'
+import { QrVerifyModal } from './QrVerifyModal'
 
 /**
  * DM header (spec RF-04/§10.1): the peer's nickname, its fingerprint in the
@@ -83,6 +85,22 @@ import { callTargetForChannel, placeCallRefusalText } from '../call/callPeer'
  * swarm's seam; a manual channel has none) and every refusal — an
  * unreachable transport included — lands on the honest warning toast, never
  * a silent swallow.
+ *
+ * Issue #392 (task 3) — the verify cluster grows the "Verify by QR" entry:
+ * an icon-only control (the new `QrCodeIcon` — chosen over ChatHeader's
+ * legacy "QR" text-button idiom so the cluster stays one icon-only row at a
+ * single visual weight, exactly like the mark-verified sibling) riding the
+ * EXACT mark-verified gate (`!keyChanged && !verified && fingerprint`): the
+ * flow is pointless once verified and withheld while a rotation stands (the
+ * out-of-band check is what resolves a flagged pin). The accessible name
+ * states the action (`dm.qrVerify.entryAria`); the tooltip carries the
+ * ritual guidance (`dm.qrVerify.entryHint`). It flips component-local
+ * `qrVerifyOpen` state (the PrivacyTab mold — this is per-header UI state,
+ * not shared) and mounts `<QrVerifyModal>` with `myFingerprint` read from
+ * `useAppStore.identity.fingerprint` (the ContactFlow seam; null renders
+ * the modal's honest no-identity note). The modal NEVER writes TOFU itself:
+ * on a canonical match it reports through `onVerified` — the header's
+ * existing `markVerified` seam stays THE one writer of the ✓.
  */
 export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: () => void }) {
   const t = useT()
@@ -91,7 +109,16 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
   const openSettings = useUiStore((state) => state.openSettings)
   const setDmVerified = useAppStore((state) => state.setDmVerified)
   const setManualDmVerified = useAppStore((state) => state.setManualDmVerified)
+  // Issue #392 (task 3) — the QR verify modal's `myFingerprint`: the local
+  // identity exactly as ContactFlow's "My contact" pane reads it
+  // (`identity.fingerprint`); null when the session has no identity (the
+  // modal then renders its honest no-identity note).
+  const identity = useAppStore((state) => state.identity)
   const channel = props.channel
+  // Issue #392 (task 3) — component-local UI state (the PrivacyTab mold):
+  // whether the QR verify dialog rides open on this header. Not shared —
+  // no other surface drives it.
+  const [qrVerifyOpen, setQrVerifyOpen] = useState(false)
 
   // Audit B3 — tap-to-copy: the fingerprint copies in the exact displayed
   // spaced 8×4 form (the PeerList menu copies the same string), confirming
@@ -219,17 +246,35 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
                 below; the out-of-band check IS the resolution path). The
                 accessible name states the ACTION (`dm.markVerified`); the
                 tooltip carries the compare guidance (`dm.markVerifiedHint`).
-                Ghost + shared hit area, quiet `text-muted` until hovered. */}
+                Ghost + shared hit area, quiet `text-muted` until hovered.
+                Issue #392 (task 3) — the "Verify by QR" entry rides the SAME
+                gate (a fragment, so both controls share the one visibility
+                condition): icon-only `QrCodeIcon` at the sibling's scale,
+                accessible name = the action (`dm.qrVerify.entryAria`), the
+                ritual guidance as the tooltip (`dm.qrVerify.entryHint`). It
+                only flips `qrVerifyOpen` — the dialog mounted below reports
+                back through `markVerified`, which stays the one TOFU writer. */}
             {!channel.keyChanged && !channel.verified && fingerprint !== null && (
-              <button
-                type="button"
-                onClick={markVerified}
-                aria-label={t('dm.markVerified')}
-                title={t('dm.markVerifiedHint')}
-                className={buttonStyle('ghost', 'shrink-0 text-muted hover:text-text') + ` ${HIT_AREA}`}
-              >
-                <CheckIcon size={14} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={markVerified}
+                  aria-label={t('dm.markVerified')}
+                  title={t('dm.markVerifiedHint')}
+                  className={buttonStyle('ghost', 'shrink-0 text-muted hover:text-text') + ` ${HIT_AREA}`}
+                >
+                  <CheckIcon size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrVerifyOpen(true)}
+                  aria-label={t('dm.qrVerify.entryAria')}
+                  title={t('dm.qrVerify.entryHint')}
+                  className={buttonStyle('ghost', 'shrink-0 text-muted hover:text-text') + ` ${HIT_AREA}`}
+                >
+                  <QrCodeIcon size={14} />
+                </button>
+              </>
             )}
             {/* Audit G2 — the verified mark rides the fingerprint row: a ✓
                 in the accent color with its own accessible name (the glyph
@@ -282,6 +327,26 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
       >
         <GearIcon />
       </button>
+
+      {/* Issue #392 (task 3) — the verify dialog itself: one instance per
+          header, mounted while a channel exists and flipped by the local
+          `open` state (the QrSharePopover mold). The props are the channel
+          facts verbatim; `onVerified` is the header's own `markVerified`
+          seam (store mirror + `setTofuVerified`) — the modal reports, the
+          header marks, so the modal never writes TOFU itself. Rendered
+          outside the row grid (it portals into document.body when open and
+          renders null when closed). */}
+      {channel !== null && (
+        <QrVerifyModal
+          open={qrVerifyOpen}
+          peerNick={channel.peerNick}
+          peerId={channel.peerId}
+          peerFingerprint={channel.peerFingerprint}
+          myFingerprint={identity === null ? null : identity.fingerprint}
+          onVerified={markVerified}
+          onClose={() => setQrVerifyOpen(false)}
+        />
+      )}
     </header>
   )
 }

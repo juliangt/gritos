@@ -957,6 +957,17 @@ export const pt: Translations = {
   /** Nome acessível do ✕ (Esc e o fundo são os outros fechamentos). */
   'dm.qrVerify.closeAria': 'Fechar o diálogo de verificação',
 
+  // A entrada no cabeçalho do DM (issue #392, tarefa 3): o nome acessível
+  // enuncia a AÇÃO (o molde de dm.markVerified); o tooltip traz a orientação
+  // do ritual — mostrar e escanear ambos os códigos pessoalmente; a
+  // correspondência marca a impressão digital (a mesma promessa da orientação
+  // de comparação, agora com a câmera).
+  /** Nome acessível da entrada da linha de impressão digital (a ação). */
+  'dm.qrVerify.entryAria': 'Verificar com um código QR',
+  /** Tooltip da entrada — a orientação do ritual. */
+  'dm.qrVerify.entryHint':
+    'Mostre seu código QR e escaneie o do seu contato pessoalmente — quando as impressões digitais correspondem, o escaneamento as marca como verificadas.',
+
   // Painel «este é você»: meu QR de contato + a impressão digital espaçada
   // como alternativa a olho nu.
   'dm.qrVerify.showHeading': 'Este é você',

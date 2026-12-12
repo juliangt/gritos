@@ -1065,6 +1065,17 @@ export const es: Translations = {
   /** Nombre accesible de la ✕ (Esc y el fondo son los otros cierres). */
   'dm.qrVerify.closeAria': 'Cerrar el diálogo de verificación',
 
+  // La entrada en la cabecera del DM (issue #392, tarea 3): el nombre
+  // accesible enuncia la ACCIÓN (el molde de dm.markVerified); el tooltip
+  // lleva la guía del ritual — mostrar y escanear ambos códigos en persona;
+  // la coincidencia marca la huella (la misma promesa de la guía de
+  // comparación, ahora con la cámara).
+  /** Nombre accesible de la entrada de la fila de huella (la acción). */
+  'dm.qrVerify.entryAria': 'Verificar con un código QR',
+  /** Tooltip de la entrada — la guía del ritual. */
+  'dm.qrVerify.entryHint':
+    'Muestra tu código QR y escanea el de tu contacto en persona — cuando las huellas coinciden, el escaneo las marca como verificadas.',
+
   // Panel «este eres tú»: mi QR de contacto + la huella espaciada como
   // alternativa a la vista.
   'dm.qrVerify.showHeading': 'Este eres tú',
