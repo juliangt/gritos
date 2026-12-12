@@ -32,3 +32,15 @@ Follow the [Conventional Commits](https://www.conventionalcommits.org/) spec: `t
 - On every PR, **run the e2e tests** (if the project has no dedicated e2e suite yet, run the closest end-to-end validation available: full lint + test + build, plus a manual smoke check of the affected behavior).
 - **Fix anything the checks surface** before review.
 - Finally, **contrast the PR against its issue**: verify every acceptance criterion in the issue is covered by the PR, and flag anything missing or out of scope.
+
+## Merge discipline: only proven work reaches shared branches (learned 2026-12-12, issue #361)
+
+`develop` and `main` are never a testing ground. The cost of unproven work is not the revert — it is contamination of every branch, release and tag downstream of it.
+
+- **One feature, one PR.** Fixes found during validation join the SAME PR (extra commits or an amended force-push on the feature branch). Never stack sequential fix PRs for one feature.
+- **Validate the whole chain before merging.** Enumerate everything the change depends on — repo settings, rulesets, branch protections, environment policies, workflow permissions, secrets/variables, third-party action behavior — and prove each one first. A run that fails on its first external dependency means the change was merged blind.
+- **Experiment off the shared branches.** Test workflow/pipeline changes from scratch branches or disposable targets. If a change can only be validated by running it against production, it is not ready to merge.
+- **Red runs are for diagnosis, not iteration.** Two same-kind failures demand a root-cause explanation (full log, action source, upstream issues) before any third attempt. Escalating budgets, retries or permissions without a root cause is forbidden.
+- **Write the recovery path before running a multi-step process.** If step N of M can leave the repository half-mutated, the runbook documents the way back before the first run — not afterwards.
+- **Never `git add -A`.** Stage explicit paths; check `git status --short` before every commit so tool-junk files cannot sneak in.
+- **Destructive operations require explicit authorization each time.** Branch resets, force-pushes, protection/ruleset changes, tag or release deletion: approval of a plan is not approval of the cleanup it may later require — and "¿se puede…?" is a question, not a go-ahead.
