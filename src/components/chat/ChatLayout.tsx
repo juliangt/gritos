@@ -9,6 +9,8 @@ import { BoardPanel } from '../board/BoardCanvas'
 import { NetworkErrorBanner } from './NetworkErrorBanner'
 import { IceBlockedBanner } from './IceBlockedBanner'
 import { DirectModeBanner } from './DirectModeBanner'
+import { RoomModeMismatchBanner } from './RoomModeMismatchBanner'
+import { LinkedPublicJoinBanner } from './LinkedPublicJoinBanner'
 import { JoinRoomPopover } from '../sidebar/JoinRoomPopover'
 import { DmHeader } from '../dm/DmHeader'
 import { ManualDmWizard } from '../dm/ManualDmWizard'
@@ -391,6 +393,12 @@ export function ChatLayout() {
   const cancelClearFeed = useUiStore((state) => state.cancelClearFeed)
   const slashRecoveryRoom = useUiStore((state) => state.recoveryRoom)
   const clearPasswordRecovery = useUiStore((state) => state.clearPasswordRecovery)
+  // Issue #386 (task 4, GAP B) — the name-only linked join's disclosure
+  // seam (see the store field): armed by every unflagged '#room' join on
+  // both entry screens, read here for the banner and the form offer.
+  const linkedPublicJoin = useUiStore((state) => state.linkedPublicJoin)
+  const armLinkedPublicJoin = useUiStore((state) => state.armLinkedPublicJoin)
+  const clearLinkedPublicJoin = useUiStore((state) => state.clearLinkedPublicJoin)
   // Audit E4 — THE one settings modal (RF-07) for the whole shell: the
   // ChatHeader/DmHeader ⚙ and the sidebar identity footer's menu all flip
   // the same session-only `settingsOpen` seam, and this top-level instance
@@ -521,6 +529,12 @@ export function ChatLayout() {
       void joinRoom(companionRoom.name)
         .then((connection) => {
           setLinkedRoomName(companionRoom.name)
+          // Issue #386 (task 4) — GAP B: the setup companion room is
+          // inherently name-only (a companion `&s=1` routes to the sealed
+          // prompt above, never here), so this join too may have landed in
+          // the public branch of a room the sender meant as private: arm
+          // the disclosure with the rest of the linked-join bookkeeping.
+          armLinkedPublicJoin(companionRoom.name)
           useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
         })
         .catch(() => {
@@ -576,6 +590,12 @@ export function ChatLayout() {
   // Deliberately no `linkedRoomName` arming on the sealed path either —
   // the #41 recovery form is the password-room flow, while a sealed room's
   // unreadable state speaks through the wrong-passphrase hint.
+  // Issue #386 (task 4) — every UNFLAGGED join here is name-only (the
+  // password never rides the URL, RF-05), so it may have landed in the
+  // public branch of a room the sender meant as private: the successful
+  // join arms the `linkedPublicJoin` disclosure seam alongside
+  // `linkedRoomName` (a populated public namesake must be disclosed, not
+  // silently trusted).
   useEffect(() => {
     if (deferredBootForSetupRef.current) return
     if (!window.isSecureContext) return
@@ -586,6 +606,10 @@ export function ChatLayout() {
     void joinRoom(linked.name)
       .then((connection) => {
         setLinkedRoomName(linked.name)
+        // The getState() form of the sibling setActiveView call: this boot
+        // effect runs once, so it reads the store seam directly instead of
+        // widening the deps with the (stable) action.
+        useUiStore.getState().armLinkedPublicJoin(linked.name)
         useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
       })
       .catch(() => {
@@ -707,6 +731,59 @@ export function ChatLayout() {
   useFocusTrap({ open: drawerVisible, panelRef: drawerPanelRef })
 
   const activeRoom = activeView?.kind === 'room' ? (rooms[activeView.id] ?? null) : null
+
+  // Issue #386 (task 3) — the convergence banner's per-room dismissal set,
+  // local component state like the sibling banners' internal sets, pruned
+  // with their exact derived-state-during-render mold: the primitive
+  // snapshot of latched room ids decides WHEN to re-prune (a dismissal
+  // expires as soon as its room stops being latched — the flag is one-way
+  // per record, so that happens when a fresh join recreates it or the
+  // record dies on leave), and a re-latch after a fresh join re-announces.
+  const modeMismatchLatchedIds = Object.values(rooms)
+    .filter((room) => room.modeMismatch === true)
+    .map((room) => room.id)
+    .sort()
+    .join(',')
+  const [modeMismatchDismissal, setModeMismatchDismissal] = useState<{
+    lastLatched: string
+    dismissed: Set<string>
+  }>(() => ({ lastLatched: modeMismatchLatchedIds, dismissed: new Set() }))
+  if (modeMismatchLatchedIds !== modeMismatchDismissal.lastLatched) {
+    const latched = new Set(
+      modeMismatchLatchedIds === '' ? [] : modeMismatchLatchedIds.split(','),
+    )
+    setModeMismatchDismissal({
+      lastLatched: modeMismatchLatchedIds,
+      dismissed: new Set(
+        [...modeMismatchDismissal.dismissed].filter((id) => latched.has(id)),
+      ),
+    })
+  }
+
+  // Issue #386 (task 4) — whether the recovery form was explicitly opened
+  // for a room through the LinkedPublicJoinBanner's button. Keyed per room
+  // id like the board strip's `{key, open}`: a switch reads the stale key
+  // as closed (reset without an effect, the derived-state idiom), and the
+  // banner's dismiss clears it outright. This is what makes the recovery
+  // offer POPULATION-INDEPENDENT for name-only links: the day-one gate
+  // below only mounts the form once the not-found heuristic exhausts
+  // (error/peerlessHint), which a populated public namesake never does.
+  const [linkedPublicForm, setLinkedPublicForm] = useState<{ roomId: string; open: boolean }>({
+    roomId: '',
+    open: false,
+  })
+  const linkedPublicFormOpen =
+    activeRoom !== null && linkedPublicForm.open && linkedPublicForm.roomId === activeRoom.id
+  // The recovery section's gate: the EXISTING day-one leg (a linked '#room'
+  // name or /room recovery that exhausted the not-found heuristic) is
+  // byte-identical; the banner leg ORs in the explicit open for the same
+  // room — no other behavior change.
+  const passwordRecoveryOpen =
+    activeRoom !== null &&
+    (linkedPublicFormOpen ||
+      ((linkedRoomName ?? slashRecoveryRoom) === activeRoom.name &&
+        (activeRoom.status === 'error' || activeRoom.peerlessHint === true)))
+
   // Issue #97 — a manual channel key (`manual:<fp>`) resolves from its own
   // slice; room-backed channels are looked up first (the maps are disjoint).
   const activeDm =
@@ -1013,6 +1090,49 @@ export function ChatLayout() {
             mutually exclusive per banner (NetworkErrorBanner's selector
             skips direct-latched rooms, the ice one skips `error` rooms). */}
         <DirectModeBanner />
+        {/* Issue #386 (task 3) — the room-mode convergence banner: the
+            ACTIVE room's own one-shot security hint (a peer of a different
+            derivation branch announced itself into this swarm and was
+            ignored at the app layer). Calm slot vocabulary like the ice
+            banner; visibility is the room's `modeMismatch` latch minus the
+            per-room dismissal set above, so a fresh join's re-latch always
+            re-announces. */}
+        {activeRoom !== null &&
+          activeRoom.modeMismatch === true &&
+          !modeMismatchDismissal.dismissed.has(activeRoom.id) && (
+            <RoomModeMismatchBanner
+              onDismiss={() =>
+                setModeMismatchDismissal((prev) => {
+                  if (prev.dismissed.has(activeRoom.id)) return prev
+                  const dismissed = new Set(prev.dismissed)
+                  dismissed.add(activeRoom.id)
+                  return { lastLatched: prev.lastLatched, dismissed }
+                })
+              }
+            />
+          )}
+        {/* Issue #386 (task 4) — GAP B's disclosure: this session entered
+            the ACTIVE room through a NAME-ONLY '#room' link (the
+            `linkedPublicJoin` seam), so the join ran in the public branch
+            even if the sender meant a private room. The banner sits exactly
+            on the room it describes (name match, the recovery section's
+            own gate idiom) and states the fact plus the way out; the
+            dismiss clears the store seam itself (one-shot per linked join)
+            and any form-open state the button created. */}
+        {activeRoom !== null &&
+          linkedPublicJoin !== null &&
+          activeRoom.name === linkedPublicJoin.name && (
+            <LinkedPublicJoinBanner
+              name={linkedPublicJoin.name}
+              onOpenForm={() =>
+                setLinkedPublicForm({ roomId: activeRoom.id, open: true })
+              }
+              onDismiss={() => {
+                clearLinkedPublicJoin()
+                setLinkedPublicForm({ roomId: '', open: false })
+              }}
+            />
+          )}
         {/* Issue #105 — inbound-knock consent cards: a non-blocking strip
             answerable wherever the user is; nothing renders while the
             global-DM opt-in is off (or no knocks are pending). The key
@@ -1057,29 +1177,35 @@ export function ChatLayout() {
             name wins, and dismissing either clears both. Issue #125 — the
             not-found state now surfaces as a peerless `searching` room over
             healthy trackers too, so the latched `peerlessHint` arms the
-            same offer alongside the plain `error` status. */}
-        {activeRoom !== null &&
-          (linkedRoomName ?? slashRecoveryRoom) === activeRoom.name &&
-          (activeRoom.status === 'error' || activeRoom.peerlessHint === true) && (
-            <section
-              aria-label={t('chat.joinWithPasswordLabel')}
-              className="flex flex-col items-center gap-2 border-b border-border bg-surface px-3 py-3"
-            >
-              <p className="text-xs text-muted">{t('chat.passwordJoinPrompt')}</p>
-              <div className="w-full max-w-xs">
-                <JoinRoomPopover
-                  initialName={activeRoom.name}
-                  // Keeping the name on join lets the form come back when a
-                  // wrong password exhausts the heuristic again; only an
-                  // explicit dismiss retires the recovery offer.
-                  onDismiss={() => {
-                    setLinkedRoomName(null)
-                    clearPasswordRecovery()
-                  }}
-                />
-              </div>
-            </section>
-          )}
+            same offer alongside the plain `error` status. Issue #386
+            (task 4) — the LinkedPublicJoinBanner's button opens the SAME
+            section for a name-only linked room regardless of its status
+            (`passwordRecoveryOpen`'s OR leg): a POPULATED public namesake
+            never exhausts the heuristic, so without it the banner's way
+            out would lead nowhere. */}
+        {activeRoom !== null && passwordRecoveryOpen && (
+          <section
+            aria-label={t('chat.joinWithPasswordLabel')}
+            className="flex flex-col items-center gap-2 border-b border-border bg-surface px-3 py-3"
+          >
+            <p className="text-xs text-muted">{t('chat.passwordJoinPrompt')}</p>
+            <div className="w-full max-w-xs">
+              <JoinRoomPopover
+                initialName={activeRoom.name}
+                // Keeping the name on join lets the form come back when a
+                // wrong password exhausts the heuristic again; only an
+                // explicit dismiss retires the recovery offer (including
+                // the #386 banner leg — the banner itself stays, so its
+                // button can reopen the form).
+                onDismiss={() => {
+                  setLinkedRoomName(null)
+                  clearPasswordRecovery()
+                  setLinkedPublicForm({ roomId: '', open: false })
+                }}
+              />
+            </div>
+          </section>
+        )}
         {activeDm !== null ? (
           <DmHeader
             channel={activeDm}

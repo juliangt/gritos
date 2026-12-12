@@ -35,6 +35,20 @@ export interface UiSession {
    */
   recoveryRoom: string | null
   /**
+   * Issue #386 (task 4, GAP B) — the room a NAME-ONLY '#room' deep link
+   * joined (no `&s=1` sealed flag): the link never carries the password
+   * (RF-05), so the join ran in the public derivation branch even when the
+   * sender meant a private room — and a populated public namesake is
+   * indistinguishable from it. While this flag names the linked room,
+   * ChatLayout discloses the fact (banner) and offers the password form
+   * regardless of the room's status. The session-only sibling of
+   * `recoveryRoom`: armed by EVERY name-only linked join (ChatLayout's
+   * deep-link effect and setup companion, OnboardingScreen's carry-through;
+   * a sealed link never arms it), cleared ONLY by the banner's dismiss.
+   * Memory-only like every session field (`partialize`), dies with the page.
+   */
+  linkedPublicJoin: { name: string } | null
+  /**
    * Audit E4 — whether THE one settings modal (RF-07) is open. Every entry
    * point (ChatHeader/DmHeader ⚙, the sidebar identity footer's menu) flips
    * this flag and ChatLayout renders the single `<SettingsModal>` instance,
@@ -66,6 +80,13 @@ export interface UiStore extends UiPersisted, UiSession {
   /** /room joined a room by name: arm its password-recovery offer. */
   armPasswordRecovery: (name: string) => void
   clearPasswordRecovery: () => void
+  /**
+   * Issue #386 (task 4) — a name-only linked join landed in the public
+   * branch: arm that room's disclosure banner (and its form offer).
+   */
+  armLinkedPublicJoin: (name: string) => void
+  /** The banner's dismiss: retires the disclosure and the form offer. */
+  clearLinkedPublicJoin: () => void
   /** Audit E4 — opens the shared settings modal (any entry point). */
   openSettings: () => void
   closeSettings: () => void
@@ -105,6 +126,7 @@ export const useUiStore = create<UiStore>()(
       helpOpen: false,
       clearFeedOpen: false,
       recoveryRoom: null,
+      linkedPublicJoin: null,
       settingsOpen: false,
       callOverlayOpen: false,
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
@@ -117,6 +139,8 @@ export const useUiStore = create<UiStore>()(
       cancelClearFeed: () => set({ clearFeedOpen: false }),
       armPasswordRecovery: (recoveryRoom) => set({ recoveryRoom }),
       clearPasswordRecovery: () => set({ recoveryRoom: null }),
+      armLinkedPublicJoin: (name) => set({ linkedPublicJoin: { name } }),
+      clearLinkedPublicJoin: () => set({ linkedPublicJoin: null }),
       openSettings: () => set({ settingsOpen: true }),
       closeSettings: () => set({ settingsOpen: false }),
       openCallOverlay: () => set({ callOverlayOpen: true }),

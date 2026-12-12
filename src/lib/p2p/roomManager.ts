@@ -42,6 +42,7 @@ import {
   parseHistBatch,
   parseHistReq,
   parsePresenceCaps,
+  parsePresenceMode,
   parseReact,
   reactSeenKey,
   shouldProcess,
@@ -57,6 +58,7 @@ import {
   type ReactEmoji,
   type ReactPayload,
   type ReceiptPayload,
+  type RoomModeMarker,
   type TypingPayload,
 } from './protocol'
 import {
@@ -730,6 +732,29 @@ interface RoomInternals extends RoomConnection {
    * derived `roomKey` promise below).
    */
   readonly sealedPassphrase?: string
+  /**
+   * Issue #386 (task 3, GAP A) — the derivation BRANCH this connection
+   * joined with ('sealed' | 'password' | 'public'), fixed in doJoinRoom at
+   * the same place the roomId is derived: 'sealed' for a sealed join,
+   * 'password' when a positional password was present, 'public' otherwise.
+   * The local half of the per-swarm presence marker (`rm`): every presence
+   * send of this connection states it, and every received marker is judged
+   * against it. Memory-only, like `password`/`sealedPassphrase`; a rejoin
+   * re-derives it with the branch's own inputs.
+   */
+  readonly modeBranch: RoomModeMarker
+  /**
+   * Issue #386 (task 3, GAP A) — peers whose `presence` announce stated a
+   * VALID marker that differs from this connection's `modeBranch`: a
+   * different derivation branch dialing into one swarm (the convergence
+   * GAP A exists to catch). Nothing they send is processed for the
+   * connection's lifetime — the strictest mute: no announce-grace, no
+   * un-ignore (the decision came from a VALIDATED announce, §7.3). The
+   * transport mesh cannot kick a peer, so the ignore is app-layer only; a
+   * reconnect/rejoin of the swarm creates a fresh connection (and a fresh
+   * set), which is the honest lifetime.
+   */
+  readonly ignoredPeers: Set<string>
   /**
    * M4 (§9.3) — derived AES-GCM room key for password rooms, held as a
    * session-memory promise only: never persisted, never in the store.
@@ -1779,17 +1804,22 @@ export function setNickname(nickname: string): void {
  * (spec §7.1) — the announce carries the coarse `caps` capability field (the
  * exact PROTOCOL_VERSION/DM_PROTOCOL_VERSION pair this build runs); strictly
  * ADDITIVE: pre-#298 receivers ignore the unknown field, so their behavior is
- * byte-identical.
+ * byte-identical. Issue #386 (task 3) — the payload is built PER CONNECTION,
+ * each carrying that swarm's `rm` mode marker: the marker states the
+ * derivation branch of the swarm it is sent ON (a marker of one swarm would
+ * be a lie on another), so cloning per connection is the honest wire truth.
+ * `caps` rides on every payload unchanged.
  */
 export function broadcastPresence(): void {
   const identity = sessionIdentity
   if (identity === null) return
-  const payload: PresencePayload = {
-    nick: identity.identity.nickname,
-    fp: identity.identity.fingerprint,
-    caps: buildPresenceCaps(),
-  }
   for (const connection of connections.values()) {
+    const payload: PresencePayload = {
+      nick: identity.identity.nickname,
+      fp: identity.identity.fingerprint,
+      caps: buildPresenceCaps(),
+      rm: connection.modeBranch,
+    }
     safeSend(connection.actions.presence, payload)
   }
 }
@@ -2426,6 +2456,11 @@ async function doJoinRoom(
   roomKey?.catch((error: unknown) => {
     console.error('[gritos] room key derivation failed:', error)
   })
+  // Issue #386 (task 3) — the derivation branch of THIS join, decided where
+  // the roomId itself was derived above: the branch and the swarm id can
+  // never disagree.
+  const modeBranch: RoomModeMarker =
+    sealed !== null ? 'sealed' : password !== undefined ? 'password' : 'public'
   const connection = createConnection({
     roomId,
     name: normalized,
@@ -2436,6 +2471,7 @@ async function doJoinRoom(
     // `Room.sealed`, and the wrong-passphrase UX is placeholders + hint,
     // never the password recovery form).
     hasPassword: password !== undefined,
+    modeBranch,
     selfPeerId: selfInfo.peerId,
     roomKey,
     status: 'searching',
@@ -2461,6 +2497,10 @@ async function doJoinRoom(
     expiredCount: 0,
     recoveredCount: 0,
     historyAskDismissed: false,
+    // Issue #386 (task 3) — the convergence latch starts false on every
+    // fresh record: a leave/rejoin resets it with the record itself, so a
+    // later mismatch re-latches and the banner re-announces.
+    modeMismatch: false,
   })
 
   // Issue #31 — a password room's name stays session-only: never recorded
@@ -4395,6 +4435,11 @@ function createConnection(init: {
   sealedPassphrase?: string
   hasPassword: boolean
   /**
+   * Issue #386 (task 3) — the derivation branch of THIS join (§9.3/§9.4),
+   * decided in doJoinRoom where the roomId is derived.
+   */
+  modeBranch: RoomModeMarker
+  /**
    * Issue #142 — the local peerId resolved in doJoinRoom. Issue #154
    * correction: one endpoint identity per page load — this is the shared
    * page-load value, not a per-connection identity.
@@ -4566,6 +4611,8 @@ function createConnection(init: {
     password: init.password,
     sealedPassphrase: init.sealedPassphrase,
     hasPassword: init.hasPassword,
+    modeBranch: init.modeBranch,
+    ignoredPeers: new Set<string>(),
     selfPeerId: init.selfPeerId,
     roomKey: init.roomKey,
     sendChain: Promise.resolve(),
@@ -4637,7 +4684,28 @@ function createConnection(init: {
   registerFileHost(fileHost)
 
   actions.presence.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — an ignored peer stays ignored: nothing they send
+    // is processed, presence included (a re-announce with a matching marker
+    // never lifts the ignore — the decision came from a validated announce).
+    if (isIgnored(connection, peerId)) return
     if (typeof payload?.nick !== 'string' || typeof payload?.fp !== 'string') {
+      return
+    }
+    // Issue #386 (task 3, GAP A) — the room-mode marker gate, FIRST (the
+    // `caps` gate below is the other drop-whole gate; both run before any
+    // state). Tri-state per parsePresenceMode: absent = a pre-marker build,
+    // today's behavior verbatim (mixed-build rule); null = present but
+    // invalid — a protocol violation, not a mode signal — so the ENTIRE
+    // presence is dropped (no nick update, no join line, no state) and the
+    // peer is NOT ignored, exactly like the `caps === null` branch; a valid
+    // marker is compared against THIS connection's derivation branch, and a
+    // MISMATCH is the convergence signal: the peer is ignored for the
+    // connection's lifetime (§7.3 silence for this announce, the store
+    // cleaned up like a leave) and the one-shot convergence hint latches.
+    const marker = parsePresenceMode(payload)
+    if (marker === null) return
+    if (marker !== undefined && marker !== connection.modeBranch) {
+      ignoreRoomPeer(connection, peerId)
       return
     }
     // Issue #298 (spec §7.1/§7.3) — the optional `caps` announce rides the
@@ -4710,6 +4778,8 @@ function createConnection(init: {
   })
 
   actions.keys.onMessage((data, { peerId }) => {
+    // Issue #386 (task 3) — an ignored peer stores no key material (§7.3).
+    if (isIgnored(connection, peerId)) return
     // Trystero delivers binary payloads as ArrayBuffers (or TypedArrays).
     const bytes =
       data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : null
@@ -4755,6 +4825,8 @@ function createConnection(init: {
   })
 
   actions.ephkeys.onMessage((data, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no ephemeral material either.
+    if (isIgnored(connection, peerId)) return
     // Issue #93 (spec §12.1) — the session-ephemeral announce follows the
     // exact binary discipline of `keys`: Trystero delivers binary payloads
     // as ArrayBuffers (or TypedArrays), the transport cap applies, and only
@@ -4784,14 +4856,20 @@ function createConnection(init: {
   })
 
   actions.chat.onMessage((data, context) => {
+    // Issue #386 (task 3) — ignored peer: content drops before any parsing.
+    if (isIgnored(connection, context.peerId)) return
     handleChatEnvelope(connection, data, context.peerId)
   })
 
   actions.dm.onMessage((data, context) => {
+    // Issue #386 (task 3) — ignored peer: content drops before any parsing.
+    if (isIgnored(connection, context.peerId)) return
     handleDmEnvelope(connection, data, context.peerId)
   })
 
   actions.typing.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: metadata never lands either.
+    if (isIgnored(connection, peerId)) return
     if (typeof payload?.on !== 'boolean') return
     // Issue #95 — a muted peer's typing flags (room and dm) never land.
     if (isMuted(connection, peerId)) return
@@ -4810,6 +4888,8 @@ function createConnection(init: {
   })
 
   actions.receipt.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no receipt effects.
+    if (isIgnored(connection, peerId)) return
     if (!validateReceipt(payload)) return
     useAppStore.getState().markMessagesDelivered(connection.roomId, payload.ids)
     // M3 — DM messages of the same author flip to ✓✓ too (RF-04).
@@ -4822,15 +4902,21 @@ function createConnection(init: {
   // Issue #98 — reactions never touch the store in phase 1: the validated
   // payload goes through the onReact seam only (phase 2 subscribes to it).
   actions.react.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: cosmetic traffic drops too.
+    if (isIgnored(connection, peerId)) return
     handleReactPayload(connection, payload, peerId)
   })
   // Issue #102 — history gossip never touches the store in phase 1 either:
   // validated traffic goes through the onHistRequest/onRecovered seams only
   // (phase 2 consent + state subscribe there).
   actions['hist-req'].onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no gossip ask is answered.
+    if (isIgnored(connection, peerId)) return
     handleHistRequest(connection, payload, peerId)
   })
   actions.hist.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no gossip batch is ingested.
+    if (isIgnored(connection, peerId)) return
     handleHistBatch(connection, payload, peerId)
   })
   // Issue #103 (spec §12.4) — the five file actions share ONE pre-parse
@@ -4839,22 +4925,28 @@ function createConnection(init: {
   // Everything after the gate (validation, caps, credit window, framing,
   // the state machine) lives in the engine.
   actions['file-meta'].onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer, same door as the mute gate below.
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileMeta(fileHost, payload, peerId)
   })
   actions['file-chunk'].onMessage((data, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileChunk(fileHost, data, peerId)
   })
   actions['file-ack'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileAck(fileHost, payload, peerId)
   })
   actions['file-end'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileEnd(fileHost, payload, peerId)
   })
   actions['file-abort'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileAbort(fileHost, payload, peerId)
   })
@@ -4865,22 +4957,28 @@ function createConnection(init: {
   // stroke-log reducer, the catch-up answering) lives in the board engine
   // handlers above, driven by lib/p2p/board.ts's pure half.
   actions.draw.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer, same door as the mute gate below.
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawStroke(connection, payload, peerId)
   })
   actions['draw-req'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawRequest(connection, payload, peerId)
   })
   actions['draw-log'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawLog(connection, payload, peerId)
   })
   actions['draw-undo'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawUndoOp(connection, payload, peerId)
   })
   actions['draw-clear'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawClearOp(connection, payload, peerId)
   })
@@ -4892,29 +4990,41 @@ function createConnection(init: {
   // session state machine, the media lifecycle and the quality ladder) lives
   // in the call engine handlers below, driven by lib/p2p/call.ts's pure half.
   actions['call-invite'].onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: the whole call family drops (an
+    // invite from them can never ring, an accept/hangup never lands).
+    if (isIgnored(connection, peerId)) return
     handleCallInvite(connection, payload, peerId)
   })
   actions['call-accept'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallAccept(connection, payload, peerId)
   })
   actions['call-decline'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallDecline(connection, payload, peerId)
   })
   actions['call-cancel'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallCancel(connection, payload, peerId)
   })
   actions['call-hangup'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallHangup(connection, payload, peerId)
   })
   actions['call-q'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallQuality(connection, payload, peerId)
   })
   actions.ping.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no pong answer, no RTT signal.
+    if (isIgnored(connection, peerId)) return
     if (typeof payload?.t !== 'number' || !Number.isFinite(payload.t)) return
     safeSend(connection.actions.pong, { t: payload.t } satisfies PongPayload, { target: peerId })
   })
 
   actions.pong.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: their pongs feed no RTT sample.
+    if (isIgnored(connection, peerId)) return
     if (typeof payload?.t !== 'number' || !Number.isFinite(payload.t)) return
     for (const listener of pongListeners) {
       listener(connection.roomId, peerId, payload.t)
@@ -5035,12 +5145,15 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   if (identity !== null) {
     // Issue #298 — the directed presence burst carries the `caps` announce
     // like every other presence send (additive; pre-#298 joiners ignore it).
+    // Issue #386 (task 3) — it carries the swarm's `rm` mode marker too,
+    // the same per-swarm truth broadcastPresence states.
     safeSend(
       connection.actions.presence,
       {
         nick: identity.identity.nickname,
         fp: identity.identity.fingerprint,
         caps: buildPresenceCaps(),
+        rm: connection.modeBranch,
       },
       { target: peerId },
     )
@@ -5064,6 +5177,45 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   useAppStore.getState().addPeer(connection.roomId, peer)
   // M3 — the peer is (back) in a shared room: DM channels may go available.
   refreshDmAvailability()
+}
+
+/**
+ * Issue #386 (task 3) — true when `peerId` was ignored by the room-mode
+ * convergence gate (a VALID presence announce stating a different derivation
+ * branch than this connection's). Unlike mute there is no fail-open announce
+ * grace and no un-ignore: the decision was made from validated input, so
+ * every handler treats the peer as absent for the connection's lifetime.
+ */
+function isIgnored(connection: RoomInternals, peerId: string): boolean {
+  return connection.ignoredPeers.has(peerId)
+}
+
+/**
+ * Issue #386 (task 3, GAP A) — the convergence reaction: latches `peerId`
+ * into the connection's ignore set and runs the store cleanup mirroring
+ * `handlePeerLeave`'s writes (peer entry, room typing, DM typing, DM
+ * availability) PLUS the same per-peer memory cleanup, so no stale key
+ * material keeps a DM channel honest-looking for a peer this build refuses
+ * to talk to. Deliberately TRANSPORT-FREE: a mesh peer cannot be kicked, so
+ * the ignore is app-layer only — we stop processing, the sockets stay.
+ * Finishes by latching the memory-only `modeMismatch` convergence hint
+ * (idempotent; a one-way latch per room record — only a fresh join recreates
+ * the record without it). §7.3 silence for the triggering announce itself:
+ * no join line, no nick, no state from it.
+ */
+function ignoreRoomPeer(connection: RoomInternals, peerId: string): void {
+  connection.ignoredPeers.add(peerId)
+  connection.peerKeys.delete(peerId)
+  connection.peerKeyFps.delete(peerId)
+  connection.peerEphKeys.delete(peerId)
+  connection.peerEphFps.delete(peerId)
+  connection.peerCaps.delete(peerId)
+  connection.announcedPeers.delete(peerId)
+  useAppStore.getState().removePeer(connection.roomId, peerId)
+  useAppStore.getState().setTyping(connection.roomId, peerId, null)
+  useAppStore.getState().setDmTyping(peerId, null)
+  refreshDmAvailability()
+  useAppStore.getState().setRoomModeMismatch(connection.roomId, true)
 }
 
 function handlePeerLeave(connection: RoomInternals, peerId: string): void {

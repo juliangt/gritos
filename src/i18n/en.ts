@@ -847,6 +847,37 @@ export const en = {
     'Your connection just dropped or switched — gritos re-checks this room automatically once it is back.',
 
   /**
+   * Issue #386 (task 3) — the room-mode convergence hint: one calm sentence
+   * naming the FACT only (someone joined this swarm from a different room
+   * mode and was blocked locally), no protocol details, no derivation talk —
+   * the iceBlocked copy's register. `modeMismatchDismiss` is the dismiss
+   * button's accessible name (the `common.dismissNotice` mold, specialized).
+   */
+  'chat.modeMismatchBanner':
+    'Someone joined from an incompatible room mode. They have been blocked for your safety.',
+  'chat.modeMismatchDismiss': 'Dismiss the incompatible-room-mode notice',
+
+  /**
+   * Issue #386 (task 6) — the persistent chat-header mode badge. The visible
+   * word follows the join popover's segments verbatim (Public/Private reuse
+   * onboarding.roomModePublic/roomModePrivate; Sealed is
+   * sidebar.sealedRoomLabel), so no surface renames a mode. Each `*Title`
+   * is the mode's honest one-line contract — the badge's title AND its
+   * accessible name (role="img", the DirectModeChip/lock-marker pattern;
+   * never aria-hidden: the mode is metadata the popover already announces).
+   * Copy notes: no «swarm» in visible strings (audit I4); the mode words
+   * stay apart — private = encrypted (the settings.encryptedRoomHint
+   * family), sealed = sealed (the sidebar.sealedRoomHint family).
+   */
+  'chat.modeBadgePublic': 'Public',
+  'chat.modeBadgePrivate': 'Private',
+  'chat.modeBadgeSealed': 'Sealed',
+  'chat.modeBadgePublicTitle': 'Anyone who knows or guesses the name can join.',
+  'chat.modeBadgePrivateTitle':
+    'Messages travel encrypted under a password — only people who entered it can read them.',
+  'chat.modeBadgeSealedTitle': 'The room is findable by name; the messages stay sealed under the password.',
+
+  /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +
    * DmHeader twin), share affordance (issue #41), room-status dot a11y
    * labels (§10.1), the composer (RF-03), the password-recovery offer
@@ -998,6 +1029,24 @@ export const en = {
     'The messages of this room are sealed: enter the room password to join and read them.',
   'chat.sealedWrongPassphraseHint':
     'Your password is not opening the sealed messages: check it and enter it again.',
+
+  /**
+   * Issue #386 (task 4, GAP B) — the public-branch disclosure for a
+   * NAME-ONLY '#room' deep link: the link never carries the password
+   * (RF-05), so the join lands in the public derivation branch even when
+   * the sender meant a private room — and a populated public namesake
+   * looks exactly like the private room that was expected. One calm
+   * sentence naming the fact and the way out ({name} carries the
+   * RF-02-normalized linked name, the `chat.roomFeedLabel` interpolation):
+   * `linkedPublicJoinOpenForm` mounts the password-recovery section above
+   * regardless of the room's status, `linkedPublicJoinDismiss` is the
+   * dismiss button's accessible name (the `common.dismissNotice` mold,
+   * specialized, like `chat.modeMismatchDismiss`).
+   */
+  'chat.linkedPublicJoinBanner':
+    'You joined #{name} as a public room. If you expected a private (password) room, open the password join form below.',
+  'chat.linkedPublicJoinOpenForm': 'Password join form',
+  'chat.linkedPublicJoinDismiss': 'Dismiss the public-room notice',
 
   /** Room feed accessible name (MessageFeed label; {name} stays literal). */
   'chat.roomFeedLabel': 'Messages in #{name}',

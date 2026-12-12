@@ -668,6 +668,33 @@ export const es: Translations = {
   'chat.netRecoveringTooltip':
     'Tu conexión se cortó o cambió — gritos vuelve a comprobar esta sala automáticamente en cuanto regrese.',
 
+  // Issue #386 (task 3) — the room-mode convergence hint: one calm sentence
+  // naming the FACT only (someone joined this swarm from a different room
+  // mode and was blocked locally), no protocol details — the iceBlocked
+  // copy's register, tuteo. `modeMismatchDismiss` is the dismiss button's
+  // accessible name (the `common.dismissNotice` mold, specialized).
+  'chat.modeMismatchBanner':
+    'Alguien entró desde un modo de sala incompatible. Fue bloqueado por tu seguridad.',
+  'chat.modeMismatchDismiss': 'Descartar el aviso de modo de sala incompatible',
+
+  // Issue #386 (task 6) — the persistent chat-header mode badge. The visible
+  // word follows the join popover's segments verbatim (Pública/Privada reuse
+  // onboarding.roomModePublic/roomModePrivate; Sellada is
+  // sidebar.sealedRoomLabel), so no surface renames a mode. Each `*Title`
+  // is the mode's honest one-line contract — the badge's title AND its
+  // accessible name (role="img", the DirectModeChip/lock-marker pattern;
+  // never aria-hidden: the mode is metadata the popover already announces).
+  // Copy notes: no «enjambre» in visible strings (audit I4); the mode words
+  // stay apart — privada = cifrada (the settings.encryptedRoomHint family),
+  // sellada = sellada (the sidebar.sealedRoomHint family).
+  'chat.modeBadgePublic': 'Pública',
+  'chat.modeBadgePrivate': 'Privada',
+  'chat.modeBadgeSealed': 'Sellada',
+  'chat.modeBadgePublicTitle': 'Cualquier persona que conozca o adivine el nombre puede entrar en la sala.',
+  'chat.modeBadgePrivateTitle':
+    'Los mensajes viajan cifrados bajo una contraseña — solo las personas que la introdujeron pueden leerlos.',
+  'chat.modeBadgeSealedTitle': 'La sala se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
+
   // Phase 3 — the header/composer inline chrome.
 
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',
@@ -787,6 +814,23 @@ export const es: Translations = {
     'Los mensajes de esta sala están sellados: escribe la contraseña de la sala para entrar y poder leerlos.',
   'chat.sealedWrongPassphraseHint':
     'Tu contraseña no está abriendo los mensajes sellados: revísala y escríbela de nuevo.',
+
+  // Issue #386 (task 4, GAP B) — el aviso de rama pública para un enlace
+  // '#room' solo con nombre: el enlace nunca lleva la contraseña (RF-05),
+  // así que la entrada cae en la rama pública aunque el emisor pensara en
+  // una sala privada — y una sala pública poblada del mismo nombre se ve
+  // exactamente igual que la privada esperada. Una frase serena que enuncia
+  // el hecho y la salida ({name} lleva el nombre vinculado normalizado por
+  // RF-02, la interpolación de `chat.roomFeedLabel`):
+  // `linkedPublicJoinOpenForm` monta la sección de recuperación de
+  // contraseña de arriba sin importar el estado de la sala;
+  // `linkedPublicJoinDismiss` es el nombre accesible del botón de descarte
+  // (el molde de `common.dismissNotice`, especializado, como
+  // `chat.modeMismatchDismiss`). Tuteo.
+  'chat.linkedPublicJoinBanner':
+    'Entraste en #{name} como sala pública. Si esperabas una sala privada (con contraseña), abre el formulario con contraseña de abajo.',
+  'chat.linkedPublicJoinOpenForm': 'Formulario con contraseña',
+  'chat.linkedPublicJoinDismiss': 'Descartar el aviso de sala pública',
 
   'chat.roomFeedLabel': 'Mensajes en #{name}',
 

@@ -180,6 +180,20 @@ export type Envelope = {
 export type PeerCaps = { pv: number; dmPv: number }
 
 /**
+ * Issue #386 (task 3, GAP A) — the room-derivation branches a `presence` `rm`
+ * marker may state: the three swarm-address derivations of §9.3/§9.4 (public
+ * hash, password-keyed hash, sealed fast hash). The tuple is the single
+ * validation source — `parsePresenceMode` accepts exactly these strings and
+ * nothing else — so a lying or buggy peer cannot turn the marker into a free
+ * string channel (the MIN/MAX_CAP_VALUE discipline of `caps`, applied to an
+ * enum).
+ */
+export const ROOM_MODE_MARKERS = ['public', 'password', 'sealed'] as const
+
+/** Issue #386 — one room-derivation branch, a value of ROOM_MODE_MARKERS. */
+export type RoomModeMarker = (typeof ROOM_MODE_MARKERS)[number]
+
+/**
  * Issue #298 (spec §7.3) — inclusive bounds of every `PeerCaps` integer on
  * the wire. 1..99: two digits leave room for many protocol generations
  * while the hard range keeps a lying or buggy peer from turning the
@@ -208,8 +222,23 @@ export function buildPresenceCaps(): PeerCaps {
  * announces stay byte-identical; the unknown field is ignored on receive),
  * and on receive it is a UX hint ONLY — validated strictly by
  * parsePresenceCaps with the drop-whole discipline (§7.3).
+ *
+ * Issue #386 (task 3, GAP A) — the optional room-mode marker `rm`
+ * (RoomModeMarker) rides along too. Strictly ADDITIVE in the same sense: a
+ * pre-marker build never sends it (its announces stay byte-identical) and
+ * its absence on receive keeps today's behavior verbatim (the mixed-build
+ * rule). The marker states the derivation BRANCH the sender used for THIS
+ * swarm's id (§9.3/§9.4): the `presence` action is per-room-swarm, so the
+ * marker is inherently per-swarm — the global signal swarm's `whoami` stays
+ * untouched (no room context there).
  */
-export type PresencePayload = { nick: string; fp: string; caps?: PeerCaps }
+export type PresencePayload = {
+  nick: string
+  fp: string
+  caps?: PeerCaps
+  /** Issue #386 — the sender's derivation branch for THIS swarm (§9.3/§9.4). */
+  rm?: RoomModeMarker
+}
 
 /**
  * §7.1 — typing indicator. M3 additive optional field `dm` (§7.3: unknown
@@ -677,6 +706,33 @@ export function parsePresenceCaps(raw: unknown): PeerCaps | null | undefined {
     value <= MAX_CAP_VALUE
   if (!isCapInt(caps.pv) || !isCapInt(caps.dmPv)) return null
   return { pv: caps.pv, dmPv: caps.dmPv }
+}
+
+/**
+ * Issue #386 (task 3, GAP A) — strict validation of the OPTIONAL `rm`
+ * room-mode marker of a received `presence` payload, mirroring
+ * parsePresenceCaps' contract EXACTLY (same loose whole-payload input, same
+ * tri-state return, same drop-whole discipline — §7.3, exactly like a bad
+ * `caps`):
+ * - `undefined` — `rm` ABSENT: a pre-#386 (legacy) sender; valid, the
+ *   payload proceeds exactly as before (the additive case of §12.1's
+ *   mixed-build matrix — the receiver keeps today's behavior verbatim).
+ * - `null` — `rm` PRESENT but invalid in any way (not a string, or a string
+ *   outside ROOM_MODE_MARKERS): the WHOLE presence payload is invalid and
+ *   must be silently discarded — a protocol violation, never partially
+ *   honored, and NEVER read as a mode signal.
+ * - a `RoomModeMarker` — present and valid: the receiver compares it against
+ *   its OWN derivation branch for the swarm (roomManager) and treats a
+ *   mismatch as the convergence signal GAP A exists to catch.
+ */
+export function parsePresenceMode(raw: unknown): RoomModeMarker | null | undefined {
+  if (!isPlainObject(raw)) return undefined
+  const rm = raw.rm
+  if (rm === undefined) return undefined
+  if (typeof rm !== 'string' || !(ROOM_MODE_MARKERS as readonly string[]).includes(rm)) {
+    return null
+  }
+  return rm as RoomModeMarker
 }
 
 /**

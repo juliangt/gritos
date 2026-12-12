@@ -57,8 +57,10 @@ describe('ChatHeader — peerless hint (issue #125, audit H1)', () => {
     // keeps its plain pinned label (its tooltip carries the relay detail —
     // audit H4).
     expect(screen.getByText('Looking for people…')).toBeInTheDocument()
-    expect(screen.getByRole('img')).toHaveAttribute('aria-label', 'looking for people')
-    expect(screen.getByRole('img')).toHaveAttribute(
+    // Scoped by name: since issue #386 (task 6) the header also mounts the
+    // persistent mode badge — a second role="img" — so the bare role query
+    // would be ambiguous (the badge's own suites cover it).
+    expect(screen.getByRole('img', { name: 'looking for people' })).toHaveAttribute(
       'title',
       'Looking for people on the Nostr relays…',
     )

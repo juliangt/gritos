@@ -374,7 +374,7 @@ describe('status transitions (spec §10.3)', () => {
 })
 
 describe('presence and keys on peer join (§7.1)', () => {
-  it('sends presence {nick, fp, caps} and the raw 65-byte key, directed', async () => {
+  it('sends presence {nick, fp, caps, rm} and the raw 65-byte key, directed', async () => {
     const { room } = await join('lobby')
     room.peerJoin('peer-1')
     await flushMicrotasks()
@@ -384,11 +384,14 @@ describe('presence and keys on peer join (§7.1)', () => {
 
     // Issue #298 — the announce carries the coarse caps pair on top of the
     // §7.1 {nick, fp} shape (strictly additive; pre-#298 receivers ignore it).
+    // Issue #386 (task 3) — it carries the per-swarm `rm` mode marker too:
+    // this join was public, so the branch marker states 'public'.
     const presence = room.lastSend('presence')
     expect(presence.data).toEqual({
       nick: identity?.identity.nickname,
       fp: identity?.identity.fingerprint,
       caps: buildPresenceCaps(),
+      rm: 'public',
     })
     expect(presence.options).toEqual({ target: 'peer-1' })
 
@@ -491,13 +494,15 @@ describe('presence and keys on peer join (§7.1)', () => {
     expect(identity?.identity.nickname).toBe('nuevo-apodo')
     expect(useAppStore.getState().identity?.nickname).toBe('nuevo-apodo')
 
-    // Broadcast (no target) with the new nick on every active room.
+    // Broadcast (no target) with the new nick on every active room (issue
+    // #386, task 3 — each swarm's own branch marker rides along).
     const lobbyBroadcast = lobby.room.lastSend('presence')
     expect(lobbyBroadcast.options).toBeUndefined()
     expect(lobbyBroadcast.data).toEqual({
       nick: 'nuevo-apodo',
       fp: identity?.identity.fingerprint,
       caps: buildPresenceCaps(),
+      rm: 'public',
     })
     const devBroadcast = dev.room.lastSend('presence')
     expect(devBroadcast.options).toBeUndefined()
