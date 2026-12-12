@@ -6831,14 +6831,37 @@ const callHints = new Map<string, 'timeout' | 'offline'>()
 let callQualityPref: CallQualityPref = 'auto'
 
 /**
+ * Issue #400 (task 1) — the preferred capture devices, wired to the Settings
+ * store's `preferredCameraId`/`preferredMicId` fields at module load below
+ * (the `callQualityPref` mold: boot read + subscription; the test reset
+ * re-defaults both sides together). `null` is the browser default: the
+ * capture constraints then carry no `deviceId` at all. A stale id (the
+ * device was unplugged) never pins here — the capture helper falls back
+ * once and KEEPS the preference, so a re-attached device is honored again.
+ */
+let preferredCameraId: string | null = null
+let preferredMicId: string | null = null
+
+/**
+ * The per-kind capture constraints the media seam accepts (issue #400,
+ * task 1's additive widening of the old `{ audio: boolean; video: boolean }`):
+ * each kind stays `boolean` or becomes a `MediaTrackConstraints` object.
+ * `getUserMedia` takes boolean-or-constraints natively, so the default
+ * factory passes the object through verbatim — and structurally, every
+ * existing boolean-only caller and fake keeps compiling and passing.
+ */
+export type CallMediaConstraints = {
+  audio: boolean | MediaTrackConstraints
+  video: boolean | MediaTrackConstraints
+}
+
+/**
  * The injectable media seam (tests inject structural fakes; roomManager
  * stays the only real-RTC file, R1). The engine touches only the stream's
  * track lists and track `kind`/`enabled`/`stop()`/`applyConstraints()` —
  * nothing else — so the fakes stay structural.
  */
-export type CallMediaStreamFactory = (
-  constraints: { audio: boolean; video: boolean },
-) => Promise<MediaStream>
+export type CallMediaStreamFactory = (constraints: CallMediaConstraints) => Promise<MediaStream>
 
 let callMediaStreamFactory: CallMediaStreamFactory | null = null
 
@@ -6848,14 +6871,73 @@ export function setCallMediaStreamFactory(factory: CallMediaStreamFactory | null
 }
 
 /** The ONLY real capture path of the app (R1), used when no factory is injected. */
-function defaultCallMediaStreamFactory(constraints: {
-  audio: boolean
-  video: boolean
-}): Promise<MediaStream> {
+function defaultCallMediaStreamFactory(constraints: CallMediaConstraints): Promise<MediaStream> {
   if (typeof navigator === 'undefined' || navigator.mediaDevices?.getUserMedia === undefined) {
     return Promise.reject(new Error('media capture unavailable'))
   }
   return navigator.mediaDevices.getUserMedia({ audio: constraints.audio, video: constraints.video })
+}
+
+/**
+ * Issue #400 (task 1) — whether a capture rejection is a CONSTRAINT
+ * rejection (the stale-device fallback's domain): `OverconstrainedError`
+ * (the pinned device exists but cannot satisfy the constraints) or
+ * `NotFoundError` (the pinned `deviceId: { exact }` matches no device —
+ * the unplugged-camera case). Everything else — a permission denial, any
+ * non-constraint failure — is NOT retried; the factory rejection propagates
+ * as today's honest capture failure.
+ */
+function isConstraintRejection(error: unknown): boolean {
+  const name = typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined
+  return name === 'OverconstrainedError' || name === 'NotFoundError'
+}
+
+/**
+ * Issue #400 (task 1) — one kind's constraint value with the preferred
+ * device pinned: boolean true → `{ deviceId: { exact: id } }`; an existing
+ * constraints object → spread + add (any other keys survive); `false` stays
+ * `false` — a kind that is off is never requested. `deviceId === null` (the
+ * browser default) leaves the value untouched.
+ */
+function mergePreferredDevice(
+  value: boolean | MediaTrackConstraints,
+  deviceId: string | null,
+): boolean | MediaTrackConstraints {
+  if (deviceId === null) return value
+  if (value === true) return { deviceId: { exact: deviceId } }
+  if (typeof value === 'object') return { ...value, deviceId: { exact: deviceId } }
+  return value
+}
+
+/**
+ * Issue #400 (task 1) — the ONE capture helper behind `placeCall`,
+ * `acceptCall` and `upgradeCallCamera` (one copy, three callers): merges the
+ * current preference into each requested kind's constraints (a kind that is
+ * `false` stays off), captures, and — on a CONSTRAINT rejection only
+ * (`isConstraintRejection`) — retries ONCE with the caller's constraints
+ * MINUS the deviceId merge (the plain ask, byte-identical to the
+ * no-preference capture). The honest stale-device fallback: the call
+ * proceeds on the browser default device while the PREFERENCE IS KEPT (the
+ * device may come back, and the next capture re-merges and re-falls-back if
+ * not). Invisible to callers — the same `Promise<MediaStream>` contract
+ * either way; a second constraint rejection (or any non-constraint error)
+ * propagates exactly as today's capture failure.
+ */
+async function captureWithDeviceFallback(constraints: CallMediaConstraints): Promise<MediaStream> {
+  const merged: CallMediaConstraints = {
+    audio: mergePreferredDevice(constraints.audio, preferredMicId),
+    video: mergePreferredDevice(constraints.video, preferredCameraId),
+  }
+  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
+  try {
+    return await factory(merged)
+  } catch (error) {
+    if (!isConstraintRejection(error)) throw error
+    // The pinned device is gone (or unusable): ONE plain retry with the
+    // caller's unmerged constraints. The preference in settings is
+    // deliberately untouched — see above.
+    return factory(constraints)
+  }
 }
 
 /**
@@ -7092,10 +7174,11 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
   if (decision.action === 'block') {
     return { ok: false, reason: decision.reason === 'cooldown' ? 'cooldown' : 'in-call' }
   }
-  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
   let local: MediaStream
   try {
-    local = await factory({ audio: true, video: media === 'av' })
+    // Issue #400 (task 1) — the capture rides the preferred-device merge and
+    // the one-shot stale-device fallback (`captureWithDeviceFallback`).
+    local = await captureWithDeviceFallback({ audio: true, video: media === 'av' })
   } catch {
     return { ok: false, reason: 'media-unavailable' }
   }
@@ -7178,10 +7261,11 @@ export async function acceptCall(peerId: string): Promise<boolean> {
   // braces here, the host reads it live).
   if (host === undefined || !host.isPeerPresent(peerId)) return false
   const requested = session.requestedMedia
-  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
   let local: MediaStream
   try {
-    local = await factory({ audio: true, video: requested === 'av' })
+    // Issue #400 (task 1) — the capture rides the preferred-device merge and
+    // the one-shot stale-device fallback (`captureWithDeviceFallback`).
+    local = await captureWithDeviceFallback({ audio: true, video: requested === 'av' })
   } catch {
     const now = Date.now()
     host.sendCallAction(
@@ -7341,10 +7425,12 @@ async function upgradeCallCamera(
 ): Promise<boolean> {
   const host = callConnections.get(peerId)
   if (host === undefined) return false
-  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
   let captured: MediaStream
   try {
-    captured = await factory({ audio: false, video: true })
+    // Issue #400 (task 1) — the upgrade capture rides the preferred-device
+    // merge and the one-shot stale-device fallback too (`audio: false` stays
+    // off: the merge never requests a kind that is not being captured).
+    captured = await captureWithDeviceFallback({ audio: false, video: true })
   } catch {
     // The gesture's capture was denied: nothing was folded, nothing was sent.
     return false
@@ -7664,6 +7750,34 @@ setQualityPref(useSettingsStore.getState().settings.callQuality)
 useSettingsStore.subscribe((state, prevState) => {
   if (state.settings.callQuality === prevState.settings.callQuality) return
   setQualityPref(state.settings.callQuality)
+})
+
+/**
+ * Issue #400 (task 1) — the preferred capture devices' Settings ⇄ engine
+ * wiring, the `callQuality` wiring's mold exactly (module-load wiring, never
+ * disposable state; the test reset re-defaults BOTH sides — the engine's
+ * pair through `resetCallEngineState`, the store through its
+ * `DEFAULT_SETTINGS` setState — so they can never drift apart):
+ *
+ * 1. BOOT READ: a persisted preference applies at module load, so a call
+ *    placed before any picker touch already pins its device.
+ * 2. SUBSCRIPTION: both fields are read together in ONE subscriber so the
+ *    pair can never be half-updated, with reference comparison on each
+ *    (`setSettings` shallow-merges, so unrelated settings writes never
+ *    re-read) — a change to either preference re-reads the pair into the
+ *    module lets above.
+ */
+preferredCameraId = useSettingsStore.getState().settings.preferredCameraId
+preferredMicId = useSettingsStore.getState().settings.preferredMicId
+useSettingsStore.subscribe((state, prevState) => {
+  if (
+    state.settings.preferredCameraId === prevState.settings.preferredCameraId &&
+    state.settings.preferredMicId === prevState.settings.preferredMicId
+  ) {
+    return
+  }
+  preferredCameraId = state.settings.preferredCameraId
+  preferredMicId = state.settings.preferredMicId
 })
 
 // ---------------------------------------------------------------------------
@@ -8590,6 +8704,11 @@ function resetCallEngineState(): void {
   callHints.clear()
   callListeners.clear()
   callQualityPref = 'auto'
+  // Issue #400 (task 1) — the preferred-device pair re-defaults with the
+  // quality pref (the store side is re-defaulted by resetManagerForTests'
+  // DEFAULT_SETTINGS setState, which also re-fires the subscription).
+  preferredCameraId = null
+  preferredMicId = null
   setCallMediaStreamFactory(null)
   // Issue #395 (task 1) — the screen seam starts pristine too; the screen
   // stream refs and their ended listeners live on the callMedia rows (cleared

@@ -239,6 +239,37 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
     expect(normalizeSettings({ callQuality: undefined }, FALLBACK).callQuality).toBe('auto')
   })
 
+  it('accepts null or a non-empty device id and nulls junk (issue #400)', () => {
+    // Absent or hostile → the documented default: null (the browser default
+    // — no deviceId on the capture constraints). null is a VALUE here, the
+    // one field pair where null survives the pass instead of meaning junk.
+    expect(DEFAULT_SETTINGS.preferredCameraId).toBeNull()
+    expect(DEFAULT_SETTINGS.preferredMicId).toBeNull()
+    expect(normalizeSettings({}, FALLBACK).preferredCameraId).toBeNull()
+    expect(normalizeSettings({}, FALLBACK).preferredMicId).toBeNull()
+    expect(normalizeSettings({ preferredCameraId: null }, FALLBACK).preferredCameraId).toBeNull()
+    expect(normalizeSettings({ preferredMicId: null }, FALLBACK).preferredMicId).toBeNull()
+    // A non-empty string survives verbatim (an opaque MediaDeviceInfo id the
+    // app never inspects).
+    expect(normalizeSettings({ preferredCameraId: 'cam-1' }, FALLBACK).preferredCameraId).toBe(
+      'cam-1',
+    )
+    expect(normalizeSettings({ preferredMicId: 'mic-7' }, FALLBACK).preferredMicId).toBe('mic-7')
+    // Junk of every shape falls back to null — number, boolean, object,
+    // array, undefined. The EMPTY STRING is junk too, never "default": it
+    // must not survive to pin a `deviceId: { exact: '' }` no device matches.
+    expect(normalizeSettings({ preferredCameraId: '' }, FALLBACK).preferredCameraId).toBeNull()
+    expect(normalizeSettings({ preferredCameraId: 42 }, FALLBACK).preferredCameraId).toBeNull()
+    expect(normalizeSettings({ preferredCameraId: true }, FALLBACK).preferredCameraId).toBeNull()
+    expect(normalizeSettings({ preferredCameraId: {} }, FALLBACK).preferredCameraId).toBeNull()
+    expect(normalizeSettings({ preferredCameraId: ['c'] }, FALLBACK).preferredCameraId).toBeNull()
+    expect(normalizeSettings({ preferredMicId: '' }, FALLBACK).preferredMicId).toBeNull()
+    expect(normalizeSettings({ preferredMicId: 0 }, FALLBACK).preferredMicId).toBeNull()
+    expect(normalizeSettings({ preferredMicId: false }, FALLBACK).preferredMicId).toBeNull()
+    expect(normalizeSettings({ preferredMicId: [] }, FALLBACK).preferredMicId).toBeNull()
+    expect(normalizeSettings({ preferredMicId: undefined }, FALLBACK).preferredMicId).toBeNull()
+  })
+
   it('keeps only well-formed wss:// trackers', () => {
     expect(
       normalizeSettings(
@@ -353,6 +384,8 @@ describe('normalizeSettings (issue #29 schema validation)', () => {
       showSuggestedRooms: false,
       statsHud: true,
       callQuality: 'low',
+      preferredCameraId: 'cam-device',
+      preferredMicId: 'mic-device',
     }
     expect(normalizeSettings(valid, FALLBACK)).toEqual(valid)
   })
@@ -858,6 +891,34 @@ describe('settings rehydration falls back to safe defaults (issue #29)', () => {
 
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ language: 'fr' }))
     expect((await rehydrate()).settings.language).toBe('auto')
+  })
+
+  it('loads a persisted device preference and nulls junk on the way in (issue #400)', async () => {
+    localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ preferredCameraId: 'cam-1', preferredMicId: 'mic-1' }),
+    )
+    const loaded = (await rehydrate()).settings
+    expect(loaded.preferredCameraId).toBe('cam-1')
+    expect(loaded.preferredMicId).toBe('mic-1')
+
+    // A record written before the fields existed (or by hand) stays on the
+    // browser default — nothing is pinned silently after an upgrade.
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ theme: 'dark' }))
+    const old = (await rehydrate()).settings
+    expect(old.preferredCameraId).toBeNull()
+    expect(old.preferredMicId).toBeNull()
+
+    // The empty string is junk, not "default": it normalizes to null so no
+    // unmatchable deviceId can reach the capture constraints, while a real
+    // sibling preference survives.
+    localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ preferredCameraId: '', preferredMicId: 'mic-2' }),
+    )
+    const mixed = (await rehydrate()).settings
+    expect(mixed.preferredCameraId).toBeNull()
+    expect(mixed.preferredMicId).toBe('mic-2')
   })
 
   it('evicts persisted legacy WebTorrent trackers back to [] on load (issue #132)', async () => {

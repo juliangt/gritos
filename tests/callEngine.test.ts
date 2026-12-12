@@ -984,6 +984,212 @@ describe('toggleCamera mid-call upgrade (issue #320, task 4)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Preferred device capture (issue #400, task 1): the Settings store's
+// preferredCameraId/preferredMicId reach ALL THREE capture sites (placeCall,
+// acceptCall, the camera upgrade) as a `deviceId: { exact }` pin on the
+// requested kinds only, and a CONSTRAINT rejection (OverconstrainedError /
+// NotFoundError — the stale-device case) gets ONE plain-constraints retry
+// that keeps the preference; every other error propagates untouched.
+// ---------------------------------------------------------------------------
+
+/** A capture rejection with the DOMException name the fallback keys on. */
+function namedError(name: string): Error {
+  const error = new Error(`fake capture rejected: ${name}`)
+  error.name = name
+  return error
+}
+
+/**
+ * Installs a factory that records EVERY constraints object it receives and
+ * plays back a scripted rejection queue (the stale-device scenarios). The
+ * streams it produces are the editable fake (the upgrade path mutates the
+ * local stream's track list, like installEditableMediaFactory above).
+ */
+function installScriptedMediaFactory(): {
+  factory: ReturnType<typeof vi.fn>
+  calls: manager.CallMediaConstraints[]
+  failNextWith: (...errors: Error[]) => void
+} {
+  const calls: manager.CallMediaConstraints[] = []
+  const rejections: Error[] = []
+  const factory = vi.fn(async (constraints: manager.CallMediaConstraints) => {
+    calls.push(constraints)
+    if (rejections.length > 0) throw rejections.shift()
+    const kinds: ('audio' | 'video')[] = []
+    if (constraints.audio) kinds.push('audio')
+    if (constraints.video) kinds.push('video')
+    const stream = makeFakeEditableStream(kinds)
+    producedStreams.push(stream)
+    return stream
+  })
+  manager.setCallMediaStreamFactory(factory as unknown as manager.CallMediaStreamFactory)
+  return { factory, calls, failNextWith: (...errors) => rejections.push(...errors) }
+}
+
+describe('preferred device capture (issue #400, task 1)', () => {
+  it('placeCall pins the preferred camera onto video only', async () => {
+    const { factory } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1' })
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    expect(await manager.placeCall('peer-1', 'av')).toEqual({ ok: true })
+    expect(factory).toHaveBeenCalledWith({ audio: true, video: { deviceId: { exact: 'cam-1' } } })
+  })
+
+  it('placeCall pins the preferred mic onto audio (video false untouched)', async () => {
+    const { factory } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredMicId: 'mic-1' })
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    expect(await manager.placeCall('peer-1', 'audio')).toEqual({ ok: true })
+    expect(factory).toHaveBeenCalledWith({ audio: { deviceId: { exact: 'mic-1' } }, video: false })
+  })
+
+  it('placeCall pins BOTH preferences when both are set', async () => {
+    const { factory } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1', preferredMicId: 'mic-1' })
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    expect(await manager.placeCall('peer-1', 'av')).toEqual({ ok: true })
+    expect(factory).toHaveBeenCalledWith({
+      audio: { deviceId: { exact: 'mic-1' } },
+      video: { deviceId: { exact: 'cam-1' } },
+    })
+  })
+
+  it('NO preferences → bare booleans, byte-identical to the pre-#400 ask (AC1 pin)', async () => {
+    const { factory, calls } = installScriptedMediaFactory()
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    expect(await manager.placeCall('peer-1', 'av')).toEqual({ ok: true })
+    expect(factory).toHaveBeenCalledWith({ audio: true, video: true })
+    // The audio-only ask is equally bare: no {}, no extra keys, ever.
+    manager.hangupCall('peer-1')
+    await flushMicrotasks()
+    expect(await manager.placeCall('peer-1', 'audio')).toEqual({ ok: true })
+    expect(factory).toHaveBeenLastCalledWith({ audio: true, video: false })
+    expect(calls.every((c) => c.audio === true || c.audio === false)).toBe(true)
+  })
+
+  it('acceptCall pins the preferences the same way at the callee capture', async () => {
+    const { factory } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1', preferredMicId: 'mic-1' })
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-a', media: 'av' }, 'peer-1')
+    expect(await manager.acceptCall('peer-1')).toBe(true)
+    expect(factory).toHaveBeenCalledWith({
+      audio: { deviceId: { exact: 'mic-1' } },
+      video: { deviceId: { exact: 'cam-1' } },
+    })
+  })
+
+  it('upgradeCallCamera pins the preferred camera and keeps audio false', async () => {
+    const { factory } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1' })
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await establishActiveCall(room, 'peer-1', 'audio')
+    expect(await manager.toggleCamera('peer-1')).toBe(true)
+    expect(factory).toHaveBeenLastCalledWith({
+      audio: false,
+      video: { deviceId: { exact: 'cam-1' } },
+    })
+  })
+
+  it('stale camera: OverconstrainedError retries ONCE plain and proceeds; preference KEPT', async () => {
+    const { calls, failNextWith } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1' })
+    failNextWith(namedError('OverconstrainedError'))
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    // The call proceeds — the fallback is invisible to the engine's caller.
+    expect(await manager.placeCall('peer-1', 'av')).toEqual({ ok: true })
+    // Exactly two attempts: pinned, then the plain constraints.
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toEqual({ audio: true, video: { deviceId: { exact: 'cam-1' } } })
+    expect(calls[1]).toEqual({ audio: true, video: true })
+    // The preference survives the fallback: the device may come back.
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBe('cam-1')
+  })
+
+  it('NotFoundError gets the same one-shot fallback (mic pin)', async () => {
+    const { calls, failNextWith } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredMicId: 'mic-1' })
+    failNextWith(namedError('NotFoundError'))
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    expect(await manager.placeCall('peer-1', 'audio')).toEqual({ ok: true })
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toEqual({ audio: { deviceId: { exact: 'mic-1' } }, video: false })
+    expect(calls[1]).toEqual({ audio: true, video: false })
+    expect(useSettingsStore.getState().settings.preferredMicId).toBe('mic-1')
+  })
+
+  it('a SECOND constraint rejection propagates as the honest capture failure', async () => {
+    const { calls, failNextWith } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1' })
+    failNextWith(namedError('OverconstrainedError'), namedError('OverconstrainedError'))
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    expect(await manager.placeCall('peer-1', 'av')).toEqual({
+      ok: false,
+      reason: 'media-unavailable',
+    })
+    // The retry count is EXACTLY one — no third attempt.
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toEqual({ audio: true, video: true })
+  })
+
+  it('the acceptCall seam rides the same fallback (OverconstrainedError)', async () => {
+    const { calls, failNextWith } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1' })
+    failNextWith(namedError('OverconstrainedError'))
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    room.receive('call-invite', { callId: 'call-a', media: 'av' }, 'peer-1')
+    expect(await manager.acceptCall('peer-1')).toBe(true)
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toEqual({ audio: true, video: { deviceId: { exact: 'cam-1' } } })
+    expect(calls[1]).toEqual({ audio: true, video: true })
+  })
+
+  it('a NON-constraint error does NOT retry (propagates immediately)', async () => {
+    const { factory, calls, failNextWith } = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1' })
+    failNextWith(new Error('fake capture denied'))
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    expect(await manager.placeCall('peer-1', 'av')).toEqual({
+      ok: false,
+      reason: 'media-unavailable',
+    })
+    expect(factory).toHaveBeenCalledTimes(1)
+    expect(calls[0]).toEqual({ audio: true, video: { deviceId: { exact: 'cam-1' } } })
+  })
+
+  it('the engine reset re-defaults the preference pair with the store', async () => {
+    let scripted = installScriptedMediaFactory()
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1', preferredMicId: 'mic-1' })
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    expect(await manager.placeCall('peer-1', 'audio')).toEqual({ ok: true })
+    expect(scripted.calls[0]).toEqual({ audio: { deviceId: { exact: 'mic-1' } }, video: false })
+    // The reset (the afterEach mold, driven mid-test here) re-defaults BOTH
+    // sides — the engine's pair and the store record — so a fresh call asks
+    // bare booleans again.
+    manager.resetManagerForTests()
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBeNull()
+    expect(useSettingsStore.getState().settings.preferredMicId).toBeNull()
+    scripted = installScriptedMediaFactory()
+    const { room: room2 } = await joinRoom()
+    await introducePeer(room2)
+    expect(await manager.placeCall('peer-1', 'audio')).toEqual({ ok: true })
+    expect(scripted.calls[0]).toEqual({ audio: true, video: false })
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Screen share (issue #395, task 1) — the SEND path. The share rides its own
 // second-tagged stream on the LIVE callId (metadata `kind: 'screen'`) through
 // the injectable screen-capture seam, with the camera upgrade's full-rollback

@@ -49,7 +49,11 @@
  * (`relayIdentityKey`), a single entry gate (`validateRelayEntry`) and a
  * `MAX_RELAYS` cap applied LAST in `normalizeTrackers`, so junk or legacy
  * entries ahead of a real relay cannot consume its slot and empty the
- * list.
+ * list. Issue #400: the preferred capture devices join the pass with their
+ * own strict string-or-null rule (`normalizePreferredDeviceId`) — null is a
+ * VALUE there (the browser default), a non-empty string survives verbatim,
+ * and everything else, the empty string included, falls back so the wire
+ * constraints never carry a deviceId that cannot match a device.
  */
 
 import { canonicalFingerprint } from './crypto/dm'
@@ -112,6 +116,21 @@ export const CALL_QUALITY_PREFS: readonly CallQualityPref[] = [
   'medium',
   'high',
 ]
+
+/**
+ * Issue #400 — the strict string-or-null pass for one preferred media-device
+ * id (the `callQuality` enum-pass discipline, adapted to an open value
+ * space): null is a VALUE here — the documented "browser default" — and
+ * survives verbatim, a non-empty string (an opaque `MediaDeviceInfo.deviceId`
+ * the app never inspects) survives verbatim, and everything else falls back
+ * to the fallback's value. The empty string is junk, not "default": whatever
+ * wrote it carried no device, and normalizing it away guarantees the capture
+ * constraints never pin a `deviceId: { exact: '' }` that cannot match any
+ * device.
+ */
+function normalizePreferredDeviceId(raw: unknown, fallback: string | null): string | null {
+  return typeof raw === 'string' && raw !== '' ? raw : fallback
+}
 
 /**
  * Issue #132 — the five `wss://` defaults baked into the retired
@@ -482,5 +501,14 @@ export function normalizeSettings(raw: unknown, fallback: Settings): Settings {
     callQuality: CALL_QUALITY_PREFS.includes(record.callQuality as CallQualityPref)
       ? (record.callQuality as CallQualityPref)
       : fallback.callQuality,
+    // Issue #400 — strict string-or-null (see `normalizePreferredDeviceId`):
+    // null is the browser default and survives; junk of any shape, the empty
+    // string included, falls back to null so the capture constraints never
+    // carry an unmatchable deviceId.
+    preferredCameraId: normalizePreferredDeviceId(
+      record.preferredCameraId,
+      fallback.preferredCameraId,
+    ),
+    preferredMicId: normalizePreferredDeviceId(record.preferredMicId, fallback.preferredMicId),
   }
 }

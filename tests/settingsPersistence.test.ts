@@ -256,6 +256,48 @@ describe('settings persistence (spec §8.2)', () => {
     expect(freshStore.getState().settings.statsHud).toBe(true)
   })
 
+  it('persists and rehydrates the preferred capture devices (issue #400)', async () => {
+    // null (the browser default) rides `gritos:settings` from the start,
+    // like every other field — no sixth `gritos:*` key.
+    expect(useSettingsStore.getState().settings.preferredCameraId).toBeNull()
+    expect(useSettingsStore.getState().settings.preferredMicId).toBeNull()
+    const initial = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+      preferredCameraId: string | null
+      preferredMicId: string | null
+    }
+    expect(initial.preferredCameraId).toBeNull()
+    expect(initial.preferredMicId).toBeNull()
+
+    // The picker's write is ONE setSettings call — same single-key record.
+    useSettingsStore.getState().setSettings({ preferredCameraId: 'cam-1', preferredMicId: 'mic-1' })
+    const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as {
+      preferredCameraId: string
+      preferredMicId: string
+    }
+    expect(stored.preferredCameraId).toBe('cam-1')
+    expect(stored.preferredMicId).toBe('mic-1')
+
+    // A reload restores the pins — the next capture pins the same devices.
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.preferredCameraId).toBe('cam-1')
+    expect(freshStore.getState().settings.preferredMicId).toBe('mic-1')
+  })
+
+  it('normalizes empty-string device ids on disk back to null (issue #400)', async () => {
+    // '' is junk, not "default": rehydration nulls it so the capture
+    // constraints can never carry a `deviceId: { exact: '' }` that no
+    // device matches, while a real sibling preference survives.
+    localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ preferredCameraId: '', preferredMicId: 'mic-keep' }),
+    )
+    vi.resetModules()
+    const { useSettingsStore: freshStore } = await import('../src/stores/useSettingsStore')
+    expect(freshStore.getState().settings.preferredCameraId).toBeNull()
+    expect(freshStore.getState().settings.preferredMicId).toBe('mic-keep')
+  })
+
   it('persists the chosen-room lobby flip across a reload (issue #292)', async () => {
     // Decision 1b — the enter path's exact write (OnboardingScreen.enter):
     // choosing a room flips `autoJoinLobby` off ONCE, before any join. No
