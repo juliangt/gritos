@@ -176,6 +176,12 @@ const textarea = () => screen.getByLabelText('Write a message') as HTMLTextAreaE
  */
 const DM_INCOMPATIBLE_PEER_TEXT = en['dm.incompatiblePeer']
 
+/**
+ * Issue #405 (task 3) — the cold gate-announcing target's hint (en snapshot,
+ * same seam as the compat lines above).
+ */
+const DM_GATED_PEER_TEXT = en['dm.gatedPeer']
+
 describe('ChatInput (RF-03)', () => {
   it('sends on Enter and clears the field', () => {
     render(<ChatInput room={makeRoom()} />)
@@ -346,6 +352,84 @@ describe('ChatInput DM composer (RF-04, issues #93/#298)', () => {
     expect(screen.queryByText(DM_DISCONNECTED_TEXT)).not.toBeInTheDocument()
 
     // Even a submit attempt (Enter) never reaches the manager.
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(sendDm).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 3) — the composer's cold-target block. The verdict rides
+// in PRECOMPUTED from ChatLayout (`dmGateBlocked`: the target announced the
+// contacts-only `dmGate` caps bit AND no session-contact evidence exists);
+// here the composer mold is pinned: the block rides the exact
+// disabled/notice machinery of the compat block, the notice names the real
+// contact paths, an open contact channel (or a non-announcing peer) renders
+// nothing, and a formatIncompatible verdict keeps precedence.
+// ---------------------------------------------------------------------------
+
+describe('ChatInput DM composer cold-gate block (issue #405, task 3)', () => {
+  it('blocks the composer with the gated-peer hint for a gate-announcing non-contact target', () => {
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, dmGateBlocked: true }} />)
+
+    // The exact compat-block mold: textarea, Send and the TTL trigger all
+    // read the same `blocked` flag.
+    expect(textarea()).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    expect(ttlToggle()).toBeDisabled()
+    // The honest notice names the ACTUAL contact paths (their knock consent,
+    // a verification, a room conversation they reply in) — one line only.
+    expect(screen.getByText(DM_GATED_PEER_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(DM_LEGACY_PEER_TEXT)).not.toBeInTheDocument()
+    expect(screen.queryByText(DM_INCOMPATIBLE_PEER_TEXT)).not.toBeInTheDocument()
+    // The peer IS connected and announced compatibly: no disconnected or
+    // legacy chrome anywhere.
+    expect(screen.queryByText(DM_DISCONNECTED_TEXT)).not.toBeInTheDocument()
+
+    // The blocked send never fires — the very drop the block spares both
+    // sides of.
+    fireEvent.change(textarea(), { target: { value: 'hola desconocido' } })
+    expect(textarea().value).toBe('hola desconocido')
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(sendDm).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(sendDm).not.toHaveBeenCalled()
+  })
+
+  it('renders no gate notice and lets the send flow once the contact channel exists (dmGateBlocked false)', () => {
+    // ChatLayout's verdict after `isDmGateSessionContact` finds the evidence:
+    // the same gate-announcing peer, but a contact channel is in place.
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true, dmGateBlocked: false }} />)
+
+    expect(textarea()).toBeEnabled()
+    expect(screen.queryByText(DM_GATED_PEER_TEXT)).not.toBeInTheDocument()
+    fireEvent.change(textarea(), { target: { value: 'hola de nuevo' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(sendDm).toHaveBeenCalledWith('peer-9', 'hola de nuevo')
+  })
+
+  it('is byte-identical today for a peer that announces no bit (no dmGateBlocked prop)', () => {
+    render(<ChatInput dm={{ peerId: 'peer-9', available: true }} />)
+
+    expect(textarea()).toBeEnabled()
+    expect(screen.queryByText(DM_GATED_PEER_TEXT)).not.toBeInTheDocument()
+    fireEvent.change(textarea(), { target: { value: 'hola normal' } })
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(sendDm).toHaveBeenCalledWith('peer-9', 'hola normal')
+  })
+
+  it('a formatIncompatible verdict keeps precedence over the gate line (one hint, never both)', () => {
+    // A gate announce implies a caps announce, so the realistic overlap is
+    // with a FOREIGN dmPv: the outdated-app fix is the precondition anyway,
+    // so its line renders and the gate line stays off.
+    render(
+      <ChatInput
+        dm={{ peerId: 'peer-9', available: true, compat: 'formatIncompatible', dmGateBlocked: true }}
+      />,
+    )
+
+    expect(textarea()).toBeDisabled()
+    expect(screen.getByText(DM_INCOMPATIBLE_PEER_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(DM_GATED_PEER_TEXT)).not.toBeInTheDocument()
     fireEvent.keyDown(textarea(), { key: 'Enter' })
     expect(sendDm).not.toHaveBeenCalled()
   })

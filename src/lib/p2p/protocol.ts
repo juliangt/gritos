@@ -230,8 +230,24 @@ export type Envelope = {
  * the DM envelope version this build sends, straight from the two constants
  * above. Coarse by contract (§12.1): exactly these two integers — never the
  * app semver, a build hash or any platform/UA string.
+ *
+ * Issue #405 (task 3) — the additive, tri-state `dmGate` bit: `true` only
+ * while the sender's contacts-only DM acceptance gate (the task-2 receiver
+ * gate) is ARMED (`dmPolicy === 'contacts'`), announcing "my cold room DMs
+ * are dropped unless you are my contact". Tri-state by contract: ABSENT (the
+ * key never rides the JSON) is the no-gate statement — both a pre-#405 build
+ * (no gate feature) and a gate-less 'everyone' build, whose announce stays
+ * byte-identical to #298's (the wire-cheapest honest form: this build never
+ * SENDS `dmGate: false`, it just omits the key; an explicit `false` is
+ * nonetheless VALID on receive — an honest future sender may state it).
+ * Strictly ADDITIVE both directions of the mixed-build matrix: old builds
+ * ignore the unknown key exactly like every other additive field (§7.3), and
+ * new builds read absence as no gate (never a guess). The bit is a UX-hint
+ * ONLY — like the whole announce (§12.1) it never gates an envelope: the
+ * receiver-side gate enforces itself, and the composer's cold-target block
+ * (task 3) is honesty, not enforcement.
  */
-export type PeerCaps = { pv: number; dmPv: number }
+export type PeerCaps = { pv: number; dmPv: number; dmGate?: boolean }
 
 /**
  * Issue #386 (task 3, GAP A) — the room-derivation branches a `presence` `rm`
@@ -264,9 +280,19 @@ export const MAX_CAP_VALUE = 99
  * Announce, don't negotiate (§12.1): the pair is a UX hint ONLY, never a
  * crypto input — receivers keep gating every envelope by its own `v`
  * (§7.3).
+ *
+ * Issue #405 (task 3) — `dmGate` arms the additive bit: ONLY the callers
+ * announcing on a swarm where the contacts-only gate actually bites (the
+ * room swarms — the task-2 receive gate is room-backed by construction) pass
+ * the live `dmPolicy === 'contacts'` verdict. The default (and the
+ * signal-swarm whoami, whose DMs the gate never touches) omits the key
+ * entirely — the wire-cheapest honest form: absence IS the no-gate
+ * statement, so a gate-less announce stays byte-identical to #298's.
  */
-export function buildPresenceCaps(): PeerCaps {
-  return { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION }
+export function buildPresenceCaps(dmGate = false): PeerCaps {
+  return dmGate
+    ? { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION, dmGate: true }
+    : { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION }
 }
 
 /**
@@ -867,10 +893,28 @@ export function parseTopic(raw: unknown): TopicPayload | null {
  *   payload proceeds exactly as before (the additive case of §12.1's
  *   mixed-build matrix).
  * - `null` — `caps` PRESENT but invalid in any way (not a plain object,
- *   not exactly the two keys `pv`/`dmPv`, a non-integer, NaN, or outside
- *   1..99): the WHOLE presence payload is invalid and must be silently
- *   discarded — a capability announcement is never partially honored.
+ *   not exactly the known keys `pv`/`dmPv` plus the optional `dmGate`, a
+ *   non-integer, NaN, or outside 1..99): the WHOLE presence payload is
+ *   invalid and must be silently discarded — a capability announcement is
+ *   never partially honored.
  * - a normalized `PeerCaps` — present and valid.
+ *
+ * Issue #405 (task 3) — the additive `dmGate` bit joins the key contract:
+ * the valid shapes are exactly `{pv, dmPv}` (a pre-#405 announce, the bit
+ * absent) and exactly `{pv, dmPv, dmGate}` with a boolean. Anything else is
+ * still drop-whole — a fourth (unknown, future) key, or a missing pair
+ * member, voids the announcement whole, exactly as before. The bit itself
+ * gets FIELD-LEVEL tolerance, unlike the pair: a present-but-non-boolean
+ * `dmGate` (a string, a number, null — junk from a lying or buggy peer)
+ * reads as ABSENT, the value never honored, the announce still valid. That
+ * asymmetry is deliberate: the bit can only ever ADD a restriction
+ * downstream (the composer's cold-target block, task 3), the receiver-side
+ * gate (task 2) does not depend on it, and absence is the documented no-gate
+ * reading — so junk degrades to "no gate claim", which invents nothing and
+ * guesses nothing. (JSON cannot produce an `undefined`-valued key, but the
+ * same tolerance covers the in-memory shape.) A normalized pair is returned
+ * WITHOUT the bit in that case — the normalized form states only what is
+ * honored.
  *
  * UX hint only (§12.1): the verdict never gates an envelope — every message
  * keeps being judged by its own `v` through parseEnvelope.
@@ -880,18 +924,31 @@ export function parsePresenceCaps(raw: unknown): PeerCaps | null | undefined {
   const caps = raw.caps
   if (caps === undefined) return undefined
   if (!isPlainObject(caps)) return null
-  // EXACTLY the two keys: a missing member and an extra one both void the
-  // announcement (a half-stated pair would misstate the one thing it
-  // exists to state). `in` matches a key holding undefined — JSON cannot
-  // produce that shape, but the value check below still rejects it.
-  if (!('pv' in caps) || !('dmPv' in caps) || Object.keys(caps).length !== 2) return null
+  // The key-set contract: exactly the pair `pv`/`dmPv`, or the pair plus the
+  // optional `dmGate` bit — anything else (a missing member, an unknown
+  // fourth key) voids the whole announcement. `in` matches a key holding
+  // undefined — JSON cannot produce that shape, but the value checks below
+  // still judge it.
+  const keyCount = Object.keys(caps).length
+  const pairPresent = 'pv' in caps && 'dmPv' in caps
+  const knownShape =
+    (keyCount === 2 && pairPresent) ||
+    (keyCount === 3 && pairPresent && 'dmGate' in caps)
+  if (!knownShape) return null
   const isCapInt = (value: unknown): value is number =>
     typeof value === 'number' &&
     Number.isInteger(value) && // NaN and ±Infinity are not integers
     value >= MIN_CAP_VALUE &&
     value <= MAX_CAP_VALUE
   if (!isCapInt(caps.pv) || !isCapInt(caps.dmPv)) return null
-  return { pv: caps.pv, dmPv: caps.dmPv }
+  // Field-level tolerance for the additive bit (see above): boolean →
+  // carried as stated (`true` armed, `false` an explicit no-gate claim);
+  // anything else → absent, normalized OUT of the return, never a guess.
+  const dmGateBit: boolean | undefined =
+    'dmGate' in caps && typeof caps.dmGate === 'boolean' ? caps.dmGate : undefined
+  return dmGateBit === undefined
+    ? { pv: caps.pv, dmPv: caps.dmPv }
+    : { pv: caps.pv, dmPv: caps.dmPv, dmGate: dmGateBit }
 }
 
 /**
@@ -950,6 +1007,12 @@ export type PeerChannelCompat = 'compatible' | 'legacy' | 'formatIncompatible'
  * reactive signal: `ephkeys` present means a post-#93 build whose DM format
  * version predates the announce field — compatible, exactly the pre-#298
  * reading of that peer; nothing known at all means pre-#93 — legacy.
+ *
+ * Issue #405 (task 3) — the additive `dmGate` bit NEVER moves this verdict:
+ * the fold reads `dmPv` alone (compat is about DM FORMAT, the bit is about
+ * the sender's acceptance POLICY), so a gate holder's announce lands
+ * `compatible`/`formatIncompatible` exactly as the same announce without the
+ * bit would — pinned non-interaction in tests/protocol.test.ts.
  */
 export function derivePeerCompat(
   announced: PeerCaps | null | undefined,

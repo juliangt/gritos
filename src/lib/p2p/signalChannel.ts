@@ -605,6 +605,14 @@ function globalDmEnabled(): boolean {
  * so their behavior is byte-identical. (The intersection annotation is what
  * lets the extra field past the WhoamiPayload action type without touching
  * the payload contract in signalChannelConstants.ts.)
+ *
+ * Issue #405 (task 3) — the caps deliberately carry NO `dmGate` bit: the
+ * contacts-only gate (the task-2 receiver gate) is room-backed by
+ * construction — the signal-swarm receive paths never enter it — so a gate
+ * holder claiming the bit here would promise a drop that never happens on
+ * THIS swarm. The bare pair stays the honest wire form; the bit rides the
+ * room swarms' announces only (buildPresenceCaps' default keeps this call
+ * bit-less).
  */
 function whoamiAnnounce(nick: string, fp: string): WhoamiPayload {
   const payload: WhoamiPayload & { caps: PeerCaps } = {

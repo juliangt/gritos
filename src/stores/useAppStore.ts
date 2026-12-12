@@ -664,6 +664,18 @@ export interface DmChannel {
    * the divider. 0/undefined = nothing unread at the last open. Memory-only.
    */
   lastReadCount?: number
+  /**
+   * Issue #405 (task 3) — true only while the peer's LATEST room presence
+   * announce carried the contacts-only `dmGate` caps bit (`PeerCaps.dmGate`,
+   * the announce-side mirror of the task-2 receiver gate): the composer's
+   * cold-target block reads this flag. Mirror of the announce, not a
+   * preference: recomputed by the room manager next to `compat`
+   * (refreshDmAvailability) — a announce that stops carrying the bit or a
+   * peer disconnect clears it to false. Room-backed channels only: the
+   * signal-swarm recompute never touches it (its whoami announce carries no
+   * bit — the gate never applies there) and manual channels never get it.
+   */
+  dmGate?: boolean
 }
 
 export type ActiveView = { kind: 'room'; id: string } | { kind: 'dm'; peerId: string }
@@ -1290,6 +1302,13 @@ export interface AppActions {
    * backing swarm's manager on every presence/`ephkeys`/peer change.
    */
   setDmCompat: (peerId: string, compat: PeerChannelCompat) => void
+  /**
+   * Issue #405 (task 3) — writes the channel's `dmGate` announce mirror
+   * (the peer's latest room presence announce carried the contacts-only
+   * caps bit). Same guarded-write discipline and recompute seam as
+   * `setDmCompat`; room-backed channels only.
+   */
+  setDmGate: (peerId: string, dmGate: boolean) => void
   /**
    * Issue #97 (spec §12.2) — the manual-channel mirrors of the `dms` slice
    * above, over `manualDms` (key `manual:<canonical-fingerprint>`). Same
@@ -2067,6 +2086,16 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       const channel = state.dms[peerId]
       if (channel === undefined || channel.compat === compat) return state
       return { dms: { ...state.dms, [peerId]: { ...channel, compat } } }
+    }),
+
+  // Issue #405 (task 3) — the dmGate announce mirror, the same guarded write:
+  // the stored boolean always states the LATEST announce (false = the latest
+  // announce carried no bit or the peer disconnected), never a stale claim.
+  setDmGate: (peerId, dmGate) =>
+    set((state) => {
+      const channel = state.dms[peerId]
+      if (channel === undefined || (channel.dmGate ?? false) === dmGate) return state
+      return { dms: { ...state.dms, [peerId]: { ...channel, dmGate } } }
     }),
 
   // ---------------------------------------------------------------------------

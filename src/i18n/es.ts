@@ -1062,6 +1062,13 @@ export const es: Translations = {
   // (reload or update). Tuteo, per docs/copy-style.md rule 8.
   'dm.incompatiblePeer':
     'Este par usa una app desactualizada que no puede abrir nuestros DMs: pídele que recargue o actualice.',
+  // Issue #405 (tarea 3) — el objetivo frío que anuncia la compuerta de
+  // contactos: el mensaje se descartaría en silencio, así que el compositor
+  // lo bloquea y nombra las entradas REALES (su aceptación de tu solicitud
+  // de contacto, una verificación, o una conversación de sala en la que
+  // responda). Tuteo, per docs/copy-style.md rule 8.
+  'dm.gatedPeer':
+    'Este par solo acepta mensajes directos de sus contactos aceptados: abre un canal antes (su aceptación de tu solicitud de contacto, una verificación o una conversación de sala en la que responda).',
   // Auditoría G2 (#267) — la huella verificada; desde #348 es el TOOLTIP
   // de la marca ✓ en la fila de la huella, no una línea renderizada (la
   // cadena no cambia). El aviso de clave cambiada siempre gana.

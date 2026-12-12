@@ -1029,6 +1029,28 @@ describe('buildPresenceCaps (issue #298, spec §7.1/§12.1: coarse announce)', (
       expect(caps.dmPv).toBeLessThanOrEqual(MAX_CAP_VALUE)
     }
   })
+
+  // Issue #405 (task 3) — the additive dmGate bit: armed only by the caller
+  // that announces on a swarm where the contacts-only gate bites; the
+  // gate-less form stays byte-identical to #298's (the wire-cheapest honest
+  // form — absence IS the no-gate statement, so `false` is never sent).
+  it('arms the dmGate bit exactly when asked; the default omits the key entirely', () => {
+    const armed = buildPresenceCaps(true)
+    expect(armed).toEqual({ pv: 1, dmPv: 4, dmGate: true })
+    expect(Object.keys(armed)).toEqual(['pv', 'dmPv', 'dmGate'])
+    expect(armed.dmGate).toBe(true)
+    // A fresh object per call here too — no shared mutable reference.
+    expect(buildPresenceCaps(true)).not.toBe(armed)
+    expect(buildPresenceCaps(true)).toEqual(armed)
+
+    // The no-gate forms: the explicit false AND the default both stay the
+    // bare #298 pair — no `dmGate` key on the wire at all.
+    expect(buildPresenceCaps(false)).toEqual({ pv: 1, dmPv: 4 })
+    expect(Object.keys(buildPresenceCaps(false))).toEqual(['pv', 'dmPv'])
+    expect('dmGate' in buildPresenceCaps(false)).toBe(false)
+    expect('dmGate' in buildPresenceCaps()).toBe(false)
+    expect(JSON.stringify(buildPresenceCaps())).toBe('{"pv":1,"dmPv":4}')
+  })
 })
 
 describe('parsePresenceCaps (issue #298, spec §7.3: strict, drop-whole)', () => {
@@ -1113,6 +1135,91 @@ describe('parsePresenceCaps (issue #298, spec §7.3: strict, drop-whole)', () =>
     const oldWire = JSON.parse(JSON.stringify({ nick: 'zorro-bravo', fp: 'A31F' }))
     expect(Object.keys(oldWire)).toEqual(['nick', 'fp'])
     expect(parsePresenceCaps(oldWire)).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 3) — the additive `dmGate` bit in the caps validator: the
+// tri-state matrix. The bit joins the KEY contract (the valid shapes stay
+// exactly the pair, or the pair + a boolean dmGate) but gets FIELD-LEVEL
+// tolerance on its VALUE: junk reads as absent, never a guess, because the
+// bit can only ever add a restriction downstream and the receiver-side gate
+// does not depend on it.
+// ---------------------------------------------------------------------------
+
+describe('parsePresenceCaps dmGate bit (issue #405, task 3: additive tri-state)', () => {
+  it('accepts dmGate:true, normalized to exactly the three keys', () => {
+    const parsed = parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: true } }))
+    expect(parsed).toEqual({ pv: 1, dmPv: 4, dmGate: true })
+    expect(parsed?.dmGate).toBe(true)
+    expect(Object.keys(parsed as PeerCaps)).toEqual(['pv', 'dmPv', 'dmGate'])
+  })
+
+  it('accepts an explicit dmGate:false — an honest no-gate claim, carried as stated', () => {
+    const parsed = parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: false } }))
+    expect(parsed).toEqual({ pv: 1, dmPv: 4, dmGate: false })
+    expect(Object.keys(parsed as PeerCaps)).toEqual(['pv', 'dmPv', 'dmGate'])
+  })
+
+  it('absent dmGate stays the legacy two-key form (a pre-#405 announce)', () => {
+    const parsed = parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4 } }))
+    expect(parsed).toEqual({ pv: 1, dmPv: 4 })
+    expect('dmGate' in (parsed as PeerCaps)).toBe(false)
+  })
+
+  it('junk bit values read as ABSENT — the announce stays valid, the value is never honored', () => {
+    for (const junk of ['yes', 'true', 1, 0, NaN, null, { armed: true }, [true]]) {
+      const parsed = parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: junk } }))
+      // The announce is NOT dropped (field-level tolerance), but the bit is
+      // normalized OUT — the pair states only what is honored, no guess.
+      expect(parsed).toEqual({ pv: 1, dmPv: 4 })
+      expect('dmGate' in (parsed as PeerCaps)).toBe(false)
+    }
+    // An in-memory key holding undefined is tolerated the same way (JSON
+    // cannot produce it; the in-check matches it).
+    const undefinedShaped = { pv: 1, dmPv: 4, dmGate: undefined }
+    const parsed = parsePresenceCaps(presencePayload({ caps: undefinedShaped }))
+    expect(parsed).toEqual({ pv: 1, dmPv: 4 })
+    expect('dmGate' in (parsed as PeerCaps)).toBe(false)
+  })
+
+  it('the key-set contract stays strict around the bit: unknown fourth keys and half pairs still drop WHOLE', () => {
+    // A fourth (unknown, future) key voids the announcement whole — the
+    // additive contract runs one direction only.
+    expect(
+      parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: true, extra: 1 } })),
+    ).toBeNull()
+    expect(parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, extra: 1 } }))).toBeNull()
+    // A missing pair member is a violation with or without the bit present.
+    expect(parsePresenceCaps(presencePayload({ caps: { pv: 1, dmGate: true } }))).toBeNull()
+    expect(parsePresenceCaps(presencePayload({ caps: { dmPv: 4, dmGate: true } }))).toBeNull()
+    // The pair-member undefined-value pin (§7.3) is untouched by the bit.
+    expect(parsePresenceCaps(presencePayload({ caps: { pv: undefined, dmPv: 4 } }))).toBeNull()
+  })
+
+  it('never mutates the payload, junk bit included', () => {
+    const payload = presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: 'yes' } })
+    const snapshot = JSON.stringify(payload)
+    parsePresenceCaps(payload)
+    expect(JSON.stringify(payload)).toBe(snapshot)
+  })
+
+  it('the bit survives a JSON round trip; the bare pair round-trips without it', () => {
+    const armed = { nick: 'zorro-bravo', fp: 'A31F', caps: buildPresenceCaps(true) }
+    const armedRoundTrip = JSON.parse(JSON.stringify(armed)) as Record<string, unknown>
+    expect(parsePresenceCaps(armedRoundTrip)).toEqual({
+      pv: PROTOCOL_VERSION,
+      dmPv: DM_PROTOCOL_VERSION,
+      dmGate: true,
+    })
+
+    const bare = { nick: 'zorro-bravo', fp: 'A31F', caps: buildPresenceCaps(false) }
+    const bareJson = JSON.stringify(bare)
+    expect(bareJson).not.toContain('dmGate')
+    expect(parsePresenceCaps(JSON.parse(bareJson) as Record<string, unknown>)).toEqual({
+      pv: PROTOCOL_VERSION,
+      dmPv: DM_PROTOCOL_VERSION,
+    })
   })
 })
 
@@ -1226,6 +1333,28 @@ describe('derivePeerCompat (issue #298, spec §12.1: the one pure compat derivat
       )
     })
   }
+
+  // Issue #405 (task 3) — the additive dmGate bit NEVER moves the verdict:
+  // compat folds `dmPv` alone (format truth), the bit is the sender's
+  // acceptance POLICY. Pin the non-interaction over both announce states the
+  // bit can ride and both bit values, against the exact bare-announce
+  // verdicts the matrix above pins.
+  it('a gate announce folds to the SAME verdict as the same announce without the bit (additive non-interaction)', () => {
+    const matching: PeerCaps = { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION }
+    const foreign: PeerCaps = { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION - 1 }
+    for (const dmGate of [true, false] as const) {
+      expect(derivePeerCompat({ ...matching, dmGate }, false, DM_PROTOCOL_VERSION)).toBe(
+        derivePeerCompat(matching, false, DM_PROTOCOL_VERSION),
+      )
+      expect(derivePeerCompat({ ...matching, dmGate }, true, DM_PROTOCOL_VERSION)).toBe('compatible')
+      expect(derivePeerCompat({ ...foreign, dmGate }, true, DM_PROTOCOL_VERSION)).toBe(
+        'formatIncompatible',
+      )
+      expect(derivePeerCompat({ ...foreign, dmGate }, false, DM_PROTOCOL_VERSION)).toBe(
+        'formatIncompatible',
+      )
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------

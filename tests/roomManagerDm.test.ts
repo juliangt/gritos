@@ -841,6 +841,122 @@ describe('capability announce and per-peer compat (issue #298, spec §12.1)', ()
   })
 })
 
+// ---------------------------------------------------------------------------
+// Issue #405 (task 3) — the dmGate announce mirror. The room swarm's caps
+// carry the contacts-only bit while the sender's policy is armed; the
+// receive path mirrors it into the room-backed channel (`DmChannel.dmGate`,
+// setDmGate) beside the compat recompute, and the composer's cold-target
+// block reads that mirror. Additive to compat: the bit never moves the
+// verdict, and a junk bit reads as absent (the validator's field-level
+// tolerance).
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 3) — the dmGate announce mirror into the channel', () => {
+  /** Joins the manager into a room and introduces peer A announcing exactly
+   * `presence` (the task-3 tests drive the raw payload, bit included or
+   * not) — the compat describe's helper shape. */
+  async function joinAndAnnounce(
+    presence: Record<string, unknown>,
+  ): Promise<{ roomId: string; room: FakeTrysteroRoom }> {
+    const connection = await manager.joinRoom('lobby')
+    const room = fake.rooms[fake.rooms.length - 1]
+    room.peerJoin(A.id)
+    room.receive('presence', presence, A.id)
+    room.receive('keys', A.rawPublicKey, A.id)
+    room.receive('ephkeys', A.ephRawKey, A.id)
+    await flushMicrotasks()
+    return { roomId: connection.roomId, room }
+  }
+
+  it('a gate announce (caps dmGate:true) mirrors dmGate into the channel WITHOUT moving the compat verdict', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: true },
+    })
+    manager.openDmChannel(A.id)
+    const channel = dmChannel(A.id)
+    expect(channel.dmGate).toBe(true)
+    // The additive non-interaction at the manager seam: the same announce
+    // with the bit keeps the exact verdict the bare announce would derive
+    // (matching dmPv → compatible).
+    expect(channel.compat).toBe('compatible')
+
+    // A junk bit ('yes') reads as ABSENT — the announce is still honored,
+    // the mirror clears, no guess is invented from the junk value.
+    room.receive('presence', {
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: 'yes' },
+    }, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).dmGate).toBe(false)
+    expect(dmChannel(A.id).compat).toBe('compatible')
+    expect(dmChannel(A.id).available).toBe(true)
+  })
+
+  it('an announce that stops carrying the bit clears the mirror live; a disconnect clears it too', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: true },
+    })
+    manager.openDmChannel(A.id)
+    expect(dmChannel(A.id).dmGate).toBe(true)
+
+    // The peer flips to gate-less ('everyone'): the later announce carries
+    // no bit, the mirror states false — the latest announce, never a stale
+    // claim.
+    room.receive('presence', {
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION },
+    }, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).dmGate).toBe(false)
+    expect(dmChannel(A.id).compat).toBe('compatible')
+
+    // Re-armed, then the peer leaves: the announce dies with the peer, the
+    // mirror clears with it (the same discipline as the compat clear).
+    room.receive('presence', {
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: true },
+    }, A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).dmGate).toBe(true)
+    room.peerLeave(A.id)
+    await flushMicrotasks()
+    expect(dmChannel(A.id).available).toBe(false)
+    expect(dmChannel(A.id).dmGate).toBe(false)
+  })
+
+  it('the OPEN path materializes the room-backed channel with zero messages — the documented fact the composer block accounts for', async () => {
+    await manager.ensureSessionIdentity()
+    await joinAndAnnounce({
+      nick: 'zorro-bravo',
+      fp: A.fingerprint,
+      caps: { pv: 1, dmPv: DM_PROTOCOL_VERSION, dmGate: true },
+    })
+    // RF-04's creation rule (open/send/receive): merely OPENING the DM view
+    // (`openDmChannel` → `syncDmTofuState` → `ensureDmChannel`) creates the
+    // `dms` entry locally — without anything flowing to the peer. The
+    // composer block therefore can NEVER read mere channel existence as
+    // contact evidence; it reads peer-authored message evidence instead
+    // (isDmGateSessionContact).
+    expect(useAppStore.getState().dms[A.id]).toBeUndefined()
+    expect(manager.openDmChannel(A.id)).toBe(true)
+    const channel = dmChannel(A.id)
+    expect(channel.messages).toHaveLength(0)
+    // And the open path already mirrors the just-announced bit: the verdict
+    // is live the moment the cold view opens.
+    expect(channel.dmGate).toBe(true)
+    expect(channel.compat).toBe('compatible')
+  })
+})
+
 describe('DM unread (RF-04)', () => {
   it('increments unread for background DMs and clears it on open', async () => {
     await manager.ensureSessionIdentity()

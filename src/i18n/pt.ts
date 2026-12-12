@@ -955,6 +955,13 @@ export const pt: Translations = {
   // (reload or update). Você, per docs/copy-style.md rule 8.
   'dm.incompatiblePeer':
     'Este par usa um app desatualizado que não consegue abrir nossos DMs — peça para ele recarregar ou atualizar.',
+  // Issue #405 (tarefa 3) — o alvo frio que anuncia o portão de contatos: a
+  // mensagem seria descartada em silêncio, então o compositor bloqueia e
+  // nomeia as entradas REAIS (a aceitação da sua solicitação de contato,
+  // uma verificação, ou uma conversa de sala em que a pessoa responda).
+  // Você, per docs/copy-style.md rule 8.
+  'dm.gatedPeer':
+    'Este par só aceita mensagens diretas de seus contatos aceitos — abra um canal antes (a aceitação da sua solicitação de contato, uma verificação ou uma conversa de sala em que a pessoa responda).',
   // Auditoria G2 (#267) — a impressão digital verificada; desde #348 é o
   // TOOLTIP da marca ✓ na linha da impressão digital, não uma linha
   // renderizada. O aviso de chave trocada sempre ganha.

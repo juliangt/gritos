@@ -1381,6 +1381,21 @@ export const en = {
     'This peer runs an outdated app that cannot open our DMs — ask them to reload or update.',
 
   /**
+   * Issue #405 (task 3) — composer hint for the cold gate-announcing target:
+   * the peer announced the contacts-only `dmGate` caps bit and no contact
+   * channel exists yet, so this send would be dropped whole and silently by
+   * their receiver gate (task 2) — the composer blocks it and names the
+   * REAL ways in, each an actual contact path of the gate (their knock
+   * consent, an out-of-band verified exchange — which creates a manual
+   * channel — or a room conversation they reply in, whose reply materializes
+   * their-side channel). Rides the one blocked-status slot; a
+   * formatIncompatible verdict keeps precedence (its fix is the
+   * precondition anyway).
+   */
+  'dm.gatedPeer':
+    'This peer only accepts direct messages from their accepted contacts — open a channel first (their knock consent, a verification, or a room conversation they reply in).',
+
+  /**
    * Audit G2 (issue #267) — the verified state of a fingerprint; since
    * issue #348 it is the ✓ mark's TOOLTIP on the fingerprint row, not a
    * rendered line (the string is unchanged). The `dm.keyChangedWarning`

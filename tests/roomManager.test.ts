@@ -402,6 +402,44 @@ describe('presence and keys on peer join (§7.1)', () => {
     expect(keys.options).toEqual({ target: 'peer-1' })
   })
 
+  // Issue #405 (task 3) — the announce builds the dmGate bit only under the
+  // 'contacts' policy, on the room swarm where the task-2 gate bites; the
+  // 'everyone' default omits the key entirely (the wire-cheapest honest
+  // form — the exact pin above, which runs under the default, stays
+  // byte-identical).
+  it('arms the caps dmGate bit only while the contacts-only policy is set, and drops the key again when it is not', async () => {
+    const { room } = await join('lobby')
+
+    // Default 'everyone': the directed join burst carries the bare pair.
+    room.peerJoin('peer-1')
+    await flushMicrotasks()
+    let presence = room.lastSend('presence')
+    expect((presence.data as { caps: Record<string, unknown> }).caps).toEqual({ pv: 1, dmPv: 4 })
+
+    // The contacts-only policy: the next announce (a fresh joiner) states
+    // the gate.
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    room.peerJoin('peer-2')
+    await flushMicrotasks()
+    presence = room.lastSend('presence')
+    expect(presence.options).toEqual({ target: 'peer-2' })
+    expect((presence.data as { caps: Record<string, unknown> }).caps).toEqual({
+      pv: 1,
+      dmPv: 4,
+      dmGate: true,
+    })
+
+    // Back to 'everyone': the key is gone again — the mirror of the live
+    // policy, never a stale claim.
+    useSettingsStore.getState().setSettings({ dmPolicy: 'everyone' })
+    room.peerJoin('peer-3')
+    await flushMicrotasks()
+    presence = room.lastSend('presence')
+    expect(presence.options).toEqual({ target: 'peer-3' })
+    expect((presence.data as { caps: Record<string, unknown> }).caps).toEqual({ pv: 1, dmPv: 4 })
+    useSettingsStore.getState().resetSettings()
+  })
+
   it('applies received presence to the peer entry (nickname only, issue #149)', async () => {
     const { room, roomId } = await join('lobby')
     room.peerJoin('peer-1')

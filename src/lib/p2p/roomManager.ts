@@ -17,6 +17,7 @@ import { deriveDmSessionKey } from './dmTransport'
 import {
   INITIAL_APP_STATE,
   useAppStore,
+  type DmChannel,
   type Message,
   type Peer,
   type RoomStatus,
@@ -1814,15 +1815,25 @@ export function setNickname(nickname: string): void {
  * derivation branch of the swarm it is sent ON (a marker of one swarm would
  * be a lie on another), so cloning per connection is the honest wire truth.
  * `caps` rides on every payload unchanged.
+ *
+ * Issue #405 (task 3) — the caps carry the additive `dmGate` bit while the
+ * contacts-only gate is armed (`dmPolicy === 'contacts'`): "my cold room DMs
+ * drop unless you are my contact". The room swarm is where the gate bites
+ * (the task-2 receive gate is room-backed by construction), so the bit
+ * announces HERE and not on the signal swarm's whoami. The 'everyone'
+ * default omits the key entirely — the wire-cheapest honest form; the policy
+ * is snapshotted once per broadcast so every connection states the same
+ * claim.
  */
 export function broadcastPresence(): void {
   const identity = sessionIdentity
   if (identity === null) return
+  const dmGate = useSettingsStore.getState().settings.dmPolicy === 'contacts'
   for (const connection of connections.values()) {
     const payload: PresencePayload = {
       nick: identity.identity.nickname,
       fp: identity.identity.fingerprint,
-      caps: buildPresenceCaps(),
+      caps: buildPresenceCaps(dmGate),
       rm: connection.modeBranch,
     }
     safeSend(connection.actions.presence, payload)
@@ -3641,7 +3652,9 @@ function emitDmReceived(peerId: string, nick: string, text: string): void {
  * state so the UI can show an explicit hint instead of losing messages
  * silently. A DISCONNECTED peer derives nothing (the announce and the
  * ephemeral key die with it): its state clears to `compatible` — the
- * RF-04 disconnected state owns the warning until it rejoins.
+ * RF-04 disconnected state owns the warning until it rejoins. Issue #405
+ * (task 3) — the same pass mirrors the announce's `dmGate` bit into the
+ * channel (`setDmGate`), cleared on disconnect with the same discipline.
  */
 function refreshDmAvailability(): void {
   const state = useAppStore.getState()
@@ -3663,11 +3676,20 @@ function refreshDmAvailability(): void {
           DM_PROTOCOL_VERSION,
         )
       : 'compatible'
+    // Issue #405 (task 3) — the dmGate announce mirror rides the SAME
+    // recompute: true only while the peer's latest room presence announce
+    // carried the contacts-only bit, cleared on disconnect (the announce
+    // dies with the peer, exactly like the compat signal above — a stale
+    // claim must not outlive its announce). The composer's cold-target
+    // block reads this mirror; the guard keeps the store untouched on
+    // no-transition recomputes.
+    const dmGate = available && peerCapsOf(peerId)?.dmGate === true
     // Guarded writes, as before: only real transitions touch the store.
     const flipped = available !== channel.available
     if (flipped) state.setDmAvailable(peerId, available)
     const compatEntered = compat === 'compatible' && channel.compat !== 'compatible'
     if (compat !== channel.compat) state.setDmCompat(peerId, compat)
+    if ((channel.dmGate ?? false) !== dmGate) state.setDmGate(peerId, dmGate)
     // Issue #301 (task 3) — trigger (c), ONE pass per re-reachability: the
     // false→true availability flip (a peer came back) or the compat
     // transition INTO `compatible` (a rejoining peer's announce material —
@@ -5272,12 +5294,17 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
     // like every other presence send (additive; pre-#298 joiners ignore it).
     // Issue #386 (task 3) — it carries the swarm's `rm` mode marker too,
     // the same per-swarm truth broadcastPresence states.
+    // Issue #405 (task 3) — the caps carry the `dmGate` bit under the
+    // contacts-only policy, exactly like broadcastPresence (the room swarm
+    // is where the gate bites); 'everyone' omits the key.
     safeSend(
       connection.actions.presence,
       {
         nick: identity.identity.nickname,
         fp: identity.identity.fingerprint,
-        caps: buildPresenceCaps(),
+        caps: buildPresenceCaps(
+          useSettingsStore.getState().settings.dmPolicy === 'contacts',
+        ),
         rm: connection.modeBranch,
       },
       { target: peerId },
@@ -6431,6 +6458,65 @@ function isSessionContact(connection: RoomInternals, peerId: string): boolean {
     isTofuVerified(peerId) ||
     isTofuVerified(canonical) ||
     isTofuVerified(`${MANUAL_DM_KEY_PREFIX}${canonical}`)
+  )
+}
+
+/**
+ * Issue #405 (task 3) — the SENDER-side sibling of `isSessionContact`, the
+ * composer's cold-target read: does THIS session show evidence that the
+ * contacts-only peer `peerId` accepts me? Pure over the passed store slices
+ * so a component can call it during render from its own reactive
+ * subscriptions (no getState() staleness, no re-render missed). Shared
+ * vocabulary with the receiver gate (the same slices, the same canonical
+ * fingerprint, the same `manual:` key), with two DELIBERATE narrowings that
+ * fall out of the sender's asymmetry — the question is not "is this peer MY
+ * contact" but "would THEIR gate pass ME", and only locally-visible facts
+ * that imply a channel exists on THEIR side count:
+ *
+ * - The fp-keyed slices stay the same two-way evidence: a signal-swarm
+ *   channel under the canonical fingerprint (`dms[<fp>]`) materializes on
+ *   BOTH sides (the knock-accept flow — the task-2 branch (c) — and the
+ *   signal receive path, whose sends materialize the sender's side), and a
+ *   manual channel (`manualDms['manual:<fp>']`) is mutual out-of-band SDP by
+ *   construction.
+ * - The room-backed branch (`dms[<transport peerId>]`) needs MORE than
+ *   existence: opening the DM view MATERIALIZES the channel locally
+ *   (`openDmChannel` → `syncDmTofuState` → `ensureDmChannel`, RF-04's
+ *   open/send/receive creation rule) without touching the target's store —
+ *   counting it would let the very act of typing into a cold view defeat the
+ *   block. The honest local evidence is a message the PEER authored landing
+ *   in the channel: their send path materialized their side before their
+ *   envelope ever reached me, so their gate passes my replies.
+ * - The TOFU branch drops out entirely: a verified mark is a ONE-SIDED act
+ *   (my ✓ on their fingerprint says nothing about their gate; their ✓ on
+ *   mine is invisible to me), so it can neither justify nor refute the
+ *   block. The honest ways out are the ones the composer's notice names:
+ *   their knock consent, an out-of-band verified exchange (which creates a
+ *   manual channel), or a room conversation they reply in.
+ *
+ * The residue is the conservative direction the block wants: every "yes"
+ * implies their-side consent, so the block never fires on a send that would
+ * have been accepted; the unavoidable false blocks (they silently opened my
+ * DM view, or verified me out-of-band, and never wrote) fail toward NOT
+ * sending — the exact spare-both-sides outcome the issue asks for.
+ */
+export function isDmGateSessionContact(
+  peerId: string,
+  canonicalFp: string | null,
+  dms: Record<string, DmChannel>,
+  manualDms: Record<string, DmChannel>,
+): boolean {
+  // The fp-keyed channels: existence alone is two-sided evidence (see above).
+  if (canonicalFp !== null) {
+    if (dms[canonicalFp] !== undefined) return true
+    if (manualDms[`${MANUAL_DM_KEY_PREFIX}${canonicalFp}`] !== undefined) return true
+  }
+  // The room-backed channel: peer-authored message evidence, never the mere
+  // existence my own open action may have created.
+  const channel = dms[peerId]
+  return (
+    channel !== undefined &&
+    channel.messages.some((message) => message.kind === 'user' && message.authorId !== 'self')
   )
 }
 
