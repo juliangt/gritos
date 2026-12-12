@@ -129,7 +129,12 @@ function triggerBlock(raw: string): string {
 const PINNED_ACTIONS: Record<string, { sha: string; version: string }> = {
   'actions/checkout': { sha: '3d3c42e5aac5ba805825da76410c181273ba90b1', version: 'v7.0.1' },
   'actions/configure-pages': { sha: '45bfe0192ca1faeb007ade9deae92b16b8254a0d', version: 'v6.0.0' },
-  'actions/deploy-pages': { sha: '368f82528645a54fb793d4d04e342629a3f51346', version: 'v5.0.1' },
+  // Temporary bridge (issue #361): deploy-pages v5.0.1's Twirp artifact
+  // listing went blind to freshly uploaded artifacts for hours
+  // (actions/deploy-pages#451) and blocked every release; v4.0.5 resolves
+  // the artifact via the octokit REST endpoint, which kept working.
+  // Revisit when #455 ships — Dependabot will keep proposing the bump.
+  'actions/deploy-pages': { sha: 'd6db90164ac5ed86f2b6aed7e0febac5b3c0c03e', version: 'v4.0.5' },
   'actions/setup-node': { sha: '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', version: 'v7.2.0' },
   'actions/upload-artifact': { sha: 'cf430e030ddbb5b0abf93d22962f4752f3646cd9', version: 'v7.0.2' },
   'actions/upload-pages-artifact': {
