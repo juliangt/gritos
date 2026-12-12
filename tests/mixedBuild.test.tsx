@@ -418,7 +418,7 @@ describe('lying peer: the announce never steers crypto (spec §12.1 matrix iii, 
 // ---------------------------------------------------------------------------
 
 describe('old build ignores the field: additive-field safety (spec §12.1 matrix iv)', () => {
-  it('our presence announce serializes with caps as an EXTRA key; a pre-#298 reader sees the byte-identical {nick, fp}', async () => {
+  it('our presence announce serializes with caps and rm as EXTRA keys; a pre-#386 reader sees the byte-identical {nick, fp}', async () => {
     const room = await joinRoom()
     // The directed join burst is a real presence send: introduce the peer
     // (a pre-#298 receiver, no less) and capture what THIS build announced.
@@ -429,9 +429,11 @@ describe('old build ignores the field: additive-field safety (spec §12.1 matrix
       string,
       unknown
     >
-    // ...serializes with the known keys intact and caps as one EXTRA key.
-    expect(Object.keys(wire)).toEqual(['nick', 'fp', 'caps'])
+    // ...serializes with the known keys intact and the additive extras
+    // after them: caps (#298) and the per-swarm mode marker rm (#386).
+    expect(Object.keys(wire)).toEqual(['nick', 'fp', 'caps', 'rm'])
     expect(wire.caps).toEqual(buildPresenceCaps())
+    expect(wire.rm).toBe('public')
 
     // The old build's whole view of it: the known-keys projection. It
     // parses, it equals our honest nick/fp, and it is INDISTINGUISHABLE
@@ -445,11 +447,11 @@ describe('old build ignores the field: additive-field safety (spec §12.1 matrix
     const { nick, fp, ...rest } = wire
     void nick
     void fp
-    expect(rest).toEqual({ caps: wire.caps }) // the ONLY difference: the extra key
+    expect(rest).toEqual({ caps: wire.caps, rm: wire.rm }) // the ONLY difference: the extra keys
     expect(oldBuildReader({ nick: wire.nick, fp: wire.fp })).toEqual(seenByOldBuild)
-    // No crash on the caps value itself, whatever it holds: the reader
-    // never touches it.
-    expect(oldBuildReader({ nick: wire.nick, fp: wire.fp, caps: 'garbage' })).toEqual(
+    // No crash on the extras' values themselves, whatever they hold: the
+    // reader never touches them.
+    expect(oldBuildReader({ nick: wire.nick, fp: wire.fp, caps: 'garbage', rm: 'garbage' })).toEqual(
       seenByOldBuild,
     )
   })

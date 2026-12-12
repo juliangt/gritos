@@ -467,6 +467,19 @@ export interface Room {
    */
   handshakeFailures?: number
   /**
+   * Issue #386 (task 3, GAP A) — latched fact that a peer of a DIFFERENT
+   * room mode announced itself into this swarm (a valid `presence` `rm`
+   * marker that disagrees with this connection's derivation branch — a
+   * derivation regression or stale mixed-build shell): the manager ignored
+   * the peer at the app layer and this flag drives the one-shot local
+   * security banner. Same semantics family as `iceBlocked`/`peerlessHint`:
+   * per-feed, latched (the manager latch is one-way — only a fresh join
+   * recreates the record without it), memory-only (never persisted, never
+   * notified). Optional so Room literals written before the flag existed
+   * stay valid.
+   */
+  modeMismatch?: boolean
+  /**
    * Issue #295 (R6/R9) — the room's sampled transport fact, the aggregate
    * over the per-peer link paths (`linkPaths`): all determinable peers
    * direct → 'direct', all relay → 'relay', a mix → 'mixed'; 'unknown' never
@@ -975,6 +988,16 @@ export interface AppActions {
    */
   bumpRoomHandshakeFailures: (roomId: string) => void
   /**
+   * Issue #386 (task 3) — latches/clears the room's `modeMismatch` convergence
+   * flag (true: a peer announced a DIFFERENT room-mode derivation branch into
+   * this swarm and was ignored at the app layer; the manager latch is
+   * one-way per room record — clearing happens only through the fresh record
+   * a leave/rejoin creates). Guarded write: unknown roomId no-ops, an
+   * identical re-latch leaves the state untouched (idempotent). Memory-only
+   * Room state like the field itself.
+   */
+  setRoomModeMismatch: (roomId: string, mismatch: boolean) => void
+  /**
    * Issue #295 (R6/R7) — stores one read-only transport sample for the room:
    * `paths` is the per-peer map the useTransportSample hook reads through the
    * roomManager seam (`getRoomTransport`), summarized into `linkSummary` with
@@ -1347,6 +1370,18 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
           ...state.rooms,
           [roomId]: { ...room, handshakeFailures: (room.handshakeFailures ?? 0) + 1 },
         },
+      }
+    }),
+
+  // Issue #386 (task 3) — the convergence latch, same guarded-write
+  // discipline as the sibling latches above: unknown roomId no-ops, an
+  // identical value leaves the state reference untouched (idempotent).
+  setRoomModeMismatch: (roomId, mismatch) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room || room.modeMismatch === mismatch) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, modeMismatch: mismatch } },
       }
     }),
 
