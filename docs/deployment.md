@@ -27,6 +27,10 @@ grep -rlo '<your-app-id>' dist/assets/ | head -1   # present = baked into this b
 grep -rl 'gritos-app-v1' dist/assets/              # must find nothing: the fixture value never ships
 ```
 
+## The build stamp tells you what is deployed (issue #384)
+
+Every build bakes its git identity — `git describe --tags --dirty --always` (the version) and `git rev-parse HEAD` (the full commit) — via the `__GRITOS_BUILD_INFO__` define at build time, compile-time only like the appId above. The running app shows the facts in two places: a mono `vX.Y.Z · sha7` line under the sidebar's identity footer (the full sha in the tooltip) and a "This build" section in Settings → About. Because the deploy workflow checks out the newest `vX.Y.Z` tag before building, the stamp on the deployed site **is** the deployed release; a locally built bundle from a dirty tree honestly says `v1.1.6-dirty`, and a build whose environment has no git facts (or no tags) renders nothing at all — never a guess.
+
 ## Hosts
 
 **GitHub Pages**

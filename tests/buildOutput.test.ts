@@ -3,8 +3,10 @@ import { readFile, readdir } from 'node:fs/promises'
 import { build, resolveConfig, type Plugin } from 'vite'
 import config, {
   bakedAppIdDecision,
+  parseBuildInfo,
   VITEST_APP_ID_FIXTURE,
   type BakedAppIdDecision,
+  type BuildInfo,
 } from '../vite.config'
 import indexHtmlSource from '../index.html?raw'
 import robotsTxt from '../public/robots.txt?raw'
@@ -1310,4 +1312,81 @@ describe('baked appId guard (issue #325)', () => {
       VITEST_APP_ID_FIXTURE,
     )
   }, 120_000)
+})
+
+/**
+ * Issue #384 — the bottom-left build stamp's baked facts. Task 1 put the
+ * `resolveBuildInfo` shell + the `__GRITOS_BUILD_INFO__` define into
+ * vite.config.ts; this block pins the contract:
+ *
+ *  1. the pure describe grammar (parseBuildInfo) — the deploy workflow
+ *     checks out the newest vX.Y.Z tag, so `git describe --tags` on that
+ *     checkout IS the deployed version; commits past the nearest tag strip
+ *     the distance chunk (the commit field already carries the exact sha);
+ *     a `-dirty` suffix survives (an uncommitted tree says so); a bare sha
+ *     (`--always`'s no-tag fallback) yields a null version — a sha is not
+ *     a version; and
+ *  2. the plumbing — the exported config bakes a `__GRITOS_BUILD_INFO__`
+ *     define whose value is the JSON of exactly that shape (read at
+ *     runtime by src/lib/buildInfo.ts through a `typeof` guard).
+ */
+describe('build stamp bake (issue #384)', () => {
+  it('parses a tagged clean checkout — the deploy workflow’s exact shape', () => {
+    // What the Pages deploy builds: `ref: <newest v tag>`, clean tree.
+    expect(parseBuildInfo('v1.1.6\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7\n')).toEqual({
+      version: 'v1.1.6',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+  })
+
+  it('strips the describe distance — the commit field carries the exact sha', () => {
+    // Commits past the nearest tag: the version stays the tag (v1.1.0);
+    // `-42-g91e09ad` would duplicate the commit the stamp shows beside it.
+    expect(parseBuildInfo('v1.1.0-42-g91e09ad\n', '91e09adf6e568b1d41e9256c25e69657543432cb\n')).toEqual(
+      { version: 'v1.1.0', commit: '91e09adf6e568b1d41e9256c25e69657543432cb' },
+    )
+  })
+
+  it('keeps the honest -dirty suffix on a tagged dirty tree', () => {
+    expect(parseBuildInfo('v1.1.6-dirty\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7')).toEqual({
+      version: 'v1.1.6-dirty',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+    expect(parseBuildInfo('v1.1.0-3-g91e09ad-dirty\n', '91e09adf6e568b1d41e9256c25e69657543432cb')).toEqual(
+      { version: 'v1.1.0-dirty', commit: '91e09adf6e568b1d41e9256c25e69657543432cb' },
+    )
+  })
+
+  it('yields a null version for the bare-sha no-tag fallback', () => {
+    // `--always` with no v* tag at or above HEAD describes HEAD as an
+    // abbreviation — a sha is not a version, so only the commit ships.
+    expect(parseBuildInfo('91e09ad\n', '91e09adf6e568b1d41e9256c25e69657543432cb\n')).toEqual({
+      version: null,
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+    expect(parseBuildInfo('91e09ad-dirty', '91e09adf6e568b1d41e9256c25e69657543432cb')).toEqual({
+      version: null,
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+  })
+
+  it('tolerates blank git output — an undeterminable fact is null, never a guess', () => {
+    expect(parseBuildInfo('v1.1.6', '')).toEqual({ version: 'v1.1.6', commit: null })
+    expect(parseBuildInfo('   \n', '   \n')).toEqual({ version: null, commit: null })
+  })
+
+  it('bakes a __GRITOS_BUILD_INFO__ define of exactly the BuildInfo shape', () => {
+    // The runtime reader (src/lib/buildInfo.ts) keys on this define; this
+    // test runs inside the repo checkout, where git is available by
+    // construction (the suite imports this very config from the tree), so
+    // both facts must be determinable here — nulls would mean the git
+    // plumbing broke.
+    const baked = config.define?.['__GRITOS_BUILD_INFO__']
+    expect(baked, 'the stamp define must exist on the exported config').toBeTypeOf('string')
+    const info = JSON.parse(baked as string) as BuildInfo
+    expect(info.version, 'git describe must yield a version in the repo checkout').toMatch(/^v\d/)
+    expect(info.commit, 'git rev-parse must yield the full sha in the repo checkout').toMatch(
+      /^[0-9a-f]{40}$/,
+    )
+  })
 })
