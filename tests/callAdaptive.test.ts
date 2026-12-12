@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as manager from '../src/lib/p2p/roomManager'
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY, useSettingsStore } from '../src/stores/useSettingsStore'
 import { normalizeSettings } from '../src/lib/validateSettings'
-import { CALL_TIERS } from '../src/lib/p2p/call'
+import { CALL_SCREEN_MAX_BITRATE, CALL_TIERS } from '../src/lib/p2p/call'
 import { CALL_STATS_INTERVAL_MS } from '../src/lib/p2p/roomManager'
 import {
   installFakeTrystero,
@@ -10,6 +10,7 @@ import {
   makeFakeRtcConnection,
   fakePeerJoins,
   type FakeRtcConnection,
+  type FakeRtcSender,
   type FakeTrysteroRoom,
 } from './fakeTrystero'
 
@@ -347,6 +348,170 @@ describe('manual quality preference (issue #320, task 5)', () => {
     expect(rtc.parameterCalls).toHaveLength(2)
     manager.setQualityPref('auto')
     expect(snapshot().quality['peer-1']?.pref).toBe('auto')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Screen share vs the ladder (issue #395, task 4) — the policy half of the
+// ceiling. With a live call AND an active share (started through the engine
+// seam), a tier drop to the audio-only floor disables the CAMERA track (the
+// ladder's first drop, as ever) while the SCREEN track stays enabled — the
+// share is never ladder-blanked — and the applied-tier machinery (the
+// `callAppliedTiers` pass, from ladder steps as well as from a manual pin)
+// never sends a second `setParameters` at the screen sender: its ceiling was
+// applied ONCE at attach (`CALL_SCREEN_MAX_BITRATE`, tier-independent) and
+// stays untouched through drops, pins and recoveries. Tiers are driven the
+// way every test above drives them: canned bad/good reports on the fake RTC
+// leg, and the Settings-store pin.
+// ---------------------------------------------------------------------------
+
+/** A screen-share fake track that records its `ended` listeners (the callEngine mold). */
+interface FakeScreenTrack extends FakeTrack {
+  endedListeners: (() => void)[]
+  addEventListener: (type: string, listener: () => void) => void
+  removeEventListener: (type: string, listener: () => void) => void
+  fireEnded: () => void
+}
+
+/** A screen-share fake stream: one video track with a listener surface. */
+type FakeScreenStream = FakeStream & { videoTrack: FakeScreenTrack }
+
+function makeFakeScreenStream(): FakeScreenStream {
+  const track = makeFakeTrack('video') as FakeScreenTrack
+  track.endedListeners = []
+  track.addEventListener = (type, listener) => {
+    if (type === 'ended') track.endedListeners.push(listener)
+  }
+  track.removeEventListener = (_type, listener) => {
+    const index = track.endedListeners.indexOf(listener)
+    if (index !== -1) track.endedListeners.splice(index, 1)
+  }
+  track.fireEnded = () => {
+    for (const listener of [...track.endedListeners]) listener()
+  }
+  return {
+    tracks: [track],
+    getTracks: () => [track],
+    getAudioTracks: () => [],
+    getVideoTracks: () => [track],
+    videoTrack: track,
+  }
+}
+
+/** Installs the screen-capture seam (tests pin the returned stream per call). */
+function installScreenFactory(): ReturnType<typeof vi.fn> {
+  const factory = vi.fn(async () => makeFakeScreenStream() as unknown as MediaStream)
+  manager.setCallScreenStreamFactory(factory as unknown as manager.CallScreenStreamFactory)
+  return factory
+}
+
+/** Params recorded by the fake senders' `setParameters` (the applied ceilings). */
+type FakeParameters = { encodings: { maxBitrate?: number }[] }
+
+describe('screen share vs the ladder (issue #395, task 4)', () => {
+  /**
+   * A live av call on a peer connection exposing BOTH senders (camera first,
+   * the real attach order) plus an ACTIVE screen share. The camera sender is
+   * the ladder's (`resolveCallVideoSender` picks the first kind-'video'
+   * sender); the screen sender is found by track identity and carries the
+   * attach-time ceiling — asserted here before every scenario starts.
+   */
+  async function establishSharingCall(): Promise<{
+    rtc: FakeRtcConnection
+    screenStream: FakeScreenStream
+    cameraCeilingCalls: FakeParameters[]
+    screenCeilingCalls: FakeParameters[]
+  }> {
+    const screenStream = makeFakeScreenStream()
+    const cameraCeilingCalls: FakeParameters[] = []
+    const screenCeilingCalls: FakeParameters[] = []
+    const recordingSender = (
+      track: { kind: string } | null,
+      calls: FakeParameters[],
+    ): FakeRtcSender => ({
+      track,
+      getParameters: () => ({ encodings: [{}], degradationPreference: undefined }),
+      setParameters: async (parameters) => {
+        calls.push(parameters)
+      },
+    })
+    const rtc = makeFakeRtcConnection({
+      senders: [
+        recordingSender({ kind: 'video' }, cameraCeilingCalls),
+        recordingSender(screenStream.videoTrack, screenCeilingCalls),
+      ],
+    })
+    const { room } = await joinRoom()
+    await introducePeer(room)
+    await establishActiveCall(room, 'peer-1', 'av', rtc)
+    // Before the share: only the camera sender was ever touched, at the
+    // starting tier's ceiling.
+    expect(cameraCeilingCalls).toHaveLength(1)
+    expect(cameraCeilingCalls[0]?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.medium.maxVideoBitrate)
+    expect(screenCeilingCalls).toHaveLength(0)
+    // The share starts through the engine seam, pinned to the known stream.
+    const screenFactory = installScreenFactory()
+    screenFactory.mockImplementationOnce(async () => screenStream as unknown as MediaStream)
+    expect(await manager.startScreenShare('peer-1')).toBe(true)
+    // The attach-time ceiling: ONCE, the screen's own fixed value.
+    expect(screenCeilingCalls).toHaveLength(1)
+    expect(screenCeilingCalls[0]?.encodings[0]?.maxBitrate).toBe(CALL_SCREEN_MAX_BITRATE)
+    expect(screenStream.videoTrack.enabled).toBe(true)
+    return { rtc, screenStream, cameraCeilingCalls, screenCeilingCalls }
+  }
+
+  it('the floor drops the CAMERA track and never the screen; the rise re-enables the camera; the ceiling stays attach-once', async () => {
+    const { rtc, screenStream, cameraCeilingCalls, screenCeilingCalls } =
+      await establishSharingCall()
+
+    // DOWN: two bad samples per step (the exit-criteria walk) — medium → low
+    // → audio-only.
+    rtc.stats = BAD_REPORT
+    await tick(2)
+    expect(snapshot().quality['peer-1']?.tier).toBe('low')
+    await tick(2)
+    expect(snapshot().quality['peer-1']).toMatchObject({ tier: 'audio-only', parked: true })
+    // The camera is the ladder's first drop; the screen is NOT blanked.
+    expect(liveVideoTrack('peer-1').enabled).toBe(false)
+    expect(screenStream.videoTrack.enabled).toBe(true)
+    // The ladder's ceiling work landed on the CAMERA sender (low's, from the
+    // drop; the floor applies no parameters); the screen sender still carries
+    // exactly its one attach-time application.
+    expect(cameraCeilingCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.low.maxVideoBitrate)
+    expect(screenCeilingCalls).toHaveLength(1)
+    expect(screenCeilingCalls[0]?.encodings[0]?.maxBitrate).toBe(CALL_SCREEN_MAX_BITRATE)
+
+    // UP: 10 s of clean evidence — the camera comes back at low's ceiling;
+    // the screen track stays enabled and its sender stays untouched.
+    rtc.stats = GOOD_REPORT
+    await tick(6)
+    expect(snapshot().quality['peer-1']?.tier).toBe('low')
+    expect(liveVideoTrack('peer-1').enabled).toBe(true)
+    expect(screenStream.videoTrack.enabled).toBe(true)
+    expect(cameraCeilingCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.low.maxVideoBitrate)
+    expect(screenCeilingCalls).toHaveLength(1)
+  })
+
+  it("the manual pin's applied-tier pass leaves the screen sender's parameters untouched (no second setParameters)", async () => {
+    const { screenStream, cameraCeilingCalls, screenCeilingCalls } = await establishSharingCall()
+
+    // Pin the floor (the §3 subscription → the callAppliedTiers pass): the
+    // camera drops, the screen keeps playing.
+    useSettingsStore.getState().setSettings({ callQuality: 'audio-only' })
+    expect(snapshot().quality['peer-1']).toMatchObject({ tier: 'audio-only', pref: 'audio-only' })
+    expect(liveVideoTrack('peer-1').enabled).toBe(false)
+    expect(screenStream.videoTrack.enabled).toBe(true)
+    expect(screenCeilingCalls).toHaveLength(1)
+
+    // 'auto' hands control back to the ladder (medium under good evidence):
+    // the camera re-enables at medium's ceiling — and the screen sender has
+    // still seen exactly one setParameters, the attach-time ceiling.
+    useSettingsStore.getState().setSettings({ callQuality: 'auto' })
+    expect(snapshot().quality['peer-1']).toMatchObject({ tier: 'medium', pref: 'auto' })
+    expect(liveVideoTrack('peer-1').enabled).toBe(true)
+    expect(cameraCeilingCalls.at(-1)?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.medium.maxVideoBitrate)
+    expect(screenCeilingCalls).toHaveLength(1)
+    expect(screenCeilingCalls[0]?.encodings[0]?.maxBitrate).toBe(CALL_SCREEN_MAX_BITRATE)
   })
 })
 

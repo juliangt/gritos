@@ -97,6 +97,7 @@ import {
 import {
   CALL_INVITE_RATE_CAP,
   CALL_Q_RATE_CAP,
+  CALL_SCREEN_MAX_BITRATE,
   CALL_TIERS,
   RATE_WINDOW_MS,
   RING_TIMEOUT_MS,
@@ -7271,6 +7272,16 @@ async function upgradeCallCamera(
  * video track's `ended` listener is installed (the browser's own "Stop
  * sharing" converges on the same internal stop path as `stopScreenShare`),
  * the UI is notified and true is returned.
+ *
+ * Issue #395 (task 4) — the ladder policy for the share: the adaptive ladder
+ * keeps governing the CALL, and the camera track stays its first drop, but
+ * the screen track gets its own fixed ceiling — `CALL_SCREEN_MAX_BITRATE`
+ * applied ONCE, here, right after the attach SUCCEEDS (and never again):
+ * tier-independent by design (the screen is content the peer is actively
+ * reading, so it neither rides `CALL_TIERS` nor steps with it) and never
+ * ladder-disabled mid-share — a quality drop shrinks camera/framerate, it
+ * does not blank the thing being looked at. See `applyCallScreenCeiling`
+ * below and the deliberate out-of-reach note on `applyCallTierToMedia`.
  */
 export async function startScreenShare(peerId: string): Promise<boolean> {
   const session = callSessions.get(peerId)
@@ -7325,9 +7336,52 @@ export async function startScreenShare(peerId: string): Promise<boolean> {
     }
     return false
   }
+  // Issue #395 (task 4) — the attach SUCCEEDED, so the screen track gets its
+  // own fixed sending ceiling now, applied ONCE at attach (never again; the
+  // policy note on this docblock).
+  applyCallScreenCeiling(host, peerId, screenStream)
   installScreenEndListener(peerId, media, videoTrack)
   notifyCallListeners()
   return true
+}
+
+/**
+ * Applies the screen track's sending ceiling (issue #395, task 4): the
+ * sender is resolved from the host's peer connection by scanning
+ * `getSenders()` for the sender whose `track` IS the screen stream's video
+ * track — deliberately NOT the `resolveCallVideoSender` camera path, which
+ * keeps resolving only `media.local`'s video sender — and
+ * `encodings[0].maxBitrate` is set to `CALL_SCREEN_MAX_BITRATE` via
+ * `setParameters`, guarded like the tier's sender ceiling (the
+ * `applyCallTierToMedia` discipline): every failed step (unusable handle, no
+ * sender for the screen track, no encoding slot, a throwing/rejecting
+ * `setParameters`) is omitted honestly — the share is already live either
+ * way, and nothing ever crashes the attach. The ladder NEVER re-touches
+ * these parameters: one ceiling, at attach.
+ */
+function applyCallScreenCeiling(
+  host: CallTransportHost,
+  peerId: string,
+  screenStream: MediaStream,
+): void {
+  try {
+    const peerConnection = host.peerConnection(peerId)
+    if (peerConnection === null || typeof peerConnection.getSenders !== 'function') return
+    const screenTrack = screenStream.getVideoTracks()[0] ?? null
+    if (screenTrack === null) return
+    const sender = peerConnection.getSenders().find((candidate) => candidate.track === screenTrack)
+    if (sender === undefined) return
+    const parameters = sender.getParameters()
+    const encoding: RTCRtpEncodingParameters | undefined = parameters.encodings[0]
+    if (encoding === undefined) return
+    encoding.maxBitrate = CALL_SCREEN_MAX_BITRATE
+    void Promise.resolve(sender.setParameters(parameters)).catch(() => {
+      // A rejected ceiling is omitted honestly.
+    })
+  } catch {
+    // An unusable handle or a synchronous fake refusal: the ceiling step is
+    // omitted honestly, never a crash.
+  }
 }
 
 /**
@@ -8075,8 +8129,19 @@ function applyEffectiveCallTier(peerId: string): void {
  * guarded). AUDIO parameters are never touched (R9): audio never drops, and
  * native Opus adapts on its own. Every failed step is omitted honestly —
  * never a crash.
+ *
+ * Issue #395 (task 4) — the screen share is deliberately OUT of reach here:
+ * this application reads `media.local` only, while the share rides its own
+ * separate MediaStream (`media.localScreen`, a second-tagged attach whose
+ * sender carries the attach-time `CALL_SCREEN_MAX_BITRATE` ceiling from
+ * `applyCallScreenCeiling`). No tier step can ever disable the screen track
+ * or re-touch the screen sender's parameters: the camera stays the ladder's
+ * first drop — the screen is never ladder-blanked.
  */
 function applyCallTierToMedia(peerId: string, tier: CallTier): void {
+  // The handles destructure is the whole reach of a tier step: `local` (the
+  // camera leg) and `videoSender` (its resolved sender). `localScreen` is a
+  // separate MediaStream — structurally unreachable below (issue #395).
   const media = callMedia.get(peerId)
   if (media === undefined) return
   const config = CALL_TIERS[tier]

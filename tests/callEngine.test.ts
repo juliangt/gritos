@@ -5,6 +5,7 @@ import { useAppStore } from '../src/stores/useAppStore'
 import {
   CALL_INVITE_RATE_CAP,
   CALL_Q_RATE_CAP,
+  CALL_SCREEN_MAX_BITRATE,
   CALL_TIERS,
   DECLINE_COOLDOWN_MS,
   RATE_WINDOW_MS,
@@ -16,6 +17,7 @@ import {
   makeFakeRtcConnection,
   fakePeerJoins,
   type FakeRtcConnection,
+  type FakeRtcSender,
   type FakeStreamAddRecord,
   type FakeTrysteroRoom,
 } from './fakeTrystero'
@@ -1334,6 +1336,136 @@ describe('screen share (issue #395, task 1)', () => {
     expect(snapshot().media['peer-1']?.localScreen).toBeNull()
     expect(snapshot().media['peer-1']?.screenSharing).toBe(false)
     expect(snapshot().sessions['peer-1']?.phase).toBe('active')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Screen share ladder policy (issue #395, task 4) — the SEND ceiling: right
+// after the attach SUCCEEDS, the engine resolves the screen track's OWN
+// sender (scanning `getSenders()` by track identity — never the
+// `resolveCallVideoSender` camera path) and sets `encodings[0].maxBitrate`
+// to `CALL_SCREEN_MAX_BITRATE`, ONCE at attach. Tier-independent by design,
+// and every failed step (no sender, throwing setParameters) is omitted
+// honestly — the share is already live either way. The ladder-side half
+// (never blanked, ceiling never re-touched) is pinned in callAdaptive.test.ts.
+// ---------------------------------------------------------------------------
+
+/** Params recorded by the fake senders' `setParameters` (the applied ceilings). */
+type FakeParameters = { encodings: { maxBitrate?: number }[] }
+
+describe('screen share ladder policy (issue #395, task 4)', () => {
+  /**
+   * A live call on a registered auxiliary host (the engine-seam drive — the
+   * task-1 rollback-test mold): invite → accept → the matching remote leg.
+   */
+  async function establishAuxiliaryCall(
+    host: manager.CallTransportHost,
+    media: 'audio' | 'av' = 'audio',
+  ): Promise<void> {
+    manager.registerCallTransportHost(host)
+    manager.engineHandleCallInvite(host.id, 'signal-peer', { callId: 'call-c', media })
+    expect(await manager.acceptCall('signal-peer')).toBe(true)
+    manager.engineHandleCallPeerStream(
+      host.id,
+      'signal-peer',
+      makeFakeStream(media === 'av' ? ['audio', 'video'] : ['audio']) as unknown as MediaStream,
+      { callId: 'call-c', kind: 'call' },
+    )
+    expect(snapshot().sessions['signal-peer']?.phase).toBe('active')
+  }
+
+  /** A structural sender whose ceiling applications are recorded. */
+  function recordingSender(track: FakeRtcSender['track'], calls: FakeParameters[]): FakeRtcSender {
+    return {
+      track,
+      getParameters: () => ({ encodings: [{}], degradationPreference: undefined }),
+      setParameters: async (parameters) => {
+        calls.push(parameters)
+      },
+    }
+  }
+
+  it('caps the screen sender ONCE at attach with CALL_SCREEN_MAX_BITRATE, leaving the camera sender to the tier table', async () => {
+    const screenFactory = installScreenFactory()
+    const screenStream = makeFakeScreenStream()
+    screenFactory.mockImplementationOnce(async () => screenStream as unknown as MediaStream)
+    // Two structural senders on the bound peer connection, camera first (the
+    // real attach order): the tier table's ceiling lands on the camera one,
+    // the attach-time scan must find the SCREEN one by track identity.
+    const cameraCeilingCalls: FakeParameters[] = []
+    const screenCeilingCalls: FakeParameters[] = []
+    const cameraSender = recordingSender({ kind: 'video' }, cameraCeilingCalls)
+    const screenSender = recordingSender(screenStream.videoTrack, screenCeilingCalls)
+    await establishAuxiliaryCall(
+      {
+        id: 'signal-ceiling',
+        isPeerPresent: (peerId) => peerId === 'signal-peer',
+        peerConnection: () =>
+          ({ getSenders: () => [cameraSender, screenSender] }) as unknown as RTCPeerConnection,
+        sendCallAction: () => {},
+        addStream: () => {},
+        removeStream: () => {},
+      },
+      'av',
+    )
+
+    expect(await manager.startScreenShare('signal-peer')).toBe(true)
+
+    // Exactly one application, with the screen's own fixed ceiling — and the
+    // camera sender carries only the starting tier's ceiling (medium, applied
+    // at the active transition), never the screen value.
+    expect(screenCeilingCalls).toHaveLength(1)
+    expect(screenCeilingCalls[0]?.encodings[0]?.maxBitrate).toBe(CALL_SCREEN_MAX_BITRATE)
+    expect(cameraCeilingCalls).toHaveLength(1)
+    expect(cameraCeilingCalls[0]?.encodings[0]?.maxBitrate).toBe(CALL_TIERS.medium.maxVideoBitrate)
+    expect(snapshot().media['signal-peer']?.screenSharing).toBe(true)
+  })
+
+  it('a throwing setParameters is omitted honestly: no crash, the share still succeeds', async () => {
+    const screenFactory = installScreenFactory()
+    const screenStream = makeFakeScreenStream()
+    screenFactory.mockImplementationOnce(async () => screenStream as unknown as MediaStream)
+    const screenSender: FakeRtcSender = {
+      track: screenStream.videoTrack,
+      getParameters: () => ({ encodings: [{}] }),
+      setParameters: () => {
+        throw new Error('fake setParameters refused')
+      },
+    }
+    await establishAuxiliaryCall({
+      id: 'signal-ceiling-throw',
+      isPeerPresent: (peerId) => peerId === 'signal-peer',
+      peerConnection: () =>
+        ({ getSenders: () => [screenSender] }) as unknown as RTCPeerConnection,
+      sendCallAction: () => {},
+      addStream: () => {},
+      removeStream: () => {},
+    })
+
+    // The ceiling step failed — the attach itself still succeeded.
+    expect(await manager.startScreenShare('signal-peer')).toBe(true)
+    expect(snapshot().media['signal-peer']?.localScreen).toBe(screenStream)
+    expect(snapshot().media['signal-peer']?.screenSharing).toBe(true)
+    expect(snapshot().sessions['signal-peer']?.phase).toBe('active')
+  })
+
+  it('a sender-less peer connection omits the ceiling honestly and the share still succeeds', async () => {
+    const screenFactory = installScreenFactory()
+    const screenStream = makeFakeScreenStream()
+    screenFactory.mockImplementationOnce(async () => screenStream as unknown as MediaStream)
+    await establishAuxiliaryCall({
+      id: 'signal-ceiling-senderless',
+      isPeerPresent: (peerId) => peerId === 'signal-peer',
+      peerConnection: () => ({ getSenders: () => [] }) as unknown as RTCPeerConnection,
+      sendCallAction: () => {},
+      addStream: () => {},
+      removeStream: () => {},
+    })
+
+    expect(await manager.startScreenShare('signal-peer')).toBe(true)
+    expect(snapshot().media['signal-peer']?.localScreen).toBe(screenStream)
+    expect(snapshot().media['signal-peer']?.screenSharing).toBe(true)
+    expect(snapshot().sessions['signal-peer']?.phase).toBe('active')
   })
 })
 
