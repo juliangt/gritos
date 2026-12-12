@@ -11,6 +11,7 @@ import { displayFingerprint } from '../../lib/crypto/identity'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { EllipsisIcon } from '../common/icons'
+import { BuildStamp } from '../common/BuildStamp'
 import { showToast } from '../common/toastStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useT } from '../../i18n/index'
@@ -32,6 +33,10 @@ import { useT } from '../../i18n/index'
  * and rides the sidebar's padding, so the B5 drawer safe-area insets are
  * untouched. It renders only with an identity (the shell only mounts with
  * one), which also keeps identity-less standalone renders unchanged.
+ * Since issue #384 a second row beneath the nickname — the BuildStamp's
+ * baked version + commit (non-interactive, renders nothing when the build
+ * environment had no git facts) — puts the deployed identity in the shell's
+ * bottom-left corner; the drawer inherits it with the sidebar.
  */
 function IdentityFooter() {
   const t = useT()
@@ -81,22 +86,32 @@ function IdentityFooter() {
   }
 
   return (
+    // Issue #384 — the footer is two rows now: the flex-col wrapper keeps
+    // the nickname/⋯ row intact (the menu still anchors to the `relative`
+    // footer and opens upward via bottom-full) and pins the build stamp's
+    // version + commit beneath it — the bottom-left corner of the shell.
+    // The stamp is plain text (BuildStamp renders null with no baked
+    // facts), so the row adds no focus stops and costs ~18 px of the
+    // pinned footer; the lists' scroll area above absorbs it.
     <footer
       ref={footerRef}
-      className="relative mt-2 flex shrink-0 items-center gap-1 border-t border-border pt-2"
+      className="relative mt-2 flex shrink-0 flex-col gap-0.5 border-t border-border pt-2"
     >
-      <span className="min-w-0 flex-1 truncate font-semibold">{identity.nickname}</span>
-      <button
-        type="button"
-        onClick={() => setMenuOpen((open) => !open)}
-        aria-expanded={menuOpen}
-        aria-haspopup="menu"
-        aria-label={t('sidebar.accountActionsLabel')}
-        title={t('sidebar.accountActionsLabel')}
-        className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
-      >
-        <EllipsisIcon size={16} />
-      </button>
+      <div className="flex min-w-0 items-center gap-1">
+        <span className="min-w-0 flex-1 truncate font-semibold">{identity.nickname}</span>
+        <button
+          type="button"
+          onClick={() => setMenuOpen((open) => !open)}
+          aria-expanded={menuOpen}
+          aria-haspopup="menu"
+          aria-label={t('sidebar.accountActionsLabel')}
+          title={t('sidebar.accountActionsLabel')}
+          className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
+        >
+          <EllipsisIcon size={16} />
+        </button>
+      </div>
+      <BuildStamp />
       {menuOpen && (
         // Opens upward (the footer sits at the sidebar's bottom) with the
         // PeerList menu's floating surface: strong border + md elevation.
