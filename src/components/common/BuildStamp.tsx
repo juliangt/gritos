@@ -5,7 +5,9 @@ import { readBuildInfo, type BuildInfo } from '../../lib/buildInfo'
  * The build stamp (issue #384): the deployed version + commit as one tiny
  * muted mono line, mounted beneath the sidebar identity footer's nickname
  * row — the bottom-left corner of the desktop shell, inherited by the
- * mobile drawer (the sidebar renders there too).
+ * mobile drawer (the sidebar renders there too). Since issue #414 it also
+ * mounts on the onboarding screen's bottom-left corner, so a pre-identity
+ * user (first visit, post-wipe) can name their version in a bug report.
  *
  * Deliberately NON-interactive: no link (no hit-area obligations, no
  * focus slot in the shell's keyboard order) — the `title` tooltip carries
