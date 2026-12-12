@@ -1343,6 +1343,74 @@ describe('M2 outgoing chat (RF-03, §10.3)', () => {
     expect(Object.keys(room.lastSend('chat').data as object)).not.toContain('ttl')
   })
 
+  it('stamps the reply fields on the outgoing envelope and mirrors them into the echo row (issue #388)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    const envelope = manager.sendChat(roomId, 'y de qué me hablas', undefined, {
+      replyTo: '0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      replyExcerpt: 'the original text',
+      replyAuthor: 'luna',
+    })
+    // The logical envelope carries all three…
+    expect(envelope?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(envelope?.replyExcerpt).toBe('the original text')
+    expect(envelope?.replyAuthor).toBe('luna')
+    // …the wire form carries them verbatim (pass-through, like ttl)…
+    const wire = room.lastSend('chat').data as Envelope
+    expect(wire.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(wire.replyExcerpt).toBe('the original text')
+    expect(wire.replyAuthor).toBe('luna')
+    // …and the receiving parser — every peer's gate — accepts the message.
+    expect(parseEnvelope(wire)?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    // The local echo mirrors the fields so the author's own row renders the
+    // same quote header the peers see.
+    const echo = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    expect(echo?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(echo?.replyExcerpt).toBe('the original text')
+    expect(echo?.replyAuthor).toBe('luna')
+  })
+
+  it('keeps the no-reply wire form byte-identical to pre-reply builds (issue #388)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    const envelope = manager.sendChat(roomId, 'hola')
+    const echo = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    for (const key of ['replyTo', 'replyExcerpt', 'replyAuthor']) {
+      expect(Object.keys(envelope as object)).not.toContain(key)
+      expect(Object.keys(room.lastSend('chat').data as object)).not.toContain(key)
+      expect(echo && key in echo).toBe(false)
+    }
+  })
+
+  it('a queued send keeps the reply fields: the parked envelope and the queued echo row both carry them (issue #388)', async () => {
+    const { room, roomId } = await join('lobby')
+    expect(manager.getRoomConnection(roomId)?.status).toBe('searching')
+
+    manager.sendChat(roomId, 'en cola', undefined, {
+      replyTo: '0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      replyExcerpt: 'the original text',
+      replyAuthor: 'luna',
+    })
+
+    // The queued echo row mirrors the fields already (task 4 renders the
+    // quote on the queued row)…
+    const queued = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    expect(queued?.queued).toBe(true)
+    expect(queued?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(queued?.replyExcerpt).toBe('the original text')
+    expect(queued?.replyAuthor).toBe('luna')
+    // …nothing has gone out yet, and the flush dispatches the stamped
+    // envelope unchanged — queued/resend keep the fields because the whole
+    // envelope parks as one unit.
+    expect(room.action('chat').sends).toHaveLength(0)
+    room.peerJoin('peer-1')
+    await flushMicrotasks()
+    const wire = room.lastSend('chat').data as Envelope
+    expect(wire.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(wire.replyExcerpt).toBe('the original text')
+    expect(wire.replyAuthor).toBe('luna')
+  })
+
   it('emits typing signals via sendTyping', async () => {
     const { room, roomId } = await join('lobby')
     manager.sendTyping(roomId, true)
@@ -3047,5 +3115,160 @@ describe('getRelaySocketStates seam (issue #295, task 5 — R1/R7)', () => {
     expect(manager.getRelaySocketStates()['wss://relay.example']).toEqual({ open: true })
     sockets = { 'wss://relay.example': { readyState: 3 } }
     expect(manager.getRelaySocketStates()['wss://relay.example']).toEqual({ open: false })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 4) — the reply fields' receive mirror: a chat envelope
+// carrying replyTo/replyExcerpt/replyAuthor lands its three fields on the
+// receiver's row (absent → absent, exactly like isAction), and the
+// history-gossip round trip preserves them on BOTH hops — the sharer's
+// feed→envelope rebuild (shareableFeedEnvelopes) and the joiner's
+// envelope→row append (buildRecoveredRow). The replay path rebuilds rows
+// through EXPLICIT field maps (neither the same appenders nor verbatim
+// serialized JSON), so both hops were extended and are pinned here.
+// ---------------------------------------------------------------------------
+
+describe('issue #388 (task 4) — reply receive mirror (room chat)', () => {
+  it('a chat envelope carrying the reply fields appends a row with all three', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive(
+      'chat',
+      chatEnvelope({
+        id: 'id-reply',
+        body: 'respuesta',
+        replyTo: 'id-original',
+        replyExcerpt: 'el texto original',
+        replyAuthor: 'luna-cauta',
+      }),
+      'peer-1',
+    )
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row).toMatchObject({ id: 'id-reply', text: 'respuesta' })
+    expect(row?.replyTo).toBe('id-original')
+    expect(row?.replyExcerpt).toBe('el texto original')
+    expect(row?.replyAuthor).toBe('luna-cauta')
+  })
+
+  it('absent reply fields stay absent on the appended row', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive('chat', chatEnvelope({ id: 'id-plain', body: 'sin cita' }), 'peer-1')
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.replyTo).toBeUndefined()
+    expect(row?.replyExcerpt).toBeUndefined()
+    expect(row?.replyAuthor).toBeUndefined()
+  })
+
+  it('the encrypted placeholder append mirrors the header fields too (the render gate is the UI layer)', async () => {
+    // The placeholder row cannot open the body, but the reply fields ride
+    // the envelope header (visible without the key). The data layer mirrors
+    // them uniformly; MessageItem keeps placeholders from RENDERING a quote.
+    const { room, roomId } = await join('privada', 'clave-secreta')
+    room.peerJoin('peer-1')
+
+    room.receive(
+      'chat',
+      chatEnvelope({
+        id: 'id-enc',
+        enc: true,
+        iv: 'AAAA',
+        body: 'a'.repeat(64),
+        replyTo: 'id-original',
+        replyExcerpt: 'el texto original',
+      }),
+      'peer-1',
+    )
+    // The seal opens garbage → the placeholder append runs the PBKDF2 key
+    // derivation tail: real timers via the phase-3 settle helper.
+    await untilRecoveredSettled(() => {
+      expect(storedRoom(roomId).messages[0]?.encrypted).toBe(true)
+    })
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.replyTo).toBe('id-original')
+    expect(row?.replyExcerpt).toBe('el texto original')
+    expect(row?.replyAuthor).toBeUndefined()
+  })
+})
+
+describe('issue #388 (task 4) — gossip preserves the reply fields (both hops)', () => {
+  it('the sharer side: stored rows with reply fields gossip the fields in their rebuilt envelopes', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    useSettingsStore.getState().setSettings({ shareHistory: true })
+
+    // Own echo rows carry the fields (the task 3 seam): the rebuild maps
+    // them back onto the wire envelope.
+    manager.sendChat(roomId, 'la respuesta', undefined, {
+      replyTo: 'id-original',
+      replyExcerpt: 'el texto original',
+      replyAuthor: 'luna-cauta',
+    })
+    manager.sendChat(roomId, 'sin cita')
+
+    room.receive('hist-req', { n: 10 }, 'peer-1')
+    await vi.advanceTimersByTimeAsync(1_000)
+
+    const delivered = gossipedEnvelopes(room)
+    expect(delivered).toHaveLength(2)
+    expect(delivered[0]?.replyTo).toBe('id-original')
+    expect(delivered[0]?.replyExcerpt).toBe('el texto original')
+    expect(delivered[0]?.replyAuthor).toBe('luna-cauta')
+    // The no-reply row keeps the absent-form rebuild (no keys on the wire).
+    expect(delivered[1]?.replyTo).toBeUndefined()
+    expect('replyExcerpt' in (delivered[1] as Envelope)).toBe(false)
+  })
+
+  it('the joiner side: a recovered envelope carrying the fields appends a recovered row with them', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    const old = Date.now() - 3_600_000
+
+    room.receive(
+      'hist',
+      {
+        batch: [
+          chatEnvelope({
+            id: 'id-old-reply',
+            ts: old,
+            body: 'respuesta vieja',
+            replyTo: 'id-old-original',
+            replyExcerpt: 'el texto viejo',
+            replyAuthor: 'luna-cauta',
+          }),
+        ],
+      },
+      'peer-1',
+    )
+    await flushMicrotasks()
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row).toMatchObject({ id: 'id-old-reply', recovered: true })
+    expect(row?.replyTo).toBe('id-old-original')
+    expect(row?.replyExcerpt).toBe('el texto viejo')
+    expect(row?.replyAuthor).toBe('luna-cauta')
+  })
+
+  it('a recovered envelope without the fields keeps the absent form', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive(
+      'hist',
+      { batch: [chatEnvelope({ id: 'id-old-plain', ts: Date.now() - 3_600_000 })] },
+      'peer-1',
+    )
+    await flushMicrotasks()
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.replyTo).toBeUndefined()
+    expect(row?.replyExcerpt).toBeUndefined()
+    expect(row?.replyAuthor).toBeUndefined()
   })
 })

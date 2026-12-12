@@ -1367,6 +1367,11 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
         status: 'delivered',
         kind: 'user',
         ...(expiresAt !== undefined ? { expiresAt } : {}),
+        // Issue #388 (task 4) — the DM receive mirror, the room path's
+        // appendRoomChat spread verbatim (absent → absent).
+        ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+        ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+        ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
       })
       // §6.4/§7.1 — the debounced directed receipt (✓✓), like rooms.
       queueSignalReceipt(swarm, transportPeerId, envelope.id)
@@ -2082,6 +2087,11 @@ function flushQueuedSignalDm(swarm: SignalSwarm, channelKey: string, entry: Unac
         body: '',
         v: DM_PROTOCOL_VERSION,
         ...(pending.ttl !== undefined ? { ttl: pending.ttl } : {}),
+        // Issue #388 (task 4) — the queued reply's fields ride the flush,
+        // the room flushQueuedDm mold verbatim.
+        ...(pending.replyTo !== undefined ? { replyTo: pending.replyTo } : {}),
+        ...(pending.replyExcerpt !== undefined ? { replyExcerpt: pending.replyExcerpt } : {}),
+        ...(pending.replyAuthor !== undefined ? { replyAuthor: pending.replyAuthor } : {}),
       })
       envelope.id = pending.id
       try {
@@ -2185,8 +2195,18 @@ function resendAllSignalDms(): void {
  * swarm's unacked map. The envelope only exists once the peer is reachable
  * (the seal needs its announced material), so the echo row's id is
  * pre-generated and the eventual wire envelope is sealed over THAT id.
+ *
+ * Issue #388 (task 4) — the optional reply fields ride exactly like the
+ * room sendDm's: stamped on the v4 header via sealDmEnvelope, mirrored into
+ * both echo rows and carried by the queued pending so the flip-time flush
+ * stamps them too. Absent fields keep the wire form byte-identical.
  */
-export async function sendSignalDm(fp: string, text: string, ttl?: number): Promise<boolean> {
+export async function sendSignalDm(
+  fp: string,
+  text: string,
+  ttl?: number,
+  opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+): Promise<boolean> {
   const identity = getSessionIdentity()
   const swarm = swarmRef
   if (identity === null || swarm === null) return false
@@ -2213,12 +2233,21 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
       queued: true,
       kind: 'user',
       ...(ttl !== undefined ? { expiresAt: Date.now() + ttl * 1000 } : {}),
+      // Issue #388 (task 4) — the queued echo mirrors the reply fields (the
+      // room sendDm queued-row mold); the pending below carries them for
+      // the flip-time flush.
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     })
     trackQueuedSignalDm(swarm, channelKey, {
       text,
       id,
       nick: identity.identity.nickname,
       ...(ttl !== undefined ? { ttl } : {}),
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     })
     return false
   }
@@ -2240,6 +2269,9 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
       nick: identity.identity.nickname,
       to: transport.peerId,
       ...(ttl !== undefined ? { ttl } : {}),
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     },
     text,
   )
@@ -2261,6 +2293,11 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
     status: 'sent',
     kind: 'user',
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 (task 4) — the sent echo mirrors the reply fields (the
+    // room sendDm sent-echo mold).
+    ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+    ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+    ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
   })
   return true
 }

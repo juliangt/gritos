@@ -12,11 +12,16 @@ import {
   REACTION_ADD_LABEL,
   REACTION_BAR_LABEL,
   REACTIONS_ROW_LABEL,
+  REPLY_ACTION_LABEL,
 } from '../src/components/settings/messages'
-import { REACT_EMOJIS } from '../src/lib/p2p/protocol'
+import { REACT_EMOJIS, REPLY_EXCERPT_MAX_LENGTH } from '../src/lib/p2p/protocol'
+import { en } from '../src/i18n/en'
+import { es } from '../src/i18n/es'
+import { pt } from '../src/i18n/pt'
 import { t } from '../src/i18n/index'
 import { useAppStore, type Message, type Peer } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
+import { useUiStore } from '../src/stores/useUiStore'
 
 /**
  * Issue #98 phase 3 — the reaction UI on the message row: the 7-whitelist
@@ -102,6 +107,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   useToastStore.getState().dismiss()
+  useUiStore.getState().clearReply()
   vi.mocked(toggleReaction).mockClear()
 })
 
@@ -653,5 +659,287 @@ describe('reaction UI around the bubble (issue #311)', () => {
     expect(ownRail).toHaveClass('right-full', 'pr-1.5')
     expect(ownRail).not.toHaveClass('left-full')
     expect(chipsRow().previousElementSibling).toBe(ownBubble)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 2) — the Reply action on both per-message surfaces: a ↩
+// hover-rail button (leading the rail, the D1 reveal vocabulary) and a
+// «Reply» entry in the ⋯ touch menu. Activating either arms the composer's
+// reply target — the memory-only useUiStore session field the composer's
+// preview chip reads (task 3 consumes it at send time). Replyable rows are
+// the user rows with an id: system lines early-return before any
+// affordance exists, and the failed-decrypt `encrypted: true` placeholders
+// have no real text to quote.
+// ---------------------------------------------------------------------------
+
+describe('reply action (issue #388, task 2)', () => {
+  it('renders the hover-rail Reply button with its accessible name on a chat row', () => {
+    renderFeed([makeMessage()])
+
+    const reply = screen.getByRole('button', { name: REPLY_ACTION_LABEL })
+    // A real <button>: keyboard Enter/Space activation needs no extra
+    // wiring, and the D1 reveal keeps it tab-reachable (focus-within).
+    expect(reply.tagName).toBe('BUTTON')
+    expect(reply).toHaveClass('opacity-0', 'group-hover:opacity-100')
+    expect(reply).toHaveClass('pointer-coarse:hidden')
+    // The A5 inline hit area around the small glyph.
+    expect(reply).toHaveClass('relative', 'before:absolute', 'before:-inset-3')
+    // Leading the rail, before the reaction opener (the touch menu mirrors
+    // the order).
+    const rail = reply.parentElement as HTMLElement
+    expect(rail.firstElementChild).toBe(reply)
+  })
+
+  it('offers no Reply on system lines', () => {
+    renderFeed([makeMessage({ kind: 'system', authorId: 'system', text: '— hola —' })])
+
+    expect(screen.queryByRole('button', { name: REPLY_ACTION_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
+  })
+
+  it('offers no Reply on failed-decrypt placeholders, keeping the menu with Copy', () => {
+    renderFeed([makeMessage({ encrypted: true, text: '🔒 encrypted message' })])
+
+    expect(screen.queryByRole('button', { name: REPLY_ACTION_LABEL })).not.toBeInTheDocument()
+    // The ⋯ trigger stays (copy is unconditional); the menu carries no
+    // Reply entry — there is no honest text to quote.
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    expect(
+      within(menu).queryByRole('menuitem', { name: REPLY_ACTION_LABEL }),
+    ).not.toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: COPY_MESSAGE_LABEL })).toBeInTheDocument()
+  })
+
+  it('arming from the hover rail writes the store seam (id, nick, excerpt)', () => {
+    renderFeed([makeMessage()])
+
+    fireEvent.click(screen.getByRole('button', { name: REPLY_ACTION_LABEL }))
+
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'luna-cauta',
+      excerpt: 'hola 0',
+    })
+  })
+
+  it('arms from the ⋯ menu too, and a menu dismissal keeps the armed state', () => {
+    renderFeed([makeMessage()])
+
+    // The rail arms first (the pre-menu state).
+    fireEvent.click(screen.getByRole('button', { name: REPLY_ACTION_LABEL }))
+    expect(useUiStore.getState().replyTarget).not.toBeNull()
+
+    // The menu's own entry arms (or replaces — one reply at a time) and
+    // closes the menu into the armed state, like every action entry.
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+    const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    fireEvent.click(within(menu).getByRole('menuitem', { name: REPLY_ACTION_LABEL }))
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'luna-cauta',
+      excerpt: 'hola 0',
+    })
+    expect(screen.queryByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
+
+    // Dismissal ≠ cancel: Escape closing a LATER menu must not touch the
+    // armed target — only the composer's chip ✕/Escape (and task 3's
+    // send) clear it.
+    fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
+    expect(screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByText('hola 0'), { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: MESSAGE_ACTIONS_LABEL })).not.toBeInTheDocument()
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'luna-cauta',
+      excerpt: 'hola 0',
+    })
+  })
+
+  it('truncates the armed excerpt to the wire cap', () => {
+    renderFeed([makeMessage({ text: 'x'.repeat(4000) })])
+
+    fireEvent.click(screen.getByRole('button', { name: REPLY_ACTION_LABEL }))
+
+    expect(useUiStore.getState().replyTarget?.excerpt).toBe('x'.repeat(REPLY_EXCERPT_MAX_LENGTH))
+  })
+
+  it('offers Reply on own rows too (the rail rides the D4 meta cluster)', () => {
+    renderFeed([makeMessage({ authorId: 'self' })])
+
+    fireEvent.click(screen.getByRole('button', { name: REPLY_ACTION_LABEL }))
+
+    // The armed nick is the row's DISPLAYED name — the own nickname.
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'yo-propio',
+      excerpt: 'hola 0',
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 4) — the quoted context line above a reply row's body:
+// plain text (never markdown), the cap ellipsis, the resolvable-original
+// jump button (scrollIntoView on the row's data-message-id anchor through
+// MessageFeed's in-window resolution) and the honest fallbacks. The feed
+// seam resolves `replyTo` per render; MessageItem renders what it is told.
+// ---------------------------------------------------------------------------
+
+/** A reply row quoting `m0` (the makeMessage mold's original). */
+function replyRow(overrides: Partial<Message> = {}): Message {
+  return makeMessage({
+    id: 'm1',
+    authorId: 'peer-2',
+    text: 'respuesta',
+    replyTo: 'm0',
+    replyExcerpt: 'hola 0',
+    replyAuthor: 'luna-cauta',
+    ...overrides,
+  })
+}
+
+describe('quoted context line (issue #388, task 4)', () => {
+  it('renders the quote above the body with author + excerpt as plain text', () => {
+    const { container } = renderFeed([makeMessage(), replyRow()])
+
+    const bubble = screen.getByText('respuesta').closest('[data-bubble]')
+    expect(bubble).not.toBeNull()
+    const quote = within(bubble as HTMLElement).getByRole('button', {
+      name: t('chat.quoteGoTo'),
+    })
+    // The author nick and the excerpt, as bare text content.
+    expect(quote).toHaveTextContent('luna-cauta')
+    expect(within(quote).getByText('hola 0')).toBeInTheDocument()
+    // ABOVE the body: the body text follows the quote in document order.
+    const body = within(bubble as HTMLElement).getByText('respuesta')
+    expect(quote.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Plain text ONLY: no markdown element inside the quote line.
+    expect(quote.querySelector('em, strong, code, p, h1, h2, a, blockquote')).toBeNull()
+    // The bubble anchors both rows for the jump (the quote's target).
+    expect(container.querySelector('[data-message-id="m0"]')).toBeInTheDocument()
+    expect(container.querySelector('[data-message-id="m1"]')).toBeInTheDocument()
+  })
+
+  it('never renders a markdown-looking excerpt as markup', () => {
+    renderFeed([
+      makeMessage(),
+      replyRow({ replyExcerpt: '**bold** *italic* `code` [x](https://x.example)' }),
+    ])
+
+    const quote = screen.getByRole('button', { name: t('chat.quoteGoTo') })
+    // The literal syntax characters survive; no emphasis/code/link elements.
+    expect(quote).toHaveTextContent('**bold** *italic* `code` [x](https://x.example)')
+    expect(quote.querySelector('em, strong, code, a')).toBeNull()
+  })
+
+  it('appends the ellipsis when the excerpt rides the cap', () => {
+    renderFeed([makeMessage(), replyRow({ replyExcerpt: 'x'.repeat(REPLY_EXCERPT_MAX_LENGTH) })])
+
+    const quote = screen.getByRole('button', { name: t('chat.quoteGoTo') })
+    expect(within(quote).getByText(`${'x'.repeat(REPLY_EXCERPT_MAX_LENGTH)}…`)).toBeInTheDocument()
+  })
+
+  it('a resolvable original scrolls its row into view on the quote click', () => {
+    const { container } = renderFeed([makeMessage(), replyRow()])
+    const originalRow = container.querySelector('[data-message-id="m0"]') as HTMLElement
+    const calls: Array<{ thisArg: Element; arg: unknown }> = []
+    originalRow.scrollIntoView = function scrollIntoView(this: HTMLElement, arg?: unknown) {
+      calls.push({ thisArg: this, arg })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: t('chat.quoteGoTo') }))
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.thisArg).toBe(originalRow)
+    expect(calls[0]?.arg).toEqual({ block: 'center' })
+  })
+
+  it('an unresolvable original with an excerpt renders a non-interactive quote', () => {
+    renderFeed([replyRow()]) // no m0 in the window
+
+    expect(screen.queryByRole('button', { name: t('chat.quoteGoTo') })).not.toBeInTheDocument()
+    // The excerpt IS the content, non-interactive, with the payload nick.
+    const excerpt = screen.getByText('hola 0')
+    expect(excerpt.closest('button')).toBeNull()
+    expect(excerpt.closest('span')).not.toBeNull()
+    expect(screen.getByText('luna-cauta')).toBeInTheDocument()
+  })
+
+  it('no excerpt AND unresolvable renders the honest fallback line', () => {
+    renderFeed([makeMessage({ id: 'm1', authorId: 'peer-2', text: 'respuesta', replyTo: 'm0' })])
+
+    expect(screen.getByText(t('chat.quoteUnavailable'))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: t('chat.quoteGoTo') })).not.toBeInTheDocument()
+    expect(screen.queryByText('hola 0')).not.toBeInTheDocument()
+  })
+
+  it('a resolvable original supplies the nick and excerpt fallbacks when the payload fields never arrived', () => {
+    renderFeed([
+      makeMessage(),
+      makeMessage({ id: 'm1', authorId: 'peer-2', text: 'respuesta', replyTo: 'm0' }),
+    ])
+
+    const quote = screen.getByRole('button', { name: t('chat.quoteGoTo') })
+    expect(quote).toHaveTextContent('luna-cauta')
+    expect(within(quote).getByText('hola 0')).toBeInTheDocument()
+  })
+
+  it('own reply rows render the quote identically', () => {
+    renderFeed([makeMessage(), replyRow({ authorId: 'self' })])
+
+    const quote = screen.getByRole('button', { name: t('chat.quoteGoTo') })
+    expect(quote).toHaveTextContent('luna-cauta')
+    expect(within(quote).getByText('hola 0')).toBeInTheDocument()
+  })
+
+  it('system lines and failed-decrypt placeholders never render a quote', () => {
+    renderFeed([
+      makeMessage({
+        kind: 'system',
+        authorId: 'system',
+        text: '— hola —',
+        replyTo: 'm0',
+        replyExcerpt: 'hola 0',
+        replyAuthor: 'luna-cauta',
+      }),
+      makeMessage({
+        id: 'enc-1',
+        encrypted: true,
+        text: '🔒 encrypted message',
+        replyTo: 'm0',
+        replyExcerpt: 'hola 0',
+        replyAuthor: 'luna-cauta',
+      }),
+    ])
+
+    expect(screen.queryByRole('button', { name: t('chat.quoteGoTo') })).not.toBeInTheDocument()
+    expect(screen.queryByText(t('chat.quoteUnavailable'))).not.toBeInTheDocument()
+    expect(screen.queryByText('hola 0')).not.toBeInTheDocument()
+  })
+
+  it('the feed seam flips the quote to the button when the original lands', () => {
+    const props = {
+      peers: [] as Peer[],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+    const { rerender } = render(<MessageFeed {...props} messages={[replyRow()]} />)
+    expect(screen.queryByRole('button', { name: t('chat.quoteGoTo') })).not.toBeInTheDocument()
+
+    rerender(<MessageFeed {...props} messages={[makeMessage(), replyRow()]} />)
+    expect(screen.getByRole('button', { name: t('chat.quoteGoTo') })).toBeInTheDocument()
+  })
+
+  it('pins the go-to and fallback keys verbatim in en/es/pt', () => {
+    expect(en['chat.quoteGoTo']).toBe('Go to the replied message')
+    expect(en['chat.quoteUnavailable']).toBe('original message no longer available')
+    expect(es['chat.quoteGoTo']).toBe('Ir al mensaje respondido')
+    expect(es['chat.quoteUnavailable']).toBe('el mensaje original ya no está disponible')
+    expect(pt['chat.quoteGoTo']).toBe('Ir para a mensagem respondida')
+    expect(pt['chat.quoteUnavailable']).toBe('a mensagem original já não está disponível')
   })
 })

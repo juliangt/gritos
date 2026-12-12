@@ -193,6 +193,32 @@ export function reactionChipTooltip(nicknames: readonly string[]): string {
 }
 
 // ---------------------------------------------------------------------------
+// Issue #388 (task 2) — the reply affordances: the row action (hover-rail
+// button and ⋯ touch-menu entry, one wording for both surfaces) and the
+// composer preview chip's a11y copy.
+// ---------------------------------------------------------------------------
+
+/**
+ * The Reply affordance's accessible name/tooltip and the touch-menu entry
+ * (the same wording in both surfaces, the `COPY_MESSAGE_LABEL` mold).
+ * Legacy shim (module-load resolution; see the module docblock).
+ */
+export const REPLY_ACTION_LABEL = t('common.replyAction')
+
+/**
+ * The reply chip's FULL-context accessible name: who is being answered and
+ * the (already truncated) excerpt, spoken instead of the visible fragment.
+ * Locale-live, the `muteAuthorAction` mold.
+ */
+export function replyChipLabel(nick: string, excerpt: string): string {
+  return t('common.replyChipLabel', { nick, excerpt })
+}
+
+/** The chip's ✕ accessible name/tooltip (cancels the reply).
+ * Legacy shim (module-load resolution; see the module docblock). */
+export const REPLY_CHIP_DISMISS_LABEL = t('common.replyChipDismiss')
+
+// ---------------------------------------------------------------------------
 // Issue #97 (spec §12.2) — trackerless manual DMs: wizard strings and
 // entry points. The exact spec texts live in i18n under `wizard.*`.
 // (The DmList marker was a spec-frozen literal until audit I3 moved it to

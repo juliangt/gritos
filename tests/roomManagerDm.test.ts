@@ -1444,3 +1444,162 @@ describe('room-swarm DM board (issue #300, task 3)', () => {
     expect(manager.getDmBoardSnapshot(A.id)).toBeNull()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 4) — the DM path's reply fields: the receive mirror (a
+// sealed envelope carrying the fields lands them on the channel row,
+// absent → absent) and the send seam (sendDm's opts stamp the v4 header and
+// mirror BOTH echo rows — the sent one and, through the pending, the queued
+// one the flip-time flush seals). The AAD deliberately excludes the quote
+// fields (decoration, not delivery-steering), so the test envelopes add
+// them beside the sealed header like the wire form does.
+// ---------------------------------------------------------------------------
+
+/** Seals a DM from A with the reply fields on the header (createEnvelope
+ * accepts them beside ts/ttl — the task 1 field set). */
+async function sealFromAWithReply(
+  text: string,
+  toPeerId: string,
+  mine: Awaited<ReturnType<typeof myRawKeyAndFingerprint>>,
+  reply: { replyTo: string; replyExcerpt: string; replyAuthor: string },
+): Promise<Envelope> {
+  const key = await deriveDmKeyV3(
+    A.keypair.privateKey,
+    A.ephKeypair.privateKey,
+    mine.rawPublicKey,
+    mine.ephRawKey,
+    A.fingerprint,
+    mine.fingerprint,
+    A.ephFingerprint,
+    mine.ephFingerprint,
+  )
+  const envelope = createEnvelope({
+    from: A.id,
+    nick: 'zorro-bravo',
+    kind: 'dm',
+    to: toPeerId,
+    enc: true,
+    iv: '',
+    body: '',
+    v: DM_PROTOCOL_VERSION,
+    replyTo: reply.replyTo,
+    replyExcerpt: reply.replyExcerpt,
+    replyAuthor: reply.replyAuthor,
+  })
+  const sealed = await encryptDm(key, text, dmHeaderAad(envelope))
+  envelope.iv = sealed.iv
+  envelope.body = sealed.payload
+  return envelope
+}
+
+describe('issue #388 (task 4) — DM reply receive mirror', () => {
+  it('a dm envelope carrying the reply fields lands all three on the channel row', async () => {
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    const envelope = await sealFromAWithReply('respuesta', manager.getSelfPeerId(), mine, {
+      replyTo: 'id-original',
+      replyExcerpt: 'el texto original',
+      replyAuthor: 'luna-cauta',
+    })
+    room.receive('dm', envelope, A.id)
+    await flushMicrotasks()
+
+    const row = dmChannel(A.id).messages[0]
+    expect(row).toMatchObject({ text: 'respuesta', status: 'delivered' })
+    expect(row?.replyTo).toBe('id-original')
+    expect(row?.replyExcerpt).toBe('el texto original')
+    expect(row?.replyAuthor).toBe('luna-cauta')
+  })
+
+  it('absent reply fields stay absent on the channel row', async () => {
+    const { room } = await joinWithPeerA()
+    const mine = await myRawKeyAndFingerprint(room)
+
+    const envelope = await sealFromA('sin cita', manager.getSelfPeerId(), mine)
+    room.receive('dm', envelope, A.id)
+    await flushMicrotasks()
+
+    const row = dmChannel(A.id).messages[0]
+    expect(row?.replyTo).toBeUndefined()
+    expect(row?.replyExcerpt).toBeUndefined()
+    expect(row?.replyAuthor).toBeUndefined()
+  })
+})
+
+describe('issue #388 (task 4) — sendDm reply opts', () => {
+  it('stamps the three fields on the outgoing v4 envelope and mirrors the echo row', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    const envelope = await manager.sendDm(A.id, 'con cita', undefined, {
+      replyTo: 'id-original',
+      replyExcerpt: 'el texto original',
+      replyAuthor: 'luna-cauta',
+    })
+    expect(envelope).not.toBeNull()
+    const wire = room.lastSend('dm').data as Envelope
+    expect(wire).toEqual(envelope)
+    expect(wire.replyTo).toBe('id-original')
+    expect(wire.replyExcerpt).toBe('el texto original')
+    expect(wire.replyAuthor).toBe('luna-cauta')
+    // The additive contract: the fields ride the wire and the receiving
+    // parser keeps them (the mixed-build convergence pin of the shape).
+    expect(parseEnvelope(wire)?.replyTo).toBe('id-original')
+
+    const echo = dmChannel(A.id).messages[0]
+    expect(echo).toMatchObject({ authorId: 'self', text: 'con cita' })
+    expect(echo?.replyTo).toBe('id-original')
+    expect(echo?.replyExcerpt).toBe('el texto original')
+    expect(echo?.replyAuthor).toBe('luna-cauta')
+  })
+
+  it('keeps the no-reply wire form byte-identical (no reply keys on the envelope)', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    const envelope = await manager.sendDm(A.id, 'sin cita')
+    const wire = room.lastSend('dm').data as Envelope
+    expect(wire).toEqual(envelope)
+    expect('replyTo' in wire).toBe(false)
+    expect('replyExcerpt' in wire).toBe(false)
+    expect('replyAuthor' in wire).toBe(false)
+  })
+
+  it('a queued reply DM keeps the fields: the queued echo row and the flip-time wire envelope both carry them', async () => {
+    await manager.ensureSessionIdentity()
+    const { room } = await joinWithPeerA()
+    manager.openDmChannel(A.id)
+
+    // Receipt a first DM so the flip later carries ONLY the queued reply.
+    const first = await manager.sendDm(A.id, 'primero')
+    room.receive('receipt', { ids: [first?.id] }, A.id)
+
+    // A leaves: the reply send is QUEUED — the echo row appends now with
+    // the fields, no wire send happens.
+    room.peerLeave(A.id)
+    await flushMicrotasks()
+    expect(await manager.sendDm(A.id, 'cuando vuelvas', undefined, {
+      replyTo: 'id-original',
+      replyExcerpt: 'el texto original',
+      replyAuthor: 'luna-cauta',
+    })).toBeNull()
+    const queuedRow = dmChannel(A.id).messages.at(-1)
+    expect(queuedRow).toMatchObject({ queued: true, text: 'cuando vuelvas' })
+    expect(queuedRow?.replyTo).toBe('id-original')
+    expect(queuedRow?.replyExcerpt).toBe('el texto original')
+    expect(queuedRow?.replyAuthor).toBe('luna-cauta')
+
+    // A comes back: the flush seals the pending WITH the fields — the quote
+    // header the row carried is what goes out, over the pre-generated id.
+    await fakePeerJoins(room, A)
+    await until(() => room.action('dm').sends.length >= 2)
+    const flushed = room.action('dm').sends[1]?.data as Envelope
+    expect(flushed.id).toBe(queuedRow?.id)
+    expect(flushed.replyTo).toBe('id-original')
+    expect(flushed.replyExcerpt).toBe('el texto original')
+    expect(flushed.replyAuthor).toBe('luna-cauta')
+  }, 60_000)
+})

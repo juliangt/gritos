@@ -1990,6 +1990,13 @@ function shareableFeedEnvelopes(roomId: string, limit: number): Envelope[] {
     enc: false,
     iv: null,
     body: message.text,
+    // Issue #388 (task 4) — the reply fields ride the replay too: the stored
+    // rows carry them (the receive mirror above and the own echo), so a
+    // joiner recovering the row recovers its quote header. Pass-through of
+    // already-stored values; parseEnvelope re-validates on the far side.
+    ...(message.replyTo !== undefined ? { replyTo: message.replyTo } : {}),
+    ...(message.replyExcerpt !== undefined ? { replyExcerpt: message.replyExcerpt } : {}),
+    ...(message.replyAuthor !== undefined ? { replyAuthor: message.replyAuthor } : {}),
   }))
 }
 
@@ -2134,6 +2141,11 @@ function buildRecoveredRow(
     kind: 'user',
     recovered: true,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 (task 4) — the same receive mirror as the live chat path:
+    // a recovered reply keeps its quote header (absent → absent).
+    ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+    ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+    ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
   }
 }
 
@@ -3016,8 +3028,24 @@ function safeSend<T>(
 export interface UnackedEntry {
   /** The wire envelope; null while the entry is still a queued DM. */
   envelope: Envelope | null
-  /** Queued-DM plaintext (decision (a)); null once the envelope exists. */
-  readonly pending: { readonly text: string; readonly id: string; readonly ttl?: number; readonly nick: string } | null
+  /**
+   * Queued-DM plaintext (decision (a)); null once the envelope exists. The
+   * reply fields ride along (issue #388, task 4): the eventual flush builds
+   * the envelope FROM the pending, so a queued reply keeps its quote header
+   * on the wire (the pendingChats parity — task 3 pinned the same for
+   * parked room chats).
+   */
+  readonly pending:
+    | {
+        readonly text: string
+        readonly id: string
+        readonly ttl?: number
+        readonly nick: string
+        readonly replyTo?: string
+        readonly replyExcerpt?: string
+        readonly replyAuthor?: string
+      }
+    | null
   firstSentAt: number
   attempts: number
   /**
@@ -3268,6 +3296,12 @@ function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternal
         body: '',
         v: DM_PROTOCOL_VERSION,
         ...(pending.ttl !== undefined ? { ttl: pending.ttl } : {}),
+        // Issue #388 (task 4) — the queued reply's fields ride the flush:
+        // the envelope is built FROM the pending, so the quote header the
+        // echo row carried is what goes out (parseEnvelope re-validates).
+        ...(pending.replyTo !== undefined ? { replyTo: pending.replyTo } : {}),
+        ...(pending.replyExcerpt !== undefined ? { replyExcerpt: pending.replyExcerpt } : {}),
+        ...(pending.replyAuthor !== undefined ? { replyAuthor: pending.replyAuthor } : {}),
       })
       envelope.id = pending.id
       try {
@@ -3429,12 +3463,19 @@ export function unackedCountsForTests(): { chats: number; dms: number } {
  * unknown fields, so their copy renders as plain text — an accepted
  * asymmetry of the no-protocol-change rendering convention (see
  * Message.isAction).
+ *
+ * Issue #388 (task 1 seam) — `opts.replyTo`/`opts.replyExcerpt`/
+ * `opts.replyAuthor` stamp the reply fields onto the outgoing envelope and
+ * are mirrored into the local echo row, so a reply quotes the original on
+ * every peer AND locally. Deliberately pass-through, like `ttl` and `v`:
+ * the receiving parser is the single gate, and when the fields are absent
+ * the wire form stays byte-identical to pre-reply builds (no keys).
  */
 export function sendChat(
   roomId: string,
   text: string,
   ttl?: number,
-  opts?: { isAction?: boolean },
+  opts?: { isAction?: boolean; replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
 ): Envelope | null {
   const connection = connections.get(roomId)
   const identity = sessionIdentity
@@ -3446,6 +3487,9 @@ export function sendChat(
     kind: 'chat',
     body: text.slice(0, MAX_PLAINTEXT_LENGTH),
     ...(ttl !== undefined ? { ttl } : {}),
+    ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+    ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+    ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
   })
 
   // Issue #301 (task 3) — isAction envelopes never resend (the issue's
@@ -3520,6 +3564,12 @@ export function sendChat(
     ...(queued ? { queued: true } : {}),
     ...(opts?.isAction === true ? { isAction: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 — the echo mirrors the reply fields so the author's own
+    // row renders the same quote header the peers see. Unlike isAction
+    // (local-only by design), these ride the envelope too — see above.
+    ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+    ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+    ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
   })
   return envelope
 }
@@ -3802,8 +3852,20 @@ export function roomDmTransport(peerId: string): DmTransport | null {
  * format-incompatible peers keep the plain refusal: their channel is
  * blocked by build, not by reachability, and no flip will ever carry the
  * message.
+ *
+ * Issue #388 (task 4) — the optional `opts.replyTo`/`opts.replyExcerpt`/
+ * `opts.replyAuthor` stamp the v4 envelope header (sealDmEnvelope's field
+ * pass-through, the ttl mold) and mirror into BOTH echo rows — the queued
+ * one and the sent one — so the author's copy renders the quote the
+ * recipient renders; the queued pending carries the fields so the flip-time
+ * flush stamps them too. Absent fields keep the wire form byte-identical.
  */
-export async function sendDm(peerId: string, text: string, ttl?: number): Promise<Envelope | null> {
+export async function sendDm(
+  peerId: string,
+  text: string,
+  ttl?: number,
+  opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+): Promise<Envelope | null> {
   const identity = sessionIdentity
   const state = useAppStore.getState()
   const channel = state.dms[peerId]
@@ -3833,8 +3895,22 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
       queued: true,
       kind: 'user',
       ...(ttl !== undefined ? { expiresAt: expiresAtFor(ttl, Date.now()) } : {}),
+      // Issue #388 (task 4) — the queued echo mirrors the reply fields (the
+      // task 3 queued-park parity), and the pending below carries them so
+      // the flip-time flush stamps the eventual wire envelope too.
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     })
-    trackQueuedDm(peerId, { text, id, nick: identity.identity.nickname, ...(ttl !== undefined ? { ttl } : {}) })
+    trackQueuedDm(peerId, {
+      text,
+      id,
+      nick: identity.identity.nickname,
+      ...(ttl !== undefined ? { ttl } : {}),
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
+    })
     return null
   }
 
@@ -3855,6 +3931,9 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
         nick: identity.identity.nickname,
         to: transport.peerId,
         ...(ttl !== undefined ? { ttl } : {}),
+        ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+        ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+        ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
       },
       text,
     )
@@ -3879,6 +3958,12 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
       status: 'sent',
       kind: 'user',
       ...(expiresAt !== undefined ? { expiresAt } : {}),
+      // Issue #388 (task 4) — the sent echo mirrors the reply fields (the
+      // sendChat echo mold): the author's row renders the same quote the
+      // recipient's receive mirror lands.
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     })
     return envelope
   } catch {
@@ -5378,6 +5463,14 @@ function appendRoomChat(
     status: 'delivered',
     kind: 'user',
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 (task 4) — the receive mirror: the parsed envelope's reply
+    // fields land on the receiver's row exactly as the sender's echo mirrors
+    // them (absent → absent, pass-through like ttl). The quote is decoration:
+    // a failed-seal placeholder append keeps whatever rode the header, and
+    // MessageItem's rendering gate keeps placeholders from showing it.
+    ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+    ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+    ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
   })
   // RF-09 — a received message mentioning the own nickname surfaces through
   // the mention seam (the notifications hook applies the hidden/settings/
@@ -6387,6 +6480,12 @@ async function decryptDmEnvelope(
       status: 'delivered',
       kind: 'user',
       ...(expiresAt !== undefined ? { expiresAt } : {}),
+      // Issue #388 (task 4) — the DM receive mirror, the appendRoomChat
+      // spread verbatim: the parsed envelope's reply fields land on the
+      // recipient's row (absent → absent).
+      ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+      ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+      ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
     })
     refreshDmAvailability()
     // §6.4/§7.1 — the DM answers with the same debounced directed receipt

@@ -291,6 +291,21 @@ export interface Message {
    * needed.
    */
   receiptUnconfirmed?: boolean
+  /**
+   * Issue #388 — reply correlation, mirrored from the envelope's optional
+   * fields: `replyTo` is the referenced message's wire id (the envelope
+   * id, the same namespace reactions correlate by), resolvable only within
+   * this conversation's in-memory feed window; `replyExcerpt` is the
+   * sender-side plain-text excerpt that lets the quote header render even
+   * when the original row is gone (TTL sweeper or FIFO trim); and
+   * `replyAuthor` is the original author's nick for the quote header's
+   * author line. Present only on a reply. Optional so Message literals
+   * written before the fields existed stay valid; memory-only like every
+   * feed field — they live and die with their row.
+   */
+  replyTo?: string
+  replyExcerpt?: string
+  replyAuthor?: string
 }
 
 export type RoomStatus = 'searching' | 'connected' | 'error'

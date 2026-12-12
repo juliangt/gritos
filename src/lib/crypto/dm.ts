@@ -625,6 +625,17 @@ export interface DmSealFields {
   to: string
   /** Optional self-destruct timer in whole seconds (§7.2, issue #96). */
   ttl?: number
+  /**
+   * Issue #388 — the optional reply fields (`replyTo`/`replyExcerpt`/
+   * `replyAuthor`), riding the envelope header like ttl. Deliberately NOT in
+   * `dmHeaderAad`'s fixed-order list: the quote is decoration the receiver
+   * renders without (the parseEnvelope field-level drops bound what a wire
+   * edit can do), and changing the authenticated array would break every
+   * shipped v4 envelope's tag.
+   */
+  replyTo?: string
+  replyExcerpt?: string
+  replyAuthor?: string
 }
 
 /**
@@ -651,6 +662,9 @@ export async function sealDmEnvelope(
     body: '',
     v: DM_PROTOCOL_VERSION,
     ...(fields.ttl !== undefined ? { ttl: fields.ttl } : {}),
+    ...(fields.replyTo !== undefined ? { replyTo: fields.replyTo } : {}),
+    ...(fields.replyExcerpt !== undefined ? { replyExcerpt: fields.replyExcerpt } : {}),
+    ...(fields.replyAuthor !== undefined ? { replyAuthor: fields.replyAuthor } : {}),
   })
   const sealed = await encryptDm(key, plaintext, dmHeaderAad(envelope))
   envelope.iv = sealed.iv

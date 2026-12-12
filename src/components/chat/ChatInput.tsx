@@ -24,6 +24,7 @@ import {
 import { t, useT, type TranslationKey } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
+import { useUiStore } from '../../stores/useUiStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { useFileTransfers } from '../../hooks/useFileTransfers'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
@@ -31,7 +32,14 @@ import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { StyledSelect } from '../common/StyledSelect'
 import { FileSendDialog } from './FileSendDialog'
-import { CloseIcon, MicIcon, PaperclipIcon, PencilIcon, TimerIcon } from '../common/icons'
+import {
+  CloseIcon,
+  MicIcon,
+  PaperclipIcon,
+  PencilIcon,
+  ReplyIcon,
+  TimerIcon,
+} from '../common/icons'
 import {
   SLASH_COMMANDS,
   parseSlashCommand,
@@ -290,6 +298,18 @@ export interface DmComposerContext {
  * Re-record and Discard (both discard-to-rest). The recorder belongs to
  * one conversation: a switch or an unmount cancels it, revokes any URL
  * and clears the hand-off state (the conversation-keyed lifecycle effect).
+ *
+ * Issue #388 (task 2) — the reply preview chip: when a reply target is
+ * armed (MessageItem's Reply affordances write the memory-only
+ * `useUiStore` session field — this composer and the feed are siblings
+ * with no prop chain), a note rides ABOVE the composer input showing the
+ * target's nick and a single-line plain-text excerpt (never markdown) with
+ * a ✕ cancel; its aria-label carries the FULL «Replying to <nick>:
+ * <excerpt>» context. Escape in the composer cancels the armed reply
+ * BEFORE the stale-hint clear (the slash/mention popup layers own Escape
+ * first while open), and the same conversation-keyed lifecycle discipline
+ * as the voice notes clears the target on a conversation switch/unmount.
+ * Task 3 wires the send-clear and the outgoing reply fields.
  */
 export function ChatInput(props: {
   room?: Room
@@ -328,6 +348,12 @@ export function ChatInput(props: {
   // button as the send paths. Read live: flipping the preference applies
   // to the very next keystroke, no reload.
   const composerEnter = useSettingsStore((state) => state.settings.composerEnter)
+  // Issue #388 (task 2) — the armed reply target and its cancel action,
+  // from the memory-only UI-store session slice MessageItem's Reply
+  // affordances write (this composer and the feed rows are SIBLINGS under
+  // ChatLayout with no prop chain, so the store seam is the transport).
+  const replyTarget = useUiStore((state) => state.replyTarget)
+  const clearReply = useUiStore((state) => state.clearReply)
   const compactTextarea = useMediaQuery(COMPACT_TEXTAREA_QUERY)
   const maxTextareaHeightPx = compactTextarea ? COMPACT_TEXTAREA_HEIGHT_PX : MAX_TEXTAREA_HEIGHT_PX
   const [value, setValue] = useState('')
@@ -724,6 +750,26 @@ export function ChatInput(props: {
     }
   }, [conversationKey])
 
+  // Issue #388 (task 2) — the armed reply belongs to ONE conversation: the
+  // same conversation-keyed lifecycle discipline as the voice cleanup
+  // above (id-level key, cleanup on a switch AND on unmount). A reply
+  // armed in #lobby must never surface over the next conversation's
+  // composer — the target's excerpt names a row the new view may not even
+  // have. The ✕/Escape cancels and task 3's send-clear are the other
+  // paths out; `clearReply` is a stable store action, so only a real
+  // switch runs this. The guard keeps a disarmed unmount WRITE-FREE: a
+  // no-op `clearReply()` still fires the persist middleware's setItem and
+  // would re-create a `gritos:ui` envelope the panic wipe (issue #394)
+  // just deleted — the wipe's clean-slate assertion depends on nothing
+  // touching the ui store after it. (With a target armed, the re-created
+  // envelope still carries `sidebarCollapsed` only — the session field
+  // never persists — and the wipe reloads the page anyway.)
+  useEffect(() => {
+    return () => {
+      if (useUiStore.getState().replyTarget !== null) clearReply()
+    }
+  }, [conversationKey, clearReply])
+
   /** Issue #391 (task 2) — the preview bar's entry: the clip's temporary
    * object URL is created here (playback only) and the composer swaps to
    * the preview state. The controller's session is over either way — its
@@ -868,27 +914,99 @@ export function ChatInput(props: {
    * canSend gate — a directive's text is never longer than the typed
    * value), the TTL pick rides along, and the mode decides the manager
    * seam. Room sends forward `isAction` so a /me echoes italic locally
-   * (Message.isAction, wire-clean); the DM seams have no opts parameter,
-   * so a DM-mode /me sends the action prose as a normal (plain) DM.
+   * (Message.isAction, wire-clean); the DM seams take no isAction, so a
+   * DM-mode /me sends the action prose as a normal (plain) DM.
+   *
+   * Issue #388 (task 3) — the armed reply rides the ROOM send: the target's
+   * three fields stamp into sendChat's opts (`id` → replyTo, the arm-time
+   * excerpt → replyExcerpt, the arm-time nick → replyAuthor; the manager
+   * seam stamps the envelope and mirrors the echo — Task 1). Because this
+   * function is ALSO the executor's send path, a /me (or the '\/' escape
+   * hatch) sent while a reply is armed carries the fields for free — the
+   * directive resolves to the same sendText call, so no SlashExecutorContext
+   * member is needed (the #389 sendRoomTopic required-seam mold stays
+   * unused here; the executor stays reply-blind). The disarm rides the send
+   * attempt itself, the same point where the draft clears (the plain
+   * submit's clearComposer runs right after this call; a directive's draft
+   * cleared first in submit — this call is the moment its content actually
+   * leaves). sendChat's local echo is the synchronous "success" even in the
+   * queued case (the manager parks the ALREADY-STAMPED envelope in
+   * pendingChats and the queued row keeps its reply fields for task 4's
+   * quote), so the disarm happens on the room send attempt unconditionally.
+   *
+   * Issue #388 (task 4) — the DM branches stamp and disarm with the SAME
+   * timing: every DM transport's seam (the room-backed sendDm, the manual
+   * sendManualDm, the signal sendGlobalDm) now takes the three-field opts
+   * — the manager stamps the v4 header and mirrors the echo row, and a
+   * queued DM echoes now carrying the fields while the flip-time flush
+   * stamps the eventual envelope — so the chip closes on the send attempt
+   * in every conversation kind (the draft-clear parity: the async seal/send
+   * tail never leaves the chip hanging). The no-reply calls keep the exact
+   * two/three-argument byte-identical forms; a reply rides as the fourth
+   * argument (an absent ttl keeps its positional slot).
    */
   const sendText = (text: string, isAction?: true) => {
     const ttl = ttlDraft === '' ? undefined : Number(ttlDraft)
+    // The render-scope subscription read at the send attempt: the plain
+    // send stamps the target as-is, and a directive send — runSlash
+    // resolving after the draft cleared — stamps the SAME submit-time
+    // target (this closure captured it; nothing can re-arm inside the
+    // executor's microtask gap). Shared by every mode branch: the armed
+    // target is conversation-kind-agnostic (the chip already is).
+    const reply = replyTarget
+    const replyOpts =
+      reply !== null
+        ? {
+            replyTo: reply.id,
+            replyExcerpt: reply.excerpt,
+            replyAuthor: reply.authorNick,
+          }
+        : undefined
     if (room !== undefined) {
-      if (ttl === undefined && isAction === undefined) sendChat(room.id, text)
-      else if (ttl === undefined) sendChat(room.id, text, undefined, { isAction: true })
-      else if (isAction === undefined) sendChat(room.id, text, ttl)
-      else sendChat(room.id, text, ttl, { isAction: true })
+      const opts =
+        isAction === true || replyOpts !== undefined
+          ? {
+              ...(isAction === true ? { isAction: true } : {}),
+              ...(replyOpts !== undefined ? replyOpts : {}),
+            }
+          : undefined
+      // The no-ttl/no-opts call keeps the two-argument byte-identical form
+      // (the #96 pin): opts stays undefined unless something rides it.
+      if (ttl === undefined && opts === undefined) sendChat(room.id, text)
+      else if (opts === undefined) sendChat(room.id, text, ttl)
+      else sendChat(room.id, text, ttl, opts)
+      // Draft-clear == reply-clear: the chip closes on the send attempt.
+      if (reply !== null) clearReply()
     } else if (dm !== undefined && dm.manual === true) {
       // Issue #97 — manual channels route through the manual manager.
-      if (ttl === undefined) void sendManualDm(dm.peerId, text)
-      else void sendManualDm(dm.peerId, text, ttl)
+      if (replyOpts === undefined) {
+        if (ttl === undefined) void sendManualDm(dm.peerId, text)
+        else void sendManualDm(dm.peerId, text, ttl)
+      } else {
+        void sendManualDm(dm.peerId, text, ttl, replyOpts)
+      }
+      // Draft-clear == reply-clear, the room branch's timing.
+      if (reply !== null) clearReply()
     } else if (dm !== undefined && dm.global === true) {
-      // Issue #105 — signal-backed channels route through the signal manager.
-      if (ttl === undefined) void sendGlobalDm(dm.peerId, text)
-      else void sendGlobalDm(dm.peerId, text, ttl)
+      // Issue #105 — signal-backed channels route through the signal
+      // manager; the reply rides exactly like the manual branch above.
+      if (replyOpts === undefined) {
+        if (ttl === undefined) void sendGlobalDm(dm.peerId, text)
+        else void sendGlobalDm(dm.peerId, text, ttl)
+      } else {
+        void sendGlobalDm(dm.peerId, text, ttl, replyOpts)
+      }
+      if (reply !== null) clearReply()
     } else if (dm !== undefined) {
-      if (ttl === undefined) void sendDm(dm.peerId, text)
-      else void sendDm(dm.peerId, text, ttl)
+      // The room-backed DM seam (M3); the reply rides exactly like the
+      // manual branch above.
+      if (replyOpts === undefined) {
+        if (ttl === undefined) void sendDm(dm.peerId, text)
+        else void sendDm(dm.peerId, text, ttl)
+      } else {
+        void sendDm(dm.peerId, text, ttl, replyOpts)
+      }
+      if (reply !== null) clearReply()
     }
   }
 
@@ -1057,6 +1175,55 @@ export function ChatInput(props: {
         onSubmit={handleSubmit}
         className="border-t border-border bg-surface px-3 pt-2 pb-safe-2"
       >
+        {/* Issue #388 (task 2) — the reply preview chip: the composer's
+            armed reply, rendered ABOVE the input as its own row inside the
+            centered composer column (the same `max-w-3xl mx-auto` cap, so
+            chip and composer align). Deliberately NOT gated on `voiceState`
+            — it is state disclosure, not floating anchored chrome: while a
+            voice take is live the target is still armed, and hiding the
+            chip would pretend otherwise (the recording bar replaces only
+            the composer CONTENT below). The chip NEVER renders markdown:
+            the excerpt is plain text nodes on one CSS-truncated line (the
+            stored excerpt was already hard-capped to the wire's
+            REPLY_EXCERPT_MAX_LENGTH at arm time — MessageItem). The FULL
+            context rides the `role="note"` container's aria-label («Replying
+            to <nick>: <excerpt>») — the calm house treatment: no live
+            region (the arming feedback is the activating Reply button's own
+            business; a persistent annotation is a note, not an
+            announcement), and the ✕ carries its own accessible name and the
+            TTL chip's ghost + HIT_AREA recipe. Cancelling stays available
+            while the composer is `blocked` (a disconnected DM) — cancelling
+            is not sending. */}
+        {replyTarget !== null && (
+          <div
+            role="note"
+            aria-label={t('common.replyChipLabel', {
+              nick: replyTarget.authorNick,
+              excerpt: replyTarget.excerpt,
+            })}
+            className="mx-auto mb-1.5 flex w-full max-w-3xl items-center gap-1.5 rounded-lg border border-border-strong bg-bg px-2.5 py-1 text-xs"
+          >
+            {/* Audit C1 — the ↩ glyph is the shared ReplyIcon (aria-hidden);
+                the container's aria-label carries the state. */}
+            <ReplyIcon size={12} className="shrink-0 text-muted" />
+            <span className="min-w-0 flex-1 truncate text-muted">
+              <span className="font-medium text-text">{replyTarget.authorNick}</span>{' '}
+              {replyTarget.excerpt}
+            </span>
+            <button
+              type="button"
+              aria-label={t('common.replyChipDismiss')}
+              title={t('common.replyChipDismiss')}
+              onClick={clearReply}
+              className={
+                buttonStyle('ghost', 'shrink-0 rounded-full px-1 text-muted hover:text-text') +
+                ` ${HIT_AREA}`
+              }
+            >
+              <CloseIcon size={12} />
+            </button>
+          </div>
+        )}
         <div className="relative mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 sm:gap-x-3 sm:gap-y-1">
           {/* Issue #391 (task 2) — all floating composer chrome and the
               composer content itself render only at rest: the recording and
@@ -1305,7 +1472,18 @@ export function ChatInput(props: {
                       return
                   }
                 } else if (event.key === 'Escape') {
-                  // Popup already closed: a second Esc clears a stale hint.
+                  // Issue #388 (task 2) — the armed reply chip cancels FIRST
+                  // (the composer's Escape layering: the slash/mention popups
+                  // are inner layers whose branches already handled and
+                  // returned above; any OUTER layer — the quick switcher, a
+                  // modal — owns window-level Escape before the focused
+                  // composer ever sees the key). A second Esc (chip now
+                  // disarmed) clears a stale hint.
+                  if (replyTarget !== null) {
+                    event.preventDefault()
+                    clearReply()
+                    return
+                  }
                   setHint(null)
                 }
               }}

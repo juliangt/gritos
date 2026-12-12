@@ -191,6 +191,30 @@ describe('UI state persistence (§8.2 gritos:ui)', () => {
     })
   })
 
+  it('keeps the armed reply target out of gritos:ui (issue #388, task 2)', () => {
+    // The reply chip's target is memory-only, the `sameNamePublicTwin` /
+    // `panicStage` session-slice discipline verbatim (`partialize` keeps
+    // only `sidebarCollapsed`): it carries THIS tab's feed content (a
+    // message id, a nickname, an excerpt of a row's text), so a reload
+    // must start with a clean composer and the persisted envelope must
+    // never grow reply fields. (armReply is a useUiStore setState — no
+    // other store envelope is reachable from the action, so gritos:ui is
+    // the only key the arming can ever touch.)
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'luna-cauta',
+      excerpt: 'hola',
+    })
+    // The persist write fired (every set does): the envelope stays
+    // sidebarCollapsed-only.
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+    useUiStore.getState().clearReply()
+    expect(useUiStore.getState().replyTarget).toBeNull()
+  })
+
   it('spec §8.1 documents the panic chain as a memory-only session seam (issue #394, task 3)', () => {
     // The docs mirror of this describe: §8.1's trailing-paragraph mold
     // (state that lives in NEITHER AppState NOR a persistence key) names

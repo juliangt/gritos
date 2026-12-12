@@ -143,6 +143,15 @@ export const pt: Translations = {
   // o par de avisos common.copied/common.copyFailed confirma o resultado.
   'common.copyMessage': 'Copiar a mensagem',
 
+  // Issue #388 (tarefa 2) — as ações de resposta: a ação da linha (botão da
+  // barra flutuante E entrada do menu de toque, o molde de
+  // common.reactionAdd: uma chave para ambas as superfícies), o nome
+  // acessível com contexto completo do chip de prévia do compositor (o chip
+  // só mostra o fragmento de texto simples truncado) e a ✕ do chip.
+  'common.replyAction': 'Responder',
+  'common.replyChipLabel': 'Respondendo a {nick}: {excerpt}',
+  'common.replyChipDismiss': 'Cancelar a resposta',
+
   'common.updateAvailable': 'Nova versão disponível',
   'common.updateReload': 'Recarregar',
   'common.updateToastDismiss': 'Descartar o aviso',
@@ -813,6 +822,15 @@ export const pt: Translations = {
   // nunca confirmada, nem erro nem perda.
   'chat.receiptUnconfirmed': 'não confirmada',
   'chat.receiptUnconfirmedAria': 'Enviada — ainda não confirmada',
+
+  // Issue #388 (tarefa 4) — a linha de citação de uma resposta (MessageItem,
+  // acima do corpo): `quoteGoTo` é o nome acessível e o tooltip do botão
+  // que salta para a mensagem original (só enquanto ela seguir na janela do
+  // feed), e `quoteUnavailable` é a linha honesta para uma resposta que
+  // perdeu o original E o seu excerto — em minúsculas, como a família das
+  // confirmações.
+  'chat.quoteGoTo': 'Ir para a mensagem respondida',
+  'chat.quoteUnavailable': 'a mensagem original já não está disponível',
 
   // -------------------------------------------------------------------------
   // feed — system lines, separators and empty states (RF-03/RF-06, §10.4).

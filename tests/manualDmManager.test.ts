@@ -612,3 +612,60 @@ describe('manual DM board (issue #300, task 3)', () => {
     expect(getManualDmBoardSnapshot(key)).toBeNull()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 4) — the separate manual seam takes the SAME three-field
+// reply opts as the room sendDm (extended identically): the engine stamps
+// the v4 header, the echo mirrors the fields, and the receive mirror lands
+// the peer's fields on the channel row.
+// ---------------------------------------------------------------------------
+
+describe('manual reply fields (issue #388, task 4)', () => {
+  it('sendManualDm stamps the fields on the wire envelope and mirrors the echo row', async () => {
+    const { key, side } = await connectThroughManager()
+
+    expect(
+      await sendManualDm(key, 'con cita', undefined, {
+        replyTo: 'id-original',
+        replyExcerpt: 'el texto original',
+        replyAuthor: 'luna-cauta',
+      }),
+    ).toBe(true)
+
+    const echo = useAppStore.getState().manualDms[key]?.messages[0]
+    expect(echo).toMatchObject({ authorId: 'self', text: 'con cita' })
+    expect(echo?.replyTo).toBe('id-original')
+    expect(echo?.replyExcerpt).toBe('el texto original')
+    expect(echo?.replyAuthor).toBe('luna-cauta')
+
+    await until(() => side.received.length > 0, 'peer never received the dm')
+    expect(side.received[0]?.envelope.replyTo).toBe('id-original')
+    expect(side.received[0]?.envelope.replyExcerpt).toBe('el texto original')
+    expect(side.received[0]?.envelope.replyAuthor).toBe('luna-cauta')
+  })
+
+  it('a peer dm carrying the reply fields lands them on the channel row (receive mirror)', async () => {
+    const { key, side } = await connectThroughManager()
+
+    const reply = await side.engine.sendDm('de vuelta', undefined, {
+      replyTo: 'id-original',
+      replyExcerpt: 'el texto original',
+      replyAuthor: 'zorro-b',
+    })
+    expect(reply.replyTo).toBe('id-original')
+    await until(
+      () =>
+        (useAppStore.getState().manualDms[key]?.messages ?? []).some(
+          (message) => message.text === 'de vuelta' && message.authorId === key,
+        ),
+      'reply never landed on the channel',
+    )
+
+    const row = useAppStore
+      .getState()
+      .manualDms[key]?.messages.find((message) => message.text === 'de vuelta')
+    expect(row?.replyTo).toBe('id-original')
+    expect(row?.replyExcerpt).toBe('el texto original')
+    expect(row?.replyAuthor).toBe('zorro-b')
+  })
+})
