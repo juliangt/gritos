@@ -945,6 +945,67 @@ export const pt: Translations = {
     'Sem sala compartilhada — conversa direta aberta por impressão digital através do canal global (ativação voluntária)',
 
   // -------------------------------------------------------------------------
+  // dm.qrVerify — o modal de verificação por QR em dois painéis (issue #392,
+  // tarefa 2): a checagem fora de banda em que ambos os lados mostram e
+  // escaneiam o código de contato do outro. A confiança é redigida no nível
+  // das divulgações de privacidade — a linha de processamento local é fixada
+  // verbatim em tests/qrVerifyModal.
+  // -------------------------------------------------------------------------
+
+  /** Nome acessível do diálogo E título visível — ambos nomeiam o par. */
+  'dm.qrVerify.dialogLabel': 'Verificar {nick} com um código QR',
+  /** Nome acessível do ✕ (Esc e o fundo são os outros fechamentos). */
+  'dm.qrVerify.closeAria': 'Fechar o diálogo de verificação',
+
+  // Painel «este é você»: meu QR de contato + a impressão digital espaçada
+  // como alternativa a olho nu.
+  'dm.qrVerify.showHeading': 'Este é você',
+  /** A nota do QR: qualquer app de câmera serve — não precisa do gritos. */
+  'dm.qrVerify.showNote':
+    'Qualquer app de câmera pode ler este código — a impressão digital abaixo é a mesma identidade, escrita para comparar a olho.',
+
+  // Painel «escaneie o dele»: câmera após gesto explícito e estados honestos.
+  'dm.qrVerify.scanHeading': 'Escaneie seu contato',
+  'dm.qrVerify.scanHint': 'Peça ao seu contato para abrir este mesmo diálogo e mostrar o código dele.',
+  /** O botão de gesto explícito — a câmera nunca inicia ao abrir. */
+  'dm.qrVerify.startButton': 'Iniciar câmera',
+  /** Estados em andamento do escaneamento (reticências, regra 6). */
+  'dm.qrVerify.startingNote': 'Iniciando a câmera…',
+  'dm.qrVerify.scanningNow': 'Procurando um código de contato do gritos…',
+  /** Nome acessível da pré-visualização ao vivo. */
+  'dm.qrVerify.videoLabel': 'Pré-visualização da câmera — aponte para o código QR do seu contato',
+  /** Um QR estranho (não gritos): calma, não terminal — a câmera continua. */
+  'dm.qrVerify.foreignNotice': 'Este QR não é um código de contato do gritos — aponte a câmera para o código do seu contato.',
+  /** Confiança (fixada verbatim nos três idiomas): processamento só local. */
+  'dm.qrVerify.localProcessingNote':
+    'A câmera funciona localmente — os quadros são decodificados neste dispositivo e nunca são enviados.',
+
+  // A correspondência: o sucesso segue visível até fechar (o fechamento
+  // automático é assunto do pai — o modal informa, o pai acende o ✓).
+  'dm.qrVerify.matchTitle': 'Verificada — a impressão digital corresponde',
+  'dm.qrVerify.matchNote':
+    'A impressão digital que você escaneou corresponde à fixada para esta conversa.',
+
+  // A divergência: tom de orientação da mudança de chave. Ambas as impressões
+  // digitais aparecem na forma espaçada; a promessa é que NADA foi alterado.
+  'dm.qrVerify.mismatchTitle': 'A impressão digital escaneada não corresponde',
+  'dm.qrVerify.mismatchExplain':
+    'Pode ser outra identidade ou uma tentativa de interceptação. Nada foi alterado: a impressão digital fixada para esta conversa continua como estava.',
+  'dm.qrVerify.scannedLabel': 'Escaneada',
+  'dm.qrVerify.pinnedLabel': 'Fixada',
+
+  // Estados de erro honestos — cada um uma linha visível no painel, nunca um
+  // alerta do navegador.
+  'dm.qrVerify.errorDenied':
+    'O acesso à câmera foi negado. Você pode permiti-lo nas configurações do site do seu navegador e tentar novamente.',
+  'dm.qrVerify.errorNoCamera':
+    'Nenhuma câmera foi encontrada neste dispositivo. Você ainda pode verificar comparando as impressões digitais a olho.',
+  'dm.qrVerify.errorUnavailable':
+    'O escaneamento não está disponível neste dispositivo: o decodificador QR não está funcionando. Você ainda pode verificar comparando as impressões digitais a olho.',
+  'dm.qrVerify.errorCameraFailed':
+    'Não foi possível iniciar a câmera. Feche outros apps que possam estar usando a câmera e tente novamente.',
+
+  // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form.
   // -------------------------------------------------------------------------

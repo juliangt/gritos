@@ -1379,6 +1379,63 @@ export const en = {
     'No shared room — direct conversation opened by fingerprint through the global channel (opt-in)',
 
   // -------------------------------------------------------------------------
+  // dm.qrVerify — the two-pane QR verify modal (issue #392, task 2): the
+  // out-of-band fingerprint check where both sides show and scan each
+  // other's contact code. Trust copy lives at the privacy-disclosure bar —
+  // the local-processing line is pinned verbatim in tests/qrVerifyModal.
+  // -------------------------------------------------------------------------
+
+  /** The dialog's accessible name AND visible title — both name the peer. */
+  'dm.qrVerify.dialogLabel': 'Verify {nick} with a QR code',
+  /** The ✕ button's accessible name (Esc/backdrop are the other close paths). */
+  'dm.qrVerify.closeAria': 'Close the verification dialog',
+
+  // The "this is you" pane: my contact QR + the spaced analog fallback.
+  'dm.qrVerify.showHeading': 'This is you',
+  /** The QR-reading note: any camera app works — no gritos install needed. */
+  'dm.qrVerify.showNote':
+    'Any camera app can read this code — the fingerprint below spells out the same identity.',
+
+  // The "scan theirs" pane: gesture-gated camera + the honest states.
+  'dm.qrVerify.scanHeading': 'Scan your contact',
+  'dm.qrVerify.scanHint': 'Ask your contact to open this same dialog and show you their code.',
+  /** The explicit gesture button — the camera never auto-starts on open. */
+  'dm.qrVerify.startButton': 'Start camera',
+  /** In-progress states of the scan (ellipsis per copy rule 6). */
+  'dm.qrVerify.startingNote': 'Starting the camera…',
+  'dm.qrVerify.scanningNow': 'Looking for a gritos contact code…',
+  /** Accessible name of the live preview. */
+  'dm.qrVerify.videoLabel': 'Camera preview — point it at your contact’s QR code',
+  /** A foreign (non-Gritos) QR: calm, non-terminal — the camera keeps running. */
+  'dm.qrVerify.foreignNotice': 'This QR is not a gritos contact code — point the camera at your contact’s code.',
+  /** Trust copy (pinned verbatim in all three locales): local processing only. */
+  'dm.qrVerify.localProcessingNote':
+    'The camera runs locally — frames are decoded on this device and never sent.',
+
+  // The match: success stays visible until dismissed (auto-dismissal is the
+  // parent's business — the modal reports, the parent lights the ✓).
+  'dm.qrVerify.matchTitle': 'Verified — the fingerprint matches',
+  'dm.qrVerify.matchNote': 'The fingerprint you scanned matches the one pinned for this conversation.',
+
+  // The mismatch: the key-changed guidance tone. Both fingerprints render in
+  // the spaced display form; the promise is that NOTHING was changed.
+  'dm.qrVerify.mismatchTitle': 'The scanned fingerprint does not match',
+  'dm.qrVerify.mismatchExplain':
+    'This can be a different identity — or an interception attempt. Nothing was changed: the fingerprint pinned for this conversation stays as it was.',
+  'dm.qrVerify.scannedLabel': 'Scanned',
+  'dm.qrVerify.pinnedLabel': 'Pinned',
+
+  // Honest error states — each a visible scan-pane line, never a browser alert.
+  'dm.qrVerify.errorDenied':
+    'Camera access was denied. You can allow it in your browser’s site settings and try again.',
+  'dm.qrVerify.errorNoCamera':
+    'No camera was found on this device. You can still verify by comparing the fingerprints by eye.',
+  'dm.qrVerify.errorUnavailable':
+    'Scanning is unavailable on this device: the QR decoder is not working. You can still verify by comparing the fingerprints by eye.',
+  'dm.qrVerify.errorCameraFailed':
+    'The camera could not be started. Close other apps that may be using it and try again.',
+
+  // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------

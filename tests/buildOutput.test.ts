@@ -258,6 +258,19 @@ const nodeProcess = (
   }
 ).process
 
+/**
+ * Issue #392 (task 1) — the ONE reviewed dynamic import of the whole app:
+ * src/lib/qrScan.ts lazily loads the jsqr QR decoder so it never rides the
+ * initial bundle. CSP review conclusion, recorded here so the tripwire
+ * stays armed for everything else: the split chunk is a same-origin script
+ * fetch governed by script-src 'self' (no meta change needed), and the
+ * offline shell already covers it — the SW precache list (gritosSwManifest)
+ * includes every emitted chunk. A SECOND dynamic import anywhere else must
+ * repeat this review and grow this allow-list deliberately. The
+ * jsqr lazy-load pin below (issue #392, task 2) keys on this same set.
+ */
+const dynamicImportAllowlist = new Set(['lib/qrScan.ts'])
+
 // Shared with the issue #104 phase-2 block below: the sw.js emitted by the
 // in-memory build, for the deterministic-version comparison against the
 // dist build (identical build inputs must inject an identical version).
@@ -1113,16 +1126,9 @@ describe('PWA manifest, icons + service worker (issue #104)', () => {
     // pattern for the one REVIEWED allow-list entry below.
     const forbiddenMinusDynamicImport =
       /\bnew\s+(?:WebSocket|SharedWorker|Worker|EventSource)\b|\bXMLHttpRequest\b|\bsendBeacon\s*\(|\bfetch\s*\(/
-    // Issue #392 (task 1) — the ONE reviewed dynamic import:
-    // src/lib/qrScan.ts lazily loads the jsqr QR decoder so it never rides
-    // the initial bundle. CSP review conclusion, recorded here so the
-    // tripwire stays armed for everything else: the split chunk is a
-    // same-origin script fetch governed by script-src 'self' (no meta
-    // change needed), and the offline shell already covers it — the SW
-    // precache list (gritosSwManifest) includes every emitted chunk. A
-    // SECOND dynamic import anywhere else must repeat this review and grow
-    // this allow-list deliberately.
-    const dynamicImportAllowlist = new Set(['lib/qrScan.ts'])
+    // Issue #392 (task 1) — the allow-list above is the single reviewed
+    // entry; the jsqr lazy-load pin below keeps the decoder itself behind
+    // that one dynamic import.
     for (const entry of files) {
       const parent = entry.parentPath.slice(srcPath.length + 1)
       const relative = parent === '' ? entry.name : `${parent}/${entry.name}`
@@ -1407,5 +1413,80 @@ describe('build stamp bake (issue #384)', () => {
     expect(info.commit, 'git rev-parse must yield the full sha in the repo checkout').toMatch(
       /^[0-9a-f]{40}$/,
     )
+  })
+})
+
+/**
+ * Issue #392 (task 2) — the jsqr lazy-load pin. Task 1 put the ~250 KB QR
+ * decoder behind the app's ONE dynamic import (`lib/qrScan.ts`, the single
+ * CSP allow-list entry above), so BarcodeDetector browsers never download
+ * it and everyone else code-splits it into its own chunk. A static import
+ * anywhere would silently undo both properties: the decoder would ride the
+ * initial bundle again and the CSP audit's reviewed exception would no
+ * longer describe reality. Source-level scan (the same mold as the CSP
+ * audit above): no file in src/ may reference the `jsqr` module specifier
+ * except qrScan's single dynamic `import('jsqr')`.
+ */
+describe('jsqr lazy-load pin (issue #392, task 2)', () => {
+  /** All src/ source files, walked once, with their read contents. */
+  async function readSourceTree(): Promise<Map<string, string>> {
+    const srcPath = decodeURIComponent(new URL('../src/', import.meta.url).pathname).replace(
+      /\/$/,
+      '',
+    )
+    const files = (await readdir(srcPath, { recursive: true, withFileTypes: true })).filter(
+      (entry) => entry.isFile() && /\.(ts|tsx|css)$/.test(entry.name),
+    )
+    expect(files.length, 'the scan must have walked the real source tree').toBeGreaterThan(20)
+    const sources = new Map<string, string>()
+    for (const entry of files) {
+      const parent = entry.parentPath.slice(srcPath.length + 1)
+      const relative = parent === '' ? entry.name : `${parent}/${entry.name}`
+      sources.set(relative, await readFile(`${srcPath}/${relative}`, 'utf8'))
+    }
+    return sources
+  }
+
+  it('keeps the CSP dynamic-import allow-list single-entry: only lib/qrScan.ts', () => {
+    expect(dynamicImportAllowlist.size, 'a second entry needs its own CSP review (see above)').toBe(
+      1,
+    )
+    expect(dynamicImportAllowlist.has('lib/qrScan.ts')).toBe(true)
+  })
+
+  it('references the jsqr module ONLY through the one dynamic import in lib/qrScan.ts', async () => {
+    const sources = await readSourceTree()
+    // A STATIC module import in any form — `from 'jsqr'` (named/re-export)
+    // or a side-effect `import 'jsqr'` — would pull the decoder into the
+    // importing chunk at build time.
+    const staticImport = /\bfrom\s+['"]jsqr['"]|\bimport\s+['"]jsqr['"]/
+    // A dynamic import call anywhere: the paren form qrScan's loader uses
+    // (its `typeof import('jsqr')` type reading matches too, and lives in
+    // the same file — data strings like the license catalog's
+    // `name: 'jsqr'` never match either shape).
+    const dynamicForm = /import\s*\(\s*['"]jsqr['"]\s*\)/
+    const staticHits: string[] = []
+    const dynamicFiles: string[] = []
+    for (const [relative, source] of sources) {
+      if (staticImport.test(source)) staticHits.push(relative)
+      if (dynamicForm.test(source)) dynamicFiles.push(relative)
+    }
+    expect(
+      staticHits,
+      'jsqr must never be statically imported (the lazy chunk would ride the bundle)',
+    ).toEqual([])
+    expect(
+      dynamicFiles,
+      'the dynamic jsqr load path stays in exactly one file (issue #392, task 1)',
+    ).toEqual(['lib/qrScan.ts'])
+    // And qrScan carries exactly ONE runtime dynamic import — the cached
+    // lazy loader, not per-call re-imports. (The `typeof import('jsqr')`
+    // type annotation quotes the specifier too, but it is erased at compile
+    // time and loads nothing; the awaited call is what ships.)
+    const qrScan = sources.get('lib/qrScan.ts') ?? ''
+    expect(
+      [...qrScan.matchAll(/\bawait\s+import\s*\(\s*['"]jsqr['"]\s*\)/g)],
+      'the runtime lazy load stays a single call site',
+    ).toHaveLength(1)
   })
 })

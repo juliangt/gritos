@@ -1053,6 +1053,67 @@ export const es: Translations = {
     'Sin sala compartida — conversación directa abierta por huella a través del canal global (activación voluntaria)',
 
   // -------------------------------------------------------------------------
+  // dm.qrVerify — el modal de verificación por QR en dos paneles (issue
+  // #392, tarea 2): la comprobación fuera de banda donde ambos lados muestran
+  // y escanean el código de contacto del otro. La confianza se redacta al
+  // nivel de las revelaciones de privacidad — la línea de proceso local se
+  // fija verbatim en tests/qrVerifyModal.
+  // -------------------------------------------------------------------------
+
+  /** Nombre accesible del diálogo Y título visible — ambos nombran al par. */
+  'dm.qrVerify.dialogLabel': 'Verificar a {nick} con un código QR',
+  /** Nombre accesible de la ✕ (Esc y el fondo son los otros cierres). */
+  'dm.qrVerify.closeAria': 'Cerrar el diálogo de verificación',
+
+  // Panel «este eres tú»: mi QR de contacto + la huella espaciada como
+  // alternativa a la vista.
+  'dm.qrVerify.showHeading': 'Este eres tú',
+  /** La nota del QR: cualquier app de cámara sirve — no hace falta gritos. */
+  'dm.qrVerify.showNote':
+    'Cualquier app de cámara puede leer este código — la huella de abajo es la misma identidad, escrita para compararla a la vista.',
+
+  // Panel «escanea el suyo»: cámara tras gesto explícito y estados honestos.
+  'dm.qrVerify.scanHeading': 'Escanea a tu contacto',
+  'dm.qrVerify.scanHint': 'Pide a tu contacto que abra este mismo diálogo y te muestre su código.',
+  /** El botón de gesto explícito — la cámara nunca arranca al abrir. */
+  'dm.qrVerify.startButton': 'Iniciar cámara',
+  /** Estados en curso del escaneo (puntos suspensivos, regla 6). */
+  'dm.qrVerify.startingNote': 'Iniciando la cámara…',
+  'dm.qrVerify.scanningNow': 'Buscando un código de contacto de gritos…',
+  /** Nombre accesible de la vista previa en vivo. */
+  'dm.qrVerify.videoLabel': 'Vista previa de la cámara — apúntala al código QR de tu contacto',
+  /** Un QR ajeno (no gritos): tranquila, no terminal — la cámara sigue. */
+  'dm.qrVerify.foreignNotice': 'Este QR no es un código de contacto de gritos — apunta la cámara al código de tu contacto.',
+  /** Confianza (fijada verbatim en las tres lenguas): proceso solo local. */
+  'dm.qrVerify.localProcessingNote':
+    'La cámara funciona en local — los fotogramas se decodifican en este dispositivo y nunca se envían.',
+
+  // La coincidencia: el éxito sigue visible hasta cerrar (el cierre
+  // automático es asunto del padre — el modal informa, el padre enciende ✓).
+  'dm.qrVerify.matchTitle': 'Verificada — la huella coincide',
+  'dm.qrVerify.matchNote':
+    'La huella que escaneaste coincide con la fijada para esta conversación.',
+
+  // La discrepancia: tono de guía del cambio de clave. Ambas huellas se
+  // muestran en la forma espaciada; la promesa es que NADA se cambió.
+  'dm.qrVerify.mismatchTitle': 'La huella escaneada no coincide',
+  'dm.qrVerify.mismatchExplain':
+    'Puede ser otra identidad o un intento de interceptación. No se cambió nada: la huella fijada para esta conversación sigue como estaba.',
+  'dm.qrVerify.scannedLabel': 'Escaneada',
+  'dm.qrVerify.pinnedLabel': 'Fijada',
+
+  // Estados de error honestos — cada uno una línea visible en el panel, jamás
+  // una alerta del navegador.
+  'dm.qrVerify.errorDenied':
+    'Se denegó el acceso a la cámara. Puedes permitirlo en la configuración del sitio de tu navegador y volver a intentarlo.',
+  'dm.qrVerify.errorNoCamera':
+    'No se encontró ninguna cámara en este dispositivo. Aun así puedes verificar comparando las huellas a la vista.',
+  'dm.qrVerify.errorUnavailable':
+    'El escaneo no está disponible en este dispositivo: el decodificador QR no funciona. Aun así puedes verificar comparando las huellas a la vista.',
+  'dm.qrVerify.errorCameraFailed':
+    'No se pudo iniciar la cámara. Cierra otras apps que puedan estar usándola y vuelve a intentarlo.',
+
+  // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------
