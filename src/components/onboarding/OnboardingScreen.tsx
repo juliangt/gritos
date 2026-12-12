@@ -99,7 +99,9 @@ const ENTER_FORM_ID = 'onboarding-enter-form'
  *   R3 — one draw per screen: the field arrives written with the shared
  *   lobby default (issue #292 review — today's destination, visible) and
  *   only the inline die redraws it;
- *   R4 — an empty (or whitespace) name is today's behavior byte-for-byte,
+ *   R4 — the "no choice" rule keys on the pickers, not the name alone
+ *   (issue #396): a fully untouched section (default lobby draft AND
+ *   Public AND an empty password) is day-one behavior byte-for-byte,
  *   while an invalid name blocks Enter with the join popover's inline
  *   error, the same discipline as the nickname check;
  *   R5 — Enter joins the chosen room and focuses it INSTEAD of the
@@ -247,17 +249,30 @@ export function OnboardingScreen() {
     // rendered, so the drafts hold their initial values).
     let chosenRoom: { name: string; password?: string; sealed?: boolean } | null = null
     if (linkedRoom === null) {
-      // R4 + review — the UNTOUCHED default (an empty field, or the lobby
-      // name the field arrives written with) = today's behavior
-      // byte-for-byte: no room branch at all, lobby per `autoJoinLobby`,
-      // nothing flipped — writing `lobby` in the field must not turn the
-      // default first visit into a "choice".
+      // R4 + review, corrected by issue #396 — the "no choice" rule keys on
+      // the PICKERS, not the name alone: a mode pick (Private/Sealed) or a
+      // typed password IS a choice even when the name is left as the default
+      // draft (or emptied). The old name-only guard silently discarded such
+      // a pick on the prefilled `lobby` — the branch never ran, the
+      // mode/password evaporated (the empty-secret refusal included) and
+      // Enter fell through to a PUBLIC lobby join. Day-one behavior survives
+      // ONLY for the fully untouched section (default draft AND Public AND
+      // empty password): no room branch at all, lobby per `autoJoinLobby`,
+      // nothing flipped.
       const trimmedRoom = roomName.trim()
-      if (trimmedRoom !== '' && !isDefaultRoomDraft(roomName)) {
-        // RF-02 normalization (trim → lowercase → whitespace runs '-'),
-        // then the manager's own pattern; an invalid name blocks Enter
-        // with the join popover's inline error.
-        const normalizedRoom = trimmedRoom.toLowerCase().replace(/\s+/g, '-')
+      const typedName = trimmedRoom !== '' && !isDefaultRoomDraft(roomName)
+      if (roomMode !== 'public' || roomPassword !== '' || typedName) {
+        // RF-02 normalization (trim → lowercase → whitespace runs '-') for
+        // a user-typed name; a choice made on the default draft (or on an
+        // emptied field, issue #396) resolves to the normalized DEFAULT name
+        // itself (`DEFAULT_ROOM_NAME` is already normalized — same
+        // normalization, so the swarm id matches the public lobby's).
+        const normalizedRoom = typedName
+          ? trimmedRoom.toLowerCase().replace(/\s+/g, '-')
+          : DEFAULT_ROOM_NAME
+        // The manager's own pattern; an invalid name blocks Enter
+        // with the join popover's inline error (the default name passes
+        // it by construction).
         if (!ROOM_NAME_PATTERN.test(normalizedRoom)) {
           setRoomError(t('settings.invalidRoomName'))
           return
@@ -266,6 +281,9 @@ export function OnboardingScreen() {
         // issue #294 task 8: Sealed the §9.7 passphrase room) require a
         // non-empty secret: the empty-passphrase refusal reuses the
         // popover's exact inline error — no join, no half-entered state.
+        // Issue #396 — this now fires for a secret mode on the default
+        // draft too (it previously sat behind the name-only guard and
+        // never ran there).
         if (roomMode !== 'public' && roomPassword === '') {
           setRoomError(t('settings.emptyRoomPassword'))
           return
@@ -276,7 +294,8 @@ export function OnboardingScreen() {
         // the chosen room from being joined alongside `#lobby` now and on
         // every later visit (R6). No new settings field, no ChatLayout
         // change, and the password never persists (R8; #31 keeps private
-        // AND sealed names out of Recents — the manager's purge).
+        // AND sealed names out of Recents — the manager's purge). Issue
+        // #396 — a pick on the default draft flips it like any choice.
         chosenRoom = {
           name: normalizedRoom,
           password: roomMode === 'public' ? undefined : roomPassword,
