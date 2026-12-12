@@ -6,6 +6,8 @@ import {
   hangupCall,
   onCallChange,
   placeCall,
+  startScreenShare,
+  stopScreenShare,
   toggleCamera,
   toggleMicrophone,
   type CallEngineSnapshot,
@@ -34,6 +36,12 @@ import type { CallDeclineReason, CallMedia } from '../lib/p2p/call'
  * Promise<boolean>` (the mid-call upgrade is async, the plain flip is not)
  * into one awaited boolean.
  *
+ * Issue #395 (task 3) adds the screen-share pair in the same mold:
+ * `startScreenShare` resolves with the honest capture outcome (false on a
+ * denied/failed capture — nothing attached, the caller's button just
+ * returns to rest), `stopScreenShare` stays the engine's idempotent sync
+ * boolean (false when nothing is shared).
+ *
  * No timers here on purpose: the only cadence the UI needs is the active
  * call's duration ticker, which lives in the CallBar (a 1 s interval armed
  * ONLY while a call is active — never a global clock).
@@ -57,6 +65,13 @@ export interface UseCallApi {
   toggleCamera(peerId: string): Promise<boolean>
   /** The microphone flip twin. */
   toggleMicrophone(peerId: string): boolean
+  /** The screen-share start (issue #395): the gesture-time display capture,
+   * resolved with the honest outcome — false on a denied/failed capture
+   * (nothing attached, nothing sent). */
+  startScreenShare(peerId: string): Promise<boolean>
+  /** The screen-share stop twin: the engine's idempotent boolean (false
+   * only when nothing was shared). */
+  stopScreenShare(peerId: string): boolean
 }
 
 export function useCall(): UseCallApi {
@@ -82,6 +97,8 @@ export function useCall(): UseCallApi {
     [],
   )
   const mic = useCallback((peerId: string) => toggleMicrophone(peerId), [])
+  const screenStart = useCallback((peerId: string) => startScreenShare(peerId), [])
+  const screenStop = useCallback((peerId: string) => stopScreenShare(peerId), [])
 
   // ONE api object per mount: consumers can safely put the wrappers in
   // effect deps without re-subscribing storms.
@@ -94,8 +111,10 @@ export function useCall(): UseCallApi {
       hangup,
       toggleCamera: camera,
       toggleMicrophone: mic,
+      startScreenShare: screenStart,
+      stopScreenShare: screenStop,
     }),
-    [snapshot, place, accept, decline, hangup, camera, mic],
+    [snapshot, place, accept, decline, hangup, camera, mic, screenStart, screenStop],
   )
 }
 

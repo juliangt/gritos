@@ -1844,6 +1844,17 @@ export const es: Translations = {
   'call.expand': 'Ampliar la llamada',
   'call.expandVideo': 'Ver video',
   'call.collapse': 'Reducir la llamada',
+  /** El control de compartir pantalla (número 395): la etiqueta de inicio
+   * se muestra mientras no hay nada compartido; en cuanto la compartición
+   * está activa el control pasa a ser el Stop destacado y la línea honesta
+   * se muestra a su lado — EN VIVO y saliente, nada se graba (el estado
+   * siempre es visible, CA4). */
+  'call.screenShare.start': 'Compartir pantalla',
+  'call.screenShare.stop': 'Dejar de compartir',
+  'call.screenShare.live': 'Estás compartiendo tu pantalla — tu par la ve en vivo; no se graba nada.',
+  /** El marcador de la pantalla compartida por el par (una región activa
+   * sr-only en la vista ampliada; {nick} es el nombre del par). */
+  'call.screenShare.peerLive': '{nick} está compartiendo su pantalla',
   /** Líneas de estado de la barra de llamada ({nick} es el nombre del par). */
   'call.state.ringingOut': 'Llamando…',
   'call.state.connecting': 'Conectando…',
@@ -1897,6 +1908,11 @@ export const es: Translations = {
   'call.aria.videoCall': 'Hacer una videollamada a {nick}',
   'call.aria.mic': 'Alternar el micrófono',
   'call.aria.camera': 'Alternar la cámara',
+  /** Las pistas de acción del control de compartir pantalla (el patrón de
+   * la fila: el title nombra la ACCIÓN — una por estado, iniciar y
+   * detener). */
+  'call.aria.screenShare': 'Compartir tu pantalla',
+  'call.aria.screenShareStop': 'Dejar de compartir tu pantalla',
   /** El nombre accesible del chip de volver a la llamada (número 327;
    * {nick} es el nombre del par — el recurso «desconocido» se muestra
    * cuando ninguna vía resuelve uno, nunca un nombre inventado). */

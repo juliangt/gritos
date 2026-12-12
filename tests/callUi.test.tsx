@@ -7,6 +7,7 @@ import { ChatLayout } from '../src/components/chat/ChatLayout'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import { InboundCallCard } from '../src/components/call/InboundCallCard'
 import { CallBar } from '../src/components/call/CallBar'
+import { CallControls } from '../src/components/call/CallControls'
 import { CallOverlay } from '../src/components/call/CallOverlay'
 import * as manager from '../src/lib/p2p/roomManager'
 import type { CallEngineSnapshot } from '../src/lib/p2p/roomManager'
@@ -77,6 +78,8 @@ vi.mock('../src/lib/p2p/roomManager', async (importOriginal) => {
     hangupCall: vi.fn(),
     toggleCamera: vi.fn(async () => true),
     toggleMicrophone: vi.fn(() => true),
+    startScreenShare: vi.fn(async () => true),
+    stopScreenShare: vi.fn(() => true),
     getCallSnapshot: vi.fn(),
     onCallChange: vi.fn(() => () => {}),
   }
@@ -101,6 +104,8 @@ const declineCall = vi.mocked(manager.declineCall)
 const hangupCall = vi.mocked(manager.hangupCall)
 const toggleCamera = vi.mocked(manager.toggleCamera)
 const toggleMicrophone = vi.mocked(manager.toggleMicrophone)
+const startScreenShare = vi.mocked(manager.startScreenShare)
+const stopScreenShare = vi.mocked(manager.stopScreenShare)
 const getCallSnapshot = vi.mocked(manager.getCallSnapshot)
 
 const IDENTITY: Identity = {
@@ -222,6 +227,8 @@ beforeEach(() => {
   })
   placeCall.mockResolvedValue({ ok: true })
   acceptCall.mockResolvedValue(true)
+  startScreenShare.mockResolvedValue(true)
+  stopScreenShare.mockReturnValue(true)
   signalDmTransportMock.mockReturnValue(null)
   getSignalPresenceMock.mockReturnValue([])
 })
@@ -617,6 +624,41 @@ describe('CallBar (issue #320, task 4)', () => {
     expect(screen.getByRole('button', { name: 'Turn camera off' })).toBeInTheDocument()
   })
 
+  it('wires the share control through the engine seams (issue #395): start idle, stop while sharing', async () => {
+    seedRoomDm()
+    currentSnapshot = activeSnapshot()
+    render(<CallBar peerId="peer-9" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Share screen' }))
+    await act(async () => {})
+    expect(startScreenShare).toHaveBeenCalledWith('peer-9')
+
+    // A live share flips the SAME row control to the prominent stop and
+    // renders the honest live one-liner; the stop still routes through the
+    // one seam to the engine's stop.
+    cleanup()
+    currentSnapshot = activeSnapshot({
+      media: {
+        'peer-9': {
+          local: fakeStream(['audio', 'video']),
+          remote: null,
+          localScreen: fakeStream(['video']),
+          screenSharing: true,
+          remoteScreen: null,
+        },
+      },
+    })
+    render(<CallBar peerId="peer-9" />)
+    expect(
+      screen.getByText(
+        'You are sharing your screen — visible live to your peer; nothing is recorded.',
+      ),
+    ).toBeInTheDocument()
+    const stop = screen.getByRole('button', { name: 'Stop sharing' })
+    expect(stop).toHaveClass('bg-danger')
+    fireEvent.click(stop)
+    expect(stopScreenShare).toHaveBeenCalledWith('peer-9')
+  })
+
   it.each([
     ['hung-up', 'Call ended · 01:05'],
     ['declined', 'Call declined'],
@@ -737,6 +779,92 @@ describe('the bar expand control (issue #333, task 2)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// CallControls — the share control, the live indicator and the stop (issue #395)
+// ---------------------------------------------------------------------------
+
+describe('CallControls screen share (issue #395, task 3)', () => {
+  /** The row's stub seams — the share stub is the ONE toggle prop. */
+  function controlStubs() {
+    return {
+      onToggleMicrophone: vi.fn((_peerId: string) => true),
+      onToggleCamera: vi.fn((_peerId: string) => Promise.resolve(true)),
+      onToggleScreenShare: vi.fn((_peerId: string) => Promise.resolve(true)),
+      onHangup: vi.fn((_peerId: string) => true),
+    }
+  }
+
+  /** A live-call snapshot whose peer media row reads exactly `sharing`. */
+  function controlsSnapshot(sharing: boolean): CallEngineSnapshot {
+    return snapshotWith({
+      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9' }) },
+      livePeerId: 'peer-9',
+      micEnabled: true,
+      cameraEnabled: true,
+      media: {
+        'peer-9': {
+          local: fakeStream(['audio', 'video']),
+          remote: fakeStream(['audio', 'video']),
+          localScreen: sharing ? fakeStream(['video']) : null,
+          screenSharing: sharing,
+          remoteScreen: null,
+        },
+      },
+    })
+  }
+
+  it('renders the Share control while idle; the click invokes the one toggle seam', () => {
+    const props = controlStubs()
+    render(<CallControls peerId="peer-9" snapshot={controlsSnapshot(false)} {...props} />)
+    const share = screen.getByRole('button', { name: 'Share screen' })
+    // The visible text IS the accessible name (the row's documented
+    // pattern — no aria-label override); the title names the ACTION and
+    // the styling is the camera toggle's secondary.
+    expect(share).not.toHaveAttribute('aria-label')
+    expect(share).toHaveAttribute('title', 'Share your screen')
+    expect(share).toHaveClass('border', 'bg-surface')
+    expect(share).toHaveClass('min-h-10') // the row's ACTION_AREA hit floor
+    fireEvent.click(share)
+    expect(props.onToggleScreenShare).toHaveBeenCalledWith('peer-9')
+    // No live state anywhere while idle.
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('while sharing: the prominent Stop replaces it and the honest live indicator renders', () => {
+    const props = controlStubs()
+    render(<CallControls peerId="peer-9" snapshot={controlsSnapshot(true)} {...props} />)
+    expect(screen.queryByRole('button', { name: 'Share screen' })).not.toBeInTheDocument()
+    const stop = screen.getByRole('button', { name: 'Stop sharing' })
+    expect(stop).not.toHaveAttribute('aria-label')
+    expect(stop).toHaveAttribute('title', 'Stop sharing your screen')
+    // Prominent: the danger fill (the hang-up's house styling) — the row's
+    // one out-of-secondary voice for the state that must stay visible.
+    expect(stop).toHaveClass('bg-danger', 'font-semibold')
+    // The honest live one-liner — LIVE, OUTBOUND, nothing recorded — as a
+    // live region, always visible while the share runs (AC4).
+    const live = screen.getByText(
+      'You are sharing your screen — visible live to your peer; nothing is recorded.',
+    )
+    expect(live).toHaveAttribute('role', 'status')
+    // The stop rides the SAME one seam.
+    fireEvent.click(stop)
+    expect(props.onToggleScreenShare).toHaveBeenCalledWith('peer-9')
+  })
+
+  it('a denied capture resolves false and the control just returns to rest (D17 mold)', async () => {
+    const props = controlStubs()
+    props.onToggleScreenShare.mockResolvedValue(false)
+    render(<CallControls peerId="peer-9" snapshot={controlsSnapshot(false)} {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Share screen' }))
+    await act(async () => {})
+    // Still the start affordance — no error modal, no live state: the
+    // engine's honest false is the whole story.
+    expect(screen.getByRole('button', { name: 'Share screen' })).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
 // CallOverlay — the expanded view
 // ---------------------------------------------------------------------------
 
@@ -848,6 +976,101 @@ describe('CallOverlay (issue #320, task 4)', () => {
     // Only the local PiP video renders; the audio leg remains.
     expect(videos).toHaveLength(1)
     expect(dialog.querySelector('audio')).not.toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// CallOverlay screen-forward layout (issue #395, task 3)
+// ---------------------------------------------------------------------------
+
+describe('CallOverlay screen-forward layout (issue #395, task 3)', () => {
+  /** Renders the overlay opened, with the peer's media row as given. */
+  function renderOverlay(mediaRow: CallEngineSnapshot['media'][string]) {
+    seedRoomDm()
+    currentSnapshot = snapshotWith({
+      sessions: { 'peer-9': sessionWith({ peerId: 'peer-9' }) },
+      livePeerId: 'peer-9',
+      micEnabled: true,
+      cameraEnabled: true,
+      media: { 'peer-9': mediaRow },
+      quality: { 'peer-9': activeQuality('high') },
+    })
+    useUiStore.setState({ callOverlayOpen: true })
+    render(<CallOverlay />)
+  }
+
+  it('binds the peer screen to the MAIN video, demotes the camera to the thumbnail and keeps the PiP', () => {
+    const local = fakeStream(['audio', 'video'])
+    const remote = fakeStream(['audio', 'video'])
+    const peerScreen = fakeStream(['video'])
+    renderOverlay({
+      local,
+      remote,
+      localScreen: null,
+      screenSharing: false,
+      remoteScreen: peerScreen,
+    })
+    const dialog = screen.getByRole('dialog', { name: 'Call with zorro-bravo, active' })
+    const videos = dialog.querySelectorAll('video')
+    expect(videos).toHaveLength(3)
+    // MAIN = the thing being looked at (the peer's screen)…
+    expect(videos[0]?.srcObject).toBe(peerScreen)
+    // …the camera steps down to the corner thumbnail (the PiP's mold)…
+    expect(videos[1]?.srcObject).toBe(remote)
+    // …and the local PiP stays on the local camera.
+    expect(videos[2]?.srcObject).toBe(local)
+    // The audio leg is unchanged: still the remote stream.
+    expect(dialog.querySelector('audio')?.srcObject).toBe(remote)
+    // The honest viewer-side marker — the videos are decorative, so the
+    // state renders as an sr-only live region.
+    expect(screen.getByText('zorro-bravo is sharing their screen')).toHaveAttribute(
+      'role',
+      'status',
+    )
+  })
+
+  it('while the LOCAL side shares, the PiP binds the local screen and the stop routes to the engine', () => {
+    const local = fakeStream(['audio', 'video'])
+    const localScreen = fakeStream(['video'])
+    const remote = fakeStream(['audio', 'video'])
+    renderOverlay({
+      local,
+      remote,
+      localScreen,
+      screenSharing: true,
+      remoteScreen: null,
+    })
+    const dialog = screen.getByRole('dialog')
+    const videos = dialog.querySelectorAll('video')
+    expect(videos).toHaveLength(2)
+    // Main stays the peer's camera (they share nothing)…
+    expect(videos[0]?.srcObject).toBe(remote)
+    // …the PiP turns honest: this is what the peer sees.
+    expect(videos[1]?.srcObject).toBe(localScreen)
+    // The viewer-side marker is the PEER's state only — the local share's
+    // state lives in the control row's indicator.
+    expect(screen.queryByText('zorro-bravo is sharing their screen')).not.toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'You are sharing your screen — visible live to your peer; nothing is recorded.',
+      ),
+    ).toBeInTheDocument()
+    // The overlay's own toggle wiring: the stop hits the engine seam.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop sharing' }))
+    expect(stopScreenShare).toHaveBeenCalledWith('peer-9')
+  })
+
+  it('with neither screen live, the bindings are exactly the pre-share ones', () => {
+    const local = fakeStream(['audio', 'video'])
+    const remote = fakeStream(['audio', 'video'])
+    renderOverlay({ local, remote, localScreen: null, screenSharing: false, remoteScreen: null })
+    const dialog = screen.getByRole('dialog')
+    const videos = dialog.querySelectorAll('video')
+    expect(videos).toHaveLength(2)
+    expect(videos[0]?.srcObject).toBe(remote)
+    expect(videos[1]?.srcObject).toBe(local)
+    expect(dialog.querySelector('audio')?.srcObject).toBe(remote)
+    expect(screen.queryByText(/is sharing/)).not.toBeInTheDocument()
   })
 })
 

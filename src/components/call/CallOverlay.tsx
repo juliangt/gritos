@@ -48,10 +48,21 @@ import { resolveCallPeerIdentity } from './callPeer'
  * opener handoff; the expand button focuses itself before opening, so the
  * return is deterministic). The dialog's accessible name carries the
  * active-call state ("Call with @nick, active").
+ *
+ * Screen-forward layout (issue #395, task 3): while the peer's screen is
+ * live the MAIN video binds the screen stream — that is the thing being
+ * looked at — and the peer's camera steps down to a corner thumbnail (the
+ * local PiP's mold, the opposite corner). When the LOCAL side is sharing,
+ * the local PiP binds the local screen stream instead of the camera (the
+ * honest "this is what they see"; the share state itself is the control
+ * row's indicator). With neither stream live the layout is exactly the
+ * pre-share one. The videos stay decorative: the viewer-side state renders
+ * as an sr-only live region ("{nick} is sharing their screen").
  */
 export function CallOverlay() {
   const t = useT()
-  const { snapshot, toggleMicrophone, toggleCamera, hangup } = useCall()
+  const { snapshot, toggleMicrophone, toggleCamera, hangup, startScreenShare, stopScreenShare } =
+    useCall()
   const open = useUiStore((state) => state.callOverlayOpen)
   const openOverlay = useUiStore((state) => state.openCallOverlay)
   const closeOverlay = useUiStore((state) => state.closeCallOverlay)
@@ -95,24 +106,36 @@ export function CallOverlay() {
   }, [session, openOverlay])
 
   // The remote video renders only when the remote stream truly carries
-  // video — an honest omission, never an empty player.
+  // video — an honest omission, never an empty player. Issue #395: the
+  // peer's screen stream, when live, takes the MAIN slot and the camera
+  // steps down to the corner thumbnail; with no screen the main slot is
+  // the camera, exactly as before.
   const remoteStream = media?.remote ?? null
+  const screenStream = media?.remoteScreen ?? null
   const remoteHasVideo =
     peerId !== null &&
     remoteStream !== null &&
     typeof remoteStream.getVideoTracks === 'function' &&
     remoteStream.getVideoTracks().length > 0
+  const mainStream = screenStream ?? (remoteHasVideo ? remoteStream : null)
+  // The local PiP shows the LOCAL screen while this side shares (the honest
+  // "this is what they see"), the camera otherwise.
+  const localPipStream =
+    media === undefined ? null : media.screenSharing === true ? media.localScreen : media.local
 
   // srcObject binding through the ref callbacks (never React state — the
   // stream refs are engine-held, R1).
-  const bindRemoteVideo = (el: HTMLVideoElement | null) => {
+  const bindMainVideo = (el: HTMLVideoElement | null) => {
+    if (el !== null) el.srcObject = mainStream
+  }
+  const bindPeerCameraThumbnail = (el: HTMLVideoElement | null) => {
     if (el !== null) el.srcObject = remoteHasVideo ? remoteStream : null
   }
   const bindRemoteAudio = (el: HTMLAudioElement | null) => {
     if (el !== null) el.srcObject = remoteStream
   }
   const bindLocalVideo = (el: HTMLVideoElement | null) => {
-    if (el !== null) el.srcObject = media?.local ?? null
+    if (el !== null) el.srcObject = localPipStream
   }
 
   if (!open || peerId === null || session === undefined || session.phase === 'ended') return null
@@ -138,13 +161,16 @@ export function CallOverlay() {
           </button>
         </div>
         <div className="relative min-h-0 flex-1">
-          {/* The remote leg: video only when the remote stream has video
-              tracks; the audio element always renders (autoplay, not muted
-              — R8's post-accept safety). Decorative: the state is the
-              dialog's accessible name, the streams are the content. */}
-          {remoteHasVideo ? (
+          {/* The remote leg: the MAIN video binds the peer's screen while it
+              is live (issue #395), the camera otherwise — video only when
+              there is a stream to show (an honest omission, never an empty
+              player); the audio element always renders (autoplay, not
+              muted — R8's post-accept safety). Decorative: the state is
+              the dialog's accessible name plus the sr-only share marker,
+              the streams are the content. */}
+          {mainStream !== null ? (
             <video
-              ref={bindRemoteVideo}
+              ref={bindMainVideo}
               autoPlay
               playsInline
               className="h-full w-full rounded-lg object-contain"
@@ -152,7 +178,21 @@ export function CallOverlay() {
             />
           ) : null}
           <audio ref={bindRemoteAudio} autoPlay aria-hidden="true" />
-          {/* The local PiP preview (muted — never echo). */}
+          {/* The peer's camera thumbnail while their screen holds the main
+              slot (the local PiP's mold, the opposite corner); only when
+              the camera truly has video. */}
+          {screenStream !== null && remoteHasVideo ? (
+            <video
+              ref={bindPeerCameraThumbnail}
+              autoPlay
+              playsInline
+              muted
+              className="absolute left-2 top-2 h-24 w-32 rounded-md border border-white/20 bg-black object-cover"
+              aria-hidden="true"
+            />
+          ) : null}
+          {/* The local PiP preview (muted — never echo); binds the local
+              screen while this side shares. */}
           <video
             ref={bindLocalVideo}
             autoPlay
@@ -161,6 +201,13 @@ export function CallOverlay() {
             className="absolute right-2 top-2 h-24 w-32 rounded-md border border-white/20 bg-black object-cover"
             aria-hidden="true"
           />
+          {/* The viewer-side share state as a live region (the videos are
+              decorative): announced once when the peer's screen arrives. */}
+          {screenStream !== null && (
+            <p role="status" className="sr-only">
+              {t('call.screenShare.peerLive', { nick })}
+            </p>
+          )}
         </div>
         <div className="flex justify-center">
           <CallControls
@@ -168,6 +215,11 @@ export function CallOverlay() {
             snapshot={snapshot}
             onToggleMicrophone={toggleMicrophone}
             onToggleCamera={toggleCamera}
+            onToggleScreenShare={(target) =>
+              snapshot.media[target]?.screenSharing === true
+                ? Promise.resolve(stopScreenShare(target))
+                : startScreenShare(target)
+            }
             onHangup={hangup}
           />
         </div>
