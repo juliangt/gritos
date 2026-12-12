@@ -6970,6 +6970,121 @@ function defaultCallScreenStreamFactory(): Promise<MediaStream> {
   return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
 }
 
+/**
+ * Issue #400 (task 2) — the device ENUMERATION seam, the capture factories'
+ * twin (R1: roomManager stays the app's ONE `navigator.mediaDevices` surface,
+ * so `enumerateDevices`/`devicechange` live here behind the same injectable
+ * discipline). Tests inject structural fakes; production's default reads
+ * `navigator.mediaDevices` directly. Devices are returned RAW — pre-permission
+ * lists carry empty `label`s and the UI renders its own honest "(unavailable)"/
+ * "Camera 2" fallbacks; the engine fabricates no names.
+ */
+export interface CallMediaDeviceEnumerationSeam {
+  listDevices(): Promise<MediaDeviceInfo[]>
+  onDeviceChange(cb: () => void): () => void
+}
+
+let mediaDeviceEnumerationSeam: CallMediaDeviceEnumerationSeam | null = null
+
+/**
+ * Installs (or clears) the enumeration seam; tests only — production never
+ * calls this. A swap detaches any live `devicechange` relay from the OLD seam
+ * and re-attaches it on the new one (the ONE relay subscription invariant
+ * below), so a test-installed fake never leaks into the default surface.
+ */
+export function setMediaDeviceEnumerationSeam(seam: CallMediaDeviceEnumerationSeam | null): void {
+  detachDeviceChangeRelay()
+  mediaDeviceEnumerationSeam = seam
+  if (mediaDeviceChangeListeners.size > 0) attachDeviceChangeRelay()
+}
+
+/**
+ * The ONLY real enumeration path of the app (R1), used when no seam is
+ * injected. Guarded like `defaultCallMediaStreamFactory`: an environment
+ * without `navigator.mediaDevices` gets the honest empty list and a no-op
+ * unsubscribe — never a crash.
+ */
+const defaultMediaDeviceEnumerationSeam: CallMediaDeviceEnumerationSeam = {
+  listDevices(): Promise<MediaDeviceInfo[]> {
+    if (typeof navigator === 'undefined' || navigator.mediaDevices?.enumerateDevices === undefined) {
+      return Promise.resolve([])
+    }
+    return navigator.mediaDevices.enumerateDevices()
+  },
+  onDeviceChange(cb: () => void): () => void {
+    const mediaDevices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices
+    if (mediaDevices?.addEventListener === undefined) {
+      return () => {}
+    }
+    mediaDevices.addEventListener('devicechange', cb)
+    return () => {
+      if (typeof navigator === 'undefined' || navigator.mediaDevices === undefined) return
+      navigator.mediaDevices.removeEventListener('devicechange', cb)
+    }
+  },
+}
+
+/**
+ * Issue #400 (task 2) — lists the browser's media devices split by kind:
+ * `cameras` = `videoinput`, `microphones` = `audioinput` (audio OUTPUT is
+ * deliberately out of scope — no `setSinkId` in v1). The devices come back
+ * exactly as the seam produced them: empty `label`s (the pre-permission
+ * shape) are passed through untouched.
+ */
+export async function listMediaDevices(): Promise<{
+  cameras: MediaDeviceInfo[]
+  microphones: MediaDeviceInfo[]
+}> {
+  const seam = mediaDeviceEnumerationSeam ?? defaultMediaDeviceEnumerationSeam
+  const devices = await seam.listDevices()
+  const cameras: MediaDeviceInfo[] = []
+  const microphones: MediaDeviceInfo[] = []
+  for (const device of devices) {
+    if (device.kind === 'videoinput') cameras.push(device)
+    else if (device.kind === 'audioinput') microphones.push(device)
+  }
+  return { cameras, microphones }
+}
+
+/**
+ * The UI's `devicechange` refresh subscriptions (tasks 3–4). Every listener
+ * lives in ONE module Set (the `callListeners` mold) fanned out by ONE relay
+ * subscription on the ACTIVE seam — installed on the first subscriber,
+ * released when the last unsubscribes, so the production default touches
+ * `navigator.mediaDevices` only while someone is actually listening.
+ */
+const mediaDeviceChangeListeners = new Set<() => void>()
+let deviceChangeRelayDetach: (() => void) | null = null
+
+function attachDeviceChangeRelay(): void {
+  if (deviceChangeRelayDetach !== null) return
+  const seam = mediaDeviceEnumerationSeam ?? defaultMediaDeviceEnumerationSeam
+  deviceChangeRelayDetach = seam.onDeviceChange(() => {
+    for (const listener of [...mediaDeviceChangeListeners]) listener()
+  })
+}
+
+function detachDeviceChangeRelay(): void {
+  const detach = deviceChangeRelayDetach
+  deviceChangeRelayDetach = null
+  if (detach !== null) {
+    try {
+      detach()
+    } catch {
+      // A fake/dead seam's unsubscribe contributes nothing.
+    }
+  }
+}
+
+export function onMediaDevicesChanged(cb: () => void): () => void {
+  mediaDeviceChangeListeners.add(cb)
+  attachDeviceChangeRelay()
+  return () => {
+    mediaDeviceChangeListeners.delete(cb)
+    if (mediaDeviceChangeListeners.size === 0) detachDeviceChangeRelay()
+  }
+}
+
 /** Subscribes to engine change notifications; returns the unsubscribe function. */
 export function onCallChange(listener: () => void): () => void {
   callListeners.add(listener)
@@ -7487,6 +7602,204 @@ async function upgradeCallCamera(
     return false
   }
   resolveCallVideoSender(host, peerId)
+  notifyCallListeners()
+  return true
+}
+
+/**
+ * Issue #400 (task 2) — whether a live track provably comes from the given
+ * device: `track.getSettings().deviceId === deviceId`. Structural fakes have
+ * no `getSettings` (the seam-contract guard mold), and a thrown or unusable
+ * settings read simply reports false — the caller treats it as "not
+ * determinable" and re-captures. NEVER a fabricated no-op: the capture
+ * helper's stale-device fallback makes any "last captured device" unknowable,
+ * so nothing else is tracked or guessed (the positive-evidence discipline).
+ */
+function trackComesFromDevice(track: MediaStreamTrack, deviceId: string | null): boolean {
+  if (deviceId === null) return false
+  if (typeof track.getSettings !== 'function') return false
+  let settings: unknown
+  try {
+    settings = track.getSettings()
+  } catch {
+    return false
+  }
+  if (typeof settings !== 'object' || settings === null) return false
+  return (settings as { deviceId?: unknown }).deviceId === deviceId
+}
+
+/**
+ * Issue #400 (task 2) — the live mid-call device switch, the
+ * `upgradeCallCamera` mold EXACTLY, for audio AND video (AC3): capture the
+ * kind's new track from the CURRENT preference (re-read at switch time — the
+ * switch means "capture from my preferred device now") MERGED WITH the active
+ * tier's capture clamps (the `applyCallTierToMedia` constraint values, so the
+ * switched-in track is born inside the tier, AC4; audio rides no tier
+ * constraint, R9), stop the unused capture siblings, race-check, swap the
+ * track in `media.local`, re-attach with the same `{ callId, kind: 'call' }`
+ * metadata (Trystero renegotiates on the re-add — the one-beat media pause is
+ * acceptable and honest per the issue), re-resolve the video sender (the
+ * cached one is track-identity-stale after any swap) and re-apply the tier
+ * ceiling onto it, notify. Every failure rolls fully back — the OLD track
+ * stays live until the new one is attached, so a failed switch never
+ * disrupts the call.
+ *
+ * Boundaries, deliberate:
+ *  - Gates (honest false, no capture): no live session, a phase outside
+ *    `connecting`/`active` (R6 — media negotiation only ever starts after an
+ *    accept), a missing host, or a kind whose track the call does not carry.
+ *    Switching camera on an audio-only call refuses HERE — introducing a
+ *    camera into the call is `toggleCamera`'s upgrade path
+ *    (`upgradeCallCamera`), not this function's job.
+ *  - The no-op (AC6): when the live track provably already comes from the
+ *    current preference for its kind (`trackComesFromDevice` above), the
+ *    switch resolves true without capturing — idempotent; an undeterminable
+ *    settings read re-captures instead of guessing.
+ *  - Teardown adds nothing: the swapped-in track lives in `media.local`'s
+ *    track list, so the existing `clearCallTimersAndMedia` sweep
+ *    (`stream.getTracks()` loop over `media.local`) already stops it — no new
+ *    state map, no duplicated sweep.
+ *  - AUDIO switches do no sender bookkeeping (R9: audio senders are never
+ *    tier-touched); the re-attach above already triggers Trystero's own
+ *    renegotiation for the swapped mic.
+ */
+export async function switchCallDevice(peerId: string, kind: 'audio' | 'video'): Promise<boolean> {
+  const session = callSessions.get(peerId)
+  if (session === undefined || (session.phase !== 'connecting' && session.phase !== 'active')) {
+    return false
+  }
+  const media = callMedia.get(peerId)
+  if (media === undefined) return false
+  const host = callConnections.get(peerId)
+  if (host === undefined) return false
+  const oldTrack =
+    kind === 'video'
+      ? (media.local.getVideoTracks()[0] ?? null)
+      : (media.local.getAudioTracks()[0] ?? null)
+  // The kind-boundary gate: no live track of this kind → honest refusal.
+  if (oldTrack === null) return false
+  // The idempotent no-op (AC6): already on the preferred device.
+  const preferredDeviceId = kind === 'video' ? preferredCameraId : preferredMicId
+  if (trackComesFromDevice(oldTrack, preferredDeviceId)) return true
+  // The active tier's capture clamps (AC4): the effective tier is recomputed
+  // at switch time (manual pref + nudge ceiling — the same read
+  // `applyEffectiveCallTier` applies); a call whose ladder row is somehow
+  // absent reads the honest floor (`audio-only` — no capture clamps).
+  const ladder = callLadders.get(peerId)
+  const tier = ladder !== undefined ? effectiveCallTier(peerId, ladder.tier) : 'audio-only'
+  const clamps = CALL_TIERS[tier]
+  let captured: MediaStream
+  try {
+    captured = await captureWithDeviceFallback(
+      kind === 'video'
+        ? {
+            audio: false,
+            video:
+              clamps.maxHeight === undefined && clamps.maxFps === undefined
+                ? true
+                : {
+                    ...(clamps.maxHeight !== undefined ? { height: clamps.maxHeight } : {}),
+                    ...(clamps.maxFps !== undefined ? { frameRate: clamps.maxFps } : {}),
+                  },
+          }
+        : { audio: true, video: false },
+    )
+  } catch {
+    // The gesture's capture was denied: nothing was folded, nothing was sent.
+    return false
+  }
+  const newTrack =
+    (kind === 'video' ? captured.getVideoTracks()[0] : captured.getAudioTracks()[0]) ?? null
+  // Stop every track the factory produced that is not the new target — the
+  // engine leaks no capture it does not hand to the call (the upgrade mold).
+  for (const track of captured.getTracks()) {
+    if (track !== newTrack) {
+      try {
+        track.stop()
+      } catch {
+        // A fake/dead track contributes nothing to stop.
+      }
+    }
+  }
+  if (newTrack === null) return false
+  // The await raced an end/teardown: the session row and the media handles
+  // must be the EXACT objects this switch began with.
+  const live = callSessions.get(peerId)
+  if (live !== session || !isLiveCallPhase(live.phase) || callMedia.get(peerId) !== media) {
+    try {
+      newTrack.stop()
+    } catch {
+      // Nothing to stop on a fake.
+    }
+    return false
+  }
+  // The swap: the old track comes off only once the new one is ready — it
+  // stays live through every rollback window below.
+  try {
+    media.local.removeTrack(oldTrack)
+  } catch {
+    // A stream that refuses removeTrack keeps the old track object on its
+    // list; the addTrack below still carries the switch, and the teardown
+    // sweep stops every track through the stream's own list either way.
+  }
+  try {
+    media.local.addTrack(newTrack)
+  } catch {
+    // Full rollback: the old track returns to the stream, the new one stops.
+    try {
+      media.local.addTrack(oldTrack)
+    } catch {
+      // Same policy as the removeTrack guard above.
+    }
+    try {
+      newTrack.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  try {
+    host.addStream(media.local, peerId, { callId: session.callId, kind: 'call' })
+  } catch {
+    // Attach failed: remove the new track, restore the old one, stop the new
+    // one — the pre-switch stream, byte for byte.
+    try {
+      media.local.removeTrack(newTrack)
+    } catch {
+      // A stream that refuses removeTrack keeps the track object; the next
+      // teardown stops it through the stream's own track list either way.
+    }
+    try {
+      media.local.addTrack(oldTrack)
+    } catch {
+      // Same policy.
+    }
+    try {
+      newTrack.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  // The swap succeeded: the old track is replaced — stop it NOW (it was kept
+  // live through the whole rollback window above on purpose).
+  try {
+    oldTrack.stop()
+  } catch {
+    // A fake/dead track contributes nothing to stop.
+  }
+  if (kind === 'video') {
+    // The cached video sender is track-identity-stale after a swap: reset and
+    // re-resolve (the screen-share ladder's sender-by-track discipline), then
+    // re-apply the tier so the constraints + sender ceiling land on the
+    // switched-in leg (AC4). The applied-tier latch is cleared first — the
+    // tier itself did not change, but its TARGET did, and the re-apply must
+    // not short-circuit on the unchanged value.
+    media.videoSender = null
+    resolveCallVideoSender(host, peerId)
+    callAppliedTiers.delete(peerId)
+    applyEffectiveCallTier(peerId)
+  }
   notifyCallListeners()
   return true
 }
@@ -8715,6 +9028,12 @@ function resetCallEngineState(): void {
   // above, with every track already stopped by the bound-call sweeps the
   // teardown loop ran), so no lingering screen state survives the reset.
   setCallScreenStreamFactory(null)
+  // Issue #400 (task 2) — the enumeration seam starts pristine too: every
+  // devicechange listener clears BEFORE the seam swap (a swap re-attaches its
+  // relay while listeners exist), then the injected seam is dropped — the
+  // relay's detach rides the swap itself (the reset discipline).
+  mediaDeviceChangeListeners.clear()
+  setMediaDeviceEnumerationSeam(null)
 }
 
 /**
