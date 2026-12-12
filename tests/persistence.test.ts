@@ -154,4 +154,39 @@ describe('UI state persistence (§8.2 gritos:ui)', () => {
     useUiStore.getState().clearSameNamePublicTwin()
     expect(useUiStore.getState().sameNamePublicTwin).toBeNull()
   })
+
+  it('keeps the panic confirm chain out of gritos:ui (issue #394, task 1)', () => {
+    // The lifted double-confirm stage is memory-only, the `clearFeedOpen` /
+    // `linkedPublicJoin` discipline verbatim (`partialize` keeps only
+    // `sidebarCollapsed`): it describes a transient dialog ritual of this
+    // tab — the wipe reloads into a clean onboarding, so a stale stage after
+    // a reload cannot exist and no transition may leak into the persisted
+    // envelope (the envelope stays sidebarCollapsed-only after every one).
+    useUiStore.getState().openPanicConfirm()
+    expect(useUiStore.getState().panicStage).toBe('confirm')
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+
+    useUiStore.getState().advancePanicConfirm()
+    expect(useUiStore.getState().panicStage).toBe('final')
+    // Re-arming while the chain is open is a no-op: repeated triggers (the
+    // Settings button, task 2's hotkey) never restart or rewind the ritual.
+    useUiStore.getState().openPanicConfirm()
+    expect(useUiStore.getState().panicStage).toBe('final')
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+
+    // Cancel at either stage clears outright...
+    useUiStore.getState().cancelPanicConfirm()
+    expect(useUiStore.getState().panicStage).toBeNull()
+    // ...and the final confirm's explicit pre-wipe clear is its own action.
+    useUiStore.getState().advancePanicConfirm()
+    useUiStore.getState().resetPanicConfirm()
+    expect(useUiStore.getState().panicStage).toBeNull()
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+  })
 })

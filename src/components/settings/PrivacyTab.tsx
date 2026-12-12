@@ -4,10 +4,10 @@ import {
   requestNotificationPermission,
   type NotificationPermissionState,
 } from '../../lib/notifications'
-import { panicWipe } from '../../lib/panic'
 import { displayFingerprint, identityKeyStoredPlaintext } from '../../lib/crypto/identity'
 import { getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
 import { useAppStore } from '../../stores/useAppStore'
+import { useUiStore } from '../../stores/useUiStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
@@ -42,6 +42,12 @@ import { unmutePeerAction } from './messages'
  * reload, both user-noticeable. The permission-request button stays
  * untouched — its wait is owned by the browser's native prompt, not this
  * UI.
+ *
+ * Issue #394 (task 1) — the panic button only arms the shared session seam
+ * (`useUiStore.openPanicConfirm`): its DOUBLE-confirm dialog pair moved to
+ * the ChatLayout root (the audit E4 single-instance discipline), so task 2's
+ * keyboard hotkey opens the same ritual from anywhere. The copy/keys are
+ * unchanged — the dialogs just render one door over.
  */
 
 /**
@@ -192,8 +198,9 @@ export function PrivacyTab() {
   )
   const [regenerateDialogOpen, setRegenerateDialogOpen] = useState(false)
   const [transportDialogOpen, setTransportDialogOpen] = useState(false)
-  const [panicDialogOpen, setPanicDialogOpen] = useState(false)
-  const [panicFinalOpen, setPanicFinalOpen] = useState(false)
+  // Issue #394 (task 1) — the panic chain's first door: the button only
+  // arms the shared transient seam; ChatLayout renders the dialogs.
+  const openPanicConfirm = useUiStore((state) => state.openPanicConfirm)
   const [regenerating, setRegenerating] = useState(false)
   const [resettingTransport, setResettingTransport] = useState(false)
 
@@ -419,7 +426,7 @@ export function PrivacyTab() {
               themes) and gains the press/disabled states with it. */}
           <button
             type="button"
-            onClick={() => setPanicDialogOpen(true)}
+            onClick={openPanicConfirm}
             className={buttonStyle('danger', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
           >
             {t('panic.buttonLabel')}
@@ -445,32 +452,6 @@ export function PrivacyTab() {
         danger
         onConfirm={() => void confirmTransportReset()}
         onCancel={() => setTransportDialogOpen(false)}
-      />
-
-      <ConfirmDialog
-        open={panicDialogOpen}
-        title={t('panic.buttonLabel')}
-        body={t('panic.dialogBody')}
-        confirmLabel={t('common.continue')}
-        danger
-        onConfirm={() => {
-          setPanicDialogOpen(false)
-          setPanicFinalOpen(true)
-        }}
-        onCancel={() => setPanicDialogOpen(false)}
-      />
-
-      <ConfirmDialog
-        open={panicFinalOpen}
-        title={t('panic.buttonLabel')}
-        body={t('panic.finalDialogBody')}
-        confirmLabel={t('panic.buttonLabel')}
-        danger
-        onConfirm={() => {
-          setPanicFinalOpen(false)
-          panicWipe()
-        }}
-        onCancel={() => setPanicFinalOpen(false)}
       />
     </div>
   )

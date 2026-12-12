@@ -60,6 +60,7 @@ import {
   type SetupPayload,
 } from '../../lib/setupLinks'
 import { joinRoom, leaveRoom, requestHistory, answerHistoryRequest } from '../../lib/p2p/roomManager'
+import { panicWipe } from '../../lib/panic'
 import { dmFeedLabel } from '../../lib/feed'
 import { disambiguatedNickname } from '../../lib/nickname'
 import {
@@ -414,6 +415,14 @@ export function ChatLayout() {
   // in the DM view too, where ChatHeader is not mounted).
   const settingsOpen = useUiStore((state) => state.settingsOpen)
   const closeSettings = useUiStore((state) => state.closeSettings)
+  // Issue #394 (task 1) — the panic wipe's DOUBLE-confirm chain, lifted out
+  // of PrivacyTab (see the store field): the Settings button and task 2's
+  // hotkey are two doors to the same ritual, and this root renders THE one
+  // dialog pair for the whole shell (the audit E4 discipline).
+  const panicStage = useUiStore((state) => state.panicStage)
+  const advancePanicConfirm = useUiStore((state) => state.advancePanicConfirm)
+  const cancelPanicConfirm = useUiStore((state) => state.cancelPanicConfirm)
+  const resetPanicConfirm = useUiStore((state) => state.resetPanicConfirm)
   const activeView = useAppStore((state) => state.activeView)
   const rooms = useAppStore((state) => state.rooms)
   const dms = useAppStore((state) => state.dms)
@@ -1474,6 +1483,38 @@ export function ChatLayout() {
           if (activeView?.kind === 'room') useAppStore.getState().clearRoomFeed(activeView.id)
         }}
         onCancel={cancelClearFeed}
+      />
+
+      {/* Issue #394 (task 1) — the panic wipe's DOUBLE confirmation, lifted
+          verbatim from PrivacyTab (same copy keys, same danger styling, the
+          second dialog's confirm still labeled with the wipe action): the
+          Settings button and the task-2 hotkey are two doors to this same
+          ritual, so the pair renders ONCE at the layout root. The first
+          dialog only advances the store stage; the destructive wipe still
+          requires BOTH explicit confirms. The final confirm clears the stage
+          first — the wipe's reload makes a stale dialog impossible, but the
+          synchronous window stays clean — and cancel/Esc/backdrop at either
+          stage close the whole chain without touching anything. */}
+      <ConfirmDialog
+        open={panicStage === 'confirm'}
+        title={t('panic.buttonLabel')}
+        body={t('panic.dialogBody')}
+        confirmLabel={t('common.continue')}
+        danger
+        onConfirm={advancePanicConfirm}
+        onCancel={cancelPanicConfirm}
+      />
+      <ConfirmDialog
+        open={panicStage === 'final'}
+        title={t('panic.buttonLabel')}
+        body={t('panic.finalDialogBody')}
+        confirmLabel={t('panic.buttonLabel')}
+        danger
+        onConfirm={() => {
+          resetPanicConfirm()
+          void panicWipe()
+        }}
+        onCancel={cancelPanicConfirm}
       />
 
       {/* Issue #279 (task 3) — confirm-to-apply modal for `#setup=` deep links

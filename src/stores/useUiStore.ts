@@ -89,6 +89,22 @@ export interface UiSession {
    * itself NEVER depends on this flag — collapsing only hides the dialog.
    */
   callOverlayOpen: boolean
+  /**
+   * Issue #394 (task 1) — the panic wipe's DOUBLE-confirmation stage, lifted
+   * out of PrivacyTab's local state: null = closed, 'confirm' = the first
+   * dialog, 'final' = the second (destructive) one. Transient intents die
+   * with the tab (the `UiSession` discipline — `partialize` never carries
+   * it); the destructive wipe itself still requires BOTH explicit
+   * confirmations. The Settings button and task 2's keyboard hotkey are two
+   * doors to the same ritual: both arms open the first dialog here, and
+   * ChatLayout renders THE one dialog pair at the layout root (the audit E4
+   * single-instance discipline), so a hotkey fired while the Settings modal
+   * is open drives the same chain. The wipe reloads the page, so a stale
+   * stage after reload cannot exist — `resetPanicConfirm` keeps the state
+   * machine explicit: the final dialog's confirm clears the stage FIRST
+   * (for the synchronous window before the async wipe reloads).
+   */
+  panicStage: 'confirm' | 'final' | null
 }
 
 export interface UiStore extends UiPersisted, UiSession {
@@ -126,6 +142,24 @@ export interface UiStore extends UiPersisted, UiSession {
   /** Issue #320 (task 4) — the expanded call view (the CallOverlay). */
   openCallOverlay: () => void
   closeCallOverlay: () => void
+  /**
+   * Issue #394 (task 1) — the panic ritual's first door (Settings button,
+   * task 2's hotkey): opens the first confirmation. A no-op while the chain
+   * is already open, so repeated triggers (button + hotkey) never restart
+   * or rewind an in-flight confirmation.
+   */
+  openPanicConfirm: () => void
+  /** The first dialog's Continue: advance to the second (destructive) one. */
+  advancePanicConfirm: () => void
+  /** Cancel/Esc/backdrop at EITHER stage: the whole chain closes, nothing wiped. */
+  cancelPanicConfirm: () => void
+  /**
+   * Issue #394 (task 1) — the explicit post-wipe clear: the final confirm
+   * resets the stage before calling `panicWipe`, so no dialog lingers in the
+   * synchronous window before the wipe's reload (and the state machine stays
+   * total: every path out of 'final' is an explicit action).
+   */
+  resetPanicConfirm: () => void
 }
 
 /** Same defensive raw-JSON storage as the settings store (§8.2). */
@@ -163,6 +197,7 @@ export const useUiStore = create<UiStore>()(
       sameNamePublicTwin: null,
       settingsOpen: false,
       callOverlayOpen: false,
+      panicStage: null,
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       openJoinPopover: (joinPopoverName) => set({ joinPopoverName }),
@@ -182,6 +217,13 @@ export const useUiStore = create<UiStore>()(
       closeSettings: () => set({ settingsOpen: false }),
       openCallOverlay: () => set({ callOverlayOpen: true }),
       closeCallOverlay: () => set({ callOverlayOpen: false }),
+      // Already open ('confirm' or 'final'): a no-op — repeated triggers
+      // never restart or rewind the confirmation.
+      openPanicConfirm: () =>
+        set((state) => (state.panicStage === null ? { panicStage: 'confirm' } : state)),
+      advancePanicConfirm: () => set({ panicStage: 'final' }),
+      cancelPanicConfirm: () => set({ panicStage: null }),
+      resetPanicConfirm: () => set({ panicStage: null }),
     }),
     {
       name: UI_STORAGE_KEY,
