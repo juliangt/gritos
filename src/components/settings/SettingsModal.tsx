@@ -132,7 +132,15 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
 
   return (
     <>
-      <div className="flex items-center justify-between">
+      {/* Issue #410 — `shrink-0` on every fixed-height row: when a tab's
+          content is taller than the capped panel, the flex column must take
+          the overflow out of the tabpanel ALONE (`min-h-0 flex-1` below).
+          Without these, the shrink distribution also squeezed the header
+          (~17 px) and this tablist (40 → ~13 px) — the strip rendered cut
+          in half at every viewport, and the squeezed rows' computed
+          `overflow: auto` made wheel gestures over them micro-scroll the
+          clipped chrome instead of the content. */}
+      <div className="flex shrink-0 items-center justify-between">
         <h2 className="text-base font-semibold">{t('common.settings')}</h2>
         {/* Audit A5 — the ✕ was a ~28 px target; HIT_AREA grows it to
             40×40 px around the same glyph. Audit C4 — the ghost variant
@@ -161,7 +169,7 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
         role="tablist"
         aria-label={t('settings.sectionsAria')}
         onKeyDown={onTablistKeyDown}
-        className="mt-3 flex gap-1 overflow-x-auto border-b border-border"
+        className="mt-3 flex shrink-0 gap-1 overflow-x-auto border-b border-border"
       >
         {TABS.map((tab) => {
           const selected = activeTab === tab.id
