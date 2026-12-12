@@ -677,6 +677,24 @@ export const es: Translations = {
     'Alguien entró desde un modo de sala incompatible. Fue bloqueado por tu seguridad.',
   'chat.modeMismatchDismiss': 'Descartar el aviso de modo de sala incompatible',
 
+  // Issue #386 (task 6) — the persistent chat-header mode badge. The visible
+  // word follows the join popover's segments verbatim (Pública/Privada reuse
+  // onboarding.roomModePublic/roomModePrivate; Sellada is
+  // sidebar.sealedRoomLabel), so no surface renames a mode. Each `*Title`
+  // is the mode's honest one-line contract — the badge's title AND its
+  // accessible name (role="img", the DirectModeChip/lock-marker pattern;
+  // never aria-hidden: the mode is metadata the popover already announces).
+  // Copy notes: no «enjambre» in visible strings (audit I4); the mode words
+  // stay apart — privada = cifrada (the settings.encryptedRoomHint family),
+  // sellada = sellada (the sidebar.sealedRoomHint family).
+  'chat.modeBadgePublic': 'Pública',
+  'chat.modeBadgePrivate': 'Privada',
+  'chat.modeBadgeSealed': 'Sellada',
+  'chat.modeBadgePublicTitle': 'Cualquier persona que conozca o adivine el nombre puede entrar en la sala.',
+  'chat.modeBadgePrivateTitle':
+    'Los mensajes viajan cifrados bajo una contraseña — solo las personas que la introdujeron pueden leerlos.',
+  'chat.modeBadgeSealedTitle': 'La sala se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
+
   // Phase 3 — the header/composer inline chrome.
 
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',

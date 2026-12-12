@@ -858,6 +858,26 @@ export const en = {
   'chat.modeMismatchDismiss': 'Dismiss the incompatible-room-mode notice',
 
   /**
+   * Issue #386 (task 6) — the persistent chat-header mode badge. The visible
+   * word follows the join popover's segments verbatim (Public/Private reuse
+   * onboarding.roomModePublic/roomModePrivate; Sealed is
+   * sidebar.sealedRoomLabel), so no surface renames a mode. Each `*Title`
+   * is the mode's honest one-line contract — the badge's title AND its
+   * accessible name (role="img", the DirectModeChip/lock-marker pattern;
+   * never aria-hidden: the mode is metadata the popover already announces).
+   * Copy notes: no «swarm» in visible strings (audit I4); the mode words
+   * stay apart — private = encrypted (the settings.encryptedRoomHint
+   * family), sealed = sealed (the sidebar.sealedRoomHint family).
+   */
+  'chat.modeBadgePublic': 'Public',
+  'chat.modeBadgePrivate': 'Private',
+  'chat.modeBadgeSealed': 'Sealed',
+  'chat.modeBadgePublicTitle': 'Anyone who knows or guesses the name can join.',
+  'chat.modeBadgePrivateTitle':
+    'Messages travel encrypted under a password — only people who entered it can read them.',
+  'chat.modeBadgeSealedTitle': 'The room is findable by name; the messages stay sealed under the password.',
+
+  /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +
    * DmHeader twin), share affordance (issue #41), room-status dot a11y
    * labels (§10.1), the composer (RF-03), the password-recovery offer

@@ -1,6 +1,6 @@
 import type { Room } from '../../stores/useAppStore'
-import { roomLinkDetail, roomStatusText } from '../../lib/rooms'
-import { useT } from '../../i18n/index'
+import { roomLinkDetail, roomModeBadge, roomStatusText } from '../../lib/rooms'
+import { useT, type TranslationKey } from '../../i18n/index'
 import { useUiStore } from '../../stores/useUiStore'
 import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
@@ -10,6 +10,26 @@ import { DirectModeChip } from './DirectModeBanner'
 import { QrSharePopover } from './QrSharePopover'
 import { RoomSwitcher } from './RoomSwitcher'
 import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
+
+/**
+ * Issue #386 (task 6) — the mode badge's i18n seams, keyed by the
+ * `roomModeBadge` result: the words repeat the join popover's segments
+ * verbatim (Public/Private ride the onboarding labels, Sealed rides
+ * `sidebar.sealedRoomLabel`) and the titles are the modes' honest one-line
+ * contracts (title AND accessible name). Typed records, so a key rename is
+ * a compile error.
+ */
+const MODE_BADGE_WORD_KEYS: Record<'public' | 'private' | 'sealed', TranslationKey> = {
+  public: 'chat.modeBadgePublic',
+  private: 'chat.modeBadgePrivate',
+  sealed: 'chat.modeBadgeSealed',
+}
+
+const MODE_BADGE_TITLE_KEYS: Record<'public' | 'private' | 'sealed', TranslationKey> = {
+  public: 'chat.modeBadgePublicTitle',
+  private: 'chat.modeBadgePrivateTitle',
+  sealed: 'chat.modeBadgeSealedTitle',
+}
 
 /**
  * Main-area header (spec §10.1/§10.3): '#name' with the 🔒 marker, the
@@ -70,6 +90,14 @@ import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
  * instance: it flips the shared `useUiStore.settingsOpen` seam and ChatLayout
  * renders THE one `<SettingsModal>` for the shell (the sidebar identity
  * footer's menu opens the same instance).
+ *
+ * Issue #386 (task 6) — the room-mode badge rides the title row right after
+ * the '#name': one always-on Public/Private/Sealed word (plus the mode's
+ * honest tooltip/accessible name) so a silent public-branch downgrade — a
+ * `#room=` link — or any same-name mode confusion is visible at a glance,
+ * in every session. The word derives from the room record (`roomModeBadge`:
+ * sealed beats private defensively) and follows THAT record, so it flips on
+ * leave→rejoin in another mode.
  */
 export function ChatHeader(props: {
   room: Room | null
@@ -89,6 +117,10 @@ export function ChatHeader(props: {
   // the caller passes the shared one, this one simply stays dormant.
   const localShare = useRoomShare(props.room)
   const share = props.share ?? localShare
+  // Issue #386 (task 6) — the badge's mode, derived once from the room
+  // record (pure, i18n-free); null tracks the no-room branch, where no
+  // badge renders.
+  const mode = props.room === null ? null : roomModeBadge(props.room)
 
   return (
     // Audit B1 — `flex-wrap` lets the status group take its own full-width
@@ -119,9 +151,10 @@ export function ChatHeader(props: {
         <h1 className="text-base font-semibold">gritos</h1>
       ) : (
         <>
-          {/* Audit B1 — the title shares row 1 only with fixed-size buttons,
-              so `min-w-0 truncate` under real width pressure still leaves a
-              readable name: the status text is the element that yields.
+          {/* Audit B1 — the title shares row 1 only with fixed-size elements
+              (the buttons and the mode badge), so `min-w-0 truncate` under
+              real width pressure still leaves a readable name: the status
+              text is the element that yields.
               Audit C7 — the title sits at the top of the type scale
               (16px/600) instead of sharing the 14px body size. */}
           <h1 className="min-w-0 truncate text-base font-semibold">
@@ -137,6 +170,30 @@ export function ChatHeader(props: {
               </span>
             )}
           </h1>
+          {/* Issue #386 (task 6) — the persistent room-mode badge, row 1
+              immediately after the '#name' (on phones it rides the B1 title
+              row): every active room states its mode at the very top, ALWAYS,
+              so a silent public-branch downgrade (a `#room=` link) or any
+              same-name mode confusion is visible at a glance. The visible
+              word follows the join popover's segments (the MODE_BADGE_*
+              records); the honest one-line tooltip is the accessible name
+              too (role="img", the DirectModeChip/lock-marker pattern — NOT
+              aria-hidden: the mode is real information, metadata the popover
+              already announces). `shrink-0 whitespace-nowrap` keeps the mode
+              readable under width pressure — the TITLE yields, never the
+              badge. The 🔒 marker inside the h1 stays untouched: the badge
+              is additive and coexists with it (a malformed sealed+password
+              record still reads sealed, never leaks 'private'). */}
+          {mode !== null && (
+            <span
+              role="img"
+              aria-label={t(MODE_BADGE_TITLE_KEYS[mode])}
+              title={t(MODE_BADGE_TITLE_KEYS[mode])}
+              className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs text-muted"
+            >
+              {t(MODE_BADGE_WORD_KEYS[mode])}
+            </span>
+          )}
           {/* Audit B1 — the status group is one full-width row on phones
               (after the action row via `order-last basis-full`): the §10.3
               text wraps there (`sm:truncate` keeps the desktop ellipsis) so
