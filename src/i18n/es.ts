@@ -560,6 +560,17 @@ export const es: Translations = {
   'about.libTypesReactRole': 'Definiciones de tipos de React.',
   'about.libTypesReactDomRole': 'Definiciones de tipos de react-dom.',
 
+  /** Identidad de la compilación (issue #384): los datos que vite.config.ts
+   * hornea desde git (`__GRITOS_BUILD_INFO__`; la barra lateral los muestra
+   * en el pie, en la esquina inferior izquierda). Solo las etiquetas se
+   * traducen: los valores son hechos crudos, y un build sin datos de git
+   * omite la sección entera — nunca muestra un sustituto. «commit» queda
+   * como préstamo, el estándar del vocabulario de git (el patrón del
+   * glosario de «relay»). */
+  'about.buildHeading': 'Esta compilación',
+  'about.buildVersionLabel': 'Versión desplegada',
+  'about.buildCommitLabel': 'Commit',
+
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
    * translate. */

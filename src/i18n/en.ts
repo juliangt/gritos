@@ -709,6 +709,15 @@ export const en = {
   'about.libTypesReactRole': 'Type definitions for React.',
   'about.libTypesReactDomRole': 'Type definitions for react-dom.',
 
+  /** Build identity (issue #384) — the facts vite.config.ts bakes from git
+   * (`__GRITOS_BUILD_INFO__`; the sidebar's BuildStamp shows the same
+   * facts in the shell's bottom-left corner). Only the labels translate:
+   * the values are raw facts, and a build with no git facts omits the
+   * whole section — never a placeholder. */
+  'about.buildHeading': 'This build',
+  'about.buildVersionLabel': 'Deployed version',
+  'about.buildCommitLabel': 'Commit',
+
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
    * translate. */
