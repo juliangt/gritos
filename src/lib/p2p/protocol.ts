@@ -1,5 +1,5 @@
 import { newMessageId } from '../crypto/hashes'
-import { sanitizeRemoteNick } from '../nickname'
+import { NICKNAME_MAX_LENGTH, REMOTE_NICK_INVISIBLE_PATTERN, sanitizeRemoteNick } from '../nickname'
 
 /**
  * Application protocol — spec.md §7.
@@ -100,6 +100,33 @@ export const MIN_MESSAGE_TTL_S = 30
 export const MAX_MESSAGE_TTL_S = 3600
 
 /**
+ * Issue #388 — inclusive cap of the optional reply field `replyTo`, in
+ * characters. The value is a wire message id: `Envelope.id` is a
+ * `crypto.randomUUID()` (36 chars), so 100 is generous — enough headroom
+ * for any future id scheme of the same class, tight enough that the field
+ * can never become a free 4 KB string channel. Like `ttl`, the reply fields
+ * ride the envelope WITHOUT a version bump: old builds drop the unknown
+ * fields silently and render the body as a plain message (the documented
+ * §7.3 degradation).
+ */
+export const REPLY_TO_MAX_LENGTH = 100
+
+/**
+ * Issue #388 — inclusive cap of the optional reply field `replyExcerpt`,
+ * in characters AFTER the trim the chat text itself gets. The excerpt is a
+ * one-line quote header, taken from the SENDER's copy at send time and
+ * shipped IN the payload so the receiver renders the quote even when the
+ * original row is already gone (TTL sweeper or FIFO trim) — the issue's
+ * O(1)-rendering design decision, at a bounded ~120 chars per reply.
+ */
+export const REPLY_EXCERPT_MAX_LENGTH = 120
+
+// `replyAuthor` (issue #388) needs no constant of its own: its cap IS the
+// nick-length class, NICKNAME_MAX_LENGTH (24) — the same bound the envelope
+// `nick` itself is held to, since the field feeds the quote header's author
+// line and must never be able to carry a longer string than a real nick.
+
+/**
  * Issue #19 — maximum age of an incoming envelope relative to the local
  * clock. Dedup state is memory-only and resets on every reload, rejoin or
  * (for DMs) connection churn, so a captured envelope replayed later passes
@@ -168,6 +195,33 @@ export type Envelope = {
    * version — no `v` bump; unknown to old builds, which ignore it.
    */
   ttl?: number
+  /**
+   * Issue #388 — optional reply correlation, present only on a reply: the
+   * wire id (the envelope `id`) of the message being answered. Same
+   * additive contract as `ttl` — no `v` bump, old builds ignore the field —
+   * but with FIELD-LEVEL tolerance on receive (see parseEnvelope): a
+   * malformed value drops the FIELD, never the message, which proceeds as
+   * a plain chat.
+   */
+  replyTo?: string
+  /**
+   * Issue #388 — plain-text excerpt of the original text, taken from the
+   * SENDER's copy at send time and shipped IN the payload: the receiver
+   * renders the quote header even when the original row is gone (TTL
+   * sweeper, FIFO trim, or the sender never held it) — the issue's
+   * O(1)-rendering design decision. Trimmed like chat text and capped at
+   * REPLY_EXCERPT_MAX_LENGTH; rendered verbatim, never re-parsed as
+   * markdown.
+   */
+  replyExcerpt?: string
+  /**
+   * Issue #388 — the original author's nickname, the quote header's author
+   * line when the original row is gone. Sanitized with the remote-nick
+   * steps (control/invisible characters stripped, trimmed) and capped at
+   * NICKNAME_MAX_LENGTH — it can never carry a longer string than a real
+   * nick.
+   */
+  replyAuthor?: string
 }
 
 /**
@@ -425,6 +479,12 @@ export class BoundedSeenIds {
  * an integer within [MIN_MESSAGE_TTL_S, MAX_MESSAGE_TTL_S] seconds — any
  * other value (0, negative, out of range, non-integer, non-number)
  * invalidates the WHOLE envelope, like every other field violation.
+ * Issue #388 — the reply fields (`replyTo`/`replyExcerpt`/`replyAuthor`)
+ * are the one FIELD-LEVEL exception: validated only when present, a
+ * malformed or oversized value drops the FIELD alone and the message
+ * proceeds as a plain chat — a reply's text is the content, the quote
+ * header is decoration (see the validation block below for the caps and
+ * the per-field treatment).
  */
 export function parseEnvelope(raw: unknown): Envelope | null {
   if (!isPlainObject(raw)) return null
@@ -484,6 +544,58 @@ export function parseEnvelope(raw: unknown): Envelope | null {
     ttl = raw.ttl
   }
 
+  // Issue #388 — the reply fields: FIELD-LEVEL tolerance, a deliberate
+  // divergence from ttl above. There, a bad value invalidates the WHOLE
+  // envelope because the value changes the message's meaning (its
+  // lifetime); here the message's content is `body` — the reply is the
+  // text, the quote header is decoration the receiver renders without when
+  // absent. So a malformed replyTo/replyExcerpt/replyAuthor drops the
+  // FIELD alone and the message proceeds as a plain chat, exactly like an
+  // unknown extra field (§7.3) — an oversized excerpt must never reject a
+  // valid chat. Values are dropped, never sliced: a silently truncated
+  // replyTo would dangle (no live message carries the shortened id) and a
+  // truncated excerpt would show peers a different quote than the author
+  // sent — dropping falls back to the no-quote rendering instead of a
+  // wrong one. Each field is validated only when PRESENT; absent stays
+  // absent (the normalized copy never grows the key, the additive
+  // mixed-build rule: old-shape parses stay byte-identical).
+  let replyTo: string | undefined
+  if (raw.replyTo !== undefined) {
+    if (
+      typeof raw.replyTo === 'string' &&
+      raw.replyTo.length > 0 &&
+      raw.replyTo.length <= REPLY_TO_MAX_LENGTH
+    ) {
+      replyTo = raw.replyTo
+    }
+  }
+  let replyExcerpt: string | undefined
+  if (raw.replyExcerpt !== undefined) {
+    if (typeof raw.replyExcerpt === 'string') {
+      // The chat-text treatment: trim, then the length cap. Control/
+      // invisible characters are NOT stripped, exactly like chat text and
+      // the topic field — message bodies are never rewritten on receive.
+      const excerpt = raw.replyExcerpt.trim()
+      if (excerpt !== '' && excerpt.length <= REPLY_EXCERPT_MAX_LENGTH) {
+        replyExcerpt = excerpt
+      }
+    }
+  }
+  let replyAuthor: string | undefined
+  if (raw.replyAuthor !== undefined) {
+    if (typeof raw.replyAuthor === 'string') {
+      // The remote-nick treatment (issue #28): strip control/invisible
+      // characters, trim — then the nick-length cap. Unlike
+      // sanitizeRemoteNick (which caps oversized input, the right behavior
+      // for the message's own `nick`), an oversized replyAuthor drops the
+      // field: truncation would silently misattribute the quote.
+      const author = raw.replyAuthor.replace(REMOTE_NICK_INVISIBLE_PATTERN, '').trim()
+      if (author !== '' && author.length <= NICKNAME_MAX_LENGTH) {
+        replyAuthor = author
+      }
+    }
+  }
+
   const envelope: Envelope = {
     // The normalized envelope carries the ACTUAL accepted version (1 or 4),
     // not a hardcoded 1: the DM receive path keys off it (v4 ⇒ the
@@ -501,6 +613,9 @@ export function parseEnvelope(raw: unknown): Envelope | null {
   }
   if (isDm) envelope.to = to
   if (ttl !== undefined) envelope.ttl = ttl
+  if (replyTo !== undefined) envelope.replyTo = replyTo
+  if (replyExcerpt !== undefined) envelope.replyExcerpt = replyExcerpt
+  if (replyAuthor !== undefined) envelope.replyAuthor = replyAuthor
   return envelope
 }
 
@@ -510,14 +625,18 @@ export function parseEnvelope(raw: unknown): Envelope | null {
  * DM_PROTOCOL_VERSION (issue #138, spec §9.2 — identity-bound E2EE).
  * Issue #96 — senders may attach `ttl` (seconds); when absent the
  * field is left off the envelope entirely (the session-lived wire form is
- * byte-identical to pre-TTL builds). Deliberately NO kind-vs-version or
- * ttl-vs-bounds validation here — the parser is the single gate (§7.3); a
- * mis-versioned envelope (or an out-of-bounds ttl) would simply be ignored
- * — the ttl case dropped whole — by every receiving peer.
+ * byte-identical to pre-TTL builds). Issue #388 — senders may attach the
+ * reply fields (`replyTo`/`replyExcerpt`/`replyAuthor`); the same
+ * leave-off-unless-asked rule keeps the no-reply wire form byte-identical
+ * to pre-reply builds. Deliberately NO kind-vs-version, ttl-vs-bounds or
+ * reply-vs-cap validation here — the parser is the single gate (§7.3); a
+ * mis-versioned envelope (or an out-of-bounds ttl, or a malformed reply
+ * field) would simply be ignored — the ttl case dropped whole, the reply
+ * fields dropped individually — by every receiving peer.
  */
 export function createEnvelope(
   fields: Pick<Envelope, 'from' | 'nick' | 'kind' | 'body'> &
-    Partial<Pick<Envelope, 'to' | 'enc' | 'iv' | 'v' | 'ttl'>>,
+    Partial<Pick<Envelope, 'to' | 'enc' | 'iv' | 'v' | 'ttl' | 'replyTo' | 'replyExcerpt' | 'replyAuthor'>>,
 ): Envelope {
   return {
     v: fields.v ?? PROTOCOL_VERSION,
@@ -531,6 +650,9 @@ export function createEnvelope(
     body: fields.body,
     ...(fields.to !== undefined ? { to: fields.to } : {}),
     ...(fields.ttl !== undefined ? { ttl: fields.ttl } : {}),
+    ...(fields.replyTo !== undefined ? { replyTo: fields.replyTo } : {}),
+    ...(fields.replyExcerpt !== undefined ? { replyExcerpt: fields.replyExcerpt } : {}),
+    ...(fields.replyAuthor !== undefined ? { replyAuthor: fields.replyAuthor } : {}),
   }
 }
 

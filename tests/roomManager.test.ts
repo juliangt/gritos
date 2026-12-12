@@ -1343,6 +1343,45 @@ describe('M2 outgoing chat (RF-03, §10.3)', () => {
     expect(Object.keys(room.lastSend('chat').data as object)).not.toContain('ttl')
   })
 
+  it('stamps the reply fields on the outgoing envelope and mirrors them into the echo row (issue #388)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    const envelope = manager.sendChat(roomId, 'y de qué me hablas', undefined, {
+      replyTo: '0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      replyExcerpt: 'the original text',
+      replyAuthor: 'luna',
+    })
+    // The logical envelope carries all three…
+    expect(envelope?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(envelope?.replyExcerpt).toBe('the original text')
+    expect(envelope?.replyAuthor).toBe('luna')
+    // …the wire form carries them verbatim (pass-through, like ttl)…
+    const wire = room.lastSend('chat').data as Envelope
+    expect(wire.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(wire.replyExcerpt).toBe('the original text')
+    expect(wire.replyAuthor).toBe('luna')
+    // …and the receiving parser — every peer's gate — accepts the message.
+    expect(parseEnvelope(wire)?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    // The local echo mirrors the fields so the author's own row renders the
+    // same quote header the peers see.
+    const echo = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    expect(echo?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(echo?.replyExcerpt).toBe('the original text')
+    expect(echo?.replyAuthor).toBe('luna')
+  })
+
+  it('keeps the no-reply wire form byte-identical to pre-reply builds (issue #388)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    const envelope = manager.sendChat(roomId, 'hola')
+    const echo = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    for (const key of ['replyTo', 'replyExcerpt', 'replyAuthor']) {
+      expect(Object.keys(envelope as object)).not.toContain(key)
+      expect(Object.keys(room.lastSend('chat').data as object)).not.toContain(key)
+      expect(echo && key in echo).toBe(false)
+    }
+  })
+
   it('emits typing signals via sendTyping', async () => {
     const { room, roomId } = await join('lobby')
     manager.sendTyping(roomId, true)

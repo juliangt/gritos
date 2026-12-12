@@ -3429,12 +3429,19 @@ export function unackedCountsForTests(): { chats: number; dms: number } {
  * unknown fields, so their copy renders as plain text — an accepted
  * asymmetry of the no-protocol-change rendering convention (see
  * Message.isAction).
+ *
+ * Issue #388 (task 1 seam) — `opts.replyTo`/`opts.replyExcerpt`/
+ * `opts.replyAuthor` stamp the reply fields onto the outgoing envelope and
+ * are mirrored into the local echo row, so a reply quotes the original on
+ * every peer AND locally. Deliberately pass-through, like `ttl` and `v`:
+ * the receiving parser is the single gate, and when the fields are absent
+ * the wire form stays byte-identical to pre-reply builds (no keys).
  */
 export function sendChat(
   roomId: string,
   text: string,
   ttl?: number,
-  opts?: { isAction?: boolean },
+  opts?: { isAction?: boolean; replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
 ): Envelope | null {
   const connection = connections.get(roomId)
   const identity = sessionIdentity
@@ -3446,6 +3453,9 @@ export function sendChat(
     kind: 'chat',
     body: text.slice(0, MAX_PLAINTEXT_LENGTH),
     ...(ttl !== undefined ? { ttl } : {}),
+    ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+    ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+    ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
   })
 
   // Issue #301 (task 3) — isAction envelopes never resend (the issue's
@@ -3520,6 +3530,12 @@ export function sendChat(
     ...(queued ? { queued: true } : {}),
     ...(opts?.isAction === true ? { isAction: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 — the echo mirrors the reply fields so the author's own
+    // row renders the same quote header the peers see. Unlike isAction
+    // (local-only by design), these ride the envelope too — see above.
+    ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+    ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+    ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
   })
   return envelope
 }
