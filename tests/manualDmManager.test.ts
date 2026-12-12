@@ -36,6 +36,7 @@ import { generateEphemeralSession, type EphemeralSession } from '../src/lib/cryp
 import { canonicalFingerprint, clearDmKeyCache } from '../src/lib/crypto/dm'
 import type { Envelope } from '../src/lib/p2p/protocol'
 import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
+import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { TOFU_STORAGE_KEY } from '../src/lib/tofu'
 import { panicWipe } from '../src/lib/panic'
 
@@ -667,5 +668,48 @@ describe('manual reply fields (issue #388, task 4)', () => {
     expect(row?.replyTo).toBe('id-original')
     expect(row?.replyExcerpt).toBe('el texto original')
     expect(row?.replyAuthor).toBe('zorro-b')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 2) — the contacts-only DM acceptance gate never reaches
+// the manual path: the gate lives in the ROOM receive path (roomManager's
+// handleDmEnvelope), and manual DMs are consented by construction (the SDP
+// blobs were exchanged out-of-band). This pins the whole flow — connect,
+// both-ways delivery — under the strictest policy.
+// ---------------------------------------------------------------------------
+
+describe("issue #405 (task 2) — policy 'contacts' leaves the manual path untouched", () => {
+  afterEach(() => {
+    // Scoped: the policy is a persisted setting — keep it out of the other
+    // describes (this file's afterEach clears storage but not the store).
+    useSettingsStore.getState().resetSettings()
+  })
+
+  it("policy 'contacts': a manual DM still connects and delivers both ways", async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const { key, side } = await connectThroughManager()
+
+    // Own send: echoed into the store and delivered to the peer.
+    expect(await sendManualDm(key, 'hola manual')).toBe(true)
+    expect(useAppStore.getState().manualDms[key]?.messages[0]).toMatchObject({
+      text: 'hola manual',
+      authorId: 'self',
+    })
+    await until(() => side.received.length > 0, 'peer never received the dm')
+    await until(
+      () => useAppStore.getState().manualDms[key]?.messages[0]?.status === 'delivered',
+      'receipt never landed',
+    )
+
+    // The reverse direction: the peer's dm lands on the channel as always.
+    await side.engine.sendDm('hola de vuelta')
+    await until(
+      () =>
+        (useAppStore.getState().manualDms[key]?.messages ?? []).some(
+          (message) => message.text === 'hola de vuelta' && message.authorId === key,
+        ),
+      'reply never landed on the channel',
+    )
   })
 })

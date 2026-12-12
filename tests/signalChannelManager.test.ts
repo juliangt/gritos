@@ -1309,6 +1309,106 @@ describe('DM over the signal swarm (E2EE v2 round trip)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Issue #405 (task 2) — the contacts-only DM acceptance gate: the signal
+// swarm's seams. The gate lives in the room receive path only, so (1) a
+// cold DM over the swarm behaves exactly as today whatever the policy says
+// (the swarm is opt-in, the knock consent is its own gate), and (2) a peer
+// knock-accepted THIS SESSION counts as a contact for the room-backed gate:
+// the accept flow opens the fp-keyed channel the gate reads, so the peer's
+// room transport identity passes through the keys-derived fingerprint. The
+// room-path unit matrix lives in roomManagerDm.test.ts.
+// ---------------------------------------------------------------------------
+
+describe("issue #405 (task 2) — the contacts-only gate leaves the swarm untouched and reads knock consent", () => {
+  afterEach(() => {
+    // Scoped: the policy is a persisted setting — keep it out of the other
+    // describes (this file's afterEach clears storage but not the store).
+    useSettingsStore.getState().resetSettings()
+  })
+
+  it("policy 'contacts': a cold DM over the signal swarm from a non-contact still lands, exactly as today", async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const room = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(room, peer)
+    // NO knock, NO channel, NO pin: a stranger on the opt-in swarm.
+
+    room.receive('dm', await sealFromB(await keyFromBSide(peer, room), 'frio por el enjambre'), peer.id)
+    await flushCrypto()
+
+    // Today's behavior, unchanged by the policy: the receive path opens the
+    // fp-keyed channel itself and lands the message as delivered.
+    const channel = useAppStore.getState().dms[canon(peer.fingerprint)]
+    const landed = channel?.messages.find((message) => message.text === 'frio por el enjambre')
+    expect(landed?.authorId).toBe(canon(peer.fingerprint))
+    expect(landed?.status).toBe('delivered')
+    expect(channel?.available).toBe(true)
+    expect(channel?.unread).toBe(1)
+  })
+
+  it("policy 'contacts': the knock consent flow opens the channel untouched, and the knock-accepted peer's room-backed DM passes", async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const swarm = await enableSwarm()
+    const peer = await makeFakeRemotePeer('peer-b')
+    await signalPeerJoins(swarm, peer)
+
+    // The full consent flow (the consent cards' own machinery): knock out,
+    // accept ack back, the fp-keyed channel opens on both sides. Nothing
+    // here consults the room gate — the cards work with the policy on.
+    knockPeer(peer.fingerprint)
+    swarm.receive('knock-ack', { accept: true, fp: ownFingerprint() }, peer.id)
+    await flushCrypto()
+    const acceptChannel = useAppStore.getState().dms[canon(peer.fingerprint)]
+    expect(acceptChannel?.global).toBe(true)
+    expect(acceptChannel?.available).toBe(true)
+
+    // The same peer now shares a ROOM and cold-sends a room-backed DM keyed
+    // by its room transport peerId (no room channel, no verified room pin):
+    // it passes because the accept flow's channel makes it a session
+    // contact — matched through the keys-derived fingerprint.
+    await manager.joinRoom('lobby')
+    const room = fake.rooms[fake.rooms.length - 1] as FakeTrysteroRoom
+    await fakePeerJoins(room, peer, { nick: 'zorro-b' })
+    await flushCrypto()
+    const myIdRaw = room.action('keys').sends[0]?.data as Uint8Array
+    const myEphRaw = room.action('ephkeys').sends[0]?.data as Uint8Array
+    const roomKey = await deriveDmKeyV3(
+      peer.keypair.privateKey,
+      peer.ephKeypair.privateKey,
+      myIdRaw,
+      myEphRaw,
+      peer.fingerprint,
+      ownFingerprint(),
+      peer.ephFingerprint,
+      await computeFingerprint(myEphRaw),
+    )
+    const envelope = createEnvelope({
+      from: peer.id,
+      nick: 'zorro-b',
+      kind: 'dm',
+      to: manager.getSelfPeerId(),
+      enc: true,
+      iv: '',
+      body: '',
+      v: DM_PROTOCOL_VERSION,
+    })
+    const sealed = await encryptDm(roomKey, 'del enjambre al cuarto', dmHeaderAad(envelope))
+    envelope.iv = sealed.iv
+    envelope.body = sealed.payload
+    room.receive('dm', envelope, peer.id)
+    await flushCrypto()
+
+    const landed = useAppStore
+      .getState()
+      .dms[peer.id]?.messages.find((message) => message.text === 'del enjambre al cuarto')
+    expect(landed?.authorId).toBe(peer.id)
+    expect(landed?.status).toBe('delivered')
+    // The accept channel that carried the contact status is untouched.
+    expect(useAppStore.getState().dms[canon(peer.fingerprint)]?.available).toBe(true)
+  }, 15_000)
+})
+
+// ---------------------------------------------------------------------------
 // DmTransport parity: room-backed vs signal-backed, same expectations.
 // Issue #320 (task 3): the call flows are part of the parity contract — the
 // second test per row drives the six directed call-* actions over BOTH

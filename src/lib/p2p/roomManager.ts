@@ -6362,10 +6362,99 @@ function appendSystemMessage(roomId: string, text: string): void {
   })
 }
 
+/**
+ * The `manual:` store-key prefix manualDmManager keys its `manualDms` slice
+ * (and its TOFU pins) with. The room path never imports that module (it
+ * imports THIS one), so the literal is restated here.
+ */
+const MANUAL_DM_KEY_PREFIX = 'manual:'
+
+/**
+ * Issue #405 (task 2) — the SESSION contact set the `contacts` DM policy
+ * gates with: a transport peerId counts as a contact when ANY of
+ *
+ *   a. an already-open DM channel with them exists in the store (any
+ *      backing): the room-backed slice keyed by the transport peerId
+ *      (`dms[peerId]` — replies inside conversations I opened always flow,
+ *      whether the channel exists because they wrote first under 'everyone'
+ *      or because I opened it myself), the signal-swarm slice keyed by
+ *      their keys-derived canonical fingerprint (`dms[<fp>]`, the `global`
+ *      channels), or the manual slice (`manualDms['manual:<fp>']` —
+ *      inherently consented, the SDP blobs were exchanged out-of-band);
+ *   b. their keys-derived fingerprint carries the out-of-band TOFU ✓
+ *      verification mark (audit G2) under ANY key the app pins that
+ *      identity under: the room transport peerId (the room `keys` handler's
+ *      pin), the canonical fingerprint (the signal swarm's pin) or the
+ *      `manual:` key (the manual flow's pin). `gritos:tofu` is the only
+ *      persisted slice consulted, so a verified peer keeps passing across
+ *      reloads;
+ *   c. they were knock-accepted this session (#105 consent). The accept
+ *      flow records consent by opening the signal-backed channel —
+ *      `openSignalChannel` → `ensureGlobalDmChannel` → `dms[<fp>]` on both
+ *      sides — so there is no separate accepted-knock set to read: branch
+ *      (c) IS the signal branch of (a).
+ *
+ * Identity discipline (the whole gate hangs on this): the sender is
+ * matched by its TRANSPORT peerId — the DTLS-authenticated endpoint id
+ * this receive path keys everything on — plus the KEYS-DERIVED identity
+ * fingerprint from the connection's `peerKeyFps` (the same crypto-trusted
+ * value the mute gate and the peer list render; still in DISPLAY form, so
+ * the fp-keyed slices compare against its canonical form). The envelope's
+ * `from`/`nick` are never consulted: a sealed DM claiming another peer's
+ * name must not buy the contact status of the peer it names.
+ *
+ * Session scope (D2 ephemerality, the documented limitation): the channels
+ * and the knock consent are memory-only and die on reload; only (b)'s
+ * verified marks persist. After a reload the gate blocks first messages
+ * again until a channel is re-established (or a knock re-accepted) — no
+ * new persistence is added here.
+ */
+function isSessionContact(connection: RoomInternals, peerId: string): boolean {
+  const state = useAppStore.getState()
+  // (a) the room-backed channel, keyed by the transport peerId (channels
+  // open by peerId on this path).
+  if (state.dms[peerId] !== undefined) return true
+  const fingerprint = connection.peerKeyFps.get(peerId)
+  // Without the announced identity key there is no fingerprint to match the
+  // fp-keyed slices with (and nothing decryptable either — the receive path
+  // discards the envelope right after the gates anyway).
+  if (fingerprint === undefined) return false
+  const canonical = canonicalFingerprint(fingerprint)
+  // (a) signal-swarm channels / (c) knock-accepted channels, keyed by the
+  // canonical fingerprint; (a) manual channels under the `manual:` key.
+  if (state.dms[canonical] !== undefined) return true
+  if (state.manualDms[`${MANUAL_DM_KEY_PREFIX}${canonical}`] !== undefined) return true
+  // (b) the TOFU verified mark under any of the app's pin keys for this
+  // identity (the pin must exist for the mark to; `isTofuVerified` reads
+  // exactly one flat record).
+  return (
+    isTofuVerified(peerId) ||
+    isTofuVerified(canonical) ||
+    isTofuVerified(`${MANUAL_DM_KEY_PREFIX}${canonical}`)
+  )
+}
+
 function handleDmEnvelope(connection: RoomInternals, data: unknown, transportPeerId: string): void {
   // Issue #95 — a muted sender is ignored before ANY work: no parse, no
   // dedup slot, no channel reconciliation, no decrypt (§7.3 silence).
   if (isMuted(connection, transportPeerId)) return
+  // Issue #405 (task 2) — the contacts-only acceptance gate, the mute
+  // gate's sibling at the same seam: with the 'contacts' policy a COLD
+  // room-backed DM from a non-contact is dropped whole and silently — no
+  // parse, no dedup slot, strictly before any channel materialization (a
+  // dropped stranger must never create a `dms` entry; §7.3 silence,
+  // mirroring the mute gate — the sender's honest signal is #298's "not
+  // confirmed" marker). ROOM-BACKED ONLY by construction: this function is
+  // reached from the room swarm's `dm` action alone — the signal-swarm and
+  // manual receive paths never enter here and stay untouched (consented by
+  // construction: knock consent and out-of-band SDP). The 'everyone'
+  // default takes the first branch and is a byte-identical no-op.
+  if (
+    useSettingsStore.getState().settings.dmPolicy === 'contacts' &&
+    !isSessionContact(connection, transportPeerId)
+  ) {
+    return
+  }
   const envelope = parseEnvelope(data)
   // Issue #138 (spec §9.2) — the parser only lets v3 dms through: a v1/v2
   // dm (old build) dies here, the accepted mixed-version degradation.
