@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ChatLayout } from '../src/components/chat/ChatLayout'
+import { FileSendDialog } from '../src/components/chat/FileSendDialog'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import * as manager from '../src/lib/p2p/roomManager'
 import * as files from '../src/lib/p2p/fileTransfer'
@@ -355,6 +356,122 @@ describe('pre-send dialog (issue #103 phase 4)', () => {
 
     expect(screen.queryByRole('dialog', { name: FILE_DIALOG_LABEL })).not.toBeInTheDocument()
     expect(room.action('file-meta').sends).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #391 (task 3) — the dialog's preset-file prop: the voice-note
+// hand-off opens the dialog with the clip preloaded. The contract pinned
+// here at the component level (the seam stubbed, the composer out of the
+// picture): the picker is HIDDEN (a preset dialog must not invite
+// replacing a recorded take with a random file) and everything else is
+// byte-identical to the picked-file flow — meta line, SHA-256 hash
+// preview, encryption notice, recipient scope, the send gate. Send hands
+// the preset itself (the SAME File object) to the seam and closes; Cancel
+// calls onClose without sending. The prop-less path is untouched: the
+// #103-phase-4 describe above stays green as the baseline.
+// ---------------------------------------------------------------------------
+
+describe('pre-send dialog preset file (issue #391, task 3)', () => {
+  const PRESET_NAME = 'gritos-voice-20261212-101010.webm'
+  const PRESET_MIME = 'audio/webm;codecs=opus'
+  const presetBytes = patternBytes(700)
+  const presetFile = new File([presetBytes], PRESET_NAME, { type: PRESET_MIME })
+
+  /** The dialog's room-mode props with a stubbed send seam and the preset. */
+  function presetProps() {
+    return {
+      open: true,
+      onClose: vi.fn(),
+      onSend: vi.fn(async (_peerId: string, _file: File) => ({
+        ok: true as const,
+        id: 'preset-transfer',
+        key: 'peer-a:preset-transfer',
+        settled: Promise.resolve('done' as const),
+      })),
+      roomId: 'room-1',
+      peers: [{ id: 'peer-a', nickname: NICK }],
+      encryptedRoom: false,
+      presetFile,
+    }
+  }
+
+  it('hides the picker and preloads the meta line, notice and recipient scope for the preset', () => {
+    render(<FileSendDialog {...presetProps()} />)
+
+    // No picker: the clip is already chosen.
+    expect(screen.queryByLabelText(FILE_PICK_LABEL)).not.toBeInTheDocument()
+    // The meta line reads the clip's own name/size/mime, as picked files do.
+    const meta = screen.getByTestId('file-meta-line')
+    expect(meta).toHaveTextContent(PRESET_NAME)
+    expect(meta).toHaveTextContent('700 B')
+    expect(meta).toHaveTextContent(PRESET_MIME)
+    // Everything else identical: the public-room DTLS warning and the
+    // connected-peers recipient scope render as usual.
+    expect(screen.getByText(FILE_ENC_WARNING_PUBLIC)).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: FILE_RECIPIENT_LABEL })).toBeEnabled()
+    // The send gate opens with the preset (a picked file enables it too).
+    expect(screen.getByRole('button', { name: FILE_SEND_BUTTON })).toBeEnabled()
+  })
+
+  it('runs the SHA-256 hash preview on the preset exactly as on a picked file', async () => {
+    const hash = await sha256Hex(presetBytes)
+    render(<FileSendDialog {...presetProps()} />)
+
+    // The same truncated disclosure the picked-file flow shows before send.
+    await flushCrypto()
+    expect(screen.getByText(FILE_HASH_LABEL)).toBeInTheDocument()
+    expect(screen.getByText(shortHash(hash))).toBeInTheDocument()
+  })
+
+  it('send hands the preset itself to the seam (same File) and closes through onClose', async () => {
+    const props = presetProps()
+    render(<FileSendDialog {...props} />)
+
+    fireEvent.click(screen.getByRole('button', { name: FILE_SEND_BUTTON }))
+    await flushCrypto()
+
+    expect(props.onSend).toHaveBeenCalledTimes(1)
+    const [peerId, file] = props.onSend.mock.calls[0]
+    expect(peerId).toBe('peer-a')
+    expect(file).toBe(presetFile) // the SAME File object, not a copy
+    // The ok outcome closes through the caller's seam (the parent flips
+    // `open`; here the onClose call is the observable contract).
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancel calls onClose without sending anything', () => {
+    const props = presetProps()
+    render(<FileSendDialog {...props} />)
+
+    fireEvent.click(screen.getByRole('button', { name: FILE_CANCEL_BUTTON }))
+
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+    expect(props.onSend).not.toHaveBeenCalled()
+  })
+
+  it('without the prop the dialog stays byte-identical: picker present, send gated on a pick', () => {
+    render(
+      <FileSendDialog
+        open
+        onClose={vi.fn()}
+        onSend={vi.fn(async (_peerId: string, _file: File) => ({
+          ok: true as const,
+          id: 'attach-transfer',
+          key: 'peer-a:attach-transfer',
+          settled: Promise.resolve('done' as const),
+        }))}
+        roomId="room-1"
+        peers={[{ id: 'peer-a', nickname: NICK }]}
+        encryptedRoom={false}
+      />,
+    )
+
+    // The baseline the preset path must never disturb: the dashed picker is
+    // there, no meta yet, send gated until a file is chosen.
+    expect(screen.getByLabelText(FILE_PICK_LABEL)).toBeInTheDocument()
+    expect(screen.queryByTestId('file-meta-line')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: FILE_SEND_BUTTON })).toBeDisabled()
   })
 })
 

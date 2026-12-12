@@ -14,6 +14,10 @@ import {
 import { en } from '../src/i18n/en'
 import { SLASH_COMMANDS } from '../src/lib/slashCommands'
 import {
+  FILE_CANCEL_BUTTON,
+  FILE_DIALOG_LABEL,
+  FILE_PICK_LABEL,
+  FILE_SEND_BUTTON,
   MENTION_POPUP_LABEL,
   NO_EXPIRY_LABEL,
   SLASH_POPUP_LABEL,
@@ -37,6 +41,73 @@ vi.mock('../src/hooks/useRoomManager', () => ({
   // Stable references: the component's cleanup effects depend on them.
   useRoomManager: () => ({ sendChat, sendTyping, sendDm, sendDmTyping }),
 }))
+
+// ---------------------------------------------------------------------------
+// Issue #391 (task 3) — the file-transfer bridge is mocked file-wide: the
+// composer always calls useFileTransfers(), but only the pre-send dialog's
+// Send ever reaches a seam, so the stub is inert for every other describe
+// and gives the preset-dialog pins a readable engine boundary (the ok
+// outcome resolves the SendFileOutcome contract the dialog closes on).
+// ---------------------------------------------------------------------------
+
+const { sendRoomFileStub, sendDmFileStub } = vi.hoisted(() => ({
+  sendRoomFileStub: vi.fn(
+    async (_roomId: string, _peerId: string, _file: File) => ({
+      ok: true as const,
+      id: 'stub-transfer',
+      key: 'peer:stub-transfer',
+      settled: Promise.resolve('done' as const),
+    }),
+  ),
+  sendDmFileStub: vi.fn(
+    async (_peerId: string, _file: File) => ({
+      ok: true as const,
+      id: 'stub-transfer',
+      key: 'peer:stub-transfer',
+      settled: Promise.resolve('done' as const),
+    }),
+  ),
+}))
+
+vi.mock('../src/hooks/useFileTransfers', () => ({
+  useFileTransfers: () => ({
+    transfers: {},
+    visibleInRoom: () => [],
+    visibleWithPeer: () => [],
+    sendRoomFile: sendRoomFileStub,
+    sendDmFile: sendDmFileStub,
+    accept: () => {},
+    decline: () => {},
+    cancel: () => {},
+    dismiss: () => {},
+  }),
+}))
+
+// ---------------------------------------------------------------------------
+// Issue #391 (task 2) — the voiceRecorder module surface is mocked for
+// controllable stubs: the support probe AND startVoiceRecording. The real
+// `voiceNoteFilename` logic is kept via importOriginal and asserted through
+// the constructed File's name. The DEFAULT stub reports UNSUPPORTED, so
+// every pre-#391 describe in this file renders byte-identical composer
+// chrome (no mic button, no probe-driven behavior); the voice describe
+// below opts in per test.
+// ---------------------------------------------------------------------------
+
+const { voiceRecordingSupportStub, startVoiceRecordingStub } = vi.hoisted(() => ({
+  voiceRecordingSupportStub: vi.fn(),
+  startVoiceRecordingStub: vi.fn(),
+}))
+
+vi.mock('../src/lib/voiceRecorder', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/voiceRecorder')>()
+  return {
+    ...actual,
+    voiceRecordingSupport: voiceRecordingSupportStub,
+    startVoiceRecording: startVoiceRecordingStub,
+  }
+})
+
+voiceRecordingSupportStub.mockReturnValue({ supported: false, mime: null, extension: 'webm' })
 
 function makeRoom(overrides: Partial<Room> = {}): Room {
   return {
@@ -62,6 +133,8 @@ beforeEach(() => {
   sendTyping.mockClear()
   sendDm.mockClear()
   sendDmTyping.mockClear()
+  sendRoomFileStub.mockClear()
+  sendDmFileStub.mockClear()
 })
 
 afterEach(() => {
@@ -1662,5 +1735,418 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
     fireEvent.change(textarea(), { target: { value: '/unknowncmd' } })
     fireEvent.keyDown(textarea(), { key: 'Enter' })
     expect(screen.getByRole('status')).toHaveClass('max-sm:order-last', 'max-sm:basis-full')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #391 (task 2) — the composer's voice-note UI. The mic button gates
+// on the memoized mime probe AND the attach entry's file-send rule (manual
+// DM channels have no file host). The recording bar REPLACES the composer:
+// a live mm:ss timer from ONE 1 s interval, the 5-minute cap note, Cancel
+// (discard) and Stop (finalize), and an sr-only polite region announcing
+// the running duration every ~15 s — never per tick. The preview bar plays
+// the clip through an <audio controls> fed by a temporary object URL and
+// offers Send (the File lands in the task-3 `pendingVoiceFile` seam,
+// observed through the component's onPendingVoiceFile prop), Re-record and
+// Discard (both discard-to-rest, revoking the URL). The cap auto-stop
+// transitions to the preview with the honest marker, and a conversation
+// switch or an unmount cancels the live recorder — no leaked mic.
+// ---------------------------------------------------------------------------
+
+const MIC_ARIA = en['voice.micAria']
+
+/** A controllable recording-controller stub: the UI assigns `onAutoStop`
+ * and drives stop/cancel; `stop()` resolves the configured clip payload. */
+function makeControllerStub(clip: { blob: Blob; mime: string; durationMs: number }) {
+  return {
+    stop: vi.fn(async () => clip),
+    cancel: vi.fn(),
+    state: 'recording' as const,
+    onAutoStop: null as (() => void) | null,
+  }
+}
+
+describe('ChatInput voice notes (issue #391, task 2)', () => {
+  const VOICE_MIME = 'audio/webm;codecs=opus'
+
+  const createObjectUrlMock = vi.fn(() => 'blob:voice-mock')
+  const revokeObjectUrlMock = vi.fn()
+
+  beforeEach(() => {
+    voiceRecordingSupportStub.mockClear()
+    voiceRecordingSupportStub.mockReturnValue({
+      supported: true,
+      mime: VOICE_MIME,
+      extension: 'webm',
+    })
+    startVoiceRecordingStub.mockReset()
+    createObjectUrlMock.mockClear()
+    revokeObjectUrlMock.mockClear()
+    // jsdom implements neither blob-URL function; stub both so the preview
+    // path can run and the revoke hygiene can be asserted.
+    URL.createObjectURL = createObjectUrlMock
+    URL.revokeObjectURL = revokeObjectUrlMock
+  })
+
+  afterEach(() => {
+    // Back to the unsupported default for any later describe, and back to
+    // the pristine (absent) blob-URL surface.
+    voiceRecordingSupportStub.mockReturnValue({ supported: false, mime: null, extension: 'webm' })
+    delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL
+    delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL
+  })
+
+  /** Clicks the mic and flushes the async capture start (the stub's
+   * resolved controller attaches on a microtask). */
+  async function clickMicAndFlush() {
+    fireEvent.click(screen.getByRole('button', { name: MIC_ARIA }))
+    await act(async () => {})
+  }
+
+  /** Starts a recording with a resolving controller and returns the stub.
+   * `roomOverrides` lets a test shape the conversation (e.g. a roster peer
+   * so the preset dialog's send gate opens). */
+  async function startRecording(
+    onPendingVoiceFile?: (file: File) => void,
+    clip = {
+      blob: new Blob(['voice-clip-bytes'], { type: VOICE_MIME }),
+      mime: VOICE_MIME,
+      durationMs: 12000,
+    },
+    roomOverrides: Partial<Room> = {},
+  ) {
+    const controller = makeControllerStub(clip)
+    startVoiceRecordingStub.mockResolvedValue(controller)
+    const view = render(
+      <ChatInput room={makeRoom(roomOverrides)} onPendingVoiceFile={onPendingVoiceFile} />,
+    )
+    await clickMicAndFlush()
+    return { controller, view, clip }
+  }
+
+  /** Issue #391 (task 3) — drives a take to the preview bar and presses the
+   * preview's Send, landing the composer in the preset-dialog flow (the
+   * hand-off state set, the dialog open preloaded). */
+  async function reachPresetDialog(clip?: {
+    blob: Blob
+    mime: string
+    durationMs: number
+  }): Promise<void> {
+    await startRecording(undefined, clip)
+    fireEvent.click(screen.getByRole('button', { name: en['voice.stop'] }))
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: en['voice.send'] }))
+  }
+
+  it('renders the mic beside the attach entry when the probe reports support (attach recipe)', () => {
+    render(<ChatInput room={makeRoom()} />)
+
+    const mic = screen.getByRole('button', { name: MIC_ARIA })
+    expect(mic).toHaveAttribute('title', MIC_ARIA)
+    expect(mic).toHaveTextContent('') // icon-only since #349
+    expect(mic.querySelector('svg')).not.toBeNull()
+    expect(mic).toHaveClass('min-h-10', 'inline-flex', 'items-center') // ACTION_AREA (audit A5)
+    expect(mic).toBeEnabled()
+  })
+
+  it('probes once per mount, never per render (the probe is static per session)', () => {
+    const view = render(<ChatInput room={makeRoom()} />)
+    expect(voiceRecordingSupportStub).toHaveBeenCalledTimes(1)
+
+    view.rerender(<ChatInput room={makeRoom({ unread: 3 })} />)
+    expect(voiceRecordingSupportStub).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the mic on a manual DM channel (the attach gate — no recording possible)', () => {
+    render(<ChatInput dm={{ peerId: 'manual:abc', available: true, manual: true }} />)
+
+    expect(screen.queryByRole('button', { name: MIC_ARIA })).toBeNull()
+    expect(startVoiceRecordingStub).not.toHaveBeenCalled()
+  })
+
+  it('hides the mic when the probe reports unsupported', () => {
+    voiceRecordingSupportStub.mockReturnValue({ supported: false, mime: null, extension: 'webm' })
+    render(<ChatInput room={makeRoom()} />)
+
+    expect(screen.queryByRole('button', { name: MIC_ARIA })).toBeNull()
+  })
+
+  it('hard-blocks the mic with the composer on a disconnected DM peer (the attach rationale)', () => {
+    render(<ChatInput dm={{ peerId: 'peer-9', available: false }} />)
+
+    expect(screen.getByRole('button', { name: MIC_ARIA })).toBeDisabled()
+  })
+
+  it('records, previews and hands the File to the task-3 seam on Send', async () => {
+    const onPendingVoiceFile = vi.fn()
+    const { controller, clip } = await startRecording(onPendingVoiceFile)
+    const blobSize = clip.blob.size
+
+    // The recording bar replaces the composer: timer present, textarea gone.
+    expect(startVoiceRecordingStub).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('group', { name: en['voice.recordingTitle'] })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Write a message')).toBeNull()
+    expect(screen.getByText('0:00')).toBeInTheDocument()
+    expect(screen.getByText(en['voice.capNote'])).toBeInTheDocument()
+
+    // The single 1 s cadence drives the visible timer.
+    await act(async () => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(screen.getByText('0:02')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: en['voice.stop'] }))
+    await act(async () => {})
+    expect(controller.stop).toHaveBeenCalledTimes(1)
+
+    // The preview bar: audio from a temporary object URL, duration shown.
+    expect(createObjectUrlMock).toHaveBeenCalledWith(clip.blob)
+    expect(screen.getByRole('group', { name: en['voice.previewTitle'] })).toBeInTheDocument()
+    const audio = screen.getByLabelText(en['voice.durationAria'].replace('{duration}', '0:12'))
+    expect(audio.tagName).toBe('AUDIO')
+    expect(audio).toHaveAttribute('src', 'blob:voice-mock')
+    expect(screen.getByText('0:12')).toBeInTheDocument()
+
+    // Send: the File lands in the hand-off state with the REAL
+    // voiceNoteFilename naming (kept via importOriginal), the stub mime and
+    // the blob size — then the composer rests.
+    fireEvent.click(screen.getByRole('button', { name: en['voice.send'] }))
+    expect(onPendingVoiceFile).toHaveBeenCalledTimes(1)
+    const file = onPendingVoiceFile.mock.calls[0]?.[0] as File
+    expect(file.name).toMatch(/^gritos-voice-\d{8}-\d{6}\.webm$/)
+    expect(file.type).toBe(VOICE_MIME)
+    expect(file.size).toBe(blobSize) // the File wraps the clip blob's bytes
+    expect(screen.queryByRole('group', { name: en['voice.previewTitle'] })).toBeNull()
+    expect(screen.getByLabelText('Write a message')).toBeInTheDocument()
+
+    // URL hygiene: the temporary object URL was revoked exactly once, at
+    // the moment the preview bar closed.
+    expect(revokeObjectUrlMock).toHaveBeenCalledTimes(1)
+    expect(revokeObjectUrlMock).toHaveBeenCalledWith('blob:voice-mock')
+  })
+
+  it('announces the running duration politely every ~15 s, never per tick', async () => {
+    await startRecording()
+
+    await act(async () => {
+      vi.advanceTimersByTime(5000)
+    })
+    expect(screen.queryByText('Recording, 0:05')).not.toBeInTheDocument()
+
+    await act(async () => {
+      vi.advanceTimersByTime(10000)
+    })
+    // 15 s: the sr-only polite region speaks (mm:ss interpolated).
+    expect(screen.getByText('Recording, 0:15')).toBeInTheDocument()
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000)
+    })
+    // 16 s: no per-tick announcement spam; the visible timer keeps counting.
+    expect(screen.queryByText('Recording, 0:16')).not.toBeInTheDocument()
+    expect(screen.getByText('0:16')).toBeInTheDocument()
+  })
+
+  it('Cancel during recording discards: controller.cancel called, no preview, no clip', async () => {
+    const onPendingVoiceFile = vi.fn()
+    const { controller } = await startRecording(onPendingVoiceFile)
+
+    fireEvent.click(screen.getByRole('button', { name: en['voice.cancel'] }))
+
+    expect(controller.cancel).toHaveBeenCalledTimes(1)
+    expect(controller.stop).not.toHaveBeenCalled()
+    expect(onPendingVoiceFile).not.toHaveBeenCalled()
+    expect(createObjectUrlMock).not.toHaveBeenCalled()
+    // Back to rest: the composer is back with the mic beside the attach.
+    expect(screen.getByLabelText('Write a message')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: en['voice.recordingTitle'] })).toBeNull()
+    expect(screen.getByRole('button', { name: MIC_ARIA })).toBeInTheDocument()
+  })
+
+  it('Re-record from the preview revokes the URL and discards to rest (never straight into a new take)', async () => {
+    const onPendingVoiceFile = vi.fn()
+    await startRecording(onPendingVoiceFile)
+
+    fireEvent.click(screen.getByRole('button', { name: en['voice.stop'] }))
+    await act(async () => {})
+    expect(screen.getByRole('group', { name: en['voice.previewTitle'] })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: en['voice.rerecord'] }))
+
+    expect(revokeObjectUrlMock).toHaveBeenCalledTimes(1)
+    expect(revokeObjectUrlMock).toHaveBeenCalledWith('blob:voice-mock')
+    expect(onPendingVoiceFile).not.toHaveBeenCalled()
+    // Rest, not a live recording: the mic re-opens only on a fresh gesture.
+    expect(screen.getByLabelText('Write a message')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: en['voice.recordingTitle'] })).toBeNull()
+    expect(startVoiceRecordingStub).toHaveBeenCalledTimes(1)
+  })
+
+  it('Discard from the preview also revokes the URL and returns to rest', async () => {
+    const onPendingVoiceFile = vi.fn()
+    await startRecording(onPendingVoiceFile)
+
+    fireEvent.click(screen.getByRole('button', { name: en['voice.stop'] }))
+    await act(async () => {})
+
+    fireEvent.click(screen.getByRole('button', { name: en['voice.discard'] }))
+
+    expect(revokeObjectUrlMock).toHaveBeenCalledTimes(1)
+    expect(onPendingVoiceFile).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Write a message')).toBeInTheDocument()
+  })
+
+  it('the cap auto-stop transitions to the preview with the honest cap marker', async () => {
+    const { controller } = await startRecording()
+    expect(screen.queryByText(en['voice.autoStopped'])).not.toBeInTheDocument()
+
+    await act(async () => {
+      controller.onAutoStop?.()
+    })
+
+    // The clip still completes through the single stop() channel.
+    expect(controller.stop).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(en['voice.autoStopped'])).toBeInTheDocument()
+    // The marker REPLACED the plain preview heading, not stacked on it.
+    expect(screen.queryByText(en['voice.previewTitle'])).not.toBeInTheDocument()
+    const audio = screen.getByLabelText(en['voice.durationAria'].replace('{duration}', '0:12'))
+    expect(audio.tagName).toBe('AUDIO')
+  })
+
+  it('cancels the live recorder on a conversation switch (no leaked mic)', async () => {
+    const { controller, view } = await startRecording()
+    expect(screen.getByRole('group', { name: en['voice.recordingTitle'] })).toBeInTheDocument()
+
+    view.rerender(<ChatInput room={makeRoom({ id: 'room-2' })} />)
+
+    expect(controller.cancel).toHaveBeenCalledTimes(1)
+    await act(async () => {})
+    // The new conversation rests: the mic is available again, no bar.
+    expect(screen.getByRole('button', { name: MIC_ARIA })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: en['voice.recordingTitle'] })).toBeNull()
+  })
+
+  it('cancels the live recorder on unmount too', async () => {
+    const { controller, view } = await startRecording()
+
+    view.unmount()
+
+    expect(controller.cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('phrases a rejected mic start honestly and returns to rest', async () => {
+    startVoiceRecordingStub.mockRejectedValue(new Error('NotAllowedError: permission denied'))
+    render(<ChatInput room={makeRoom()} />)
+
+    await clickMicAndFlush()
+
+    // The raw getUserMedia rejection is never shown; the composer's own
+    // honest line renders in the status slot and the composer never left.
+    expect(screen.getByRole('status')).toHaveTextContent(en['voice.startFailed'])
+    expect(screen.getByLabelText('Write a message')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: en['voice.recordingTitle'] })).toBeNull()
+    expect(createObjectUrlMock).not.toHaveBeenCalled()
+  })
+
+  // -----------------------------------------------------------------------
+  // Issue #391 (task 3) — the hand-off into the pre-send dialog: the
+  // preview's Send opens the SAME FileSendDialog the attach flow uses,
+  // preloaded with the clip (`presetFile` — the picker hidden, everything
+  // else the standard consent flow). Cancel discards the hand-off; a send
+  // flows through the engine seam with the SAME File; and the manual-DM
+  // render guard keeps the preset dialog impossible on a trackerless
+  // channel (the mic is hidden there — task 2's pin — so the state can
+  // never be set; the guard pins it even when set out of band).
+  // -----------------------------------------------------------------------
+
+  it('preview Send opens the pre-send dialog preloaded with the clip (no picker)', async () => {
+    const onPendingVoiceFile = vi.fn()
+    const { clip } = await startRecording(onPendingVoiceFile)
+
+    fireEvent.click(screen.getByRole('button', { name: en['voice.stop'] }))
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: en['voice.send'] }))
+
+    // The standard file dialog, preloaded: the meta line names the clip
+    // with the real voiceNoteFilename scheme and the stub mime.
+    expect(screen.getByRole('dialog', { name: FILE_DIALOG_LABEL })).toBeInTheDocument()
+    const meta = screen.getByTestId('file-meta-line')
+    expect(meta).toHaveTextContent(/^gritos-voice-\d{8}-\d{6}\.webm/)
+    expect(meta).toHaveTextContent(VOICE_MIME)
+    expect(meta).toHaveTextContent(String(clip.blob.size))
+    // NO picker: a preset dialog must not invite replacing the recorded
+    // take with a random file.
+    expect(screen.queryByLabelText(FILE_PICK_LABEL)).not.toBeInTheDocument()
+    // The composer returned to rest behind the dialog (the preview bar is
+    // gone and its URL hygiene already ran), the draft text intact.
+    expect(screen.queryByRole('group', { name: en['voice.previewTitle'] })).toBeNull()
+    expect(screen.getByLabelText('Write a message')).toBeInTheDocument()
+    // The observer still mirrors the atomic hand-off write.
+    expect(onPendingVoiceFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('preset-dialog Cancel clears the hand-off: dialog closed, composer at rest, nothing sent', async () => {
+    await reachPresetDialog()
+    expect(screen.getByRole('dialog', { name: FILE_DIALOG_LABEL })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: FILE_CANCEL_BUTTON }))
+
+    // The dialog's open state IS the hand-off state (open derives from
+    // `pendingVoiceFile`), so closing here pins the clear; the composer is
+    // back at rest and the engine seam never saw the clip.
+    expect(screen.queryByRole('dialog', { name: FILE_DIALOG_LABEL })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Write a message')).toBeInTheDocument()
+    expect(sendRoomFileStub).not.toHaveBeenCalled()
+  })
+
+  it('the render guard: a set hand-off never renders the preset dialog on a manual DM', async () => {
+    // Drive the hand-off as far as the open dialog in room mode, then
+    // switch the SAME composer instance to a manual DM channel while the
+    // hand-off state is still set: the mic is hidden there (task 2's pin),
+    // and the render guard must keep the preset dialog closed too — a
+    // manual channel has no file host to send through.
+    const { view } = await startRecording()
+    fireEvent.click(screen.getByRole('button', { name: en['voice.stop'] }))
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: en['voice.send'] }))
+    expect(screen.getByRole('dialog', { name: FILE_DIALOG_LABEL })).toBeInTheDocument()
+
+    view.rerender(<ChatInput dm={{ peerId: 'manual:abc', available: true, manual: true }} />)
+
+    expect(screen.queryByRole('dialog', { name: FILE_DIALOG_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: MIC_ARIA })).toBeNull()
+    expect(screen.queryByRole('button', { name: en['files.attachLabel'] })).toBeNull()
+  })
+
+  it('end to end: preview Send → dialog Send hands the SAME clip File to the engine seam', async () => {
+    const clip = {
+      blob: new Blob(['voice-clip-bytes'], { type: VOICE_MIME }),
+      mime: VOICE_MIME,
+      durationMs: 12000,
+    }
+    // A roster peer so the room dialog's send gate opens.
+    await startRecording(undefined, clip, { peers: [ROSTER_PEERS[0]] })
+
+    fireEvent.click(screen.getByRole('button', { name: en['voice.stop'] }))
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: en['voice.send'] }))
+    expect(screen.getByRole('dialog', { name: FILE_DIALOG_LABEL })).toBeInTheDocument()
+
+    // The dialog's Send rides the SAME onSend seam as the attach flow: the
+    // engine receives the clip's exact File (name scheme, mime, bytes) and
+    // the receiver experience stays the byte-for-byte standard consent flow.
+    fireEvent.click(screen.getByRole('button', { name: FILE_SEND_BUTTON }))
+    await act(async () => {})
+
+    expect(sendRoomFileStub).toHaveBeenCalledTimes(1)
+    const [roomId, peerId, file] = sendRoomFileStub.mock.calls[0]
+    expect(roomId).toBe('room-1')
+    expect(peerId).toBe('peer-1')
+    expect(file.name).toMatch(/^gritos-voice-\d{8}-\d{6}\.webm$/)
+    expect(file.type).toBe(VOICE_MIME)
+    expect(file.size).toBe(clip.blob.size)
+    // The ok outcome closes the dialog through the same seam; rest again.
+    expect(screen.queryByRole('dialog', { name: FILE_DIALOG_LABEL })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Write a message')).toBeInTheDocument()
   })
 })

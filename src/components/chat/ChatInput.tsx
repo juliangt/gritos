@@ -14,6 +14,13 @@ import {
   MIN_MESSAGE_TTL_S,
   type PeerChannelCompat,
 } from '../../lib/p2p/protocol'
+import {
+  startVoiceRecording,
+  voiceNoteFilename,
+  voiceRecordingSupport,
+  type VoiceRecordingClip,
+  type VoiceRecordingController,
+} from '../../lib/voiceRecorder'
 import { t, useT, type TranslationKey } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
@@ -24,7 +31,7 @@ import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { StyledSelect } from '../common/StyledSelect'
 import { FileSendDialog } from './FileSendDialog'
-import { CloseIcon, PaperclipIcon, PencilIcon, TimerIcon } from '../common/icons'
+import { CloseIcon, MicIcon, PaperclipIcon, PencilIcon, TimerIcon } from '../common/icons'
 import {
   SLASH_COMMANDS,
   parseSlashCommand,
@@ -110,6 +117,26 @@ const MARKDOWN_HELP_ROWS: ReadonlyArray<{ syntax: string; effectKey: Translation
   { syntax: '@nickname', effectKey: 'chat.markdownHelpMention' },
   { syntax: '⏎', effectKey: 'chat.markdownHelpBreak' },
 ]
+
+/**
+ * Issue #391 (task 2) — the recording bar's announce cadence: the sr-only
+ * polite live region repeats the running duration every 15 s (never per
+ * 1 s tick — a per-tick region would announce spam). It rides the SAME
+ * 1 s interval as the visible timer (the bar's only cadence, dying with
+ * the bar), so no second timer exists.
+ */
+const VOICE_ANNOUNCE_EVERY_S = 15
+
+/**
+ * Issue #391 (task 2) — mm:ss for the recording timer and the preview's
+ * duration figure. Numeric formatting, not prose (the feed's HH:MM
+ * precedent) — locale-invariant, no i18n key.
+ */
+function formatVoiceDuration(ms: number): string {
+  const totalSeconds = Math.floor(ms / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  return `${minutes}:${String(totalSeconds % 60).padStart(2, '0')}`
+}
 
 /**
  * Shape of a value while the verb token is being typed: a leading '/' and
@@ -245,6 +272,24 @@ export interface DmComposerContext {
  * toggle click, Esc (focus returns to the toggle) or a pointer-down
  * outside it and the toggle, and typing underneath keeps working while it
  * is open.
+ *
+ * Issue #391 (task 2) — voice notes: when the mime probe reports a
+ * recordable voice mime (memoized once per mount — the probe is static per
+ * browser session) and the conversation can send files at all (the attach
+ * gate; manual DM channels cannot), a mic button rides beside the attach
+ * entry and its click starts `startVoiceRecording()` (the click IS the
+ * gesture). While a take is live the recording bar REPLACES the composer
+ * content (the WhatsApp-style swap — documented at the render site): a
+ * live mm:ss timer from one 1 s interval, the 5-minute cap note, Cancel
+ * (discard) and Stop (finalize), and an sr-only polite region announcing
+ * the running duration every ~15 s. The cap auto-stop transitions to the
+ * preview bar with the honest marker. The preview plays the clip through
+ * an `<audio controls>` fed by a temporary object URL (never persisted —
+ * revoked the moment the preview closes on every exit) and offers Send
+ * (the File lands in the `pendingVoiceFile` state — task 3's dialog seam),
+ * Re-record and Discard (both discard-to-rest). The recorder belongs to
+ * one conversation: a switch or an unmount cancels it, revokes any URL
+ * and clears the hand-off state (the conversation-keyed lifecycle effect).
  */
 export function ChatInput(props: {
   room?: Room
@@ -263,6 +308,16 @@ export function ChatInput(props: {
    * while the composer is blocked, so the button ignores `blocked`.
    */
   board?: { open: boolean; onToggle: () => void }
+  /**
+   * Issue #391 (task 2) — observer for the hand-off: fires with the EXACT
+   * File stored in the `pendingVoiceFile` state the moment the preview's
+   * Send runs (the state write and this call are one atomic step in the
+   * same handler). Task 3 wired the consumer (FileSendDialog preloaded via
+   * `presetFile`); the observer stays as a parallel pin — production
+   * mounts never pass it (ChatLayout wires none), so it serves observers
+   * and the suite's hand-off assertions.
+   */
+  onPendingVoiceFile?: (file: File) => void
 }) {
   // Issue #119 — locale subscription: rendered strings (TTL labels, the
   // slash popup chrome, hints) resolve through `t` (live snapshot).
@@ -323,6 +378,56 @@ export function ChatInput(props: {
   const [ttlPickerOpen, setTtlPickerOpen] = useState(false)
   const ttlToggleRef = useRef<HTMLButtonElement>(null)
   const ttlSelectRef = useRef<HTMLSelectElement>(null)
+  // Issue #391 (task 2) — voice notes: the composer's three voice phases
+  // (rest → recording → preview) as ONE memory-only state machine, like
+  // every other composer affordance. The clip is an in-memory blob that
+  // never touches storage; the recording bar replaces the composer while
+  // `recording`, the preview bar while `preview`.
+  const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'preview'>('idle')
+  // Issue #391 (task 3) — the finalized voice clip as a File, stored by the
+  // preview's Send and consumed by the dialog wiring below: the pre-send
+  // dialog opens preloaded with it (`presetFile` — the picker hidden,
+  // everything else the standard consent flow). Cancel discards it (the
+  // composer owns the clip blob; the preview URL already died with the
+  // preview bar), a successful send closes the dialog through the same
+  // `onClose` seam, and a conversation switch clears it in the lifecycle
+  // cleanup above. Memory-only, like every composer affordance.
+  const [pendingVoiceFile, setPendingVoiceFile] = useState<File | null>(null)
+  // The preview payload: the resolved clip plus its temporary object URL
+  // (playback only — NEVER persisted; revoked the moment the preview bar
+  // closes, on every exit path, including a conversation switch/unmount).
+  const [voicePreview, setVoicePreview] = useState<{
+    url: string
+    clip: VoiceRecordingClip
+    autoStopped: boolean
+  } | null>(null)
+  // The sr-only polite announce's current text (refreshed every 15 s while
+  // recording — see VOICE_ANNOUNCE_EVERY_S).
+  const [voiceAnnounce, setVoiceAnnounce] = useState<string | null>(null)
+  // The recording timer's displayed elapsed (the 1 s interval writes it).
+  const [voiceElapsedMs, setVoiceElapsedMs] = useState(0)
+  // Honest failure line for a rejected mic start (denied/absent mic — the
+  // raw getUserMedia rejection is never shown) or a mid-take recorder
+  // error; renders in the helper bar's status slot and clears on the next
+  // start or conversation change.
+  const [voiceError, setVoiceError] = useState<string | null>(null)
+  // The live recorder session: a ref on purpose — it never renders; the
+  // lifecycle cleanup and the settle guards read it. The running timer's
+  // wall-clock origin rides its own ref (the module exposes no live
+  // duration getter — task 2's UI owns the timer from its own clock).
+  const voiceControllerRef = useRef<VoiceRecordingController | null>(null)
+  const voiceStartRef = useRef(0)
+  // The preview's live object URL, mirrored for the lifecycle cleanup (an
+  // effect cleanup would otherwise read a stale closure).
+  const voicePreviewUrlRef = useRef<string | null>(null)
+  // Generation guard: the lifecycle cleanup bumps it, so an in-flight
+  // startVoiceRecording() promise that resolves AFTER a conversation
+  // switch/unmount cannot attach a freshly captured mic to the wrong
+  // conversation — it cancels the controller instead.
+  const voiceGenerationRef = useRef(0)
+  // Double-click guard across the async getUserMedia gap: two clicks must
+  // never open two capture sessions.
+  const voiceStartingRef = useRef(false)
   const fileTransfers = useFileTransfers()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const typingActiveRef = useRef(false)
@@ -342,6 +447,18 @@ export function ChatInput(props: {
   const room = props.room
   const dm = props.dm
   const onOpenContact = props.onOpenContact
+  // Issue #391 (task 2) — the conversation identity for the voice lifecycle
+  // effect: id-level, not object-level (the Room object's identity changes
+  // on every store write while the conversation does not, and the effect
+  // must re-run on a SWITCH, not on a re-render).
+  const conversationKey =
+    room !== undefined ? `room:${room.id}` : dm !== undefined ? `dm:${dm.peerId}` : 'none'
+  // Issue #391 (task 2) — the mime probe, memoized ONCE per mount ([] deps):
+  // the module-surface probe is static per browser session
+  // (MediaRecorder.isTypeSupported never flips for a fixed mime table
+  // mid-session), so re-probing per render buys nothing. The single result
+  // feeds both the mic button's gate and the preview File's extension.
+  const voiceSupport = useMemo(() => voiceRecordingSupport(), [])
   // Room: not ready → the manager queues the send locally (§10.3). Audit
   // D12 — no composer note for it: the state lives in the header status
   // line and in the per-row queued markers. DM: not available or an
@@ -350,6 +467,11 @@ export function ChatInput(props: {
   const disconnected = dm !== undefined && !dm.available
   const compat = dm?.compat ?? 'compatible'
   const blocked = disconnected || compat !== 'compatible'
+  // Issue #103 phase 4 — the file-send gate, now shared by the attach entry
+  // and the voice-note mic (issue #391: a voice note IS a file send end to
+  // end): rooms and engine-backed DMs have a file host; trackerless manual
+  // channels never do.
+  const fileSendsAllowed = room !== undefined || dm?.manual !== true
   // Issue #298 task 4 (spec §12.1) — each blocked compat state renders its
   // OWN honest hint in the one status slot below: `dm.legacyPeer` for a
   // `legacy` peer (pre-#93 build, issue #93's frozen wording), and for a
@@ -558,6 +680,187 @@ export function ChatInput(props: {
     }
   }, [ttlPickerOpen])
 
+  // Issue #391 (task 2) — the recording bar's ONE cadence: a single 1 s
+  // interval while recording drives both the visible mm:ss timer and the
+  // ~15 s polite-announce refresh (see VOICE_ANNOUNCE_EVERY_S); its
+  // cleanup dies with the bar. The elapsed is measured from the UI's own
+  // wall-clock start (the module exposes no live duration getter).
+  useEffect(() => {
+    if (voiceState !== 'recording') return
+    const interval = window.setInterval(() => {
+      const elapsed = Math.max(0, Date.now() - voiceStartRef.current)
+      setVoiceElapsedMs(elapsed)
+      const seconds = Math.floor(elapsed / 1000)
+      if (seconds > 0 && seconds % VOICE_ANNOUNCE_EVERY_S === 0) {
+        setVoiceAnnounce(t('voice.recordingAnnounce', { duration: formatVoiceDuration(elapsed) }))
+      }
+    }, 1000)
+    return () => window.clearInterval(interval)
+  }, [voiceState, t])
+
+  // Issue #391 (task 2) — voice lifecycle: the recording belongs to ONE
+  // conversation. This cleanup runs on unmount AND on a conversation
+  // switch (the key below changes) — the same discipline as the
+  // typing-signal cleanup above: the live recorder is cancelled (the
+  // module's teardown releases every captured track), a pending
+  // startVoiceRecording() is poisoned via the generation bump (its
+  // controller is cancelled the moment it resolves), any preview object
+  // URL is revoked and the task-3 hand-off state is cleared — whatever
+  // conversation renders next starts at rest.
+  useEffect(() => {
+    return () => {
+      voiceGenerationRef.current += 1
+      voiceControllerRef.current?.cancel()
+      voiceControllerRef.current = null
+      if (voicePreviewUrlRef.current !== null) {
+        URL.revokeObjectURL(voicePreviewUrlRef.current)
+        voicePreviewUrlRef.current = null
+      }
+      setVoiceState('idle')
+      setVoicePreview(null)
+      setVoiceAnnounce(null)
+      setVoiceError(null)
+      setPendingVoiceFile(null)
+    }
+  }, [conversationKey])
+
+  /** Issue #391 (task 2) — the preview bar's entry: the clip's temporary
+   * object URL is created here (playback only) and the composer swaps to
+   * the preview state. The controller's session is over either way — its
+   * ref clears so a later lifecycle cleanup cannot cancel a finished
+   * session into a fresh rejection. */
+  const enterVoicePreview = (clip: VoiceRecordingClip, autoStopped: boolean) => {
+    const url = URL.createObjectURL(clip.blob)
+    voicePreviewUrlRef.current = url
+    voiceControllerRef.current = null
+    setVoiceAnnounce(null)
+    setVoicePreview({ url, clip, autoStopped })
+    setVoiceState('preview')
+  }
+
+  /**
+   * Issue #391 (task 2) — the ONE clip-finalization path, shared by the
+   * explicit Stop and the cap's onAutoStop (the module delivers the blob
+   * on the single stop() channel only): the resolved clip enters the
+   * preview — flagged `autoStopped` so the bar renders the honest cap
+   * marker — and a failed halt (a recorder error mid-take) phrases
+   * honestly and discards. The generation check makes a promise resolving
+   * after a conversation switch/unmount a no-op.
+   */
+  const settleVoiceClip = (
+    controller: VoiceRecordingController,
+    generation: number,
+    autoStopped: boolean,
+  ) => {
+    void controller
+      .stop()
+      .then((clip) => {
+        if (voiceGenerationRef.current !== generation) return
+        enterVoicePreview(clip, autoStopped)
+      })
+      .catch(() => {
+        if (voiceGenerationRef.current !== generation) return
+        setVoiceError(t('voice.recordFailed'))
+        setVoiceState('idle')
+      })
+  }
+
+  /** Issue #391 (task 2) — the mic click IS the gesture startVoiceRecording()
+   * needs: while getUserMedia is pending nothing has been captured yet (the
+   * composer stays as-is — an honest gap), the controller attaches on
+   * resolve and the bar opens with the timer from that moment. A rejection
+   * (denied/absent mic) phrases honestly and returns to rest. Stale-open
+   * floating chrome (help panel, TTL picker) closes with the mode swap. */
+  const startVoiceNote = () => {
+    if (voiceState !== 'idle' || voiceStartingRef.current) return
+    voiceStartingRef.current = true
+    setVoiceError(null)
+    setMarkdownHelpOpen(false)
+    setTtlPickerOpen(false)
+    const generation = voiceGenerationRef.current
+    void startVoiceRecording()
+      .then((controller) => {
+        if (voiceGenerationRef.current !== generation) {
+          // The conversation switched (or the composer unmounted) while
+          // capture was pending: release the freshly captured mic, touch
+          // no state — the new conversation's composer never sees this.
+          controller.cancel()
+          return
+        }
+        voiceControllerRef.current = controller
+        voiceStartRef.current = Date.now()
+        setVoiceElapsedMs(0)
+        setVoiceAnnounce(null)
+        controller.onAutoStop = () => {
+          if (voiceGenerationRef.current !== generation) return
+          // The cap halted the recorder: the clip still completes through
+          // the SAME stop() path (the module's single delivery channel),
+          // and the bar transitions to the preview with the cap marker.
+          settleVoiceClip(controller, generation, true)
+        }
+        setVoiceState('recording')
+      })
+      .catch(() => {
+        if (voiceGenerationRef.current !== generation) return
+        setVoiceError(t('voice.startFailed'))
+      })
+      .finally(() => {
+        voiceStartingRef.current = false
+      })
+  }
+
+  /** Issue #391 (task 2) — the recording bar's Stop: finalize the take. */
+  const stopVoiceNote = () => {
+    const controller = voiceControllerRef.current
+    if (controller === null) return
+    settleVoiceClip(controller, voiceGenerationRef.current, false)
+  }
+
+  /** Issue #391 (task 2) — the recording bar's Cancel: discard the take and
+   * close the bar (the module's cancel is void, idempotent and releases
+   * every track). */
+  const cancelVoiceNote = () => {
+    voiceControllerRef.current?.cancel()
+    voiceControllerRef.current = null
+    setVoiceState('idle')
+  }
+
+  /**
+   * Issue #391 (task 2) — closes the preview bar on EVERY exit: the
+   * temporary object URL is revoked at the moment the bar closes (the File
+   * wraps the blob itself, so the URL was preview-playback only) and the
+   * composer returns to rest with the draft text intact.
+   */
+  const closeVoicePreview = () => {
+    if (voicePreviewUrlRef.current !== null) {
+      URL.revokeObjectURL(voicePreviewUrlRef.current)
+      voicePreviewUrlRef.current = null
+    }
+    setVoicePreview(null)
+    setVoiceState('idle')
+  }
+
+  /**
+   * Issue #391 (task 2, the task-3 seam) — the preview's Send: builds the
+   * File from the clip (named by the issue's `gritos-voice-…` scheme with
+   * the probe's extension — mime and extension travel together from the
+   * probe, so the name always matches the recorded mime), stores it in
+   * `pendingVoiceFile` and returns the composer to rest. The dialog wiring
+   * renders FileSendDialog preloaded from that state; nothing else happens
+   * here (the observer, when wired, mirrors the same atomic write).
+   */
+  const sendVoiceNote = () => {
+    if (voicePreview === null) return
+    const file = new File(
+      [voicePreview.clip.blob],
+      voiceNoteFilename(new Date(), voiceSupport.extension),
+      { type: voicePreview.clip.mime },
+    )
+    setPendingVoiceFile(file)
+    props.onPendingVoiceFile?.(file)
+    closeVoicePreview()
+  }
+
   /**
    * Issue #99 — the ONE send path of the composer, used by the plain-text
    * submit and by the executor's send-chat directives alike (/me and the
@@ -689,11 +992,31 @@ export function ChatInput(props: {
   // Issue #103 phase 4 — the file dialog mounts for the active mode: room
   // mode offers the connected-peer selector and the room/public encryption
   // notice, DM mode fixes the recipient and always announces the DM key.
+  // Issue #391 (task 3) — the SAME two mode instances host the voice-note
+  // hand-off: while `pendingVoiceFile` holds a clip, the dialog is open
+  // preloaded with it (`presetFile`; the attach flow keeps it undefined and
+  // keeps its picker). Cancel and send-refusal close it and clear the
+  // hand-off state — the preset is discarded by its OWNER here (the clip
+  // blob dies with the state; the preview URL was already revoked when the
+  // preview bar closed, so the dialog does no URL work) — and a send flows
+  // through the SAME `onSend` seam, so the receiver's consent experience is
+  // byte-for-byte the standard flow. The manual-DM impossibility, asserted:
+  // the mic is gated by `fileSendsAllowed` (task 2 — a manual channel has
+  // no file host), so `pendingVoiceFile` can never be SET there; the
+  // `voicePreset` guard re-checks it at the render level, so even state set
+  // out of band renders no preset dialog on a manual channel (and the
+  // attach path cannot open one there either — its button is hidden).
+  const voicePreset = fileSendsAllowed ? pendingVoiceFile : null
+  const voiceDialogOpen = voicePreset !== null
   const fileDialog =
     room !== undefined ? (
       <FileSendDialog
-        open={fileDialogOpen}
-        onClose={() => setFileDialogOpen(false)}
+        open={fileDialogOpen || voiceDialogOpen}
+        presetFile={voicePreset ?? undefined}
+        onClose={() => {
+          setFileDialogOpen(false)
+          setPendingVoiceFile(null)
+        }}
         roomId={room.id}
         peers={room.peers}
         encryptedRoom={room.hasPassword}
@@ -701,8 +1024,12 @@ export function ChatInput(props: {
       />
     ) : dm !== undefined ? (
       <FileSendDialog
-        open={fileDialogOpen}
-        onClose={() => setFileDialogOpen(false)}
+        open={fileDialogOpen || voiceDialogOpen}
+        presetFile={voicePreset ?? undefined}
+        onClose={() => {
+          setFileDialogOpen(false)
+          setPendingVoiceFile(null)
+        }}
         dmPeer={{ peerId: dm.peerId, nickname: dm.peerNick ?? dm.peerId }}
         onSend={(peerId, file) => fileTransfers.sendDmFile(peerId, file)}
       />
@@ -731,7 +1058,12 @@ export function ChatInput(props: {
         className="border-t border-border bg-surface px-3 pt-2 pb-safe-2"
       >
         <div className="relative mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 sm:gap-x-3 sm:gap-y-1">
-          {slashOpen && (
+          {/* Issue #391 (task 2) — all floating composer chrome and the
+              composer content itself render only at rest: the recording and
+              preview bars REPLACE the composer while a voice note is in
+              flight, and a value stale-parsed as a '/'-token must not float
+              its popup above the recording bar. */}
+          {voiceState === 'idle' && slashOpen && (
             <ul
               id={SLASH_LISTBOX_ID}
               role="listbox"
@@ -759,7 +1091,7 @@ export function ChatInput(props: {
               ))}
             </ul>
           )}
-          {mentionOpen && (
+          {voiceState === 'idle' && mentionOpen && (
             /* Audit D13 — the @-mention popup: the slash popup's rendering
                pattern verbatim (floating above the composer, C2 elevation,
                options never focusable so the textarea keeps the focus), fed
@@ -793,7 +1125,7 @@ export function ChatInput(props: {
               ))}
             </ul>
           )}
-          {markdownHelpOpen && (
+          {voiceState === 'idle' && markdownHelpOpen && (
             /* Issue #346 (task 2) — the floating Markdown cheat sheet: the
                slash/mention popups' rendering spot and C2 elevation, opened
                UPWARD (bottom-full) above the whole wrapper so it never
@@ -828,142 +1160,158 @@ export function ChatInput(props: {
               </ul>
             </div>
           )}
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            aria-label={t('chat.messageAria')}
-            // Issue #346 — the plain copy everywhere: the composer no longer
-            // advertises Markdown in the placeholder (the always-on hint
-            // span this advertising used to match is gone).
-            placeholder={t('chat.messagePlaceholder')}
-            value={value}
-            disabled={blocked}
-            // Issue #99 — ARIA combobox pattern for the slash popup: the
-            // textarea keeps the focus and announces the active candidate
-            // through aria-activedescendant (the options are never focusable).
-            // Audit A12 — the pattern is honest only while a popup is
-            // actually open (the code's own gating: a `/`-token value with
-            // candidates and no Esc dismissal). Audit D13 — the mention
-            // popup rides the SAME gating: either open popup turns the
-            // textarea into a combobox naming ITS listbox, and at rest —
-            // plain text, an empty composer, a dismissed token or a
-            // candidate-less token — the textarea announces as a plain
-            // textarea, never as a phantom collapsed combobox; the popup keys
-            // are gated on the same open conditions, so the keyboard contract
-            // is unchanged.
-            role={slashOpen || mentionOpen ? 'combobox' : undefined}
-            aria-expanded={slashOpen || mentionOpen || undefined}
-            aria-controls={
-              slashOpen ? SLASH_LISTBOX_ID : mentionOpen ? MENTION_LISTBOX_ID : undefined
-            }
-            aria-activedescendant={
-              activeCandidate !== undefined
-                ? `${SLASH_OPTION_ID_PREFIX}-${activeCandidate.verb}`
-                : mentionOpen
-                  ? `${MENTION_OPTION_ID_PREFIX}-${activeMentionIndex}`
-                  : undefined
-            }
-            aria-autocomplete={slashOpen || mentionOpen ? 'list' : undefined}
-            onChange={(event) => {
-              setValue(event.target.value)
-              // Audit D13 — the caret rides every edit (the @-token is
-              // anchored at it); jsdom-independent: real browsers report the
-              // fresh caret here too.
-              setCaret(event.target.selectionStart)
-              setSlashDismissed(false)
-              setMentionDismissed(false)
-              setActiveIndex(0)
-              setHint(null)
-              resizeTextarea()
-              if (event.target.value !== '') signalTyping()
-            }}
-            onBlur={stopTypingSignal}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                // Audit D15 — the composerEnter preference gates the plain
-                // Enter. In 'newline' mode a bare Enter (no Ctrl/Cmd, no
-                // Shift, no open popup) falls through to the textarea's
-                // native line break: sending waits for Ctrl/Cmd+Enter, the
-                // Send button or a popup pick. Everything else keeps the
-                // exact pre-D15 bindings: the default 'send' mode sends,
-                // Shift+Enter breaks the line in BOTH modes (it never enters
-                // this branch), Ctrl/Cmd+Enter sends in both modes, and an
-                // open slash/mention popup keeps picking on Enter in both
-                // modes (the D13/A12 popup precedence wins over the mode).
-                const newlineThrough =
-                  composerEnter === 'newline' &&
-                  !event.ctrlKey &&
-                  !event.metaKey &&
-                  activeCandidate === undefined &&
-                  activeMention === undefined
-                if (newlineThrough) return
-                event.preventDefault()
-                // Popup open: Enter picks the active candidate, never sends
-                // (the slash popup wins if both states were somehow live —
-                // they are mutually exclusive by construction).
-                if (activeCandidate !== undefined) selectCandidate(activeCandidate)
-                else if (activeMention !== undefined) insertMention(activeMention)
-                else submit()
-                return
+          {/* Issue #391 (task 2) — the composer content (textarea, helper bar
+              and Send) renders only at rest: while a voice note is being
+              recorded the recording bar replaces the whole grid content, and
+              while a clip is in preview the preview bar does. The layout
+              decision, documented: REPLACE, not overlay — recording is a
+              short, two-exit mode (Cancel/Stop) where a live composer
+              underneath would only invite typing into a take that a
+              conversation switch would discard anyway, an overlay above the
+              feed would cover content, and the full swap keeps every hit
+              floor trivially (the bar is its own row with the shared button
+              recipe). The form strip's chrome (border/surface/padding) is
+              untouched, so the shift is one row height, and the draft text
+              survives: the value state persists, so returning to rest
+              restores the textarea with it. */}
+          {voiceState === 'idle' && (
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              aria-label={t('chat.messageAria')}
+              // Issue #346 — the plain copy everywhere: the composer no longer
+              // advertises Markdown in the placeholder (the always-on hint
+              // span this advertising used to match is gone).
+              placeholder={t('chat.messagePlaceholder')}
+              value={value}
+              disabled={blocked}
+              // Issue #99 — ARIA combobox pattern for the slash popup: the
+              // textarea keeps the focus and announces the active candidate
+              // through aria-activedescendant (the options are never focusable).
+              // Audit A12 — the pattern is honest only while a popup is
+              // actually open (the code's own gating: a `/`-token value with
+              // candidates and no Esc dismissal). Audit D13 — the mention
+              // popup rides the SAME gating: either open popup turns the
+              // textarea into a combobox naming ITS listbox, and at rest —
+              // plain text, an empty composer, a dismissed token or a
+              // candidate-less token — the textarea announces as a plain
+              // textarea, never as a phantom collapsed combobox; the popup keys
+              // are gated on the same open conditions, so the keyboard contract
+              // is unchanged.
+              role={slashOpen || mentionOpen ? 'combobox' : undefined}
+              aria-expanded={slashOpen || mentionOpen || undefined}
+              aria-controls={
+                slashOpen ? SLASH_LISTBOX_ID : mentionOpen ? MENTION_LISTBOX_ID : undefined
               }
-              if (activeCandidate !== undefined) {
-                switch (event.key) {
-                  case 'ArrowDown':
-                    event.preventDefault()
-                    setActiveIndex((index) => (index + 1) % slashCandidates.length)
-                    return
-                  case 'ArrowUp':
-                    event.preventDefault()
-                    setActiveIndex(
-                      (index) => (index - 1 + slashCandidates.length) % slashCandidates.length,
-                    )
-                    return
-                  case 'Tab':
-                    // Shift+Tab keeps its normal focus-move meaning.
-                    if (!event.shiftKey) {
-                      event.preventDefault()
-                      selectCandidate(activeCandidate)
-                    }
-                    return
-                  case 'Escape':
-                    event.preventDefault()
-                    setSlashDismissed(true)
-                    return
-                }
-              } else if (activeMention !== undefined) {
-                // Audit D13 — the mention popup's keyboard model, the slash
-                // popup's exact contract: ↑ ↓ cycle with wraparound, Enter
-                // and Tab insert (Shift+Tab keeps its focus-move meaning),
-                // Esc dismisses (typing re-opens).
-                switch (event.key) {
-                  case 'ArrowDown':
-                    event.preventDefault()
-                    setActiveIndex((index) => (index + 1) % mentionMatches.length)
-                    return
-                  case 'ArrowUp':
-                    event.preventDefault()
-                    setActiveIndex(
-                      (index) => (index - 1 + mentionMatches.length) % mentionMatches.length,
-                    )
-                    return
-                  case 'Tab':
-                    if (!event.shiftKey) {
-                      event.preventDefault()
-                      insertMention(activeMention)
-                    }
-                    return
-                  case 'Escape':
-                    event.preventDefault()
-                    setMentionDismissed(true)
-                    return
-                }
-              } else if (event.key === 'Escape') {
-                // Popup already closed: a second Esc clears a stale hint.
+              aria-activedescendant={
+                activeCandidate !== undefined
+                  ? `${SLASH_OPTION_ID_PREFIX}-${activeCandidate.verb}`
+                  : mentionOpen
+                    ? `${MENTION_OPTION_ID_PREFIX}-${activeMentionIndex}`
+                    : undefined
+              }
+              aria-autocomplete={slashOpen || mentionOpen ? 'list' : undefined}
+              onChange={(event) => {
+                setValue(event.target.value)
+                // Audit D13 — the caret rides every edit (the @-token is
+                // anchored at it); jsdom-independent: real browsers report the
+                // fresh caret here too.
+                setCaret(event.target.selectionStart)
+                setSlashDismissed(false)
+                setMentionDismissed(false)
+                setActiveIndex(0)
                 setHint(null)
-              }
-            }}
-            className="col-start-1 col-end-2 row-start-1 min-h-10 max-h-36 compact-shell:max-h-24 w-full min-w-0 resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50 sm:col-end-3"
-          />
+                resizeTextarea()
+                if (event.target.value !== '') signalTyping()
+              }}
+              onBlur={stopTypingSignal}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  // Audit D15 — the composerEnter preference gates the plain
+                  // Enter. In 'newline' mode a bare Enter (no Ctrl/Cmd, no
+                  // Shift, no open popup) falls through to the textarea's
+                  // native line break: sending waits for Ctrl/Cmd+Enter, the
+                  // Send button or a popup pick. Everything else keeps the
+                  // exact pre-D15 bindings: the default 'send' mode sends,
+                  // Shift+Enter breaks the line in BOTH modes (it never enters
+                  // this branch), Ctrl/Cmd+Enter sends in both modes, and an
+                  // open slash/mention popup keeps picking on Enter in both
+                  // modes (the D13/A12 popup precedence wins over the mode).
+                  const newlineThrough =
+                    composerEnter === 'newline' &&
+                    !event.ctrlKey &&
+                    !event.metaKey &&
+                    activeCandidate === undefined &&
+                    activeMention === undefined
+                  if (newlineThrough) return
+                  event.preventDefault()
+                  // Popup open: Enter picks the active candidate, never sends
+                  // (the slash popup wins if both states were somehow live —
+                  // they are mutually exclusive by construction).
+                  if (activeCandidate !== undefined) selectCandidate(activeCandidate)
+                  else if (activeMention !== undefined) insertMention(activeMention)
+                  else submit()
+                  return
+                }
+                if (activeCandidate !== undefined) {
+                  switch (event.key) {
+                    case 'ArrowDown':
+                      event.preventDefault()
+                      setActiveIndex((index) => (index + 1) % slashCandidates.length)
+                      return
+                    case 'ArrowUp':
+                      event.preventDefault()
+                      setActiveIndex(
+                        (index) => (index - 1 + slashCandidates.length) % slashCandidates.length,
+                      )
+                      return
+                    case 'Tab':
+                      // Shift+Tab keeps its normal focus-move meaning.
+                      if (!event.shiftKey) {
+                        event.preventDefault()
+                        selectCandidate(activeCandidate)
+                      }
+                      return
+                    case 'Escape':
+                      event.preventDefault()
+                      setSlashDismissed(true)
+                      return
+                  }
+                } else if (activeMention !== undefined) {
+                  // Audit D13 — the mention popup's keyboard model, the slash
+                  // popup's exact contract: ↑ ↓ cycle with wraparound, Enter
+                  // and Tab insert (Shift+Tab keeps its focus-move meaning),
+                  // Esc dismisses (typing re-opens).
+                  switch (event.key) {
+                    case 'ArrowDown':
+                      event.preventDefault()
+                      setActiveIndex((index) => (index + 1) % mentionMatches.length)
+                      return
+                    case 'ArrowUp':
+                      event.preventDefault()
+                      setActiveIndex(
+                        (index) => (index - 1 + mentionMatches.length) % mentionMatches.length,
+                      )
+                      return
+                    case 'Tab':
+                      if (!event.shiftKey) {
+                        event.preventDefault()
+                        insertMention(activeMention)
+                      }
+                      return
+                    case 'Escape':
+                      event.preventDefault()
+                      setMentionDismissed(true)
+                      return
+                  }
+                } else if (event.key === 'Escape') {
+                  // Popup already closed: a second Esc clears a stale hint.
+                  setHint(null)
+                }
+              }}
+              className="col-start-1 col-end-2 row-start-1 min-h-10 max-h-36 compact-shell:max-h-24 w-full min-w-0 resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50 sm:col-end-3"
+            />
+          )}
           {/* Audit A5 — every control in this bar carries a ≥40 px hit area
               (`min-h-10` / ACTION_AREA, hitArea.ts): the audit measured the
               Send button at 28 px and the TTL select / Attach at 26 px. The
@@ -979,8 +1327,9 @@ export function ChatInput(props: {
               only while the TTL picker is open — issue #349, task 2 — and
               the wrap classes stay). At ≥640 px the bar is the untouched
               single row. */}
-          <div className="col-start-1 col-end-3 row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted max-sm:flex-wrap sm:col-end-2 sm:gap-3">
-            {/* Issue #346 (task 2) — the Markdown help toggle, leading the
+          {voiceState === 'idle' && (
+            <div className="col-start-1 col-end-3 row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted max-sm:flex-wrap sm:col-end-2 sm:gap-3">
+              {/* Issue #346 (task 2) — the Markdown help toggle, leading the
                 helper row in the slot the always-on hint span vacated: help
                 is now opt-in, one quiet ghost control. Visible in BOTH
                 Enter modes and on phones (no `hidden sm:inline` scoping —
@@ -991,31 +1340,32 @@ export function ChatInput(props: {
                 localized phrase; the visible word stays the proper noun.
                 A5 — the ACTION_AREA box keeps the ≥40 px floor around the
                 `text-xs` label; C4 — the ghost variant, like the chip ✕. */}
-            <button
-              ref={markdownHelpToggleRef}
-              type="button"
-              aria-label={t('chat.markdownHelpToggle')}
-              title={t('chat.markdownHelpToggle')}
-              aria-expanded={markdownHelpOpen}
-              aria-controls={markdownHelpOpen ? MARKDOWN_HELP_PANEL_ID : undefined}
-              onClick={() => setMarkdownHelpOpen((open) => !open)}
-              className={
-                buttonStyle('ghost', 'px-2 text-muted hover:text-text text-xs') + ` ${ACTION_AREA}`
-              }
-            >
-              Markdown
-            </button>
-            {/* Audit D15 — the newline-mode helper line: names the send paths
+              <button
+                ref={markdownHelpToggleRef}
+                type="button"
+                aria-label={t('chat.markdownHelpToggle')}
+                title={t('chat.markdownHelpToggle')}
+                aria-expanded={markdownHelpOpen}
+                aria-controls={markdownHelpOpen ? MARKDOWN_HELP_PANEL_ID : undefined}
+                onClick={() => setMarkdownHelpOpen((open) => !open)}
+                className={
+                  buttonStyle('ghost', 'px-2 text-muted hover:text-text text-xs') +
+                  ` ${ACTION_AREA}`
+                }
+              >
+                Markdown
+              </button>
+              {/* Audit D15 — the newline-mode helper line: names the send paths
                 (Ctrl/Cmd+Enter, and the always-visible Send button) that
                 replace plain Enter — without it a newline-mode composer would
                 give no visible clue of how to send. Issue #346 — 'send' mode
                 renders nothing here (the always-on Markdown tips are gone).
                 The span keeps its `hidden sm:inline` scoping: phones keep the
                 Send button as the always visible affordance. */}
-            {composerEnter === 'newline' && (
-              <span className="hidden sm:inline">{t('chat.enterNewlineHint')}</span>
-            )}
-            {/* Issue #349 (task 2) — the TTL picker collapsed behind a timer
+              {composerEnter === 'newline' && (
+                <span className="hidden sm:inline">{t('chat.enterNewlineHint')}</span>
+              )}
+              {/* Issue #349 (task 2) — the TTL picker collapsed behind a timer
                 icon (the task-1 button recipe): the always-mounted ghost
                 trigger reveals the SAME native select on demand — the
                 native select element is kept, not reimplemented, so #96's
@@ -1028,51 +1378,51 @@ export function ChatInput(props: {
                 effect. Hard-blocked together with the composer on a
                 disconnected or compat-blocked DM peer, still usable while a
                 room is queueing. */}
-            <button
-              ref={ttlToggleRef}
-              type="button"
-              aria-label={t('chat.ttlToggle')}
-              title={t('chat.ttlToggle')}
-              aria-expanded={ttlPickerOpen}
-              disabled={blocked}
-              onClick={() => setTtlPickerOpen((open) => !open)}
-              className={
-                buttonStyle('ghost', 'px-2 py-1.5 text-muted hover:text-text') + ` ${ACTION_AREA}`
-              }
-            >
-              <TimerIcon />
-            </button>
-            {ttlPickerOpen && (
-              /* Issue #96 — the native select itself (keyboard-operable by
+              <button
+                ref={ttlToggleRef}
+                type="button"
+                aria-label={t('chat.ttlToggle')}
+                title={t('chat.ttlToggle')}
+                aria-expanded={ttlPickerOpen}
+                disabled={blocked}
+                onClick={() => setTtlPickerOpen((open) => !open)}
+                className={
+                  buttonStyle('ghost', 'px-2 py-1.5 text-muted hover:text-text') + ` ${ACTION_AREA}`
+                }
+              >
+                <TimerIcon />
+              </button>
+              {ttlPickerOpen && (
+                /* Issue #96 — the native select itself (keyboard-operable by
                  construction), revealed only while the picker is open: the
                  exact pre-#349 element. Audit D16 — the themed StyledSelect
                  chrome (native semantics kept, OS artwork stripped); the
                  text size stays this bar's `text-xs`. */
-              <StyledSelect
-                ref={ttlSelectRef}
-                aria-label={t('common.ttlSelectLabel')}
-                value={ttlDraft}
-                disabled={blocked}
-                onChange={(event) => {
-                  setTtlDraft(event.target.value)
-                  // Any selection change collapses back to the icon; the
-                  // focus rides to the trigger so the keyboard round trip
-                  // continues from there.
-                  setTtlPickerOpen(false)
-                  ttlToggleRef.current?.focus()
-                }}
-                className="max-w-full text-xs"
-              >
-                <option value="">{t('common.noExpiryLabel')}</option>
-                {TTL_CHOICES.map((seconds) => (
-                  <option key={seconds} value={seconds}>
-                    {ttlChoiceLabel(seconds)}
-                  </option>
-                ))}
-              </StyledSelect>
-            )}
-            {ttlDraft !== '' && (
-              /* Audit D7 (P1) — the expiry pick silently persisted across
+                <StyledSelect
+                  ref={ttlSelectRef}
+                  aria-label={t('common.ttlSelectLabel')}
+                  value={ttlDraft}
+                  disabled={blocked}
+                  onChange={(event) => {
+                    setTtlDraft(event.target.value)
+                    // Any selection change collapses back to the icon; the
+                    // focus rides to the trigger so the keyboard round trip
+                    // continues from there.
+                    setTtlPickerOpen(false)
+                    ttlToggleRef.current?.focus()
+                  }}
+                  className="max-w-full text-xs"
+                >
+                  <option value="">{t('common.noExpiryLabel')}</option>
+                  {TTL_CHOICES.map((seconds) => (
+                    <option key={seconds} value={seconds}>
+                      {ttlChoiceLabel(seconds)}
+                    </option>
+                  ))}
+                </StyledSelect>
+              )}
+              {ttlDraft !== '' && (
+                /* Audit D7 (P1) — the expiry pick silently persisted across
                  sends, indicated only by the small native select's changed
                  option. While an expiry is armed (non-default), a visible
                  accent chip (the C8 accent border/text vocabulary) rides
@@ -1083,25 +1433,25 @@ export function ChatInput(props: {
                  default. Layout stays on the bar's single row: the chip is
                  `min-h-10` — the same floor the select already sets — and
                  flex keeps everything on one line (items-center). */
-              <span className="inline-flex min-h-10 max-w-full items-center gap-0.5 rounded-full border border-accent py-0.5 pl-2.5 pr-1 text-xs text-accent">
-                <span>
-                  {t('common.ttlChipLabel', { choice: ttlChoiceLabel(Number(ttlDraft)) })}
+                <span className="inline-flex min-h-10 max-w-full items-center gap-0.5 rounded-full border border-accent py-0.5 pl-2.5 pr-1 text-xs text-accent">
+                  <span>
+                    {t('common.ttlChipLabel', { choice: ttlChoiceLabel(Number(ttlDraft)) })}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={t('common.ttlChipDismiss')}
+                    title={t('common.ttlChipDismiss')}
+                    onClick={() => setTtlDraft('')}
+                    className={
+                      buttonStyle('ghost', 'rounded-full px-1 text-accent hover:text-text') +
+                      ` ${HIT_AREA}`
+                    }
+                  >
+                    <CloseIcon size={12} />
+                  </button>
                 </span>
-                <button
-                  type="button"
-                  aria-label={t('common.ttlChipDismiss')}
-                  title={t('common.ttlChipDismiss')}
-                  onClick={() => setTtlDraft('')}
-                  className={
-                    buttonStyle('ghost', 'rounded-full px-1 text-accent hover:text-text') +
-                    ` ${HIT_AREA}`
-                  }
-                >
-                  <CloseIcon size={12} />
-                </button>
-              </span>
-            )}
-            {/* Issue #103 phase 4 — the attachment entry: opens the pre-send
+              )}
+              {/* Issue #103 phase 4 — the attachment entry: opens the pre-send
               dialog with the file picker, the encryption notice and the
               recipient scope. Blocked with the composer on a disconnected or
               compat-blocked DM peer (a refused transfer teaches nothing new)
@@ -1110,41 +1460,64 @@ export function ChatInput(props: {
               affordance, the localized copy survives as tooltip
               (files.attachButton) and accessible name (files.attachLabel),
               and the compact icon padding keeps ACTION_AREA's ≥40 px floor. */}
-            {(room !== undefined || dm?.manual !== true) && (
-              <button
-                type="button"
-                aria-label={t('files.attachLabel')}
-                title={t('files.attachButton')}
-                disabled={blocked}
-                onClick={() => setFileDialogOpen(true)}
-                className={buttonStyle('secondary', 'px-2 py-1.5') + ` ${ACTION_AREA}`}
-              >
-                <PaperclipIcon />
-              </button>
-            )}
-            {/* Issue #300 (§12.7) — the drawing board toggle (the attachment
+              {fileSendsAllowed && (
+                <button
+                  type="button"
+                  aria-label={t('files.attachLabel')}
+                  title={t('files.attachButton')}
+                  disabled={blocked}
+                  onClick={() => setFileDialogOpen(true)}
+                  className={buttonStyle('secondary', 'px-2 py-1.5') + ` ${ACTION_AREA}`}
+                >
+                  <PaperclipIcon />
+                </button>
+              )}
+              {/* Issue #391 (task 2) — the voice-note mic, the attach entry's
+                recipe verbatim: icon-only (MicIcon), the secondary variant,
+                ACTION_AREA's ≥40 px floor, hard-blocked with the composer on
+                a disconnected or compat-blocked DM peer (recording into a
+                guaranteed refusal teaches nothing new — the attach
+                rationale) and gated by the same file-send rule (a voice
+                note IS a file send end to end, so manual channels — whose
+                engine has no file host — never see it). The click IS the
+                user gesture startVoiceRecording() needs; the visibility
+                probe is memoized once per mount (static per browser
+                session). */}
+              {voiceSupport.supported && fileSendsAllowed && (
+                <button
+                  type="button"
+                  aria-label={t('voice.micAria')}
+                  title={t('voice.micAria')}
+                  disabled={blocked}
+                  onClick={startVoiceNote}
+                  className={buttonStyle('secondary', 'px-2 py-1.5') + ` ${ACTION_AREA}`}
+                >
+                  <MicIcon />
+                </button>
+              )}
+              {/* Issue #300 (§12.7) — the drawing board toggle (the attachment
                 recipe). Issue #349 (task 1) — icon-only: the pencil glyph with
                 board.open as its tooltip (the key also names ChatLayout's
                 floating board panel). aria-pressed still carries the open
                 state — the non-color signal — and the button still turns
                 primary while the board is open; drawing solo is legitimate,
                 so the button ignores the composer's blocked state. */}
-            {props.board !== undefined && (
-              <button
-                type="button"
-                aria-label={t('board.openAria')}
-                title={t('board.open')}
-                aria-pressed={props.board.open}
-                onClick={props.board.onToggle}
-                className={
-                  buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1.5') +
-                  ` ${ACTION_AREA}`
-                }
-              >
-                <PencilIcon />
-              </button>
-            )}
-            {/* Audit G2 (issue #267) — the disconnected state is no longer a
+              {props.board !== undefined && (
+                <button
+                  type="button"
+                  aria-label={t('board.openAria')}
+                  title={t('board.open')}
+                  aria-pressed={props.board.open}
+                  onClick={props.board.onToggle}
+                  className={
+                    buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1.5') +
+                    ` ${ACTION_AREA}`
+                  }
+                >
+                  <PencilIcon />
+                </button>
+              )}
+              {/* Audit G2 (issue #267) — the disconnected state is no longer a
                 dead end: the status spells out BOTH paths out of it (a shared
                 room again, or a manual DM) and wires the one natural action —
                 the shared contact flow opener, which is exactly the "start a
@@ -1153,38 +1526,38 @@ export function ChatInput(props: {
                 the bare RF-04 wording: their disconnect is the WebRTC link
                 dying, not a shared-room loss, so the room guidance would lie
                 and their reconnect path is the blob wizard, not this seam. */}
-            {disconnected &&
-              (dm?.manual === true ? (
-                <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
-                  {t('dm.peerDisconnected')}
-                </span>
-              ) : (
-                <span
-                  className="flex flex-wrap items-center gap-x-2 gap-y-1 text-accent max-sm:order-last max-sm:basis-full"
-                  role="status"
-                >
-                  {t('dm.disconnectedHint')}
-                  {onOpenContact !== undefined && (
-                    <button
-                      type="button"
-                      onClick={onOpenContact}
-                      className={buttonStyle('secondary', 'px-2 text-xs') + ` ${ACTION_AREA}`}
-                    >
-                      {t('dm.manualDmAction')}
-                    </button>
-                  )}
-                </span>
-              ))}
-            {/* Issue #93/#298 task 4 — the compat-blocked peer's hint: the
+              {disconnected &&
+                (dm?.manual === true ? (
+                  <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
+                    {t('dm.peerDisconnected')}
+                  </span>
+                ) : (
+                  <span
+                    className="flex flex-wrap items-center gap-x-2 gap-y-1 text-accent max-sm:order-last max-sm:basis-full"
+                    role="status"
+                  >
+                    {t('dm.disconnectedHint')}
+                    {onOpenContact !== undefined && (
+                      <button
+                        type="button"
+                        onClick={onOpenContact}
+                        className={buttonStyle('secondary', 'px-2 text-xs') + ` ${ACTION_AREA}`}
+                      >
+                        {t('dm.manualDmAction')}
+                      </button>
+                    )}
+                  </span>
+                ))}
+              {/* Issue #93/#298 task 4 — the compat-blocked peer's hint: the
                 state-appropriate line (legacy build vs outdated app), exactly
                 one, same slot and role="status" rendering as the disconnected
                 states above. */}
-            {compatHintKey !== null && (
-              <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
-                {t(compatHintKey)}
-              </span>
-            )}
-            {/* Audit D12 (P2) — the room queue note ('Queued until connected…')
+              {compatHintKey !== null && (
+                <span className="text-accent max-sm:order-last max-sm:basis-full" role="status">
+                  {t(compatHintKey)}
+                </span>
+              )}
+              {/* Audit D12 (P2) — the room queue note ('Queued until connected…')
                 is REMOVED, not reworded: it rendered for every not-yet-connected
                 room, and one static line cannot be accurate across the three
                 states that land here — a healthy empty room (the default
@@ -1197,26 +1570,36 @@ export function ChatInput(props: {
                 says so at the point of relevance. Sends still queue locally —
                 only the note is gone. The DM states above keep the accent: a
                 disconnected or compat-blocked peer IS a problem. */}
-            {/* Issue #99 — the rejected-submit hint (unknown verb, parse-level
+              {/* Issue #99 — the rejected-submit hint (unknown verb, parse-level
               error): same static role="status" region pattern as the DM
               states above; transient by content, cleared on edit/send/Esc.
               Audit C8 — an error hint speaks in text-danger, while the DM
               statuses above stay on the accent and the room queue note (H1)
               on the muted neutral. */}
-            {hint !== null && (
-              <span className="text-danger max-sm:order-last max-sm:basis-full" role="status">
-                {hint}
-              </span>
-            )}
-            {showCounter && (
-              <span
-                className={`ml-auto tabular-nums ${overLimit ? 'font-semibold text-accent' : ''}`}
-                aria-live="polite"
-              >
-                {value.length}/{MAX_PLAINTEXT_LENGTH}
-              </span>
-            )}
-          </div>
+              {hint !== null && (
+                <span className="text-danger max-sm:order-last max-sm:basis-full" role="status">
+                  {hint}
+                </span>
+              )}
+              {/* Issue #391 (task 2) — the voice-flow's honest failure line (a
+                rejected mic start or a mid-take recorder error): the same
+                status-slot pattern as the hint above, cleared on the next
+                start attempt or conversation change. */}
+              {voiceError !== null && (
+                <span className="text-danger max-sm:order-last max-sm:basis-full" role="status">
+                  {voiceError}
+                </span>
+              )}
+              {showCounter && (
+                <span
+                  className={`ml-auto tabular-nums ${overLimit ? 'font-semibold text-accent' : ''}`}
+                  aria-live="polite"
+                >
+                  {value.length}/{MAX_PLAINTEXT_LENGTH}
+                </span>
+              )}
+            </div>
+          )}
           {/* Audit C4 — the Send primary from the shared variant: gains the
               press (`active:opacity-80`) state, and the disabled step joins
               the single 50 % opacity the rest of the app uses.
@@ -1224,18 +1607,120 @@ export function ChatInput(props: {
               (DOM order stays textarea → toolbar → Send for desktop Tab
               flow) with explicit `text-xs` so desktop typography stays
               byte-identical. */}
-          <button
-            type="submit"
-            disabled={!canSend}
-            className={
-              buttonStyle(
-                'primary',
-                'col-start-2 col-end-3 row-start-1 shrink-0 self-end px-3 py-1.5 text-xs sm:row-start-2 sm:self-center',
-              ) + ` ${ACTION_AREA}`
-            }
-          >
-            {t('common.send')}
-          </button>
+          {voiceState === 'idle' && (
+            <button
+              type="submit"
+              disabled={!canSend}
+              className={
+                buttonStyle(
+                  'primary',
+                  'col-start-2 col-end-3 row-start-1 shrink-0 self-end px-3 py-1.5 text-xs sm:row-start-2 sm:self-center',
+                ) + ` ${ACTION_AREA}`
+              }
+            >
+              {t('common.send')}
+            </button>
+          )}
+          {voiceState === 'recording' && (
+            /* Issue #391 (task 2) — the recording bar: the live timer (the
+               single 1 s cadence), the honest cap note and the two exits.
+               Cancel discards (the controller's cancel releases every
+               track); Stop finalizes into the preview. The sr-only polite
+               live region repeats the running duration every ~15 s (the
+               VOICE_ANNOUNCE_EVERY_S cadence — never per tick), rendering
+               empty between announcements so nothing is re-announced. The
+               red dot is decoration (the title carries the state). */
+            <div
+              role="group"
+              aria-label={t('voice.recordingTitle')}
+              className="col-span-full flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1"
+            >
+              <span aria-live="polite" className="sr-only">
+                {voiceAnnounce}
+              </span>
+              <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full bg-danger" />
+              <span className="font-medium text-text">{t('voice.recordingTitle')}</span>
+              <span className="tabular-nums text-text">{formatVoiceDuration(voiceElapsedMs)}</span>
+              <span className="text-muted">{t('voice.capNote')}</span>
+              <span className="ml-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={cancelVoiceNote}
+                  className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+                >
+                  {t('voice.cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={stopVoiceNote}
+                  className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+                >
+                  {t('voice.stop')}
+                </button>
+              </span>
+            </div>
+          )}
+          {voiceState === 'preview' && voicePreview !== null && (
+            /* Issue #391 (task 2) — the preview bar: the clip plays through
+               an <audio controls> whose src is the temporary object URL
+               (created at preview entry, revoked the moment this bar closes
+               on every exit — the File wraps the blob itself, the URL was
+               never persisted anywhere). The duration renders as visible
+               text and as the audio's accessible name; the honest cap
+               marker replaces the plain heading when the 5-minute limit
+               auto-stopped the take. Send hands the File to the task-3
+               seam; Re-record and Discard both discard-to-rest (the calmer
+               default — the mic never re-opens without a fresh, explicit
+               gesture). */
+            <div
+              role="group"
+              aria-label={
+                voicePreview.autoStopped ? t('voice.autoStopped') : t('voice.previewTitle')
+              }
+              className="col-span-full flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1"
+            >
+              <span className="font-medium text-text">
+                {voicePreview.autoStopped ? t('voice.autoStopped') : t('voice.previewTitle')}
+              </span>
+              <span className="tabular-nums text-muted">
+                {formatVoiceDuration(voicePreview.clip.durationMs)}
+              </span>
+              <audio
+                controls
+                src={voicePreview.url}
+                aria-label={t('voice.durationAria', {
+                  duration: formatVoiceDuration(voicePreview.clip.durationMs),
+                })}
+                className="max-w-full"
+              />
+              <span className="ml-auto flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={sendVoiceNote}
+                  className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+                >
+                  {t('voice.send')}
+                </button>
+                <button
+                  type="button"
+                  onClick={closeVoicePreview}
+                  className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+                >
+                  {t('voice.rerecord')}
+                </button>
+                <button
+                  type="button"
+                  onClick={closeVoicePreview}
+                  className={
+                    buttonStyle('ghost', 'px-2 py-1.5 text-xs text-muted hover:text-text') +
+                    ` ${ACTION_AREA}`
+                  }
+                >
+                  {t('voice.discard')}
+                </button>
+              </span>
+            </div>
+          )}
         </div>
       </form>
       {fileDialog}

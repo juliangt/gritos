@@ -24,6 +24,7 @@
  *   panic.*         the panic-button confirmations
  *   errors.*        generic error lines
  *   call.*          peer voice & video calls (§12.8)
+ *   voice.*         voice-note recording in the composer (issue #391)
  *
  * Phase 3 moved the remaining inline component literals in: every aria-label,
  * title, placeholder and JSX string of the sidebar, the settings tabs, the
@@ -2560,6 +2561,45 @@ export const en = {
   'call.error.mediaUnavailable': 'Microphone or camera unavailable — the call was not started',
   'call.error.inCall': 'You are already in a call',
   'call.error.cooldown': 'They declined a recent call — try again in a minute',
+  // -------------------------------------------------------------------------
+  // voice — voice-note recording in the composer (issue #391, task 2): the
+  // mic button's name, the recording bar (timer + cap note + the two exits)
+  // and the clip preview (audio playback, the three exits, the honest cap
+  // marker). Memory-only honesty: a discarded or re-recorded take is gone;
+  // nothing persists until the user sends.
+  // -------------------------------------------------------------------------
+
+  /** The mic button's accessible name AND tooltip (one wording, the #349
+   * icon-only pattern). Verb-first (copy-style rule 2). */
+  'voice.micAria': 'Record a voice note',
+  /** The recording bar's visible title and its group accessible name. */
+  'voice.recordingTitle': 'Recording voice note',
+  /** The bar's static cap note: the recording ends by itself at the cap. */
+  'voice.capNote': 'Stops automatically at 5 minutes',
+  /** The recording bar's two exits: discard the take, or finalize it. */
+  'voice.cancel': 'Cancel',
+  'voice.stop': 'Stop',
+  /** The sr-only polite announce's template: repeated every ~15 s while
+   * recording ({duration} is mm:ss) — never per 1 s tick (no spam). */
+  'voice.recordingAnnounce': 'Recording, {duration}',
+  /** The preview bar's visible heading and its group accessible name. */
+  'voice.previewTitle': 'Voice note ready',
+  /** The honest cap marker that replaces the plain heading when the cap
+   * auto-stopped the take (task 1's onAutoStop). */
+  'voice.autoStopped': 'Stopped — 5-minute limit reached',
+  /** The preview's duration: the <audio> element's accessible name
+   * ({duration} is mm:ss; the same figure renders as visible text). */
+  'voice.durationAria': 'Voice note, {duration}',
+  /** The preview bar's three exits: hand the File to the send flow, discard
+   * to rest to record again, or discard plain. */
+  'voice.send': 'Send voice note',
+  'voice.rerecord': 'Re-record',
+  'voice.discard': 'Discard',
+  /** The honest failure lines: a rejected mic start (denied/absent mic —
+   * the raw getUserMedia rejection is never shown) and a mid-take recorder
+   * error (nothing is kept). */
+  'voice.startFailed': 'The microphone could not be started — check the permission and try again.',
+  'voice.recordFailed': 'The recording failed — nothing was kept.',
 } as const
 
 /** Every legal dictionary key — the flat dotted literal union above. */
