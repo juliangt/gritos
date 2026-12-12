@@ -797,6 +797,23 @@ export const es: Translations = {
   'chat.sealedWrongPassphraseHint':
     'Tu contraseña no está abriendo los mensajes sellados: revísala y escríbela de nuevo.',
 
+  // Issue #386 (task 4, GAP B) — el aviso de rama pública para un enlace
+  // '#room' solo con nombre: el enlace nunca lleva la contraseña (RF-05),
+  // así que la entrada cae en la rama pública aunque el emisor pensara en
+  // una sala privada — y una sala pública poblada del mismo nombre se ve
+  // exactamente igual que la privada esperada. Una frase serena que enuncia
+  // el hecho y la salida ({name} lleva el nombre vinculado normalizado por
+  // RF-02, la interpolación de `chat.roomFeedLabel`):
+  // `linkedPublicJoinOpenForm` monta la sección de recuperación de
+  // contraseña de arriba sin importar el estado de la sala;
+  // `linkedPublicJoinDismiss` es el nombre accesible del botón de descarte
+  // (el molde de `common.dismissNotice`, especializado, como
+  // `chat.modeMismatchDismiss`). Tuteo.
+  'chat.linkedPublicJoinBanner':
+    'Entraste en #{name} como sala pública. Si esperabas una sala privada (con contraseña), abre el formulario con contraseña de abajo.',
+  'chat.linkedPublicJoinOpenForm': 'Formulario con contraseña',
+  'chat.linkedPublicJoinDismiss': 'Descartar el aviso de sala pública',
+
   'chat.roomFeedLabel': 'Mensajes en #{name}',
 
   // Audit E9 — the empty-layout state is actionable: this muted hint sits

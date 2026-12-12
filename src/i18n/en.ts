@@ -1010,6 +1010,24 @@ export const en = {
   'chat.sealedWrongPassphraseHint':
     'Your password is not opening the sealed messages: check it and enter it again.',
 
+  /**
+   * Issue #386 (task 4, GAP B) — the public-branch disclosure for a
+   * NAME-ONLY '#room' deep link: the link never carries the password
+   * (RF-05), so the join lands in the public derivation branch even when
+   * the sender meant a private room — and a populated public namesake
+   * looks exactly like the private room that was expected. One calm
+   * sentence naming the fact and the way out ({name} carries the
+   * RF-02-normalized linked name, the `chat.roomFeedLabel` interpolation):
+   * `linkedPublicJoinOpenForm` mounts the password-recovery section above
+   * regardless of the room's status, `linkedPublicJoinDismiss` is the
+   * dismiss button's accessible name (the `common.dismissNotice` mold,
+   * specialized, like `chat.modeMismatchDismiss`).
+   */
+  'chat.linkedPublicJoinBanner':
+    'You joined #{name} as a public room. If you expected a private (password) room, open the password join form below.',
+  'chat.linkedPublicJoinOpenForm': 'Password join form',
+  'chat.linkedPublicJoinDismiss': 'Dismiss the public-room notice',
+
   /** Room feed accessible name (MessageFeed label; {name} stays literal). */
   'chat.roomFeedLabel': 'Messages in #{name}',
 
