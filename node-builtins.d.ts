@@ -11,7 +11,9 @@
  *     readdir);
  *   - node:crypto — the sha256 content digest behind the cache version;
  *   - node:child_process — the two `git` invocations behind the build
- *     stamp's baked version + commit (issue #384, resolveBuildInfo).
+ *     stamp's baked version + commit (issue #384, resolveBuildInfo);
+ *   - node:fs — the synchronous package.json read behind the stamp's
+ *     package-version precedence (issue #413, readPackageJsonVersion).
  *
  * This file is included by BOTH tsconfigs on purpose: the app project
  * typechecks vite.config.ts too (tests/buildOutput.test.ts imports it), so
@@ -43,4 +45,8 @@ declare module 'node:child_process' {
     args: string[],
     options: { encoding: 'utf8' },
   ): string
+}
+
+declare module 'node:fs' {
+  export function readFileSync(path: URL | string, encoding: 'utf8'): string
 }

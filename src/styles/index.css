@@ -330,6 +330,13 @@ html[data-textsize='l'] {
   top: calc(env(safe-area-inset-top) + --spacing(--value(integer)));
 }
 
+/* Issue #414 — the onboarding build stamp's corner anchor: the mirror of
+ * top-safe-* for the bottom inset (the standalone-mode home indicator),
+ * so the stamp keeps the same notch discipline as the corner pickers. */
+@utility bottom-safe-* {
+  bottom: calc(env(safe-area-inset-bottom) + --spacing(--value(integer)));
+}
+
 /**
  * Audit B10 follow-up — the same compact-shell conditions as ChatLayout's
  * MOBILE_QUERY (audit B8): drawer-mode viewports, i.e. narrow windows

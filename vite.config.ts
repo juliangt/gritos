@@ -321,9 +321,10 @@ export function parseBuildInfo(
  */
 function readPackageJsonVersion(): string | null {
   try {
-    const parsed: unknown = JSON.parse(
-      readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
-    )
+    // Relative to the process cwd, exactly like the `git` execs above: vite
+    // (and every importer of this config, tests included) evaluates it from
+    // the project root, so the built tree's own manifest is what is read.
+    const parsed: unknown = JSON.parse(readFileSync('package.json', 'utf8'))
     if (typeof parsed === 'object' && parsed !== null && 'version' in parsed) {
       const version = (parsed as { version: unknown }).version
       if (typeof version === 'string') return version

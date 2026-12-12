@@ -339,6 +339,30 @@ describe('OnboardingScreen (RF-01, spec §10.2)', () => {
     expect(fake.joinRoomFn).not.toHaveBeenCalled()
     expect(useAppStore.getState().activeView).toBeNull()
   })
+
+  // Issue #414 — the baked build stamp in the bottom-left corner: the
+  // pre-identity screens otherwise have no version surface at all.
+  it('shows the baked version stamp in the corner and stays non-interactive (issue #414)', () => {
+    vi.stubGlobal('__GRITOS_BUILD_INFO__', {
+      version: 'v1.2.0',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+    render(<OnboardingScreen />)
+
+    const stamp = screen.getByText(/v1\.2\.0/)
+    expect(stamp).toBeVisible()
+    expect(stamp).toHaveTextContent('fa7a197')
+    // Non-interactive: plain text, no button/link role, no focus stop.
+    expect(stamp.closest('button')).toBeNull()
+
+    // Honesty rule — with no baked facts the stamp renders NOTHING,
+    // never an "unknown version" placeholder.
+    cleanup()
+    vi.stubGlobal('__GRITOS_BUILD_INFO__', { version: null, commit: null })
+    render(<OnboardingScreen />)
+    expect(screen.queryByText(/v1\.2\.0/)).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('OnboardingScreen relay picker (issue #288)', () => {

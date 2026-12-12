@@ -9,6 +9,7 @@ import { SetupLinkDisclosure } from '../common/SetupLinkDisclosure'
 import { Spinner } from '../common/Spinner'
 import { StyledSelect } from '../common/StyledSelect'
 import { BrandMark } from '../common/BrandMark'
+import { BuildStamp } from '../common/BuildStamp'
 import { EyeIcon, EyeOffIcon } from '../common/icons'
 import { generateNickname, isValidNickname, normalizeNickname } from '../../lib/nickname'
 import { DEFAULT_ROOM_NAME, generateRoomName, isDefaultRoomDraft } from '../../lib/roomNames'
@@ -113,6 +114,13 @@ const ENTER_FORM_ID = 'onboarding-enter-form'
  *   R7 — the honest privacy copy is the picker's (Task 2's strings);
  *   R8 — no new `gritos:*` key: the only persistence is the existing
  *   `autoJoinLobby` setting flip, and the password is never stored.
+ * - Issue #414 — the baked build stamp rides the bottom-left corner (the
+ *   same BuildStamp the sidebar footer mounts): a pre-identity user —
+ *   first visit or post-wipe — can now tell which version they are on
+ *   when a bug report needs it. Non-interactive, renders nothing when
+ *   the build had no git facts (the honesty rule), and the
+ *   `bottom-safe-*` inset keeps it clear of the standalone home
+ *   indicator (the corner pickers' `top-safe-4` pattern, mirrored).
  * - Issue #294 — a SEALED-flagged ('&s=1') deep link keeps R1's shape and
  *   adds the passphrase prompt: the linked-room hint gains the
  *   `chat.sealedDeepLinkPrompt` line and the reused password row, the join
@@ -637,6 +645,13 @@ export function OnboardingScreen() {
           linkedRoom={linkedRoom}
         />
       </div>
+
+      {/* Issue #414 — the baked version + commit in the bottom-left corner:
+          the pre-identity screens otherwise have no version surface at all
+          (the sidebar footer stamp only exists inside the chat shell).
+          Non-interactive plain text (no focus stops in the onboarding
+          keyboard order); renders nothing when the build had no facts. */}
+      <BuildStamp className="absolute bottom-safe-4 left-4" />
     </main>
   )
 }
