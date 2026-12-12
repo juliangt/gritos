@@ -412,6 +412,16 @@ export const es: Translations = {
   'settings.callQualityAuto': 'Auto',
   'settings.callQualityHelp': 'Auto adapta la calidad a tu conexión.',
 
+  // Número 400 (tarea 4) — la sección previa a la llamada «Dispositivos
+  // multimedia» de Ajustes → Red, junto al selector de calidad. La pista
+  // declara la semántica honesta: esta superficie solo PREFIERE (la elección
+  // se aplica en la siguiente captura) y el popover «Dispositivos» en llamada
+  // es la vía en vivo. Las etiquetas de los selectores y de todas las opciones
+  // REUTILIZAN las claves `call.device.*` (sin duplicar).
+  'settings.mediaDevicesTitle': 'Dispositivos multimedia',
+  'settings.mediaDevicesHint':
+    'Se aplicará en tu próxima llamada. También puedes cambiar de dispositivo durante una llamada desde los controles de la llamada.',
+
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
   'settings.turnOption': 'TURN',
@@ -2036,6 +2046,53 @@ export const es: Translations = {
   'call.error.mediaUnavailable': 'Micrófono o cámara no disponibles — la llamada no se inició',
   'call.error.inCall': 'Ya estás en una llamada',
   'call.error.cooldown': 'El par rechazó una llamada reciente — espera un minuto',
+
+  // -------------------------------------------------------------------------
+  // device — el popover de dispositivos en llamada (número 400, tarea 3): el
+  // affordance «Dispositivos» de la fila de controles y su superficie anclada
+  // de dos selectores (Cámara / Micrófono, «Predeterminado» primero). El
+  // cambio en vivo escribe la preferencia ANTES de llamar al cambio (el
+  // motor lee la preferencia al cambiar) y revierte con honestidad si falla:
+  // el toast de aviso declara el fallo y la llamada continúa en el
+  // dispositivo anterior. Honestidad de la enumeración: un dispositivo aún
+  // sin nombre del navegador se muestra numerado por su posición en la lista
+  // («Cámara 2»); el dispositivo preferido que la enumeración ya no muestra
+  // se renderiza con la marca «(no disponible)» en vez de desaparecer del
+  // selector en silencio.
+  // -------------------------------------------------------------------------
+
+  /** La etiqueta visible del affordance de la fila — también su nombre
+   * accesible (el patrón documentado de la fila: sin aria-label que lo
+   * sobrescriba; el title lleva la pista de la ACCIÓN). */
+  'call.device.button': 'Dispositivos',
+  /** El title del affordance: nombra la ACCIÓN (el patrón de la fila). */
+  'call.device.title': 'Elegir cámara y micrófono',
+  /** El nombre accesible de la superficie del popover (role="dialog"). */
+  'call.device.popoverAria': 'Dispositivos de la llamada',
+  /** Las dos etiquetas de grupo: el <label> visible de cada selector y, por
+   * asociación, su nombre accesible. */
+  'call.device.camera': 'Cámara',
+  'call.device.microphone': 'Micrófono',
+  /** La primera opción de ambos selectores: borra la preferencia — la
+   * siguiente captura no lleva deviceId y usa el predeterminado del
+   * navegador. */
+  'call.device.default': 'Predeterminado',
+  /** Nombres honestos para un dispositivo que el navegador aún no ha
+   * nombrado (las etiquetas pre-permiso pueden estar vacías): numerados por
+   * su posición 1-based en la enumeración — el único dato disponible,
+   * nunca un nombre inventado. */
+  'call.device.cameraFallback': 'Cámara {position}',
+  'call.device.micFallback': 'Micrófono {position}',
+  /** La marca de preferencia obsoleta: el dispositivo preferido ya no está
+   * en la enumeración (desconectado). La opción permanece en el selector —
+   * renderizada como el sustantivo del tipo más esta marca — para que la
+   * preferencia actual siga visible y revertible (obsolescencia honesta de
+   * AC2). */
+  'call.device.unavailable': '(no disponible)',
+  /** El toast del cambio en vivo fallido (aviso): la preferencia revirtió,
+   * la llamada continúa en el dispositivo anterior. */
+  'call.device.switchFailed':
+    'No se pudo cambiar el dispositivo — la llamada continúa en el anterior.',
 
   // -------------------------------------------------------------------------
   // voice — grabación de notas de voz en el compositor (número 391, tarea 2):

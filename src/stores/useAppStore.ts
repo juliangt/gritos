@@ -162,6 +162,25 @@ export interface Settings {
    * the record. Default: 'auto'.
    */
   callQuality: CallQualityPref
+  /**
+   * Issue #400 — the preferred camera for peer calls: the `deviceId` of a
+   * `navigator.mediaDevices.enumerateDevices()` entry, or null for the
+   * browser default (null is a value here, not junk). At capture time the
+   * call engine pins it as `deviceId: { exact: id }` on the video kind only;
+   * if the device has vanished the capture falls back to the default device
+   * and the PREFERENCE IS KEPT (the device may come back). Rides inside
+   * `gritos:settings` (spec §8.2: no sixth localStorage key) and is wiped by
+   * the panic button like the rest of the record. Default: null.
+   */
+  preferredCameraId: string | null
+  /**
+   * Issue #400 — the preferred microphone for peer calls: the twin of
+   * `preferredCameraId`, pinned as `deviceId: { exact: id }` on the audio
+   * kind at capture time with the same stale-device fallback. Rides inside
+   * `gritos:settings` (spec §8.2: no sixth localStorage key) and is wiped by
+   * the panic button like the rest of the record. Default: null.
+   */
+  preferredMicId: string | null
 }
 
 export interface Identity {

@@ -381,6 +381,16 @@ export const pt: Translations = {
   'settings.callQualityAuto': 'Auto',
   'settings.callQualityHelp': 'O Auto adapta a qualidade à sua conexão.',
 
+  // Número 400 (tarefa 4) — a seção pré-chamada «Dispositivos de mídia» de
+  // Configurações → Rede, junto ao seletor de qualidade. A dica declara a
+  // semântica honesta: esta superfície só PREFERE (a escolha vale para a
+  // próxima captura) e o popover «Dispositivos» em chamada é o caminho ao
+  // vivo. Os rótulos dos seletores e de todas as opções REUTILIZAM as chaves
+  // `call.device.*` (sem duplicar).
+  'settings.mediaDevicesTitle': 'Dispositivos de mídia',
+  'settings.mediaDevicesHint':
+    'Vale para a sua próxima chamada. Você também pode trocar de dispositivo durante uma chamada pelos controles da chamada.',
+
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
   'settings.turnOption': 'TURN',
@@ -1885,6 +1895,51 @@ export const pt: Translations = {
   'call.error.mediaUnavailable': 'Microfone ou câmera indisponíveis — a chamada não foi iniciada',
   'call.error.inCall': 'Você já está em uma chamada',
   'call.error.cooldown': 'O par recusou uma chamada recente — tente novamente em um minuto',
+
+  // -------------------------------------------------------------------------
+  // device — o popover de dispositivos em chamada (número 400, tarefa 3): o
+  // affordance «Dispositivos» da fileira de controles e sua superfície
+  // ancorada de dois seletores (Câmera / Microfone, «Padrão» primeiro). A
+  // troca ao vivo escreve a preferência ANTES de chamar a troca (o motor lê
+  // a preferência no momento da troca) e reverte com honestidade se falhar:
+  // o toast de aviso declara a falha e a chamada continua no dispositivo
+  // anterior. Honestidade da enumeração: um dispositivo ainda sem nome do
+  // navegador aparece numerado pela sua posição na lista («Câmera 2»); o
+  // dispositivo preferido que a enumeração já não mostra aparece com a
+  // marca «(indisponível)» em vez de sumir do seletor em silêncio.
+  // -------------------------------------------------------------------------
+
+  /** O rótulo visível do affordance da fileira — também seu nome
+   * acessível (o padrão documentado da fileira: sem aria-label que o
+   * sobrescreva; o title carrega a dica da AÇÃO). */
+  'call.device.button': 'Dispositivos',
+  /** O title do affordance: nomeia a AÇÃO (o padrão da fileira). */
+  'call.device.title': 'Escolher câmera e microfone',
+  /** O nome acessível da superfície do popover (role="dialog"). */
+  'call.device.popoverAria': 'Dispositivos da chamada',
+  /** Os dois rótulos de grupo: o <label> visível de cada seletor e, por
+   * associação, seu nome acessível. */
+  'call.device.camera': 'Câmera',
+  'call.device.microphone': 'Microfone',
+  /** A primeira opção de ambos os seletores: limpa a preferência — a
+   * próxima captura não leva deviceId e usa o padrão do navegador. */
+  'call.device.default': 'Padrão',
+  /** Nomes honestos para um dispositivo que o navegador ainda não nomeou
+   * (os rótulos pré-permissão podem estar vazios): numerados pela sua
+   * posição 1-based na enumeração — o único dado disponível, nunca um nome
+   * inventado. */
+  'call.device.cameraFallback': 'Câmera {position}',
+  'call.device.micFallback': 'Microfone {position}',
+  /** A marca de preferência obsoleta: o dispositivo preferido não está mais
+   * na enumeração (desconectado). A opção permanece no seletor — renderizada
+   * como o substantivo do tipo mais esta marca — para que a preferência
+   * atual continue visível e reversível (honestidade de obsolescência do
+   * AC2). */
+  'call.device.unavailable': '(indisponível)',
+  /** O toast da troca ao vivo que falhou (aviso): a preferência reverteu, a
+   * chamada continua no dispositivo anterior. */
+  'call.device.switchFailed':
+    'Não foi possível trocar o dispositivo — a chamada continua no anterior.',
 
   // -------------------------------------------------------------------------
   // voice — gravação de notas de voz no compositor (número 391, tarefa 2): o

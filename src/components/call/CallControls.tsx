@@ -2,6 +2,7 @@ import { ACTION_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { useT } from '../../i18n/index'
 import type { CallEngineSnapshot } from '../../lib/p2p/roomManager'
+import { CallDevicesPopover } from './CallDevicesPopover'
 
 /**
  * Issue #320 (task 4) — the shared control row of the call surfaces: the
@@ -29,6 +30,11 @@ import type { CallEngineSnapshot } from '../../lib/p2p/roomManager'
  * IS the user gesture (the engine captures at that moment, R8 mold): a
  * denied capture resolves false and the control just returns to rest — no
  * error modal, the camera-upgrade precedent.
+ *
+ * The Devices affordance (issue #400, task 3): one `CallDevicesPopover`
+ * mount after the camera toggle — both surfaces inherit it (one wiring,
+ * no per-surface copies), and `onSwitchDevice` carries the calling
+ * surface's own `useCall` wrapper to the engine seam.
  */
 
 export interface CallControlsProps {
@@ -43,6 +49,11 @@ export interface CallControlsProps {
   /** The screen-share toggle (issue #395): start while idle, the awaited
    * stop while sharing — the row's ONE seam for both states. */
   onToggleScreenShare: (peerId: string) => Promise<boolean>
+  /** The live mid-call device switch (issue #400, task 3): the Devices
+   * affordance's engine seam — the calling surface's own hook wrapper. The
+   * TARGET device is the current settings preference (write-then-switch,
+   * CallDevicesPopover's documented sequencing). */
+  onSwitchDevice: (peerId: string, kind: 'audio' | 'video') => Promise<boolean>
   /** The hang-up. */
   onHangup: (peerId: string) => boolean
 }
@@ -53,6 +64,7 @@ export function CallControls({
   onToggleMicrophone,
   onToggleCamera,
   onToggleScreenShare,
+  onSwitchDevice,
   onHangup,
 }: CallControlsProps) {
   const t = useT()
@@ -98,6 +110,11 @@ export function CallControls({
       >
         {cameraEnabled === true ? t('call.cameraOff') : t('call.cameraOn')}
       </button>
+      {/* Issue #400 (task 3) — the Devices affordance: one mount HERE gives
+          both surfaces the popover (the row's one-wiring contract). The
+          ghost labeled trigger + the anchored two-select surface live in
+          the component (write-then-switch, honest revert on failure). */}
+      <CallDevicesPopover peerId={peerId} onSwitchDevice={onSwitchDevice} />
       <button
         type="button"
         onClick={() => void onToggleScreenShare(peerId)}

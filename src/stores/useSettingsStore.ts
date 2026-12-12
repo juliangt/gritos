@@ -60,6 +60,13 @@ export const DEFAULT_SETTINGS: Settings = {
   // record (spec §8.2: no sixth `gritos:*` key), so the panic button
   // wipes it with the rest.
   callQuality: 'auto',
+  // Issue #400: the preferred capture devices — null is the browser default
+  // (null is a VALUE here: the engine only pins a `deviceId: { exact }` when
+  // a device was chosen, and keeps the pin across its stale-device fallback).
+  // Rides inside this same record (spec §8.2: no sixth `gritos:*` key), so
+  // the panic button wipes it with the rest.
+  preferredCameraId: null,
+  preferredMicId: null,
 }
 
 export interface SettingsStore {

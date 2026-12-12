@@ -562,6 +562,19 @@ export const en = {
   'settings.callQualityAuto': 'Auto',
   'settings.callQualityHelp': 'Auto adapts the quality to your connection.',
 
+  /**
+   * Issue #400 (task 4) — the Settings → Network pre-call "Media devices"
+   * section beside the call-quality picker. The heading names the section;
+   * the hint states the honest pre-call semantics: this surface only
+   * PREFERS (the choice applies at the next capture — place/accept/
+   * upgrade), and the in-call Devices popover is the live path. The two
+   * select labels and every option label REUSE the `call.device.*` keys —
+   * the same vocabulary the in-call popover renders (no forks).
+   */
+  'settings.mediaDevicesTitle': 'Media devices',
+  'settings.mediaDevicesHint':
+    'Applies to your next call. You can also switch devices during a call from the call controls.',
+
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
    * and the per-row accessible names live here. */
@@ -2608,6 +2621,49 @@ export const en = {
   'call.error.mediaUnavailable': 'Microphone or camera unavailable — the call was not started',
   'call.error.inCall': 'You are already in a call',
   'call.error.cooldown': 'They declined a recent call — try again in a minute',
+
+  // -------------------------------------------------------------------------
+  // device — the in-call devices popover (issue #400, task 3): the control
+  // row's "Devices" affordance and its anchored two-select surface (Camera
+  // / Microphone, "Default" first). Live switching writes the preference
+  // BEFORE the switch call (the engine reads the preference at switch
+  // time) and reverts honestly on a failed switch — the warning toast
+  // states the failure and the call continues on the previous device.
+  // Enumeration honesty: a device the browser has not named yet renders
+  // numbered by its list position ("Camera 2"); the preferred device the
+  // enumeration no longer shows renders with the "(unavailable)" marker
+  // instead of silently vanishing from the select.
+  // -------------------------------------------------------------------------
+
+  /** The row affordance's visible label — also its accessible name (the
+   * row's documented pattern: no aria-label override; the title carries
+   * the ACTION hint). */
+  'call.device.button': 'Devices',
+  /** The affordance's title: names the ACTION (the row's pattern). */
+  'call.device.title': 'Choose camera and microphone',
+  /** The popover surface's accessible name (role="dialog"). */
+  'call.device.popoverAria': 'Call devices',
+  /** The two group labels: each select's visible <label> text and, by
+   * association, its accessible name. */
+  'call.device.camera': 'Camera',
+  'call.device.microphone': 'Microphone',
+  /** The first option of both selects: clears the preference — the next
+   * capture carries no deviceId and the browser default is used. */
+  'call.device.default': 'Default',
+  /** Honest fallback naming for a device the browser has not named yet
+   * (pre-permission labels may be empty): numbered by its 1-based position
+   * in the enumeration — the only fact available, never an invented name. */
+  'call.device.cameraFallback': 'Camera {position}',
+  'call.device.micFallback': 'Microphone {position}',
+  /** The stale-preference marker: the preferred device is no longer in the
+   * enumeration (unplugged). The option stays in the select — rendered as
+   * the kind noun plus this marker — so the current preference remains
+   * visible and revertible (AC2's honest staleness). */
+  'call.device.unavailable': '(unavailable)',
+  /** The failed live-switch toast (warning): the preference reverted, the
+   * call continues on the previous device. */
+  'call.device.switchFailed':
+    'The device could not be switched — the call continues on the previous one.',
   // -------------------------------------------------------------------------
   // voice — voice-note recording in the composer (issue #391, task 2): the
   // mic button's name, the recording bar (timer + cap note + the two exits)
