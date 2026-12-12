@@ -2044,4 +2044,25 @@ export const es: Translations = {
    * muestra) y un error del grabador a mitad de toma (no se guarda nada). */
   'voice.startFailed': 'No se pudo iniciar el micrófono — revisa el permiso e inténtalo de nuevo.',
   'voice.recordFailed': 'La grabación falló — no se guardó nada.',
+
+  // -------------------------------------------------------------------------
+  // export — la exportación del historial desde las cabeceras (número 390,
+  // tarea 2): el botón fantasma de solo icono en el grupo de acciones de
+  // ChatHeader/DmHeader y el menú anclado de dos acciones (Markdown / JSON)
+  // que abre, más la nota honesta de solo lectura. Honestidad de solo
+  // memoria: la exportación lee el historial visible y nada más — el
+  // archivo solo existe cuando la persona elige un formato y lo descarga.
+  // -------------------------------------------------------------------------
+
+  /** Nombre accesible Y tooltip del botón (una sola redacción, el patrón de
+   * solo icono); reutilizado como nombre accesible del menú. El verbo
+   * primero; «conversación» cubre sala, DM y DM manual. */
+  'export.buttonAria': 'Exportar la conversación',
+  /** Las dos acciones del menú: los formatos de exportación, verbo primero. */
+  'export.markdownAction': 'Descargar como Markdown',
+  'export.jsonAction': 'Descargar como JSON',
+  /** La sublínea honesta del menú (número 390, AC4): la exportación lee el
+   * historial en memoria de la sesión — sin almacenamiento, sin red — y un
+   * archivo solo se escribe cuando se elige un formato y se descarga. */
+  'export.memoryNote': 'Solo lectura — no se guarda nada hasta que descargues un archivo.',
 }

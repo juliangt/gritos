@@ -11,6 +11,7 @@ import { buttonStyle } from '../common/buttonStyles'
 import { showToast } from '../common/toastStore'
 import { CheckIcon, GearIcon, MenuIcon, PhoneIcon, QrCodeIcon } from '../common/icons'
 import { DirectModeChip } from '../chat/DirectModeBanner'
+import { TranscriptExportButton } from '../chat/TranscriptExportButton'
 import { callTargetForChannel, placeCallRefusalText } from '../call/callPeer'
 import { QrVerifyModal } from './QrVerifyModal'
 
@@ -101,6 +102,13 @@ import { QrVerifyModal } from './QrVerifyModal'
  * the modal's honest no-identity note). The modal NEVER writes TOFU itself:
  * on a canonical match it reports through `onVerified` — the header's
  * existing `markVerified` seam stays THE one writer of the ✓.
+ *
+ * Issue #390 (task 2) — the transcript export entry joins the right control
+ * group (after the call trigger, before the always-on ⚙): the shared
+ * `TranscriptExportButton` opened for the active channel with its kind
+ * following the `manual` marker, the peer-nick label and the feed —
+ * read-only over memory (AC4); the component owns the contract, this header
+ * only passes the channel's facts.
  */
 export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: () => void }) {
   const t = useT()
@@ -317,6 +325,25 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
       >
         <PhoneIcon />
       </button>
+
+      {/* Issue #390 (task 2) — the transcript export entry rides the right
+          control group (after the call trigger, before the always-on ⚙, the
+          ChatHeader cluster order): AC1 covers the manual DM too, so the
+          kind follows the channel's `manual` marker (the §12.2 trackerless
+          channels — the DmChannel field the store keys them by) and the
+          facts are the channel's own (peer-nick label, no room name for the
+          filename, the feed verbatim — read-only over memory; the component
+          owns that contract). Channel-scoped like the export itself, so it
+          hides with the gritos h1 branch. */}
+      {channel !== null && (
+        <TranscriptExportButton
+          kind={channel.manual === true ? 'manual' : 'dm'}
+          label={channel.peerNick}
+          roomName={null}
+          messages={channel.messages}
+          className={HIT_AREA}
+        />
+      )}
 
       <button
         type="button"

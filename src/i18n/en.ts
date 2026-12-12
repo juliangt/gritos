@@ -25,6 +25,7 @@
  *   errors.*        generic error lines
  *   call.*          peer voice & video calls (§12.8)
  *   voice.*         voice-note recording in the composer (issue #391)
+ *   export.*        the header transcript export (issue #390)
  *
  * Phase 3 moved the remaining inline component literals in: every aria-label,
  * title, placeholder and JSX string of the sidebar, the settings tabs, the
@@ -2600,6 +2601,27 @@ export const en = {
    * error (nothing is kept). */
   'voice.startFailed': 'The microphone could not be started — check the permission and try again.',
   'voice.recordFailed': 'The recording failed — nothing was kept.',
+
+  // -------------------------------------------------------------------------
+  // export — the header transcript export (issue #390, task 2): the ghost
+  // icon trigger in the ChatHeader/DmHeader action clusters and the two-
+  // action anchored menu (Markdown / JSON) it opens, plus the honest
+  // read-only subline. Memory-only honesty: the export reads the on-screen
+  // feed and nothing else — the file exists only once the user picks a
+  // format and downloads it.
+  // -------------------------------------------------------------------------
+
+  /** The trigger's accessible name AND tooltip (one wording, the #349
+   * icon-only pattern), reused as the menu's accessible name. Verb-first
+   * (copy-style rule 2); "conversation" covers room, DM and manual DM. */
+  'export.buttonAria': 'Export the conversation',
+  /** The two menu actions: the export formats, verb-first. */
+  'export.markdownAction': 'Download as Markdown',
+  'export.jsonAction': 'Download as JSON',
+  /** The menu's honest subline (issue #390, AC4): the export reads the
+   * in-memory session feed only — no storage, no network — and a file is
+   * written solely when the user picks a format and downloads it. */
+  'export.memoryNote': 'Read-only — nothing is saved until you download a file.',
 } as const
 
 /** Every legal dictionary key — the flat dotted literal union above. */
