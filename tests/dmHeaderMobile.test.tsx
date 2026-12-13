@@ -229,13 +229,25 @@ describe('DmHeader — tap-to-copy fingerprint (audit B3, toast via audit H2)', 
   })
 })
 
-describe('DmHeader — icon button hit areas (audit A5)', () => {
+describe('DmHeader — icon button hit areas (audit A5) & hideSettings (issue #425)', () => {
   it('gives the ☰/⚙ header icons and the icon-only verify control the shared ≥40 px hit area', () => {
     render(<DmHeader channel={channel()} onToggleSidebar={vi.fn()} />)
 
+    expect(document.querySelector('header')).toHaveClass('bg-surface-glass')
     const expected = 'inline-flex min-h-10 min-w-10 items-center justify-center'
     for (const name of ['Show or hide the sidebar', 'Settings', 'Mark as verified']) {
       expect(screen.getByRole('button', { name })).toHaveClass(...expected.split(' '))
     }
+  })
+
+  it('omits the settings button when hideSettings is true (open desktop sidebar)', () => {
+    const { rerender } = render(
+      <DmHeader channel={channel()} onToggleSidebar={vi.fn()} hideSettings />,
+    )
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show or hide the sidebar' })).toBeInTheDocument()
+
+    rerender(<DmHeader channel={channel()} onToggleSidebar={vi.fn()} hideSettings={false} />)
+    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
   })
 })

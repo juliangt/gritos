@@ -3,6 +3,7 @@ import securityPolicy from '../SECURITY.md?raw'
 import spec from '../docs/spec.md?raw'
 import security from '../docs/security.md?raw'
 import limitations from '../docs/limitations.md?raw'
+import postQuantum from '../docs/post-quantum.md?raw'
 
 /**
  * Drift guard for issue #136 (the post-quantum gap documented where users and
@@ -18,7 +19,9 @@ import limitations from '../docs/limitations.md?raw'
  *     "stops being decryptable" claim is qualified as classical-only,
  *  3. `docs/security.md`'s transport paragraph carries the same
  *     qualification and points at spec §9.6,
- *  4. `docs/limitations.md` records the gap as an accepted limitation.
+ *  4. `docs/limitations.md` records the gap as an accepted limitation,
+ *  5. `docs/post-quantum.md` — the dedicated deep-dive page — states all
+ *     three halves (safe, gap, blocked hybrid fix) under the same rules.
  *
  * All four files are read through vite's `?raw` transform (no `node:fs` —
  * the project deliberately ships no Node types), so the assertions run
@@ -83,5 +86,24 @@ describe('post-quantum posture documentation (issue #136)', () => {
     expect(limitations).toContain('10. **DMs are not post-quantum (issues #136, #137):**')
     expect(limitations).toContain('_harvest now, decrypt later_')
     expect(limitations).toContain('spec §9.6')
+  })
+
+  it('docs/post-quantum.md states the posture: what is safe, the DM gap and the blocked hybrid fix', () => {
+    // The dedicated deep-dive page (the README's former Post-quantum status
+    // section, grown into docs/post-quantum.md). It is the second statement
+    // of record alongside spec §9.6, so it must carry all three halves:
+    expect(postQuantum).toContain('## Already quantum-safe')
+    expect(postQuantum).toContain('≥ 128 bits')
+    expect(postQuantum).toContain('no public-key cryptography')
+    expect(postQuantum).toContain('The open gap: the DM key agreement')
+    expect(postQuantum).toContain('_harvest now, decrypt later_')
+    // The classical-only qualification, kept exact like every other surface.
+    expect(postQuantum).toContain('speaks of classical adversaries only')
+    // The mitigation: hybrid ML-KEM + ECDH, and the blocker table.
+    expect(postQuantum).toContain('ML-KEM (FIPS 203)')
+    expect(postQuantum).toContain('issue #137')
+    expect(postQuantum).toContain('Native WebCrypto KEM in browsers')
+    // The calls paragraph must not promise a post-quantum media margin.
+    expect(postQuantum).toContain('no post-quantum media claim')
   })
 })

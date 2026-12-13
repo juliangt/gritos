@@ -254,17 +254,23 @@ export function MessageFeed(props: {
               // when a peer can answer; the CTAs never conflict with it).
               // Plain content: role="status" keeps the polite announcement
               // the old line had, nothing else.
-              <div role="status" className="my-8 flex flex-col items-center gap-2 text-center">
-                <p className="max-w-sm text-sm text-muted">{props.emptyStateText}</p>
-                <p className="max-w-sm text-xs text-muted">{t('feed.emptyRoomDiscovery')}</p>
+              <div
+                role="status"
+                className="mx-auto my-8 flex w-full max-w-md flex-col items-center gap-3 rounded-2xl border border-border bg-surface/60 px-6 py-8 text-center"
+              >
+                <p className="max-w-sm text-sm font-medium text-text">{props.emptyStateText}</p>
+                <p className="max-w-sm text-xs leading-relaxed text-muted">
+                  {t('feed.emptyRoomDiscovery')}
+                </p>
                 {/* Audit A5 — both CTAs grow the ≥40 px hit area; audit C4 —
                     both from the shared secondary variant. */}
-                <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={props.emptyActions.onShare}
                     className={
-                      buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+                      buttonStyle('secondary', 'rounded-full px-3.5 py-1.5 text-xs') +
+                      ` ${ACTION_AREA}`
                     }
                   >
                     {t('feed.emptyRoomShareCta')}
@@ -273,7 +279,8 @@ export function MessageFeed(props: {
                     type="button"
                     onClick={props.emptyActions.onShowQr}
                     className={
-                      buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+                      buttonStyle('secondary', 'rounded-full px-3.5 py-1.5 text-xs') +
+                      ` ${ACTION_AREA}`
                     }
                   >
                     {t('feed.emptyRoomQrCta')}
@@ -398,21 +405,25 @@ export function MessageFeed(props: {
             return (
               <Fragment key={message.id}>
                 {dayLabel !== null && (
-                  <div role="separator" aria-label={dayLabel} className="my-2 flex items-center gap-3">
-                    <span aria-hidden="true" className="h-px flex-1 bg-border" />
-                    <span className="text-xs text-muted">{dayLabel}</span>
-                    <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                  <div role="separator" aria-label={dayLabel} className="my-3 flex items-center gap-3">
+                    <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+                    <span className="rounded-full border border-border/70 bg-surface/70 px-2.5 py-0.5 text-xs text-muted">
+                      {dayLabel}
+                    </span>
+                    <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
                   </div>
                 )}
                 {isUnreadBoundary && (
                   <div
                     role="separator"
                     aria-label={t('feed.unreadDivider')}
-                    className="gritos-fade-in my-2 flex items-center gap-3"
+                    className="gritos-fade-in my-3 flex items-center gap-3"
                   >
-                    <span aria-hidden="true" className="h-px flex-1 bg-accent" />
-                    <span className="text-xs font-medium text-accent">{t('feed.unreadDivider')}</span>
-                    <span aria-hidden="true" className="h-px flex-1 bg-accent" />
+                    <span aria-hidden="true" className="h-px flex-1 bg-accent/50" />
+                    <span className="rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-xs font-medium text-accent">
+                      {t('feed.unreadDivider')}
+                    </span>
+                    <span aria-hidden="true" className="h-px flex-1 bg-accent/50" />
                   </div>
                 )}
                 <MessageItem

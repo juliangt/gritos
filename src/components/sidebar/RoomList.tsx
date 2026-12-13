@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
 import { Badge } from '../common/Badge'
 import { StatusDot } from '../common/StatusDot'
 import { ConfirmDialog } from '../common/ConfirmDialog'
-import { HIT_AREA } from '../common/hitArea'
+import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { ChevronDownIcon, CloseIcon, LockIcon } from '../common/icons'
 import { useT } from '../../i18n/index'
 import type { Room } from '../../stores/useAppStore'
@@ -110,7 +110,10 @@ const SEARCH_INPUT_CLASSES =
  *   "no match" line replaces them). The query is deliberately transient
  *   component state — never persisted.
  */
-export function RoomList(props: {
+export function RoomList({
+  joinTriggerRef,
+  ...props
+}: {
   rooms: Room[]
   recentRooms: readonly string[]
   showRecents: boolean
@@ -120,6 +123,10 @@ export function RoomList(props: {
   onLeaveRoom: (roomId: string) => void
   onJoinByName: (name: string) => void
   onToggleSuggestions: () => void
+  /** Inline '+ Join' trigger anchored to JoinRoomPopover (issue #425, task 4). */
+  joinTriggerRef?: RefObject<HTMLButtonElement | null>
+  joinExpanded?: boolean
+  onToggleJoin?: () => void
 }) {
   const t = useT()
   // Audit B7 — id of the room awaiting leave confirmation (its ✕ was
@@ -182,9 +189,24 @@ export function RoomList(props: {
 
       {(visibleRooms.length > 0 || !filtering) && (
         <section aria-label={t('sidebar.activeRoomsLabel')} className="flex flex-col gap-1">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-            {t('sidebar.activeHeading')}
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+              {t('sidebar.activeHeading')}
+            </h2>
+            {props.onToggleJoin !== undefined && (
+              <button
+                type="button"
+                ref={joinTriggerRef}
+                onClick={props.onToggleJoin}
+                aria-label={t('sidebar.joinEntry')}
+                aria-expanded={props.joinExpanded}
+                aria-haspopup="dialog"
+                className={`rounded-md px-2 py-0.5 text-xs font-medium text-muted hover:bg-bg hover:text-text motion-safe:transition-colors ${ACTION_AREA}`}
+              >
+                {t('sidebar.joinEntry')}
+              </button>
+            )}
+          </div>
           {!filtering && props.rooms.length === 0 && (
             // Audit C7 — empty-state helpers share the sidebar's 14px body
             // tier (the DM section's helper is the C7 flag; all four stay one
@@ -199,9 +221,9 @@ export function RoomList(props: {
                   type="button"
                   onClick={() => props.onOpenRoom(room.id)}
                   aria-current={room.id === props.activeRoomId ? 'true' : undefined}
-                  className={`relative flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-bg ${
+                  className={`relative flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 py-1.5 text-left hover:bg-bg motion-safe:transition-colors ${
                     room.id === props.activeRoomId
-                      ? `font-semibold ${SELECTED_ROW_CLASSES}`
+                      ? `bg-bg/70 font-semibold ${SELECTED_ROW_CLASSES}`
                       : room.unread > 0
                         ? UNREAD_ROW_CLASSES
                         : ''
@@ -265,7 +287,7 @@ export function RoomList(props: {
                   <button
                     type="button"
                     onClick={() => props.onJoinByName(name)}
-                    className="w-full truncate rounded-md px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
+                    className="w-full truncate rounded-lg px-2 py-1.5 text-left text-muted hover:bg-bg hover:text-text motion-safe:transition-colors"
                   >
                     #{name}
                   </button>
@@ -297,7 +319,7 @@ export function RoomList(props: {
                 <button
                   type="button"
                   onClick={() => props.onJoinByName(name)}
-                  className="w-full truncate rounded-md px-1.5 py-1 text-left text-muted hover:bg-bg hover:text-text"
+                  className="w-full truncate rounded-lg px-2 py-1.5 text-left text-muted hover:bg-bg hover:text-text motion-safe:transition-colors"
                 >
                   #{name}
                 </button>

@@ -70,7 +70,7 @@ function PrivacySection(props: {
       className={
         props.danger === true
           ? 'flex flex-col gap-3 rounded-lg border border-danger/40 p-3'
-          : 'flex flex-col gap-2'
+          : 'flex flex-col gap-2.5 rounded-xl border border-border bg-bg/50 p-3.5'
       }
     >
       <h3 className={props.danger === true ? 'text-sm font-semibold text-danger' : 'text-sm font-semibold'}>
@@ -152,7 +152,7 @@ function IdentitySection() {
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2 rounded-xl border border-border bg-bg/50 p-3.5">
       <h3 className="text-sm font-semibold">{t('settings.identityHeading')}</h3>
       <p className="text-xs text-muted">{t('settings.identityShareHint')}</p>
       <div className="flex items-center justify-between gap-2">
@@ -246,7 +246,7 @@ export function PrivacyTab() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       {/* Audit E5 — the own identity leads the tab: not destructive, so it
           never sits in the Danger zone at the bottom, and no opt-in (the
           Global-DM toggle below included) gates reaching it. */}

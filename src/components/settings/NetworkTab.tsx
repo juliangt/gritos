@@ -156,7 +156,7 @@ function LiveStatusSection() {
   const settings = useSettingsStore((state) => state.settings)
   const live = useLiveNetworkStatus()
   return (
-    <section className="flex flex-col gap-1">
+    <section className="flex flex-col gap-1.5 rounded-xl border border-border bg-bg/50 p-3.5">
       <h3 className="text-sm font-semibold">{t('settings.liveStatusTitle')}</h3>
       {live.relays.length === 0 && settings.trackers.length === 0 && (
         <p className="text-xs text-muted">{t('settings.emptyTrackersHint')}</p>
@@ -544,276 +544,288 @@ export function NetworkTab() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium">{t('settings.customTrackersHeading')}</legend>
-        {trackerDraft.length === 0 && (
-          <p className="text-xs text-muted">{t('settings.emptyTrackersHint')}</p>
-        )}
-        {trackerDraft.map((url, index) => (
-          <div key={index} className="flex items-center gap-1">
-            <input
-              type="url"
-              value={url}
-              placeholder="wss://relay.example:443"
-              aria-label={t('settings.trackerRowLabel', { index: index + 1 })}
-              aria-invalid={refusedRelayReason(trackerDraft, index) !== null}
-              disabled={directMode}
-              title={directMode ? t('settings.directModeLockedHint') : undefined}
-              onChange={(event) => updateTrackerRow(index, event.target.value)}
-              className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
-            />
-            <button
-              type="button"
-              aria-label={t('settings.removeTrackerRowLabel', { index: index + 1 })}
-              title={directMode ? t('settings.directModeLockedHint') : t('settings.removeTrackerTitle')}
-              disabled={directMode}
-              onClick={() => removeTrackerRow(index)}
-              className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
-            >
-              <CloseIcon size={14} />
-            </button>
-          </div>
-        ))}
-        {trackerError !== null && (
-          <p role="alert" className="text-xs text-danger">
-            {relayEntryErrorText(trackerError)}
-          </p>
-        )}
-        {atRelayCap && (
-          <p className="text-xs text-muted">{t('settings.relayErrorFull', { max: MAX_RELAYS })}</p>
-        )}
-        {/* Issue #291 (R7) — the parked-state lock: same disabled + visible
-            hint pattern as the cap above (the repo's disabled-with-reason
-            idiom), with the reason on the tooltip too. The saved list stays
-            readable above — only editing locks. */}
-        {directMode && (
-          <p className="text-xs text-muted">{t('settings.directModeLockedHint')}</p>
-        )}
-        <button
-          type="button"
-          onClick={addTrackerRow}
-          disabled={atRelayCap || directMode}
-          title={directMode ? t('settings.directModeLockedHint') : undefined}
-          className={buttonStyle('secondary', 'self-start px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
-        >
-          {t('settings.addTracker')}
-        </button>
-      </fieldset>
+    <div className="flex flex-col gap-3">
+      {/* Relays & direct mode card */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-bg/50 p-3.5">
+        <fieldset className="flex flex-col gap-1">
+          <legend className="text-sm font-medium">{t('settings.customTrackersHeading')}</legend>
+          {trackerDraft.length === 0 && (
+            <p className="text-xs text-muted">{t('settings.emptyTrackersHint')}</p>
+          )}
+          {trackerDraft.map((url, index) => (
+            <div key={index} className="flex items-center gap-1">
+              <input
+                type="url"
+                value={url}
+                placeholder="wss://relay.example:443"
+                aria-label={t('settings.trackerRowLabel', { index: index + 1 })}
+                aria-invalid={refusedRelayReason(trackerDraft, index) !== null}
+                disabled={directMode}
+                title={directMode ? t('settings.directModeLockedHint') : undefined}
+                onChange={(event) => updateTrackerRow(index, event.target.value)}
+                className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
+              />
+              <button
+                type="button"
+                aria-label={t('settings.removeTrackerRowLabel', { index: index + 1 })}
+                title={directMode ? t('settings.directModeLockedHint') : t('settings.removeTrackerTitle')}
+                disabled={directMode}
+                onClick={() => removeTrackerRow(index)}
+                className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
+              >
+                <CloseIcon size={14} />
+              </button>
+            </div>
+          ))}
+          {trackerError !== null && (
+            <p role="alert" className="text-xs text-danger">
+              {relayEntryErrorText(trackerError)}
+            </p>
+          )}
+          {atRelayCap && (
+            <p className="text-xs text-muted">{t('settings.relayErrorFull', { max: MAX_RELAYS })}</p>
+          )}
+          {/* Issue #291 (R7) — the parked-state lock: same disabled + visible
+              hint pattern as the cap above (the repo's disabled-with-reason
+              idiom), with the reason on the tooltip too. The saved list stays
+              readable above — only editing locks. */}
+          {directMode && (
+            <p className="text-xs text-muted">{t('settings.directModeLockedHint')}</p>
+          )}
+          <button
+            type="button"
+            onClick={addTrackerRow}
+            disabled={atRelayCap || directMode}
+            title={directMode ? t('settings.directModeLockedHint') : undefined}
+            className={buttonStyle('secondary', 'self-start px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
+          >
+            {t('settings.addTracker')}
+          </button>
+        </fieldset>
 
-      {/* Issue #291 — the direct-mode switch, under the relay list (both
-          answer "which relays am I using"; the i18n keys were placed in the
-          same slot). Acts immediately through the store's single-truth
-          action — no apply step — and is NEVER disabled: turning the mode
-          off here is the recovery path, so it stays out of the locked set. */}
-      <Toggle
-        label={t('settings.directModeLabel')}
-        checked={directMode}
-        hint={t('settings.directModeHint')}
-        onChange={setDirectMode}
-      />
+        {/* Issue #291 — the direct-mode switch, under the relay list (both
+            answer "which relays am I using"; the i18n keys were placed in the
+            same slot). Acts immediately through the store's single-truth
+            action — no apply step — and is NEVER disabled: turning the mode
+            off here is the recovery path, so it stays out of the locked set. */}
+        <Toggle
+          label={t('settings.directModeLabel')}
+          checked={directMode}
+          hint={t('settings.directModeHint')}
+          onChange={setDirectMode}
+        />
+      </div>
 
       {/* Issue #295 (task 5) — the live-status section, directly below the
           switch whose parked mode its relay rows make visible (see the
           LiveStatusSection docblock). Display-only: no action, no editing. */}
       <LiveStatusSection />
 
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium">{t('settings.iceServersHeading')}</legend>
-        {iceDraft.length === 0 && <p className="text-xs text-muted">{t('settings.emptyIceHint')}</p>}
-        {iceDraft.map((row, index) => (
-          <div key={index} className="flex flex-col gap-1 rounded-lg border border-border p-2">
-            <div className="flex items-center gap-1">
-              {/* Audit D16 — the themed StyledSelect chrome (native
-                  semantics kept, OS artwork stripped). */}
-              <StyledSelect
-                value={row.kind}
-                aria-label={t('settings.iceTypeRowLabel', { index: index + 1 })}
-                onChange={(event) => {
-                  const kind: IceRow['kind'] = event.target.value === 'turn' ? 'turn' : 'stun'
-                  // Audit F4 — only the scheme prefix flips; the URL the
-                  // user typed survives the switch verbatim.
-                  updateIceRow(index, { kind, url: swapIceScheme(row.url, kind) })
-                }}
-                className="text-xs"
-              >
-                <option value="stun">{t('settings.stunOption')}</option>
-                <option value="turn">{t('settings.turnOption')}</option>
-              </StyledSelect>
-              <input
-                type="text"
-                value={row.url}
-                placeholder="stun:host:port"
-                aria-label={t('settings.iceUrlRowLabel', { index: index + 1 })}
-                aria-invalid={row.url.trim() !== '' && !isValidIceUrl(row.url)}
-                onChange={(event) => updateIceRow(index, { url: event.target.value })}
-                className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
-              />
-              <button
-                type="button"
-                aria-label={t('settings.removeIceRowLabel', { index: index + 1 })}
-                title={t('settings.removeIceTitle')}
-                onClick={() => removeIceRow(index)}
-                className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
-              >
-                <CloseIcon size={14} />
-              </button>
-            </div>
-            {row.kind === 'turn' && (
+      {/* ICE servers & TURN credentials card */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-bg/50 p-3.5">
+        <fieldset className="flex flex-col gap-1">
+          <legend className="text-sm font-medium">{t('settings.iceServersHeading')}</legend>
+          {iceDraft.length === 0 && <p className="text-xs text-muted">{t('settings.emptyIceHint')}</p>}
+          {iceDraft.map((row, index) => (
+            <div key={index} className="flex flex-col gap-1 rounded-lg border border-border p-2">
               <div className="flex items-center gap-1">
+                {/* Audit D16 — the themed StyledSelect chrome (native
+                    semantics kept, OS artwork stripped). */}
+                <StyledSelect
+                  value={row.kind}
+                  aria-label={t('settings.iceTypeRowLabel', { index: index + 1 })}
+                  onChange={(event) => {
+                    const kind: IceRow['kind'] = event.target.value === 'turn' ? 'turn' : 'stun'
+                    // Audit F4 — only the scheme prefix flips; the URL the
+                    // user typed survives the switch verbatim.
+                    updateIceRow(index, { kind, url: swapIceScheme(row.url, kind) })
+                  }}
+                  className="text-xs"
+                >
+                  <option value="stun">{t('settings.stunOption')}</option>
+                  <option value="turn">{t('settings.turnOption')}</option>
+                </StyledSelect>
                 <input
                   type="text"
-                  value={row.username}
-                  placeholder={t('settings.turnUsernamePlaceholder')}
-                  aria-label={t('settings.turnUsernameLabel', { index: index + 1 })}
-                  autoComplete="off"
-                  onChange={(event) => updateIceRow(index, { username: event.target.value })}
+                  value={row.url}
+                  placeholder="stun:host:port"
+                  aria-label={t('settings.iceUrlRowLabel', { index: index + 1 })}
+                  aria-invalid={row.url.trim() !== '' && !isValidIceUrl(row.url)}
+                  onChange={(event) => updateIceRow(index, { url: event.target.value })}
                   className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
                 />
-                <input
-                  type="password"
-                  value={row.credential}
-                  placeholder={t('settings.turnPasswordPlaceholder')}
-                  aria-label={t('settings.turnPasswordLabel', { index: index + 1 })}
-                  autoComplete="new-password"
-                  onChange={(event) => updateIceRow(index, { credential: event.target.value })}
-                  className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
-                />
+                <button
+                  type="button"
+                  aria-label={t('settings.removeIceRowLabel', { index: index + 1 })}
+                  title={t('settings.removeIceTitle')}
+                  onClick={() => removeIceRow(index)}
+                  className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
+                >
+                  <CloseIcon size={14} />
+                </button>
               </div>
-            )}
-          </div>
-        ))}
-        {/* Issue #30: persistent-storage disclosure next to the TURN
-            credential fields; the memory-only wording takes over while the
-            remember toggle is off (it then lives under the checkbox). */}
-        {settings.rememberTurnCredentials && hasTurnRow && (
-          <p className="text-xs text-muted">{t('settings.turnCredentialStorageHint')}</p>
-        )}
-        {iceError !== null && (
-          <p role="alert" className="text-xs text-danger">
-            {iceError}
-          </p>
-        )}
-        <button
-          type="button"
-          onClick={addIceRow}
-          className={buttonStyle('secondary', 'self-start px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
-        >
-          {t('settings.addIceServer')}
-        </button>
-      </fieldset>
-
-      {/* Audit F4 — the toggle is meaningful only with a TURN server to
-          remember credentials FOR, so it renders just while at least one row
-          carries a turn:/turns: URL. Hidden does NOT mean off: the stored
-          `rememberTurnCredentials` setting is left exactly as it was. */}
-      {hasTurnRow && (
-        <Toggle
-          label={t('settings.rememberTurnCredentialsLabel')}
-          checked={settings.rememberTurnCredentials}
-          hint={settings.rememberTurnCredentials ? undefined : t('settings.turnCredentialMemoryHint')}
-          onChange={(rememberTurnCredentials) => setSettings({ rememberTurnCredentials })}
-        />
-      )}
-
-      {/* Issue #320 (task 5) — the peer-call quality preference, with the
-          network/ICE controls (it answers "how should calls ride this
-          network"). Persistence only: the choice rides the same instant
-          `setSettings` path as every control here into `gritos:settings`
-          (spec §8.2, no sixth key); a live call picks it up instantly via
-          the call engine's own settings subscription — never wired from
-          this tab. The four tier option labels reuse the `call.quality.*`
-          keys (no forks); 'auto' keeps its own label. */}
-      <div className="flex flex-col gap-1">
-        <label className="text-sm font-medium" htmlFor="call-quality">
-          {t('settings.callQualityLabel')}
-        </label>
-        <StyledSelect
-          id="call-quality"
-          value={settings.callQuality}
-          onChange={(event) => setSettings({ callQuality: event.target.value as Settings['callQuality'] })}
-          className="text-sm"
-        >
-          <option value="auto">{t('settings.callQualityAuto')}</option>
-          <option value="audio-only">{t('call.quality.audioOnly')}</option>
-          <option value="low">{t('call.quality.low')}</option>
-          <option value="medium">{t('call.quality.medium')}</option>
-          <option value="high">{t('call.quality.high')}</option>
-        </StyledSelect>
-        <p className="text-xs text-muted">{t('settings.callQualityHelp')}</p>
-      </div>
-
-      {/* Issue #400 (task 4) — the pre-call media devices section: the
-          camera/mic preferences live beside the call-quality picker (both
-          answer "how should calls behave here"), WRITE-ONLY pre-call (no
-          live switch — the preference applies at the next capture; the
-          section's hint names the in-call popover as the live path). See
-          the MediaDevicesSection docblock. */}
-      <MediaDevicesSection />
-
-      <div className="flex flex-col gap-1">
-        <label className="text-sm font-medium" htmlFor="max-active-rooms">
-          {t('settings.maxActiveRoomsLabel')}
-        </label>
-        <input
-          id="max-active-rooms"
-          type="number"
-          min={1}
-          max={6}
-          value={maxRoomsDraft}
-          aria-invalid={maxRoomsError !== null}
-          onChange={(event) => updateMaxRooms(event.target.value)}
-          onBlur={blurMaxRooms}
-          className="w-24 rounded-md border border-border-strong bg-surface px-2 py-1 text-sm focus:border-accent"
-        />
-        {maxRoomsError !== null && (
-          <p role="alert" className="text-xs text-danger">
-            {maxRoomsError}
-          </p>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-2 border-t border-border pt-3">
-        <p className="text-xs text-muted">{t('settings.reconnectNote')}</p>
-        {/* Audit F3 — the pending-changes notice: only while the tab holds
-            uncommitted draft edits AND a connection is live. The warning
-            token renders as the left-border accent only (its pinned C8 duty
-            is non-text fill), with the line itself in the muted hint tone —
-            a nudge, not an alarm. */}
-        {draftsDirty && hasLiveConnections && (
-          <p className="border-l-2 border-warning pl-2 text-xs text-muted">
-            {t('settings.pendingChangesNotice')}
-          </p>
-        )}
-        {/* Issue #291 (R7) — while direct mode parks the relays, the apply
-            path locks with the same reason: reconnectAll leaves and re-joins
-            every room, destroying the live channels the mode preserves (and
-            the seam refuses it — R4). Same disabled + visible-hint pattern
-            as the relay editor above. */}
-        {directMode && (
-          <p className="text-xs text-muted">{t('settings.directModeLockedHint')}</p>
-        )}
-        {/* Audits C4 + F3 — the demoted Reconnect-all: a disruptive bulk
-            action, not a primary CTA. The shared secondary variant carries
-            the complete hover/press/disabled state set. Audit H5 — while the
-            sweep runs, the D17 busy idiom (Spinner aria-hidden + state label)
-            rides the disabled dim. */}
-        <button
-          type="button"
-          onClick={requestReconnectAll}
-          disabled={reconnecting || directMode}
-          title={directMode ? t('settings.directModeLockedHint') : undefined}
-          className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
-        >
-          {reconnecting ? (
-            <span className="flex items-center gap-1.5">
-              <Spinner className="h-3 w-3 shrink-0 border-current" />
-              {t('settings.reconnectingBusy')}
-            </span>
-          ) : (
-            t('settings.reconnectAll')
+              {row.kind === 'turn' && (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={row.username}
+                    placeholder={t('settings.turnUsernamePlaceholder')}
+                    aria-label={t('settings.turnUsernameLabel', { index: index + 1 })}
+                    autoComplete="off"
+                    onChange={(event) => updateIceRow(index, { username: event.target.value })}
+                    className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
+                  />
+                  <input
+                    type="password"
+                    value={row.credential}
+                    placeholder={t('settings.turnPasswordPlaceholder')}
+                    aria-label={t('settings.turnPasswordLabel', { index: index + 1 })}
+                    autoComplete="new-password"
+                    onChange={(event) => updateIceRow(index, { credential: event.target.value })}
+                    className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
+                  />
+                </div>
+              )}
+            </div>
+          ))}
+          {/* Issue #30: persistent-storage disclosure next to the TURN
+              credential fields; the memory-only wording takes over while the
+              remember toggle is off (it then lives under the checkbox). */}
+          {settings.rememberTurnCredentials && hasTurnRow && (
+            <p className="text-xs text-muted">{t('settings.turnCredentialStorageHint')}</p>
           )}
-        </button>
+          {iceError !== null && (
+            <p role="alert" className="text-xs text-danger">
+              {iceError}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={addIceRow}
+            className={buttonStyle('secondary', 'self-start px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
+          >
+            {t('settings.addIceServer')}
+          </button>
+        </fieldset>
+
+        {/* Audit F4 — the toggle is meaningful only with a TURN server to
+            remember credentials FOR, so it renders just while at least one row
+            carries a turn:/turns: URL. Hidden does NOT mean off: the stored
+            `rememberTurnCredentials` setting is left exactly as it was. */}
+        {hasTurnRow && (
+          <Toggle
+            label={t('settings.rememberTurnCredentialsLabel')}
+            checked={settings.rememberTurnCredentials}
+            hint={settings.rememberTurnCredentials ? undefined : t('settings.turnCredentialMemoryHint')}
+            onChange={(rememberTurnCredentials) => setSettings({ rememberTurnCredentials })}
+          />
+        )}
+      </div>
+
+      {/* Calls: quality & pre-call media devices card */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-bg/50 p-3.5">
+        {/* Issue #320 (task 5) — the peer-call quality preference, with the
+            network/ICE controls (it answers "how should calls ride this
+            network"). Persistence only: the choice rides the same instant
+            `setSettings` path as every control here into `gritos:settings`
+            (spec §8.2, no sixth key); a live call picks it up instantly via
+            the call engine's own settings subscription — never wired from
+            this tab. The four tier option labels reuse the `call.quality.*`
+            keys (no forks); 'auto' keeps its own label. */}
+        <div className="flex flex-col gap-1">
+          <label className="text-sm font-medium" htmlFor="call-quality">
+            {t('settings.callQualityLabel')}
+          </label>
+          <StyledSelect
+            id="call-quality"
+            value={settings.callQuality}
+            onChange={(event) => setSettings({ callQuality: event.target.value as Settings['callQuality'] })}
+            className="text-sm"
+          >
+            <option value="auto">{t('settings.callQualityAuto')}</option>
+            <option value="audio-only">{t('call.quality.audioOnly')}</option>
+            <option value="low">{t('call.quality.low')}</option>
+            <option value="medium">{t('call.quality.medium')}</option>
+            <option value="high">{t('call.quality.high')}</option>
+          </StyledSelect>
+          <p className="text-xs text-muted">{t('settings.callQualityHelp')}</p>
+        </div>
+
+        {/* Issue #400 (task 4) — the pre-call media devices section: the
+            camera/mic preferences live beside the call-quality picker (both
+            answer "how should calls behave here"), WRITE-ONLY pre-call (no
+            live switch — the preference applies at the next capture; the
+            section's hint names the in-call popover as the live path). See
+            the MediaDevicesSection docblock. */}
+        <MediaDevicesSection />
+      </div>
+
+      {/* Room cap & reconnect card */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-bg/50 p-3.5">
+        <div className="flex flex-col gap-1">
+          <label className="text-sm font-medium" htmlFor="max-active-rooms">
+            {t('settings.maxActiveRoomsLabel')}
+          </label>
+          <input
+            id="max-active-rooms"
+            type="number"
+            min={1}
+            max={6}
+            value={maxRoomsDraft}
+            aria-invalid={maxRoomsError !== null}
+            onChange={(event) => updateMaxRooms(event.target.value)}
+            onBlur={blurMaxRooms}
+            className="w-24 rounded-md border border-border-strong bg-surface px-2 py-1 text-sm focus:border-accent"
+          />
+          {maxRoomsError !== null && (
+            <p role="alert" className="text-xs text-danger">
+              {maxRoomsError}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-2 border-t border-border pt-3">
+          <p className="text-xs text-muted">{t('settings.reconnectNote')}</p>
+          {/* Audit F3 — the pending-changes notice: only while the tab holds
+              uncommitted draft edits AND a connection is live. The warning
+              token renders as the left-border accent only (its pinned C8 duty
+              is non-text fill), with the line itself in the muted hint tone —
+              a nudge, not an alarm. */}
+          {draftsDirty && hasLiveConnections && (
+            <p className="border-l-2 border-warning pl-2 text-xs text-muted">
+              {t('settings.pendingChangesNotice')}
+            </p>
+          )}
+          {/* Issue #291 (R7) — while direct mode parks the relays, the apply
+              path locks with the same reason: reconnectAll leaves and re-joins
+              every room, destroying the live channels the mode preserves (and
+              the seam refuses it — R4). Same disabled + visible-hint pattern
+              as the relay editor above. */}
+          {directMode && (
+            <p className="text-xs text-muted">{t('settings.directModeLockedHint')}</p>
+          )}
+          {/* Audits C4 + F3 — the demoted Reconnect-all: a disruptive bulk
+              action, not a primary CTA. The shared secondary variant carries
+              the complete hover/press/disabled state set. Audit H5 — while the
+              sweep runs, the D17 busy idiom (Spinner aria-hidden + state label)
+              rides the disabled dim. */}
+          <button
+            type="button"
+            onClick={requestReconnectAll}
+            disabled={reconnecting || directMode}
+            title={directMode ? t('settings.directModeLockedHint') : undefined}
+            className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+          >
+            {reconnecting ? (
+              <span className="flex items-center gap-1.5">
+                <Spinner className="h-3 w-3 shrink-0 border-current" />
+                {t('settings.reconnectingBusy')}
+              </span>
+            ) : (
+              t('settings.reconnectAll')
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Audit F3 — the B7 wiring: consent before the drop, focus starts on

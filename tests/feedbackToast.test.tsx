@@ -12,7 +12,7 @@ import {
   type ToastKind,
 } from '../src/components/common/toastStore'
 import { MessageFeed } from '../src/components/chat/MessageFeed'
-import { Sidebar } from '../src/components/sidebar/Sidebar'
+import { PeerList } from '../src/components/sidebar/PeerList'
 import { resetManagerForTests, setJoinRoomFactory } from '../src/lib/p2p/roomManager'
 import { useAppStore, type Message, type Peer, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
@@ -362,15 +362,15 @@ describe('undo toast on the PeerList mute paths (audit D2)', () => {
     }
   }
 
-  function seedMutePeer(): void {
+  function seedMutePeer(): Room {
     const store = useAppStore.getState()
     // Focus first: the mute system line lands on the active room's feed.
     store.setActiveView({ kind: 'room', id: 'room-lobby' })
-    store.upsertRoom(
-      room({
-        peers: [{ ...peer('peer-aaaa3f1', 'luna-cauta'), fingerprint: PEER_FP }],
-      }),
-    )
+    const active = room({
+      peers: [{ ...peer('peer-aaaa3f1', 'luna-cauta'), fingerprint: PEER_FP }],
+    })
+    store.upsertRoom(active)
+    return active
   }
 
   function openPeerMenu(): void {
@@ -379,10 +379,10 @@ describe('undo toast on the PeerList mute paths (audit D2)', () => {
   }
 
   it('the direct menu mute shows the toast; Undo unmutes by fingerprint', () => {
-    seedMutePeer()
+    const active = seedMutePeer()
     render(
       <>
-        <Sidebar />
+        <PeerList room={active} />
         <FeedbackToast />
       </>,
     )
@@ -398,12 +398,12 @@ describe('undo toast on the PeerList mute paths (audit D2)', () => {
   })
 
   it('confirming the DM-channel dialog ALSO shows the toast (same feedback)', () => {
-    seedMutePeer()
+    const active = seedMutePeer()
     // The open DM channel is what arms the confirmation dialog.
     useAppStore.getState().ensureDmChannel('peer-aaaa3f1', 'luna-cauta', PEER_FP)
     render(
       <>
-        <Sidebar />
+        <PeerList room={active} />
         <FeedbackToast />
       </>,
     )
@@ -548,12 +548,13 @@ describe('PeerList fingerprint copy on the shared toast (audit H2)', () => {
     }
   }
 
-  function renderSidebarAndToast(): void {
+  function renderPeerListAndToast(): void {
+    const active = copyablePeerRoom()
     useAppStore.getState().setActiveView({ kind: 'room', id: 'room-lobby' })
-    useAppStore.getState().upsertRoom(copyablePeerRoom())
+    useAppStore.getState().upsertRoom(active)
     render(
       <>
-        <Sidebar />
+        <PeerList room={active} />
         <FeedbackToast />
       </>,
     )
@@ -571,7 +572,7 @@ describe('PeerList fingerprint copy on the shared toast (audit H2)', () => {
       value: { writeText },
       configurable: true,
     })
-    renderSidebarAndToast()
+    renderPeerListAndToast()
 
     copyFromPeerMenu()
 
@@ -595,7 +596,7 @@ describe('PeerList fingerprint copy on the shared toast (audit H2)', () => {
       value: { writeText },
       configurable: true,
     })
-    renderSidebarAndToast()
+    renderPeerListAndToast()
 
     copyFromPeerMenu()
 

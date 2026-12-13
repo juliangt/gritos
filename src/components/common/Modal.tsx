@@ -69,7 +69,7 @@ export function Modal(props: ModalProps) {
 
   return createPortal(
     <div
-      className="gritos-fade-in fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4 dark:bg-black/50"
+      className="gritos-fade-in fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px] dark:bg-black/50"
       // Audit G8 — marks this overlay for the shared anchored-popover's
       // outside-close (hooks/useAnchoredPopover): a pointer-down inside an
       // open modal — e.g. the E7 swap consent riding on the join popover —
@@ -90,7 +90,7 @@ export function Modal(props: ModalProps) {
         className={
           props.className
             ? `gritos-modal-in max-h-[90dvh] overflow-y-auto shadow-elevated-lg ${props.className}`
-            : 'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-lg border border-border-strong bg-surface p-4 shadow-elevated-lg outline-none'
+            : 'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-xl border border-border-strong bg-surface p-4 shadow-elevated-lg outline-none'
         }
       >
         {props.children}

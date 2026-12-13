@@ -34,7 +34,8 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'dang
  * layer (RNF-05). The controls radius (audit C3) is prepended by
  * `buttonStyle` so an explicit radius in `extra` can replace it.
  */
-const BASE_WITHOUT_RADIUS = 'disabled:cursor-not-allowed disabled:opacity-50'
+const BASE_WITHOUT_RADIUS =
+  'disabled:cursor-not-allowed disabled:opacity-50 motion-safe:transition-[opacity,background-color,border-color,color,transform] motion-safe:duration-150 motion-safe:enabled:active:scale-[0.98]'
 
 /** Per-variant identity + the full hover/active set (disabled lives in BASE). */
 const VARIANTS: Record<ButtonVariant, string> = {

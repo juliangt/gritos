@@ -94,10 +94,10 @@ describe('Modal (RNF-05)', () => {
       </Modal>,
     )
     const dialog = screen.getByRole('dialog', { name: 'elevated' })
-    expect(dialog).toHaveClass('shadow-elevated-lg', 'border-border-strong')
+    expect(dialog).toHaveClass('shadow-elevated-lg', 'border-border-strong', 'rounded-xl')
     // The light-theme backdrop dims harder than the dark one (which keeps
-    // its audited /50), so the lifted panel separates from the page.
-    expect(dialog.parentElement).toHaveClass('bg-black/60', 'dark:bg-black/50')
+    // its audited /50) and adds a subtle blur so the lifted panel separates from the page.
+    expect(dialog.parentElement).toHaveClass('bg-black/60', 'backdrop-blur-[2px]', 'dark:bg-black/50')
 
     cleanup()
 

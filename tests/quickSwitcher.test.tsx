@@ -180,6 +180,14 @@ describe('Quick switcher: Ctrl/Cmd+K open + focus (audit E3)', () => {
     expect(screen.getByRole('dialog', { name: DIALOG_NAME })).toBeInTheDocument()
   })
 
+  it('opens when clicking the sidebar Quick search button (issue #425, task 4)', () => {
+    seedStore(FULL_SEED)
+    render(<ChatLayout />)
+    fireEvent.click(screen.getByRole('button', { name: 'Quick search…' }))
+    expect(screen.getByRole('dialog', { name: DIALOG_NAME })).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: INPUT_NAME }))
+  })
+
   it('lists rooms first, DM channels after, highlighting the first row', () => {
     seedStore(FULL_SEED)
     render(<ChatLayout />)

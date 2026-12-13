@@ -177,7 +177,7 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     )
   })
 
-  it('keeps the mobile composer Send anchored on row 1 and caps textarea growth at 96px (issue #310)', async () => {
+  it('keeps the mobile composer Send anchored at bottom-right and caps textarea growth at 96px (issue #310 / #425)', async () => {
     await renderMobileApp()
 
     // Issue #312 — the #310 grid placement resolves against the centered
@@ -193,7 +193,7 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     const sendButton = screen.getByRole('button', { name: 'Send' })
 
     expect(textarea).toHaveClass('row-start-1', 'col-start-1', 'compact-shell:max-h-24')
-    expect(sendButton).toHaveClass('row-start-1', 'col-start-2', 'min-h-10', 'inline-flex', 'items-center')
+    expect(sendButton).toHaveClass('row-start-2', 'col-start-2', 'self-end', 'min-h-10', 'inline-flex', 'items-center')
 
     Object.defineProperty(textarea, 'scrollHeight', { value: 220, configurable: true })
     fireEvent.change(textarea, { target: { value: 'one\ntwo\nthree\nfour\nfive' } })
@@ -250,5 +250,30 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     fireEvent.change(composer, { target: { value: '**hola**' } })
     expect(composer.value).toBe('**hola**')
     expect(screen.getByRole('group', { name: 'Markdown formatting' })).toBeInTheDocument()
+  })
+
+  it('opens the contextual Participants panel as a desktop aside when not in compact-shell mode (issue #425, task 5)', async () => {
+    const realMatchMedia = window.matchMedia.bind(window)
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      ...realMatchMedia(query),
+      matches: false,
+    }))
+
+    await renderMobileApp()
+    expect(screen.queryByRole('complementary', { name: 'Participants' })).not.toBeInTheDocument()
+
+    const toggle = screen.getByRole('button', { name: 'Participants (0)' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const panel = screen.getByRole('complementary', { name: 'Participants' })
+    expect(panel.tagName).toBe('ASIDE')
+    expect(within(panel).getByRole('region', { name: 'Peers' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Participants' })).not.toBeInTheDocument()
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close participants' }))
+    expect(screen.queryByRole('complementary', { name: 'Participants' })).not.toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 })

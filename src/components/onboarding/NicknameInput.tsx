@@ -57,7 +57,7 @@ export function NicknameInput(props: {
           disabled={disabled}
           aria-invalid={props.error !== null}
           onChange={(event) => props.onValueChange(event.target.value)}
-          className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
+          className="min-w-0 flex-1 rounded-lg border border-border-strong bg-bg px-3 py-2 text-base focus:border-accent"
         />
         {props.onSurprise !== undefined && (
           <button
@@ -66,7 +66,9 @@ export function NicknameInput(props: {
             disabled={disabled}
             aria-label={t('onboarding.surpriseButton')}
             title={t('onboarding.surpriseButton')}
-            className={buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`}
+            className={
+              buttonStyle('ghost', 'rounded-lg px-2 text-muted hover:text-text') + ` ${HIT_AREA}`
+            }
           >
             {/* Decoration only — the accessible name states the action. */}
             <RefreshIcon size={16} />
@@ -79,7 +81,7 @@ export function NicknameInput(props: {
         </span>
       </div>
       {props.error !== null && (
-        <p role="alert" className="text-xs text-accent">
+        <p role="alert" className="text-xs text-danger">
           {props.error}
         </p>
       )}

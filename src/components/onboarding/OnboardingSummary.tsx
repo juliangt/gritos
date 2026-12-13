@@ -99,7 +99,7 @@ export function OnboardingSummary({
   return (
     <aside
       aria-label={t('onboarding.summaryHeading')}
-      className="w-full max-w-sm rounded-lg border border-border bg-surface px-4 py-3 md:w-72 md:shrink-0 lg:w-80"
+      className="w-full max-w-sm rounded-2xl border border-border bg-surface/80 p-4 shadow-elevated-sm md:w-72 md:shrink-0 lg:w-80"
     >
       <h2 className="mb-2.5 text-xs font-bold text-muted">
         {t('onboarding.summaryHeading')}

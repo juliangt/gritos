@@ -1,6 +1,6 @@
 # Architecture
 
-How gritos is built: the discovery path, the stack and the module layout. The security model lives in [security.md](security.md); the deployment guide in [deployment.md](deployment.md).
+How gritos is built: the discovery path, the stack and the module layout. The security model lives in [security.md](security.md); the deployment guide in [deployment.md](deployment.md); running the suite in [testing.md](testing.md).
 
 ## Discovery
 
@@ -22,8 +22,9 @@ src/
 │   └── nickname.ts es-ES 'adjetivo-sustantivo' generator
 ├── stores/         useAppStore (AppState §8.1), useSettingsStore, useUiStore
 ├── hooks/          useRoom · useLatency · useTheme · useNotifications · …
-├── styles/         Tailwind 4 entry + AA-audited theme tokens (light/dark)
-└── tests/          Vitest suites (node env; jsdom per file when DOM is needed)
+└── styles/         Tailwind 4 entry + AA-audited theme tokens (light/dark)
+
+tests/              Vitest suites at the repository root (node env; jsdom per file when DOM is needed)
 ```
 
 ## Rules

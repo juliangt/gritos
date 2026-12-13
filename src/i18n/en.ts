@@ -981,6 +981,11 @@ export const en = {
   'chat.toggleSidebarAria': 'Show or hide the sidebar',
   'chat.toggleSidebarTitle': 'Show or hide the sidebar (Ctrl/Cmd+B)',
 
+  /** Issue #425 (task 5) — contextual Participants panel/drawer chrome. */
+  'chat.participantsToggleAria': 'Participants ({count})',
+  'chat.participantsPanelLabel': 'Participants',
+  'chat.participantsCloseAria': 'Close participants',
+
   /**
    * Audit E2 — the compact header room switcher, rendered only while the
    * desktop sidebar is collapsed. The trigger's accessible name and
@@ -1564,6 +1569,9 @@ export const en = {
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------
+
+  /** Quick Switcher trigger button at the top of the sidebar (issue #425, task 4). */
+  'sidebar.quickSearch': 'Quick search…',
 
   /** '+ Join' entry button. Audit I2 — the '[+ Join]' bracket chrome is
    * gone: the plain '+ ' affordance, sentence case after it, matching the
@@ -2306,6 +2314,11 @@ export const en = {
    * settings.emptyRoomPassword, settings.encryptedRoomHint) — no re-wording
    * of load-bearing privacy strings.
    */
+
+  /** Issue #425, task 7 — quiet muted heading above the progressive-disclosure
+   * customization section (Room configuration + Relay configuration) below the
+   * primary Enter CTA inside the hero card. */
+  'onboarding.customizeHeading': 'Customize',
 
   /** Issue #313, task 6 — the collapsed disclosure's heading button: the
    * whole room configuration folds behind it by default (the relay

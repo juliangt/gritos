@@ -51,7 +51,7 @@ describe('App routing (M2: onboarding | chat shell)', () => {
     render(<App />)
 
     expect(screen.queryByLabelText('Your nickname')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Account and settings' })).toBeInTheDocument()
 
     // RF-01/RF-07 — auto-join #lobby with autoJoinLobby on (default).
     const lobbyRoomId = await deriveRoomId('lobby')
@@ -72,7 +72,7 @@ describe('App routing (M2: onboarding | chat shell)', () => {
       expect(useAppStore.getState().identity?.nickname).toBe('zorro-bravo')
     })
     expect(screen.queryByLabelText('Your nickname')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Account and settings' })).toBeInTheDocument()
     // Drain the auto-join started by this mount BEFORE the next test
     // reinstalls the fake: a pending doJoinRoom continuation would
     // otherwise land in the following test's joinRoomFn (race flake).

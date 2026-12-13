@@ -777,6 +777,11 @@ export const es: Translations = {
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',
   'chat.toggleSidebarTitle': 'Mostrar u ocultar la barra lateral (Ctrl/Cmd+B)',
 
+  // Número 425 (tarea 5) — panel/cajón contextual de participantes.
+  'chat.participantsToggleAria': 'Participantes ({count})',
+  'chat.participantsPanelLabel': 'Participantes',
+  'chat.participantsCloseAria': 'Cerrar participantes',
+
   // Auditoría E2 — el cambiador compacto de salas de la cabecera, visible
   // solo con la barra lateral colapsada en escritorio: el nombre accesible
   // y el tooltip del disparador (el total sin leer se añade al renderizar
@@ -1212,6 +1217,9 @@ export const es: Translations = {
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------
+
+  // Botón de acceso al cambiador rápido en la parte superior de la barra lateral.
+  'sidebar.quickSearch': 'Búsqueda rápida…',
 
   // Auditoría I2 — sin corchetes; prefijo «+ » y mayúscula inicial, como los
   // hermanos «+ Invitación» / «+ Contacto» (docs/copy-style.md, regla 3).
@@ -1744,6 +1752,10 @@ export const es: Translations = {
   'onboarding.linkedRoomPrefix': 'Te unirás a la sala',
   'onboarding.linkedRoomSuffix': 'del enlace compartido.',
   'onboarding.insecureContextError': 'No se pudo crear la identidad local (contexto no seguro).',
+
+  // Issue #425, task 7 — encabezado discreto sobre la sección secundaria de
+  // personalización debajo del botón principal Entrar →.
+  'onboarding.customizeHeading': 'Personalizar',
 
   // Issue #292 — the room section of the enter form (between the nickname
   // field and the action row): the destination room's name (arriving

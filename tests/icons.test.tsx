@@ -14,16 +14,24 @@ import {
   EyeOffIcon,
   GearIcon,
   HashIcon,
+  InfoIcon,
   LockIcon,
+  MarkdownIcon,
   MenuIcon,
   MutedSpeakerIcon,
+  PaletteIcon,
   PaperclipIcon,
   PencilIcon,
   RefreshIcon,
+  SearchIcon,
   ShareIcon,
+  ShieldIcon,
+  SlidersIcon,
   SmileIcon,
   TimerIcon,
+  UsersIcon,
   WarningIcon,
+  WifiIcon,
 } from '../src/components/common/icons'
 
 /**
@@ -55,6 +63,14 @@ const ICONS = [
   RefreshIcon,
   PaperclipIcon,
   PencilIcon,
+  MarkdownIcon,
+  SearchIcon,
+  UsersIcon,
+  SlidersIcon,
+  WifiIcon,
+  ShieldIcon,
+  PaletteIcon,
+  InfoIcon,
 ] as const
 
 describe('icon set (audit C1)', () => {

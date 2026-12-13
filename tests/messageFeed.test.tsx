@@ -1912,3 +1912,55 @@ describe('MessageFeed reading column (issue #312)', () => {
     expect(column).toContainElement(screen.getByText('hola 0').closest('.group') as HTMLElement)
   })
 })
+
+describe('MessageItem incoming monogram avatars (issue #425, task 6)', () => {
+  const BASE_TS = 1_760_000_000_000
+
+  function feedProps() {
+    return {
+      peers: [] as Peer[],
+      fifoTrimmed: false,
+      expiredCount: 0,
+      recoveredCount: 0,
+      ariaLabel: 'feed',
+    }
+  }
+
+  afterEach(cleanup)
+
+  it('renders a compact circular monogram on incoming group-start rows and aligns grouped rows with pl-9', () => {
+    const { container } = render(
+      <MessageFeed
+        {...feedProps()}
+        messages={[
+          { ...makeMessages(1)[0]!, id: 'm1', text: 'uno', ts: BASE_TS },
+          { ...makeMessages(1)[0]!, id: 'm2', text: 'dos', ts: BASE_TS + 30_000 },
+          { ...makeMessages(1)[0]!, id: 'm3', authorId: 'self', text: 'mio', ts: BASE_TS + 60_000 },
+        ]}
+      />,
+    )
+
+    const rows = [...container.querySelectorAll('.group')] as HTMLElement[]
+    expect(rows).toHaveLength(3)
+
+    // Incoming group-start: pl-9 gutter + decorative circular monogram avatar.
+    expect(rows[0]).toHaveClass('items-start', 'pl-9')
+    const avatars = rows[0]!.querySelectorAll('span[aria-hidden="true"].rounded-full.h-7.w-7')
+    expect(avatars).toHaveLength(1)
+    expect(avatars[0]).toHaveTextContent('l')
+    expect(avatars[0]).toHaveClass('border', 'border-border', 'bg-surface', 'uppercase')
+
+    // Incoming grouped row: preserves pl-9 alignment without duplicating the monogram.
+    expect(rows[1]).toHaveClass('items-start', 'pl-9')
+    expect(rows[1]!.querySelectorAll('span[aria-hidden="true"].rounded-full.h-7.w-7')).toHaveLength(
+      0,
+    )
+
+    // Own row: right-aligned, no pl-9 gutter and no monogram avatar.
+    expect(rows[2]).toHaveClass('items-end')
+    expect(rows[2]).not.toHaveClass('pl-9')
+    expect(rows[2]!.querySelectorAll('span[aria-hidden="true"].rounded-full.h-7.w-7')).toHaveLength(
+      0,
+    )
+  })
+})

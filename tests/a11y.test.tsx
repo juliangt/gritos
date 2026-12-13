@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
 import { MessageFeed } from '../src/components/chat/MessageFeed'
+import { PeerList } from '../src/components/sidebar/PeerList'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
 import { resetManagerForTests } from '../src/lib/p2p/roomManager'
 import { useAppStore, type Identity, type Peer } from '../src/stores/useAppStore'
@@ -71,9 +72,15 @@ describe('Accessibility (RNF-05)', () => {
     expect(log).toHaveAttribute('aria-live', 'polite')
   })
 
-  it('sidebar sections render semantic lists', () => {
+  it('sidebar and peer-list sections render semantic lists', () => {
     seedSidebar()
-    render(<Sidebar />)
+    const room = useAppStore.getState().rooms['room-lobby'] ?? null
+    render(
+      <>
+        <Sidebar />
+        <PeerList room={room} />
+      </>,
+    )
 
     const activas = within(screen.getByRole('region', { name: 'Active rooms' }))
     expect(activas.getAllByRole('list')).toHaveLength(1)

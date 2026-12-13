@@ -21,6 +21,8 @@ describe('button variant primitives (audit C4)', () => {
       expect(style).toContain('rounded-md')
       expect(style).toContain('disabled:opacity-50')
       expect(style).toContain('disabled:cursor-not-allowed')
+      expect(style).toContain('motion-safe:duration-150')
+      expect(style).toContain('motion-safe:enabled:active:scale-[0.98]')
     }
   })
 

@@ -462,3 +462,111 @@ export function DownloadIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Markdown formatting help toggle (issue #425, task 3): clean `</>`
+ * code/formatting glyph replacing the plain-text "Markdown" button in the
+ * composer toolbar. Decoration only: the toggle keeps its localized
+ * accessible name and tooltip (`chat.markdownHelpToggle`).
+ */
+export function MarkdownIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6.5 6.5 3 10l3.5 3.5" />
+      <path d="m11.25 5.25-2.5 9.5" />
+      <path d="M13.5 6.5 17 10l-3.5 3.5" />
+    </IconBase>
+  )
+}
+
+/**
+ * Quick-switcher search trigger (issue #425, task 4): magnifying glass glyph.
+ * Decoration only: the button that renders it carries its own localized label
+ * (`sidebar.quickSearch`).
+ */
+export function SearchIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="8.75" cy="8.75" r="5.25" />
+      <path d="m12.5 12.5 4 4" />
+    </IconBase>
+  )
+}
+
+/**
+ * Participants panel toggle (issue #425, task 5): two-person silhouette
+ * glyph. Decoration only: the button that renders it carries the localized
+ * accessible name (`chat.participantsToggleAria`) and numeric peer count.
+ */
+export function UsersIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="7.5" cy="6.75" r="2.75" />
+      <path d="M2.5 16.25a5 5 0 0 1 10 0" />
+      <path d="M13.25 4.35a2.5 2.5 0 0 1 0 4.8" />
+      <path d="M14.5 11.75a4.5 4.5 0 0 1 3 4.5" />
+    </IconBase>
+  )
+}
+
+/**
+ * Settings General tab icon (issue #425, task 8): three horizontal slider
+ * tracks with circular thumb markers. Decoration only: the tab button carries
+ * the localized tab label.
+ */
+export function SlidersIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3.5 5.5h3.5M10.5 5.5h6" />
+      <circle cx="8.75" cy="5.5" r="1.75" />
+      <path d="M3.5 10h7.5M14.5 10h2" />
+      <circle cx="12.75" cy="10" r="1.75" />
+      <path d="M3.5 14.5h2M9 14.5h7.5" />
+      <circle cx="7.25" cy="14.5" r="1.75" />
+    </IconBase>
+  )
+}
+
+/**
+ * Settings Network tab icon (issue #425, task 8): three concentric Wi-Fi
+ * arcs above a center dot. Decoration only: the tab button carries the
+ * localized tab label.
+ */
+export function WifiIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M2.5 7.75a10.6 10.6 0 0 1 15 0" />
+      <path d="M4.75 10a7.4 7.4 0 0 1 10.5 0" />
+      <path d="M7.25 12.5a3.9 3.9 0 0 1 5.5 0" />
+      <path d="M10 15.25h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}
+
+/**
+ * Settings Appearance tab icon (issue #425, task 8): an artist's palette
+ * with paint dots. Decoration only: the tab button carries the localized tab
+ * label.
+ */
+export function PaletteIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 2.75a7.25 7.25 0 0 0 0 14.5c.85 0 1.5-.65 1.5-1.5 0-.4-.15-.75-.4-1.02-.23-.26-.35-.58-.35-.93 0-.83.67-1.5 1.5-1.5h1.5a3.5 3.5 0 0 0 3.5-3.5c0-3.35-3.25-6.05-7.25-6.05Z" />
+      <path d="M6.75 8.5h.01M9.25 6.25h.01M12.75 6.75h.01M14 9.5h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}
+
+/**
+ * Settings About tab icon (issue #425, task 8): circled "i" glyph.
+ * Decoration only: the tab button carries the localized tab label.
+ */
+export function InfoIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M10 9.5v4.25" />
+      <path d="M10 6.5h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}
