@@ -1,8 +1,17 @@
+import { useCallback, useRef, useState } from 'react'
 import type { Room } from '../../stores/useAppStore'
 import { roomLinkDetail, roomModeBadge, roomStatusText } from '../../lib/rooms'
 import { useT, type TranslationKey } from '../../i18n/index'
 import { useUiStore } from '../../stores/useUiStore'
-import { GearIcon, GlobeIcon, LockIcon, MenuIcon, ShareIcon, ShieldIcon } from '../common/icons'
+import {
+  GearIcon,
+  GlobeIcon,
+  LockIcon,
+  MenuIcon,
+  QrCodeIcon,
+  ShareIcon,
+  ShieldIcon,
+} from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
@@ -11,6 +20,7 @@ import { QrSharePopover } from './QrSharePopover'
 import { RoomSwitcher } from './RoomSwitcher'
 import { TranscriptExportButton } from './TranscriptExportButton'
 import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
+import { renderInPortal, useAnchoredPopover } from '../../hooks/useAnchoredPopover'
 
 /**
  * Issue #386 (task 6) — the mode badge's i18n seams, keyed by the
@@ -59,6 +69,9 @@ const MODE_LEGEND_KEYS: Record<'public' | 'private' | 'sealed', TranslationKey> 
   private: 'chat.modeLegendPrivate',
   sealed: 'chat.modeLegendSealed',
 }
+
+/** Width + 8px right margin for clamping the mode info popover inside narrow viewports. */
+const INFO_POPOVER_MAX_RIGHT_PX = 296
 
 /**
  * Main-area header (spec §10.1/§10.3): '#name' with the 🔒 marker, the
@@ -157,6 +170,8 @@ export function ChatHeader(props: {
   share?: RoomShare
   /** Audit E2 — desktop + collapsed sidebar only; omitted → never rendered. */
   showSwitcher?: boolean
+  /** Issue #425 — omit the header ⚙ when the open desktop sidebar exposes Settings. */
+  hideSettings?: boolean
 }) {
   const t = useT()
   // Audit E4 — the ⚙ flips the SHARED settings seam (useUiStore.settingsOpen):
@@ -189,6 +204,39 @@ export function ChatHeader(props: {
     props.room.topic.length === 0
       ? null
       : props.room.topic
+  const linkDetail = props.room === null ? null : roomLinkDetail(props.room)
+
+  // Issue #425 (task 2) — interactive mode/info popover anchored to the
+  // mode badge pill. Scoped to the active room id so switching rooms closes
+  // any open popover automatically without an effect.
+  const badgeRef = useRef<HTMLButtonElement>(null)
+  const [infoState, setInfoState] = useState<{ roomId: string | null; open: boolean }>({
+    roomId: null,
+    open: false,
+  })
+  const infoOpen = props.room !== null && infoState.open && infoState.roomId === props.room.id
+  const closeInfo = useCallback(() => {
+    setInfoState({ roomId: null, open: false })
+  }, [])
+  const {
+    popoverRef: infoPopoverRef,
+    pos: infoPos,
+    openAt: openInfoAt,
+  } = useAnchoredPopover({
+    open: infoOpen,
+    onClose: closeInfo,
+    insideRefs: [badgeRef],
+    returnFocusRef: badgeRef,
+  })
+  const toggleInfo = () => {
+    if (props.room === null) return
+    if (badgeRef.current !== null) openInfoAt(badgeRef.current)
+    const roomId = props.room.id
+    setInfoState((prev) => ({
+      roomId,
+      open: !(prev.open && prev.roomId === roomId),
+    }))
+  }
 
   return (
     // Audit B1 — `flex-wrap` lets the status group take its own full-width
@@ -196,7 +244,7 @@ export function ChatHeader(props: {
     // the old `py-2` splits so the top keeps its 0.5rem floor but grows to
     // the notch inset in standalone mode (`pt-safe-*`, index.css; 0
     // elsewhere, so browser/desktop layouts are unchanged).
-    <header className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 pt-safe-2 pb-2">
+    <header className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-glass px-3 pt-safe-2 pb-2">
       {/* Audit C4 — the header's quiet icon controls are the ghost variant,
           composed with the B1/B2 phone hit area (the compact desktop control
           is unchanged). */}
@@ -258,15 +306,19 @@ export function ChatHeader(props: {
               semibold: still a calm pill, but a glance can no longer miss it.
               The a11y contract is untouched (role="img" + title/aria-label). */}
           {mode !== null && BadgeIcon !== null && (
-            <span
-              role="img"
+            <button
+              ref={badgeRef}
+              type="button"
+              onClick={toggleInfo}
               aria-label={t(MODE_BADGE_TITLE_KEYS[mode])}
               title={t(MODE_BADGE_TITLE_KEYS[mode])}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs font-semibold text-muted"
+              aria-expanded={infoOpen}
+              aria-haspopup="dialog"
+              className={`inline-flex min-h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border bg-bg/60 px-2.5 py-0.5 text-xs font-semibold text-muted hover:border-border-strong hover:text-text ${MOBILE_HIT_AREA}`}
             >
               <BadgeIcon size={12} />
               {t(MODE_BADGE_WORD_KEYS[mode])}
-            </span>
+            </button>
           )}
           {/* Audit B1 — the status group is one full-width row on phones
               (after the action row via `order-last basis-full`): the §10.3
@@ -312,81 +364,106 @@ export function ChatHeader(props: {
                 v1 — see DirectModeChip. */}
             <DirectModeChip />
           </div>
-          <button
-            type="button"
-            onClick={share.shareRoom}
-            aria-label={t('chat.shareRoomAria')}
-            title={t('chat.shareRoomAria')}
-            // Audit E1 — the peer-count span that carried the desktop
-            // `ml-auto` is gone (the §10.3 status text already states the
-            // count), so the share button inherits it: the trailing action
-            // cluster stays pinned to the right edge at ≥640 px, while the
-            // B1 phone rows keep their left-packed order (no `ml-auto`
-            // under `max-sm`).
-            className={buttonStyle('ghost', 'px-1.5 py-1 sm:ml-auto') + ` ${MOBILE_HIT_AREA}`}
-          >
-            <ShareIcon />
-          </button>
-          <button
-            type="button"
-            onClick={share.openQr}
-            aria-label={t('qr.buttonLabel')}
-            title={t('qr.buttonLabel')}
-            className={buttonStyle('ghost', 'px-1.5 py-1 text-xs font-semibold leading-none') + ` ${MOBILE_HIT_AREA}`}
-          >
-            QR
-          </button>
-          {/* Issue #390 (task 2) — the transcript export entry rides the
-              share/QR cluster, after the QR trigger and before the always-on
-              ⚙ (which stays the cluster's last control): the export is a
-              conversation-scoped action, so it lives in the room branch and
-              hands the room's facts over (the '#name' label, the RF-02 name
-              for the filename, the feed verbatim — read-only over memory).
-              The cluster's existing order and hit floors stay untouched; the
-              phone hit area is this cluster's own idiom. */}
-          <TranscriptExportButton
-            kind="room"
-            label={`#${props.room.name}`}
-            roomName={props.room.name}
-            messages={props.room.messages}
-            className={MOBILE_HIT_AREA}
-          />
         </>
       )}
 
-      <button
-        type="button"
-        onClick={openSettings}
-        aria-label={t('common.settings')}
-        title={t('common.settings')}
-        className={buttonStyle('ghost', 'px-1.5 py-1') + ` ${MOBILE_HIT_AREA}`}
-      >
-        <GearIcon />
-      </button>
+      {(props.room !== null || props.hideSettings !== true) && (
+        <div className="flex shrink-0 items-center gap-0.5 sm:ml-auto">
+          {props.room !== null && (
+            <>
+              <button
+                type="button"
+                onClick={share.shareRoom}
+                aria-label={t('chat.shareRoomAria')}
+                title={t('chat.shareRoomAria')}
+                className={buttonStyle('ghost', 'px-1.5 py-1') + ` ${MOBILE_HIT_AREA}`}
+              >
+                <ShareIcon />
+              </button>
+              <button
+                type="button"
+                onClick={share.openQr}
+                aria-label={t('qr.buttonLabel')}
+                title={t('qr.buttonLabel')}
+                className={buttonStyle('ghost', 'px-1.5 py-1') + ` ${MOBILE_HIT_AREA}`}
+              >
+                <QrCodeIcon size={16} />
+              </button>
+              {/* Issue #390 (task 2) — the transcript export entry rides the
+                  share/QR cluster, after the QR trigger and before the ⚙
+                  (when visible): the export is a conversation-scoped action, so
+                  it lives in the room branch and hands the room's facts over. */}
+              <TranscriptExportButton
+                kind="room"
+                label={`#${props.room.name}`}
+                roomName={props.room.name}
+                messages={props.room.messages}
+                className={MOBILE_HIT_AREA}
+              />
+            </>
+          )}
+
+          {props.hideSettings !== true && (
+            <button
+              type="button"
+              onClick={openSettings}
+              aria-label={t('common.settings')}
+              title={t('common.settings')}
+              className={buttonStyle('ghost', 'px-1.5 py-1') + ` ${MOBILE_HIT_AREA}`}
+            >
+              <GearIcon />
+            </button>
+          )}
+        </div>
+      )}
 
       {props.room !== null && (
         <QrSharePopover room={props.room} open={share.qrOpen} onClose={share.closeQr} />
       )}
 
-      {/* Issue #396 (task 3) — the persistent room-mode LEGEND: one calm
-          status line under the header that states the mode AND its honest
-          meaning (the #386 badge alone was reported as too small to be
-          noticed; this line makes the mode impossible to miss even so). It
-          is a STATUS LINE, not a banner: always visible while a room is
-          active, no dismissal, no alert styling — the muted `text-xs`
-          vocabulary the header status already speaks. It renders as the
-          header's LAST full-width row at every viewport width: `basis-full`
-          takes its own flex-wrap line, and sharing the status group's
-          `order-last` means the DOM order (this row is the header's last
-          child) decides the tie — on phones the legend lands AFTER the B1
-          status row, on desktop AFTER the single §10.1 row. It derives from
-          the same `mode` (the roomModeBadge result), so the precedence rule
-          (sealed beats private) falls out automatically and the line can
-          never disagree with the badge above it. Gated on the room like the
-          badge — the no-room `gritos` branch shows no legend. */}
-      {mode !== null && (
-        <p className="order-last mt-1 basis-full text-xs text-muted">{t(MODE_LEGEND_KEYS[mode])}</p>
-      )}
+      {infoOpen &&
+        mode !== null &&
+        BadgeIcon !== null &&
+        renderInPortal(
+          <div
+            ref={infoPopoverRef}
+            style={{
+              position: 'fixed',
+              top: infoPos.top,
+              left: Math.max(
+                8,
+                Math.min(
+                  infoPos.left,
+                  (typeof window === 'undefined' ? 0 : window.innerWidth) - INFO_POPOVER_MAX_RIGHT_PX,
+                ),
+              ),
+            }}
+            className="z-20 w-72 max-w-[calc(100vw-1rem)]"
+          >
+            <div
+              role="dialog"
+              aria-label={t(MODE_BADGE_WORD_KEYS[mode])}
+              className="gritos-popover-in flex flex-col gap-2 rounded-xl border border-border-strong bg-surface p-3 text-xs shadow-elevated-md"
+            >
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-1.5 font-semibold text-text">
+                  <BadgeIcon size={14} />
+                  <span>{t(MODE_BADGE_WORD_KEYS[mode])}</span>
+                </div>
+                <p className="leading-relaxed text-muted">{t(MODE_LEGEND_KEYS[mode])}</p>
+              </div>
+              {topic !== null && (
+                <div className="flex flex-col gap-0.5 border-t border-border pt-2">
+                  <span className="font-semibold text-text">{t('chat.topicLabel')}</span>
+                  <p className="break-words text-muted">{topic}</p>
+                </div>
+              )}
+              {linkDetail !== null && (
+                <div className="border-t border-border pt-2 text-muted">{linkDetail}</div>
+              )}
+            </div>
+          </div>,
+        )}
 
       {/* Issue #389 (task 2) — the session topic line: a single TRUNCATED
           line under the header rows, rendered only while the room carries a

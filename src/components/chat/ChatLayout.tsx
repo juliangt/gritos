@@ -1325,6 +1325,7 @@ export function ChatLayout() {
               if (isMobile) setDrawerOpen((open) => !open)
               else toggleSidebar()
             }}
+            hideSettings={!isMobile && !sidebarCollapsed}
           />
         ) : (
           <ChatHeader
@@ -1339,6 +1340,7 @@ export function ChatLayout() {
             // hidden on DESKTOP (on mobile the ☰ opens the drawer, so the
             // B1 header rows stay untouched and the trigger never renders).
             showSwitcher={!isMobile && sidebarCollapsed}
+            hideSettings={!isMobile && !sidebarCollapsed}
           />
         )}
         {activeDm !== null ? (
