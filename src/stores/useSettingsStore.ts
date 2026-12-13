@@ -35,8 +35,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // nickname to every opt-in peer, so the default is OFF and leaving wipes
   // every piece of signal-swarm state.
   globalDm: false,
-  // Issue #119: 'auto' follows the browser language (Spanish for es*,
-  // English otherwise); the i18n runtime resolves it on boot and on change.
+  // Issue #119: 'auto' follows the browser language (Portuguese for pt*,
+  // Spanish for es*, English otherwise); the i18n runtime resolves it on
+  // boot and on change.
   language: 'auto',
   // Audit C10: 'm' is the untouched Tailwind text scale; 's'/'l' re-scale
   // the `--text-*` variables via the data-textsize attribute on <html>.
@@ -59,6 +60,19 @@ export const DEFAULT_SETTINGS: Settings = {
   // record (spec §8.2: no sixth `gritos:*` key), so the panic button
   // wipes it with the rest.
   callQuality: 'auto',
+  // Issue #400: the preferred capture devices — null is the browser default
+  // (null is a VALUE here: the engine only pins a `deviceId: { exact }` when
+  // a device was chosen, and keeps the pin across its stale-device fallback).
+  // Rides inside this same record (spec §8.2: no sixth `gritos:*` key), so
+  // the panic button wipes it with the rest.
+  preferredCameraId: null,
+  preferredMicId: null,
+  // Issue #405: the DM acceptance gate — 'everyone' is the untouched
+  // behavior (any peer sharing a room can open a room-backed DM cold);
+  // 'contacts' is an explicit, persisted privacy decision, never a silent
+  // default. Rides inside this same record (spec §8.2: no sixth
+  // `gritos:*` key), so the panic button wipes it with the rest.
+  dmPolicy: 'everyone',
 }
 
 export interface SettingsStore {

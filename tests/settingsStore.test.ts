@@ -58,6 +58,13 @@ describe('settings store defaults (spec §8.1)', () => {
       // Issue #320 — the call quality preference: 'auto' follows the
       // engine's adaptive ladder; a named tier pins the sending tier.
       callQuality: 'auto',
+      // Issue #400 — the preferred capture devices: null is the browser
+      // default (the engine only pins a deviceId when one was chosen).
+      preferredCameraId: null,
+      preferredMicId: null,
+      // Issue #405 — the DM acceptance gate: 'everyone' is the untouched
+      // behavior; 'contacts' is an explicit, persisted privacy decision.
+      dmPolicy: 'everyone',
     })
   })
 

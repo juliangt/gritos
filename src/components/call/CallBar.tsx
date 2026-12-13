@@ -214,6 +214,12 @@ export function CallBar({ peerId }: { peerId: string }) {
           snapshot={snapshot}
           onToggleMicrophone={call.toggleMicrophone}
           onToggleCamera={call.toggleCamera}
+          onToggleScreenShare={(target) =>
+            snapshot.media[target]?.screenSharing === true
+              ? Promise.resolve(call.stopScreenShare(target))
+              : call.startScreenShare(target)
+          }
+          onSwitchDevice={call.switchCallDevice}
           onHangup={call.hangup}
         />
         {/* Issue #333 (task 2): the visible labeled expand control — a

@@ -19,7 +19,10 @@ import {
   MIN_MESSAGE_TTL_S,
   PROTOCOL_VERSION,
   REACT_EMOJIS,
+  REPLY_EXCERPT_MAX_LENGTH,
+  REPLY_TO_MAX_LENGTH,
   SEEN_IDS_CAP,
+  TOPIC_MAX_LENGTH,
   buildPresenceCaps,
   chunkHistBatches,
   createEnvelope,
@@ -34,6 +37,7 @@ import {
   parseHistReq,
   parsePresenceCaps,
   parseReact,
+  parseTopic,
   reactSeenKey,
   shouldProcess,
   validateReceipt,
@@ -320,6 +324,160 @@ describe('message TTL (issue #96: additive field, NO version bump)', () => {
     const timed = createEnvelope({ from: 'x', nick: 'n', kind: 'chat', body: 'b', ttl: 120 })
     expect(timed.ttl).toBe(120)
     expect(parseEnvelope(timed)).toEqual(timed)
+  })
+})
+
+describe('reply fields (issue #388: additive fields, NO version bump)', () => {
+  function dmV4(overrides: Partial<Envelope> = {}): Envelope {
+    return {
+      ...validChat(),
+      v: DM_PROTOCOL_VERSION,
+      kind: 'dm',
+      to: 'peer-b',
+      body: 'secreto',
+      ...overrides,
+    }
+  }
+
+  // A well-formed reply triple: the referenced wire id (the envelope-id
+  // namespace reactions already correlate by), the sender-side excerpt and
+  // the original author's nick.
+  const reply = {
+    replyTo: '0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    replyExcerpt: 'the original text',
+    replyAuthor: 'luna',
+  }
+
+  it('pins the caps: 100 for the id class, 120 for the excerpt, the nick cap for the author', () => {
+    expect(REPLY_TO_MAX_LENGTH).toBe(100)
+    expect(REPLY_EXCERPT_MAX_LENGTH).toBe(120)
+    // replyAuthor reuses the nick-length class — the same bound the
+    // envelope `nick` itself is held to (issue #28), since it feeds the
+    // quote header's author line.
+    expect(NICKNAME_MAX_LENGTH).toBe(24)
+  })
+
+  it('test guard — reply messages ship at the CURRENT per-kind version', () => {
+    // No v bump: a reply-bearing chat is v1 and a reply-bearing dm is v4.
+    // Old builds drop the unknown fields silently and render the body as a
+    // plain message — the documented mixed-build degradation (§7.3).
+    expect(PROTOCOL_VERSION).toBe(1)
+    expect(DM_PROTOCOL_VERSION).toBe(4)
+    const chat = parseEnvelope(validChat(reply))
+    expect(chat?.v).toBe(PROTOCOL_VERSION)
+    const dm = parseEnvelope(dmV4(reply))
+    expect(dm?.v).toBe(DM_PROTOCOL_VERSION)
+    expect(dm?.replyTo).toBe(reply.replyTo)
+  })
+
+  it('accepts well-formed reply fields and mirrors them into the parsed payload', () => {
+    const chat = parseEnvelope(validChat(reply))
+    // All three survive the normalized copy (only known fields kept).
+    expect(chat).toEqual(validChat(reply))
+    expect(chat?.replyTo).toBe(reply.replyTo)
+    expect(chat?.replyExcerpt).toBe('the original text')
+    expect(chat?.replyAuthor).toBe('luna')
+    // Replies work in rooms and DMs alike: the same fields ride a v4 dm.
+    expect(parseEnvelope(dmV4(reply))).toEqual(dmV4(reply))
+  })
+
+  it('keeps an envelope without reply fields byte-identical to the pre-reply parse', () => {
+    const parsed = parseEnvelope(validChat())
+    expect(parsed).toEqual(validChat())
+    // "Absent stays absent": none of the fields enters the normalized copy.
+    for (const key of ['replyTo', 'replyExcerpt', 'replyAuthor']) {
+      expect(Object.keys(parsed as object)).not.toContain(key)
+    }
+  })
+
+  it('trims the excerpt with the chat-text treatment and caps it at 120 after the trim', () => {
+    expect(parseEnvelope(validChat({ replyExcerpt: '  padded  ' }))?.replyExcerpt).toBe('padded')
+    expect(
+      parseEnvelope(validChat({ replyExcerpt: 'x'.repeat(REPLY_EXCERPT_MAX_LENGTH) }))?.replyExcerpt,
+    ).toHaveLength(REPLY_EXCERPT_MAX_LENGTH)
+  })
+
+  it('drops an oversized or whitespace-only excerpt, never the message', () => {
+    // The excerpt is decoration; the reply's text (body) is the content —
+    // so an over-cap excerpt drops the FIELD alone and the chat proceeds.
+    const oversized = parseEnvelope(
+      validChat({ replyExcerpt: 'x'.repeat(REPLY_EXCERPT_MAX_LENGTH + 1) }),
+    )
+    expect(oversized).not.toBeNull()
+    expect(oversized?.body).toBe('hola mundo')
+    expect(oversized?.replyExcerpt).toBeUndefined()
+    expect(Object.keys(oversized as object)).not.toContain('replyExcerpt')
+    // Nothing legible remains after the trim: no excerpt to render.
+    expect(parseEnvelope(validChat({ replyExcerpt: '   ' }))?.replyExcerpt).toBeUndefined()
+  })
+
+  it('drops an oversized or empty replyTo, and keeps one at the cap', () => {
+    // At the id-class cap the field passes verbatim…
+    expect(parseEnvelope(validChat({ replyTo: 'x'.repeat(REPLY_TO_MAX_LENGTH) }))?.replyTo).toHaveLength(
+      REPLY_TO_MAX_LENGTH,
+    )
+    // …one char over it drops the FIELD alone: a truncated id would dangle
+    // (no live message carries the shortened id), so it is never sliced.
+    const oversized = parseEnvelope(validChat({ replyTo: 'x'.repeat(REPLY_TO_MAX_LENGTH + 1) }))
+    expect(oversized).not.toBeNull()
+    expect(oversized?.body).toBe('hola mundo')
+    expect(oversized?.replyTo).toBeUndefined()
+    expect(oversized?.replyExcerpt).toBeUndefined()
+    // An empty string is not an id.
+    expect(parseEnvelope(validChat({ replyTo: '' }))?.replyTo).toBeUndefined()
+  })
+
+  it('sanitizes replyAuthor with the remote-nick steps and drops an oversized one', () => {
+    // Control/invisible characters stripped, trimmed (issue #28 steps).
+    expect(parseEnvelope(validChat({ replyAuthor: ' lu\x00na\u200b ' }))?.replyAuthor).toBe('luna')
+    // At the nick cap it passes; one over it drops (never sliced — a
+    // truncated author would silently misattribute the quote).
+    expect(
+      parseEnvelope(validChat({ replyAuthor: 'x'.repeat(NICKNAME_MAX_LENGTH) }))?.replyAuthor,
+    ).toHaveLength(NICKNAME_MAX_LENGTH)
+    const oversized = parseEnvelope(validChat({ replyAuthor: 'x'.repeat(NICKNAME_MAX_LENGTH + 1) }))
+    expect(oversized).not.toBeNull()
+    expect(oversized?.replyAuthor).toBeUndefined()
+  })
+
+  it('drops non-string reply values field-by-field, keeping the message', () => {
+    expect(parseEnvelope(validChat({ replyTo: 42 as unknown as string }))?.replyTo).toBeUndefined()
+    expect(
+      parseEnvelope(validChat({ replyExcerpt: 7 as unknown as string }))?.replyExcerpt,
+    ).toBeUndefined()
+    expect(
+      parseEnvelope(validChat({ replyAuthor: {} as unknown as string }))?.replyAuthor,
+    ).toBeUndefined()
+    // null (JSON cannot produce it over the wire, but the value check still
+    // rejects it) behaves like any other non-string: field dropped.
+    expect(parseEnvelope(validChat({ replyTo: null as unknown as string }))?.replyTo).toBeUndefined()
+    expect(parseEnvelope(validChat({ replyExcerpt: null as unknown as string }))?.replyExcerpt).toBeUndefined()
+    expect(parseEnvelope(validChat({ replyAuthor: null as unknown as string }))?.replyAuthor).toBeUndefined()
+    // And in every case the message itself is intact.
+    expect(parseEnvelope(validChat({ replyTo: 42 as unknown as string }))?.body).toBe('hola mundo')
+  })
+
+  it('mixed-build safety — unknown extra fields stay ignored next to valid reply fields', () => {
+    const parsed = parseEnvelope({ ...validChat(reply), futureField: { deep: true } })
+    expect(parsed).toEqual(validChat(reply))
+    expect(Object.keys(parsed as object)).not.toContain('futureField')
+  })
+
+  it('createEnvelope leaves the reply fields off unless asked, and round-trips them', () => {
+    const plain = createEnvelope({ from: 'x', nick: 'n', kind: 'chat', body: 'b' })
+    for (const key of ['replyTo', 'replyExcerpt', 'replyAuthor']) {
+      // Default wire form byte-identical to pre-reply builds: no keys.
+      expect(Object.keys(plain)).not.toContain(key)
+    }
+
+    const replyEnvelope = createEnvelope({
+      from: 'x',
+      nick: 'n',
+      kind: 'chat',
+      body: 'b',
+      ...reply,
+    })
+    expect(parseEnvelope(replyEnvelope)).toEqual(replyEnvelope)
   })
 })
 
@@ -871,6 +1029,28 @@ describe('buildPresenceCaps (issue #298, spec §7.1/§12.1: coarse announce)', (
       expect(caps.dmPv).toBeLessThanOrEqual(MAX_CAP_VALUE)
     }
   })
+
+  // Issue #405 (task 3) — the additive dmGate bit: armed only by the caller
+  // that announces on a swarm where the contacts-only gate bites; the
+  // gate-less form stays byte-identical to #298's (the wire-cheapest honest
+  // form — absence IS the no-gate statement, so `false` is never sent).
+  it('arms the dmGate bit exactly when asked; the default omits the key entirely', () => {
+    const armed = buildPresenceCaps(true)
+    expect(armed).toEqual({ pv: 1, dmPv: 4, dmGate: true })
+    expect(Object.keys(armed)).toEqual(['pv', 'dmPv', 'dmGate'])
+    expect(armed.dmGate).toBe(true)
+    // A fresh object per call here too — no shared mutable reference.
+    expect(buildPresenceCaps(true)).not.toBe(armed)
+    expect(buildPresenceCaps(true)).toEqual(armed)
+
+    // The no-gate forms: the explicit false AND the default both stay the
+    // bare #298 pair — no `dmGate` key on the wire at all.
+    expect(buildPresenceCaps(false)).toEqual({ pv: 1, dmPv: 4 })
+    expect(Object.keys(buildPresenceCaps(false))).toEqual(['pv', 'dmPv'])
+    expect('dmGate' in buildPresenceCaps(false)).toBe(false)
+    expect('dmGate' in buildPresenceCaps()).toBe(false)
+    expect(JSON.stringify(buildPresenceCaps())).toBe('{"pv":1,"dmPv":4}')
+  })
 })
 
 describe('parsePresenceCaps (issue #298, spec §7.3: strict, drop-whole)', () => {
@@ -955,6 +1135,91 @@ describe('parsePresenceCaps (issue #298, spec §7.3: strict, drop-whole)', () =>
     const oldWire = JSON.parse(JSON.stringify({ nick: 'zorro-bravo', fp: 'A31F' }))
     expect(Object.keys(oldWire)).toEqual(['nick', 'fp'])
     expect(parsePresenceCaps(oldWire)).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 3) — the additive `dmGate` bit in the caps validator: the
+// tri-state matrix. The bit joins the KEY contract (the valid shapes stay
+// exactly the pair, or the pair + a boolean dmGate) but gets FIELD-LEVEL
+// tolerance on its VALUE: junk reads as absent, never a guess, because the
+// bit can only ever add a restriction downstream and the receiver-side gate
+// does not depend on it.
+// ---------------------------------------------------------------------------
+
+describe('parsePresenceCaps dmGate bit (issue #405, task 3: additive tri-state)', () => {
+  it('accepts dmGate:true, normalized to exactly the three keys', () => {
+    const parsed = parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: true } }))
+    expect(parsed).toEqual({ pv: 1, dmPv: 4, dmGate: true })
+    expect(parsed?.dmGate).toBe(true)
+    expect(Object.keys(parsed as PeerCaps)).toEqual(['pv', 'dmPv', 'dmGate'])
+  })
+
+  it('accepts an explicit dmGate:false — an honest no-gate claim, carried as stated', () => {
+    const parsed = parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: false } }))
+    expect(parsed).toEqual({ pv: 1, dmPv: 4, dmGate: false })
+    expect(Object.keys(parsed as PeerCaps)).toEqual(['pv', 'dmPv', 'dmGate'])
+  })
+
+  it('absent dmGate stays the legacy two-key form (a pre-#405 announce)', () => {
+    const parsed = parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4 } }))
+    expect(parsed).toEqual({ pv: 1, dmPv: 4 })
+    expect('dmGate' in (parsed as PeerCaps)).toBe(false)
+  })
+
+  it('junk bit values read as ABSENT — the announce stays valid, the value is never honored', () => {
+    for (const junk of ['yes', 'true', 1, 0, NaN, null, { armed: true }, [true]]) {
+      const parsed = parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: junk } }))
+      // The announce is NOT dropped (field-level tolerance), but the bit is
+      // normalized OUT — the pair states only what is honored, no guess.
+      expect(parsed).toEqual({ pv: 1, dmPv: 4 })
+      expect('dmGate' in (parsed as PeerCaps)).toBe(false)
+    }
+    // An in-memory key holding undefined is tolerated the same way (JSON
+    // cannot produce it; the in-check matches it).
+    const undefinedShaped = { pv: 1, dmPv: 4, dmGate: undefined }
+    const parsed = parsePresenceCaps(presencePayload({ caps: undefinedShaped }))
+    expect(parsed).toEqual({ pv: 1, dmPv: 4 })
+    expect('dmGate' in (parsed as PeerCaps)).toBe(false)
+  })
+
+  it('the key-set contract stays strict around the bit: unknown fourth keys and half pairs still drop WHOLE', () => {
+    // A fourth (unknown, future) key voids the announcement whole — the
+    // additive contract runs one direction only.
+    expect(
+      parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: true, extra: 1 } })),
+    ).toBeNull()
+    expect(parsePresenceCaps(presencePayload({ caps: { pv: 1, dmPv: 4, extra: 1 } }))).toBeNull()
+    // A missing pair member is a violation with or without the bit present.
+    expect(parsePresenceCaps(presencePayload({ caps: { pv: 1, dmGate: true } }))).toBeNull()
+    expect(parsePresenceCaps(presencePayload({ caps: { dmPv: 4, dmGate: true } }))).toBeNull()
+    // The pair-member undefined-value pin (§7.3) is untouched by the bit.
+    expect(parsePresenceCaps(presencePayload({ caps: { pv: undefined, dmPv: 4 } }))).toBeNull()
+  })
+
+  it('never mutates the payload, junk bit included', () => {
+    const payload = presencePayload({ caps: { pv: 1, dmPv: 4, dmGate: 'yes' } })
+    const snapshot = JSON.stringify(payload)
+    parsePresenceCaps(payload)
+    expect(JSON.stringify(payload)).toBe(snapshot)
+  })
+
+  it('the bit survives a JSON round trip; the bare pair round-trips without it', () => {
+    const armed = { nick: 'zorro-bravo', fp: 'A31F', caps: buildPresenceCaps(true) }
+    const armedRoundTrip = JSON.parse(JSON.stringify(armed)) as Record<string, unknown>
+    expect(parsePresenceCaps(armedRoundTrip)).toEqual({
+      pv: PROTOCOL_VERSION,
+      dmPv: DM_PROTOCOL_VERSION,
+      dmGate: true,
+    })
+
+    const bare = { nick: 'zorro-bravo', fp: 'A31F', caps: buildPresenceCaps(false) }
+    const bareJson = JSON.stringify(bare)
+    expect(bareJson).not.toContain('dmGate')
+    expect(parsePresenceCaps(JSON.parse(bareJson) as Record<string, unknown>)).toEqual({
+      pv: PROTOCOL_VERSION,
+      dmPv: DM_PROTOCOL_VERSION,
+    })
   })
 })
 
@@ -1068,4 +1333,105 @@ describe('derivePeerCompat (issue #298, spec §12.1: the one pure compat derivat
       )
     })
   }
+
+  // Issue #405 (task 3) — the additive dmGate bit NEVER moves the verdict:
+  // compat folds `dmPv` alone (format truth), the bit is the sender's
+  // acceptance POLICY. Pin the non-interaction over both announce states the
+  // bit can ride and both bit values, against the exact bare-announce
+  // verdicts the matrix above pins.
+  it('a gate announce folds to the SAME verdict as the same announce without the bit (additive non-interaction)', () => {
+    const matching: PeerCaps = { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION }
+    const foreign: PeerCaps = { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION - 1 }
+    for (const dmGate of [true, false] as const) {
+      expect(derivePeerCompat({ ...matching, dmGate }, false, DM_PROTOCOL_VERSION)).toBe(
+        derivePeerCompat(matching, false, DM_PROTOCOL_VERSION),
+      )
+      expect(derivePeerCompat({ ...matching, dmGate }, true, DM_PROTOCOL_VERSION)).toBe('compatible')
+      expect(derivePeerCompat({ ...foreign, dmGate }, true, DM_PROTOCOL_VERSION)).toBe(
+        'formatIncompatible',
+      )
+      expect(derivePeerCompat({ ...foreign, dmGate }, false, DM_PROTOCOL_VERSION)).toBe(
+        'formatIncompatible',
+      )
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #389 — the session-only room topic: the capped drop-whole validator
+// for the new NAMED `topic` action (mixed-build safe without a version
+// bump; old builds park the unregistered name — pinned in
+// tests/roomManager.test.ts).
+// ---------------------------------------------------------------------------
+
+describe('TOPIC_MAX_LENGTH (issue #389)', () => {
+  it('pins the cap at 200 characters after sanitization', () => {
+    expect(TOPIC_MAX_LENGTH).toBe(200)
+  })
+})
+
+describe('parseTopic (issue #389, §7.1: capped validator, drop-whole)', () => {
+  it('accepts a valid string topic', () => {
+    expect(parseTopic({ topic: 'movie night' })).toEqual({ topic: 'movie night' })
+  })
+
+  it('trims surrounding whitespace (the chat-text send path, mirrored)', () => {
+    expect(parseTopic({ topic: '  movie night  ' })).toEqual({ topic: 'movie night' })
+    expect(parseTopic({ topic: '\tmovie night\n' })).toEqual({ topic: 'movie night' })
+  })
+
+  it('accepts exactly TOPIC_MAX_LENGTH characters after trimming', () => {
+    const atCap = 'a'.repeat(TOPIC_MAX_LENGTH)
+    expect(parseTopic({ topic: atCap })).toEqual({ topic: atCap })
+    // The cap applies AFTER trim: pad a shorter topic with spaces.
+    expect(parseTopic({ topic: `  ${atCap.slice(10)}${' '.repeat(10)}  ` })).toEqual({
+      topic: atCap.slice(10),
+    })
+  })
+
+  it('drops an oversized topic whole (no truncation — it would lie about what peers saw)', () => {
+    expect(parseTopic({ topic: 'a'.repeat(TOPIC_MAX_LENGTH + 1) })).toBeNull()
+    // Even when trimming would bring it under the cap: the trim runs first,
+    // so the cap judges the SANITIZED length.
+    expect(parseTopic({ topic: `${'a'.repeat(TOPIC_MAX_LENGTH)}  ` })).toEqual({
+      topic: 'a'.repeat(TOPIC_MAX_LENGTH),
+    })
+    expect(parseTopic({ topic: `  ${'a'.repeat(TOPIC_MAX_LENGTH + 1)}` })).toBeNull()
+  })
+
+  it('accepts null as the explicit CLEAR', () => {
+    expect(parseTopic({ topic: null })).toEqual({ topic: null })
+  })
+
+  it('drops a missing topic property (a clear is explicit, never implicit)', () => {
+    expect(parseTopic({})).toBeNull()
+    expect(parseTopic({ other: 'x' })).toBeNull()
+  })
+
+  it('drops non-string non-null topic values', () => {
+    expect(parseTopic({ topic: 42 })).toBeNull()
+    expect(parseTopic({ topic: true })).toBeNull()
+    expect(parseTopic({ topic: ['movie night'] })).toBeNull()
+    expect(parseTopic({ topic: { text: 'movie night' } })).toBeNull()
+    // undefined ≡ missing: an honest sender states null to clear.
+    expect(parseTopic({ topic: undefined })).toBeNull()
+  })
+
+  it('drops a topic that trims to empty (an honest sender never sends an empty topic)', () => {
+    expect(parseTopic({ topic: '' })).toBeNull()
+    expect(parseTopic({ topic: '   ' })).toBeNull()
+  })
+
+  it('tolerates unknown extra fields and returns only the normalized topic', () => {
+    const parsed = parseTopic({ topic: 'picnic', junk: 'ignored', nested: { a: 1 } })
+    expect(parsed).toEqual({ topic: 'picnic' })
+    expect(Object.keys(parsed as object)).toEqual(['topic'])
+  })
+
+  it('drops non-object payloads', () => {
+    expect(parseTopic(null)).toBeNull()
+    expect(parseTopic('movie night')).toBeNull()
+    expect(parseTopic(42)).toBeNull()
+    expect(parseTopic(['movie night'])).toBeNull()
+  })
 })

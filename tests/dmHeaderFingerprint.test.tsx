@@ -1,11 +1,33 @@
 // @vitest-environment jsdom
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DmHeader } from '../src/components/dm/DmHeader'
 import { TOFU_STORAGE_KEY, isTofuVerified, pinTofuFingerprint } from '../src/lib/tofu'
 import { INITIAL_APP_STATE, useAppStore, type DmChannel } from '../src/stores/useAppStore'
+
+// Issue #392 (task 3) — the header now mounts the QR verify modal, so the
+// scan plumbing is stubbed exactly as the modal suite does (task 1 proved
+// vi.mock intercepts even the module's DYNAMIC jsqr import):
+// `startCamera`/`stopCamera`/`scanFrame` are recording fakes, while
+// `parseContactFingerprint` stays REAL — the payloads below are genuine
+// contact links, so the canonical comparison runs against the true parser.
+const { startCamera, stopCamera, scanFrame } = vi.hoisted(() => ({
+  startCamera: vi.fn(),
+  stopCamera: vi.fn(),
+  scanFrame: vi.fn(),
+}))
+
+vi.mock('../src/lib/qrScan', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/qrScan')>()
+  return {
+    ...actual,
+    startCamera,
+    stopCamera,
+    scanFrame,
+  }
+})
 
 /**
  * Issue #122 regression: the DM header must render the peer fingerprint in
@@ -31,6 +53,21 @@ const VERIFY_HINT = 'Mark this fingerprint as verified after comparing it with y
 const VERIFIED_TOOLTIP = 'You marked this fingerprint as verified'
 const KEY_CHANGED_WARNING = '⚠ The fingerprint changed since your last verification'
 
+// Issue #392 (task 3) — the verify-by-QR entry's exact-text contract (the
+// en copy of the new keys) and the modal surfaces the flow drives.
+const ENTRY_ARIA = 'Verify by QR code'
+const ENTRY_HINT =
+  'Show your QR code and scan your contact’s in person — when the fingerprints match, the scan marks them verified.'
+const DIALOG_LABEL = 'Verify zorro-b with a QR code'
+const CLOSE_ARIA = 'Close the verification dialog'
+const START_BUTTON = 'Start camera'
+const MATCH_TITLE = 'Verified — the fingerprint matches'
+const MISMATCH_TITLE = 'The scanned fingerprint does not match'
+/** SPACED in canonical form — the QR payload's spelling (the `#contact=` value). */
+const FP_CANONICAL = 'A31F09BC77D24E5A51C0FFEE12345678'
+/** A different valid fingerprint — the mismatch payload. */
+const FP_STRANGER = 'C33F2BED99F46A7C73E2BFFE3456789A'
+
 function channel(overrides: Partial<DmChannel> = {}): DmChannel {
   return {
     peerId: 'peer-a',
@@ -53,13 +90,39 @@ function seedChannel(channel: DmChannel): void {
   useAppStore.setState({ dms: { [channel.peerId]: channel } })
 }
 
+// --- Camera/scan fakes (the qrVerifyModal.test.tsx mold) -------------------
+
+/** A structural MediaStream whose single track records its stop() call. */
+function makeFakeStream(): MediaStream {
+  return { getTracks: () => [{ kind: 'video', stop: vi.fn() }] } as unknown as MediaStream
+}
+
+/** The default per-test stubs: the camera attaches (mimicking the real
+ * startCamera contract) and every polled frame decodes to nothing —
+ * individual tests override `scanFrame` with their payload. */
+function stubHappyCamera(): void {
+  startCamera.mockImplementation(async (video: HTMLVideoElement) => {
+    const stream = makeFakeStream()
+    video.srcObject = stream
+    return stream
+  })
+  stopCamera.mockImplementation((stream: MediaStream | null, video: HTMLVideoElement | null) => {
+    for (const track of stream?.getTracks() ?? []) (track as { stop: () => void }).stop()
+    if (video !== null) video.srcObject = null
+  })
+  scanFrame.mockResolvedValue(null)
+}
+
 beforeEach(() => {
   localStorage.clear()
   useAppStore.setState({ ...INITIAL_APP_STATE })
+  vi.clearAllMocks()
+  stubHappyCamera()
 })
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   localStorage.clear()
   useAppStore.setState({ ...INITIAL_APP_STATE })
 })
@@ -270,5 +333,171 @@ describe('DmHeader height contract — calm states stay one/two rows (issue #348
     expect(alert).toHaveClass('sm:col-span-2')
     expect(fingerprintRowGroup().contains(warning)).toBe(false)
     expect(fingerprintRowGroup().contains(alert)).toBe(false)
+  })
+})
+
+/**
+ * Issue #392 (task 3) — the "Verify by QR" entry rides the fingerprint
+ * row's verify cluster under the EXACT mark-verified gate, opens the
+ * two-pane QrVerifyModal and reports a canonical match through the header's
+ * own `markVerified` seam — the modal never writes TOFU, the header stays
+ * THE one writer. The scan plumbing is stubbed (the mock above); everything
+ * else — header, modal, the REAL contact-link parser, the tofu record and
+ * the store mirror — is the code under test.
+ */
+describe('DmHeader verify-by-QR entry (issue #392, task 3)', () => {
+  /** Renders the header from the seeded store and returns a rerender that
+   * always reads the CURRENT channel object (the mark-verified mold). */
+  function renderHeaderFromStore() {
+    const { rerender } = render(
+      <DmHeader channel={useAppStore.getState().dms['peer-a']} onToggleSidebar={() => {}} />,
+    )
+    return () =>
+      rerender(
+        <DmHeader channel={useAppStore.getState().dms['peer-a']} onToggleSidebar={() => {}} />,
+      )
+  }
+
+  /** Advances one poll tick (the 150 ms scan interval) and flushes the decode. */
+  async function pollTick(ms = 150): Promise<void> {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  }
+
+  it('renders for a pinned, unverified, non-rotated fingerprinted channel, riding the fingerprint row', () => {
+    pinTofuFingerprint('peer-a', SPACED)
+    render(<DmHeader channel={channel()} onToggleSidebar={() => {}} />)
+
+    // The accessible name states the ACTION; the ritual guidance is the
+    // tooltip (`dm.qrVerify.entryHint`).
+    const entry = screen.getByRole('button', { name: ENTRY_ARIA })
+    expect(entry).toHaveAttribute('title', ENTRY_HINT)
+    // It rides the fingerprint row group, next to its mark-verified sibling
+    // (the icon-only sibling of audit A5 — no standalone row).
+    expect(entry.parentElement).toBe(
+      screen.getByRole('button', { name: 'Copy fingerprint' }).parentElement,
+    )
+    expect(screen.getByRole('button', { name: 'Mark as verified' })).toBeInTheDocument()
+  })
+
+  it('hides while a rotation stands, once verified, and without a fingerprint — the mark-verified gate verbatim', () => {
+    render(<DmHeader channel={channel({ keyChanged: true })} onToggleSidebar={() => {}} />)
+    expect(screen.queryByRole('button', { name: ENTRY_ARIA })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    cleanup()
+    render(<DmHeader channel={channel({ verified: true })} onToggleSidebar={() => {}} />)
+    expect(screen.queryByRole('button', { name: ENTRY_ARIA })).not.toBeInTheDocument()
+
+    cleanup()
+    render(<DmHeader channel={channel({ peerFingerprint: null })} onToggleSidebar={() => {}} />)
+    expect(screen.queryByRole('button', { name: ENTRY_ARIA })).not.toBeInTheDocument()
+    // Nothing to open either: the entry never renders for these states.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('opens the modal named after the peer on click, with the camera still off', () => {
+    render(<DmHeader channel={channel()} onToggleSidebar={() => {}} />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: ENTRY_ARIA }))
+
+    // The dialog names the peer (`dm.qrVerify.dialogLabel` + the shared
+    // Modal contract), and task 2's gesture gate holds: no camera yet.
+    const dialog = screen.getByRole('dialog', { name: DIALOG_LABEL })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(startCamera).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: START_BUTTON })).toBeInTheDocument()
+  })
+
+  it('a matching scan verifies through the header seam: tofu record, store mirror and the ✓ all flip', async () => {
+    pinTofuFingerprint('peer-a', SPACED)
+    seedChannel(channel())
+    const rerenderFromStore = renderHeaderFromStore()
+    fireEvent.click(screen.getByRole('button', { name: ENTRY_ARIA }))
+
+    // A genuine contact link that parses (REAL parser) to the channel's
+    // pinned fingerprint — the canonical match of task 2.
+    scanFrame.mockResolvedValue({ text: `#contact=${FP_CANONICAL}`, source: 'jsqr' })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: START_BUTTON }))
+      await act(async () => {}) // flush the startCamera promise → scanning
+      await pollTick()
+
+      // The modal's success state stays visible (auto-dismissal is the
+      // parent's business)…
+      expect(screen.getByText(MATCH_TITLE)).toBeInTheDocument()
+      // …and the report went through `markVerified`: the persistent
+      // authority grew `verified: true` inside the SAME `gritos:tofu` record.
+      expect(JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) as string)).toEqual({
+        'peer-a': { fingerprint: SPACED, verified: true },
+      })
+      expect(isTofuVerified('peer-a')).toBe(true)
+      // The store mirror flipped too.
+      expect(useAppStore.getState().dms['peer-a']?.verified).toBe(true)
+
+      // Re-render with the current channel: the ✓ mark replaces the whole
+      // verify cluster (whose gate `!channel.verified` is now false) — while
+      // the dialog is still open on its match state.
+      rerenderFromStore()
+      expect(screen.getByRole('img', { name: 'Fingerprint verified' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: ENTRY_ARIA })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Mark as verified' })).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a mismatched scan writes nothing: pin untouched, mirror untouched, no ✓', async () => {
+    pinTofuFingerprint('peer-a', SPACED)
+    seedChannel(channel())
+    renderHeaderFromStore()
+    fireEvent.click(screen.getByRole('button', { name: ENTRY_ARIA }))
+
+    scanFrame.mockResolvedValue({ text: `#contact=${FP_STRANGER}`, source: 'jsqr' })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: START_BUTTON }))
+      await act(async () => {})
+      await pollTick()
+
+      // The honest mismatch alarm renders inside the dialog (the only alert
+      // on a calm header — `keyChanged` is false).
+      expect(screen.getByRole('alert')).toHaveTextContent(MISMATCH_TITLE)
+      // Nothing was written: the pin stands unverified, nothing changed.
+      expect(JSON.parse(localStorage.getItem(TOFU_STORAGE_KEY) as string)).toEqual({
+        'peer-a': { fingerprint: SPACED },
+      })
+      expect(useAppStore.getState().dms['peer-a']?.verified).toBe(false)
+      // No ✓ anywhere, and the verify cluster is intact.
+      expect(screen.queryByRole('img', { name: 'Fingerprint verified' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: ENTRY_ARIA })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('✕ and Esc close the dialog and the header returns to rest, nothing written', () => {
+    render(<DmHeader channel={channel()} onToggleSidebar={() => {}} />)
+
+    // ✕: the dialog's own close control.
+    fireEvent.click(screen.getByRole('button', { name: ENTRY_ARIA }))
+    expect(screen.getByRole('dialog', { name: DIALOG_LABEL })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: CLOSE_ARIA }))
+    expect(screen.queryByRole('dialog', { name: DIALOG_LABEL })).not.toBeInTheDocument()
+
+    // Esc: the shared Modal trap — reopening lands back on the gesture state.
+    fireEvent.click(screen.getByRole('button', { name: ENTRY_ARIA }))
+    expect(screen.getByRole('dialog', { name: DIALOG_LABEL })).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: DIALOG_LABEL })).not.toBeInTheDocument()
+
+    // Rest: the verify cluster is untouched and nothing was written.
+    expect(screen.getByRole('button', { name: ENTRY_ARIA })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mark as verified' })).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'Fingerprint verified' })).not.toBeInTheDocument()
+    expect(isTofuVerified('peer-a')).toBe(false)
   })
 })

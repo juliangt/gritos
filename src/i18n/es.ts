@@ -136,6 +136,16 @@ export const es: Translations = {
   // common.copied/common.copyFailed confirma el resultado.
   'common.copyMessage': 'Copiar el mensaje',
 
+  // Issue #388 (tarea 2) — las acciones de respuesta: la acción de la fila
+  // (botón de la barra flotante Y entrada del menú táctil, el molde de
+  // common.reactionAdd: una clave para ambas superficies), el nombre
+  // accesible con contexto completo del chip de vista previa del compositor
+  // (el chip solo muestra el fragmento de texto plano truncado) y la ✕ del
+  // chip.
+  'common.replyAction': 'Responder',
+  'common.replyChipLabel': 'Respondiendo a {nick}: {excerpt}',
+  'common.replyChipDismiss': 'Cancelar la respuesta',
+
   'common.updateAvailable': 'Nueva versión disponible',
   'common.updateReload': 'Recargar',
   'common.updateToastDismiss': 'Descartar el aviso',
@@ -206,6 +216,23 @@ export const es: Translations = {
   'settings.shareHistoryLabel': 'Compartir mi historial reciente con quienes lleguen tarde',
   'settings.shareHistoryHint':
     'Solo si lo activas, quien se una tarde a una sala y lo pida explícitamente puede recibir hasta los últimos 50 mensajes de chat que esta pestaña mantiene en memoria. Nada se guarda ni se envía sin una petición; en las salas con contraseña, los cuerpos viajan re-sellados con la clave de la sala, de modo que solo alguien que la conozca pueda leerlos.',
+
+  /**
+   * Issue #405 (tarea 1) — la compuerta de aceptación de DM, el toggle de la
+   * pestaña Privacidad con la forma del toggle del canal global. La pista
+   * bajo la etiqueta nombra la opción ACTUAL de las dos (`dmPolicyOption*`);
+   * la divulgación extensa es texto de confianza load-bearing (fijado
+   * verbatim en las suites es/pt): qué es un contacto, el descarte
+   * silencioso del primer DM de sala de un desconocido, las respuestas que
+   * siempre fluyen en las conversaciones que tú abriste, el conjunto de
+   * contactos limitado a la sesión (la compuerta se rearma al recargar) y
+   * el consentimiento de solicitudes + los DM manuales intactos.
+   */
+  'settings.dmPolicyLabel': 'Mensajes directos',
+  'settings.dmPolicyOptionEveryone': 'Todos',
+  'settings.dmPolicyOptionContacts': 'Solo contactos verificados y aceptados',
+  'settings.dmPolicyHint':
+    'Con «solo contactos», el primer mensaje directo de un par que comparta una sala contigo se descarta en silencio, a menos que sea un contacto: alguien cuya huella verificaste con la marca ✓, alguien cuya solicitud de contacto aceptaste en esta sesión, o cualquier persona con la que ya tienes una conversación abierta — las respuestas en las conversaciones que tú iniciaste siempre llegan. Los contactos se recuerdan solo durante esta sesión: tras recargar, los primeros mensajes vuelven a bloquearse hasta que tus conversaciones se restablezcan. Las solicitudes del canal global conservan su tarjeta de consentimiento, y los DM manuales no se ven afectados.',
 
   'settings.historyAskLabel': 'Pedir mensajes recientes',
   'settings.historyAskText': '¿Pedir a la sala los últimos mensajes?',
@@ -293,6 +320,20 @@ export const es: Translations = {
   /** Audit F1 — the collapsed-disclosure control: the long disclosures stay
    * complete behind a native <details>/<summary> «Read more». */
   'settings.readMore': 'Leer más',
+  /**
+   * Issue #411 — el tema breve que nombra el summary de cada disclosure
+   * plegado de la pestaña Privacidad («Leer más: <tema>»), para que filas
+   * plegadas contiguas se distingan antes de abrirlas. Ocho temas, uno por
+   * Disclosure.
+   */
+  'settings.disclosureMutedRules': 'Cómo funciona la lista de silenciados',
+  'settings.disclosureHistoryShare': 'Qué cubre compartir el historial',
+  'settings.disclosureGlobalDm': 'Qué expone el canal DM global',
+  'settings.disclosureDmPolicy': 'Quién puede enviarte mensajes directos',
+  'settings.disclosureP2pIp': 'Qué pueden ver los pares de la sala',
+  'settings.disclosureTurnAtRest': 'Credenciales TURN en este dispositivo',
+  'settings.disclosureIdentityAtRest': 'Tu clave de identidad en este dispositivo',
+  'settings.disclosureTransportReset': 'Qué borra el reinicio de identidad de transporte',
 
   'settings.notificationsLabel': 'Notificaciones de escritorio',
   'settings.allowNotifications': 'Permitir notificaciones',
@@ -401,6 +442,16 @@ export const es: Translations = {
   'settings.callQualityLabel': 'Calidad de llamada',
   'settings.callQualityAuto': 'Auto',
   'settings.callQualityHelp': 'Auto adapta la calidad a tu conexión.',
+
+  // Número 400 (tarea 4) — la sección previa a la llamada «Dispositivos
+  // multimedia» de Ajustes → Red, junto al selector de calidad. La pista
+  // declara la semántica honesta: esta superficie solo PREFIERE (la elección
+  // se aplica en la siguiente captura) y el popover «Dispositivos» en llamada
+  // es la vía en vivo. Las etiquetas de los selectores y de todas las opciones
+  // REUTILIZAN las claves `call.device.*` (sin duplicar).
+  'settings.mediaDevicesTitle': 'Dispositivos multimedia',
+  'settings.mediaDevicesHint':
+    'Se aplicará en tu próxima llamada. También puedes cambiar de dispositivo durante una llamada desde los controles de la llamada.',
 
   'settings.iceServersHeading': 'Servidores ICE (STUN/TURN)',
   'settings.stunOption': 'STUN',
@@ -515,7 +566,7 @@ export const es: Translations = {
 
   /** Libraries — two real tables over the catalogue scopes (shipped vs
    * build tooling): column headers, the not-shipped intro and the one-line
-   * roles. The 26 `about.lib*Role` lines follow the catalogue's order. */
+   * roles. The 27 `about.lib*Role` lines follow the catalogue's order. */
   'about.librariesHeading': 'Bibliotecas',
   'about.librariesRuntimeHeading': 'En la aplicación',
   'about.librariesBuildHeading': 'Compilación y desarrollo',
@@ -537,6 +588,7 @@ export const es: Translations = {
   'about.libTrysteroCoreRole': 'El motor par a par bajo la estrategia Nostr.',
   'about.libNobleSecp256k1Role': 'Firma los eventos de Nostr (firmas Schnorr sobre secp256k1).',
   'about.libQrcodeGeneratorRole': 'Genera las matrices QR de invitación.',
+  'about.libJsqrRole': 'Decodifica el QR de verificación desde los fotogramas de la cámara.',
 
   /** The build and development tooling's roles (build scope, catalogue
    * order; the About tab does not render these — but every key still
@@ -560,12 +612,24 @@ export const es: Translations = {
   'about.libTypesReactRole': 'Definiciones de tipos de React.',
   'about.libTypesReactDomRole': 'Definiciones de tipos de react-dom.',
 
+  /** Identidad de la compilación (issue #384): los datos que vite.config.ts
+   * hornea desde git (`__GRITOS_BUILD_INFO__`; la barra lateral los muestra
+   * en el pie, en la esquina inferior izquierda). Solo las etiquetas se
+   * traducen: los valores son hechos crudos, y un build sin datos de git
+   * omite la sección entera — nunca muestra un sustituto. «commit» queda
+   * como préstamo, el estándar del vocabulario de git (el patrón del
+   * glosario de «relay»). */
+  'about.buildHeading': 'Esta compilación',
+  'about.buildVersionLabel': 'Versión desplegada',
+  'about.buildCommitLabel': 'Commit',
+
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
-   * translate. */
+   * translate. Since issue #392 the intro states the one Apache-2.0
+   * exception (jsqr) honestly instead of claiming an all-MIT bundle. */
   'about.licenseHeading': 'Licencia',
   'about.licenseIntro':
-    'Todas las bibliotecas anteriores viajan en el paquete bajo la licencia MIT.',
+    'Todas las bibliotecas anteriores viajan en el paquete bajo la licencia MIT, con una excepción: el escáner de QR (jsqr) viaja bajo la licencia Apache-2.0. Ambas concesiones se imprimen abajo.',
   'about.licenseOwnLine':
     'El propio gritos se distribuye bajo la licencia MIT — Copyright (c) 2026 Julián Garcia Tuñón.',
 
@@ -656,6 +720,57 @@ export const es: Translations = {
   'chat.statusNetRecovering': 'Reconectando…',
   'chat.netRecoveringTooltip':
     'Tu conexión se cortó o cambió — gritos vuelve a comprobar esta sala automáticamente en cuanto regrese.',
+
+  // Issue #386 (task 3) — the room-mode convergence hint: one calm sentence
+  // naming the FACT only (someone joined this swarm from a different room
+  // mode and was blocked locally), no protocol details — the iceBlocked
+  // copy's register, tuteo. `modeMismatchDismiss` is the dismiss button's
+  // accessible name (the `common.dismissNotice` mold, specialized).
+  'chat.modeMismatchBanner':
+    'Alguien entró desde un modo de sala incompatible. Fue bloqueado por tu seguridad.',
+  'chat.modeMismatchDismiss': 'Descartar el aviso de modo de sala incompatible',
+
+  // Issue #386 (task 6) — the persistent chat-header mode badge. The visible
+  // word follows the join popover's segments verbatim (Pública/Privada reuse
+  // onboarding.roomModePublic/roomModePrivate; Sellada is
+  // sidebar.sealedRoomLabel), so no surface renames a mode. Each `*Title`
+  // is the mode's honest one-line contract — the badge's title AND its
+  // accessible name (role="img", the DirectModeChip/lock-marker pattern;
+  // never aria-hidden: the mode is metadata the popover already announces).
+  // Copy notes: no «enjambre» in visible strings (audit I4); the mode words
+  // stay apart — privada = cifrada (the settings.encryptedRoomHint family),
+  // sellada = sellada (the sidebar.sealedRoomHint family).
+  'chat.modeBadgePublic': 'Pública',
+  'chat.modeBadgePrivate': 'Privada',
+  'chat.modeBadgeSealed': 'Sellada',
+  'chat.modeBadgePublicTitle': 'Cualquier persona que conozca o adivine el nombre puede entrar en la sala.',
+  'chat.modeBadgePrivateTitle':
+    'Los mensajes viajan cifrados bajo una contraseña — solo las personas que la introdujeron pueden leerlos.',
+  'chat.modeBadgeSealedTitle': 'La sala se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
+
+  // Issue #396 (task 3) — the persistent one-line mode legend under the
+  // header (the #386 badge was reported as too small to be noticed): each
+  // sentence names the mode AND states its honest meaning — the same
+  // contracts the `chat.modeBadge*Title` tooltips carry, made a visible
+  // line. A status line, not a banner: always visible while a room is
+  // active, no dismissal, calm register. The es voice keeps «sala»
+  // everywhere and «contraseña» for BOTH secret kinds (the sealed
+  // passphrase row's reuse rule: one concept, one word), matching the
+  // titles above; estar for the sealed state (the sealedDeepLinkPrompt
+  // voice: «están sellados»).
+  'chat.modeLegendPublic': 'Esta sala es pública: cualquier persona que conozca o adivine su nombre puede entrar.',
+  'chat.modeLegendPrivate':
+    'Esta sala es privada: los mensajes viajan cifrados bajo la contraseña — solo las personas que la introdujeron pueden leerlos.',
+  'chat.modeLegendSealed':
+    'Esta sala está sellada: se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
+
+  // Número 389 (tarea 2) — prefijo marcador de la línea de tema de sesión en
+  // la cabecera de sala (línea de estado como la leyenda de modo de arriba,
+  // mismo registro tranquilo). El TEXTO del tema es contenido de pares: se
+  // muestra verbatim, sin localizar, y viaja íntegro en el title y el nombre
+  // accesible para que el recorte no pierda nada. Solo salas (los temas son
+  // un concepto de sala; DmHeader no lo pinta).
+  'chat.topicLabel': 'Tema:',
 
   // Phase 3 — the header/composer inline chrome.
 
@@ -777,6 +892,43 @@ export const es: Translations = {
   'chat.sealedWrongPassphraseHint':
     'Tu contraseña no está abriendo los mensajes sellados: revísala y escríbela de nuevo.',
 
+  // Issue #386 (task 4, GAP B) — el aviso de rama pública para un enlace
+  // '#room' solo con nombre: el enlace nunca lleva la contraseña (RF-05),
+  // así que la entrada cae en la rama pública aunque el emisor pensara en
+  // una sala privada — y una sala pública poblada del mismo nombre se ve
+  // exactamente igual que la privada esperada. Una frase serena que enuncia
+  // el hecho y la salida ({name} lleva el nombre vinculado normalizado por
+  // RF-02, la interpolación de `chat.roomFeedLabel`):
+  // `linkedPublicJoinOpenForm` monta la sección de recuperación de
+  // contraseña de arriba sin importar el estado de la sala;
+  // `linkedPublicJoinDismiss` es el nombre accesible del botón de descarte
+  // (el molde de `common.dismissNotice`, especializado, como
+  // `chat.modeMismatchDismiss`). Tuteo.
+  'chat.linkedPublicJoinBanner':
+    'Entraste en #{name} como sala pública. Si esperabas una sala privada (con contraseña), abre el formulario con contraseña de abajo.',
+  'chat.linkedPublicJoinOpenForm': 'Formulario con contraseña',
+  'chat.linkedPublicJoinDismiss': 'Descartar el aviso de sala pública',
+
+  // Issue #396 (task 2) — el aviso de coexistencia del mismo nombre: una
+  // entrada CON clave (contraseña o sellada) se resolvió mientras seguía
+  // activa una sala pública del mismo nombre, así que la sesión tiene dos
+  // salas cuyas filas de la barra lateral se leen igual. Una frase serena
+  // que enuncia el hecho y la salida ({name} lleva el nombre compartido,
+  // la interpolación de `chat.roomFeedLabel`; {mode} reutiliza la palabra
+  // del distintivo de cabecera `chat.modeBadge*` para la sala con clave
+  // activa): `sameNameTwinLeave` es la etiqueta visible del botón de
+  // abandono (verbo primero; el clic es la acción explícita — la salida
+  // nunca es automática), `sameNameTwinLeaveAria` su nombre accesible y
+  // `sameNameTwinDismiss` el del botón de descarte (el molde de
+  // `common.dismissNotice`, especializado, como
+  // `chat.linkedPublicJoinDismiss`). «Abandonar» como
+  // `sidebar.leaveRoom`. Tuteo.
+  'chat.sameNameTwinBanner':
+    'Estás en dos salas llamadas #{name}: esta es {mode}; la otra es la pública en la que entraste antes.',
+  'chat.sameNameTwinLeave': 'Abandonar la sala pública #{name}',
+  'chat.sameNameTwinLeaveAria': 'Abandonar la sala pública #{name}',
+  'chat.sameNameTwinDismiss': 'Descartar el aviso de salas del mismo nombre',
+
   'chat.roomFeedLabel': 'Mensajes en #{name}',
 
   // Audit E9 — the empty-layout state is actionable: this muted hint sits
@@ -805,6 +957,15 @@ export const es: Translations = {
   // sigue cambiando la fila a ✓✓ (el acuse gana a la marca, como «En cola»).
   'chat.receiptUnconfirmed': 'sin confirmar',
   'chat.receiptUnconfirmedAria': 'Enviado — aún sin confirmar',
+
+  // Issue #388 (tarea 4) — la línea de cita de una respuesta (MessageItem,
+  // sobre el cuerpo): `quoteGoTo` es el nombre accesible y el tooltip del
+  // botón que salta al mensaje original (solo mientras siga en la ventana
+  // del feed), y `quoteUnavailable` es la línea honesta para una respuesta
+  // que perdió el original Y su extracto — en minúsculas, como la familia
+  // de los acuses.
+  'chat.quoteGoTo': 'Ir al mensaje respondido',
+  'chat.quoteUnavailable': 'el mensaje original ya no está disponible',
 
   // -------------------------------------------------------------------------
   // feed — system lines, separators and empty states (RF-03/RF-06, §10.4).
@@ -838,6 +999,15 @@ export const es: Translations = {
   // it (markQueuedSent) and the ordinary receipt renders again.
   'feed.queuedLabel': 'En cola',
   'feed.queuedAria': 'En cola — aún no enviado',
+
+  // Issue #405 (task 4) — the DM variant of the per-row sealed badge
+  // (MessageItem): aria-label and title over the aria-hidden lock glyph.
+  // DM rows speak the E2EE fact; the room variants reuse the room-header
+  // mode badge tooltips verbatim (chat.modeBadgePrivateTitle / SealedTitle),
+  // no wording fork; public-room rows carry no badge. Wording aligned with
+  // the files.encStateSealed family, minus the trailing period (a badge
+  // label, not a sentence).
+  'feed.sealedRowDm': 'Cifrado de extremo a extremo',
 
   // Audit H1 — the empty room reads as a calm narrative, not a problem:
   // being first is normal, the share-the-name ask stays folded into the
@@ -915,6 +1085,13 @@ export const es: Translations = {
   // (reload or update). Tuteo, per docs/copy-style.md rule 8.
   'dm.incompatiblePeer':
     'Este par usa una app desactualizada que no puede abrir nuestros DMs: pídele que recargue o actualice.',
+  // Issue #405 (tarea 3) — el objetivo frío que anuncia la compuerta de
+  // contactos: el mensaje se descartaría en silencio, así que el compositor
+  // lo bloquea y nombra las entradas REALES (su aceptación de tu solicitud
+  // de contacto, una verificación, o una conversación de sala en la que
+  // responda). Tuteo, per docs/copy-style.md rule 8.
+  'dm.gatedPeer':
+    'Este par solo acepta mensajes directos de sus contactos aceptados: abre un canal antes (su aceptación de tu solicitud de contacto, una verificación o una conversación de sala en la que responda).',
   // Auditoría G2 (#267) — la huella verificada; desde #348 es el TOOLTIP
   // de la marca ✓ en la fila de la huella, no una línea renderizada (la
   // cadena no cambia). El aviso de clave cambiada siempre gana.
@@ -958,6 +1135,78 @@ export const es: Translations = {
   'dm.globalMarkAria': 'Canal DM global — sin sala compartida',
   'dm.globalMarkTitle':
     'Sin sala compartida — conversación directa abierta por huella a través del canal global (activación voluntaria)',
+
+  // -------------------------------------------------------------------------
+  // dm.qrVerify — el modal de verificación por QR en dos paneles (issue
+  // #392, tarea 2): la comprobación fuera de banda donde ambos lados muestran
+  // y escanean el código de contacto del otro. La confianza se redacta al
+  // nivel de las revelaciones de privacidad — la línea de proceso local se
+  // fija verbatim en tests/qrVerifyModal.
+  // -------------------------------------------------------------------------
+
+  /** Nombre accesible del diálogo Y título visible — ambos nombran al par. */
+  'dm.qrVerify.dialogLabel': 'Verificar a {nick} con un código QR',
+  /** Nombre accesible de la ✕ (Esc y el fondo son los otros cierres). */
+  'dm.qrVerify.closeAria': 'Cerrar el diálogo de verificación',
+
+  // La entrada en la cabecera del DM (issue #392, tarea 3): el nombre
+  // accesible enuncia la ACCIÓN (el molde de dm.markVerified); el tooltip
+  // lleva la guía del ritual — mostrar y escanear ambos códigos en persona;
+  // la coincidencia marca la huella (la misma promesa de la guía de
+  // comparación, ahora con la cámara).
+  /** Nombre accesible de la entrada de la fila de huella (la acción). */
+  'dm.qrVerify.entryAria': 'Verificar con un código QR',
+  /** Tooltip de la entrada — la guía del ritual. */
+  'dm.qrVerify.entryHint':
+    'Muestra tu código QR y escanea el de tu contacto en persona — cuando las huellas coinciden, el escaneo las marca como verificadas.',
+
+  // Panel «este eres tú»: mi QR de contacto + la huella espaciada como
+  // alternativa a la vista.
+  'dm.qrVerify.showHeading': 'Este eres tú',
+  /** La nota del QR: cualquier app de cámara sirve — no hace falta gritos. */
+  'dm.qrVerify.showNote':
+    'Cualquier app de cámara puede leer este código — la huella de abajo es la misma identidad, escrita para compararla a la vista.',
+
+  // Panel «escanea el suyo»: cámara tras gesto explícito y estados honestos.
+  'dm.qrVerify.scanHeading': 'Escanea a tu contacto',
+  'dm.qrVerify.scanHint': 'Pide a tu contacto que abra este mismo diálogo y te muestre su código.',
+  /** El botón de gesto explícito — la cámara nunca arranca al abrir. */
+  'dm.qrVerify.startButton': 'Iniciar cámara',
+  /** Estados en curso del escaneo (puntos suspensivos, regla 6). */
+  'dm.qrVerify.startingNote': 'Iniciando la cámara…',
+  'dm.qrVerify.scanningNow': 'Buscando un código de contacto de gritos…',
+  /** Nombre accesible de la vista previa en vivo. */
+  'dm.qrVerify.videoLabel': 'Vista previa de la cámara — apúntala al código QR de tu contacto',
+  /** Un QR ajeno (no gritos): tranquila, no terminal — la cámara sigue. */
+  'dm.qrVerify.foreignNotice': 'Este QR no es un código de contacto de gritos — apunta la cámara al código de tu contacto.',
+  /** Confianza (fijada verbatim en las tres lenguas): proceso solo local. */
+  'dm.qrVerify.localProcessingNote':
+    'La cámara funciona en local — los fotogramas se decodifican en este dispositivo y nunca se envían.',
+
+  // La coincidencia: el éxito sigue visible hasta cerrar (el cierre
+  // automático es asunto del padre — el modal informa, el padre enciende ✓).
+  'dm.qrVerify.matchTitle': 'Verificada — la huella coincide',
+  'dm.qrVerify.matchNote':
+    'La huella que escaneaste coincide con la fijada para esta conversación.',
+
+  // La discrepancia: tono de guía del cambio de clave. Ambas huellas se
+  // muestran en la forma espaciada; la promesa es que NADA se cambió.
+  'dm.qrVerify.mismatchTitle': 'La huella escaneada no coincide',
+  'dm.qrVerify.mismatchExplain':
+    'Puede ser otra identidad o un intento de interceptación. No se cambió nada: la huella fijada para esta conversación sigue como estaba.',
+  'dm.qrVerify.scannedLabel': 'Escaneada',
+  'dm.qrVerify.pinnedLabel': 'Fijada',
+
+  // Estados de error honestos — cada uno una línea visible en el panel, jamás
+  // una alerta del navegador.
+  'dm.qrVerify.errorDenied':
+    'Se denegó el acceso a la cámara. Puedes permitirlo en la configuración del sitio de tu navegador y volver a intentarlo.',
+  'dm.qrVerify.errorNoCamera':
+    'No se encontró ninguna cámara en este dispositivo. Aun así puedes verificar comparando las huellas a la vista.',
+  'dm.qrVerify.errorUnavailable':
+    'El escaneo no está disponible en este dispositivo: el decodificador QR no funciona. Aun así puedes verificar comparando las huellas a la vista.',
+  'dm.qrVerify.errorCameraFailed':
+    'No se pudo iniciar la cámara. Cierra otras apps que puedan estar usándola y vuelve a intentarlo.',
 
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
@@ -1077,7 +1326,10 @@ export const es: Translations = {
    * documenta la capa de navegación (barra lateral, cambiador rápido,
    * circular salas). Las combinaciones de teclas son texto literal en ambas
    * locales (el precedente de `chat.toggleSidebarTitle`: el nombre de una
-   * tecla no es prosa); solo las descripciones se traducen.
+   * tecla no es prosa); solo las descripciones se traducen. El issue #394
+   * añade la combinación de pánico como cuarta fila: su descripción lleva
+   * la propiedad de seguridad — el atajo solo ABRE la cadena de doble
+   * confirmación; el borrado en sí sigue requiriendo ambas confirmaciones.
    */
   'slash.helpShortcutsTitle': 'Atajos de teclado',
   'slash.shortcutSidebarKey': 'Ctrl/Cmd+B',
@@ -1087,6 +1339,9 @@ export const es: Translations = {
     'Abrir el cambiador rápido y saltar a cualquier sala o mensaje directo abierto',
   'slash.shortcutCycleKey': 'Alt+↑/↓',
   'slash.shortcutCycleDesc': 'Circular entre tus salas abiertas',
+  'slash.shortcutPanicKey': 'Ctrl/Cmd+Shift+P',
+  'slash.shortcutPanicDesc':
+    'Abrir la doble confirmación de «Borrarlo todo y salir» — el borrado en sí sigue requiriendo ambas confirmaciones',
 
   'slash.clearDialogTitle': 'Borrar el historial local',
   'slash.clearDialogBody':
@@ -1108,6 +1363,9 @@ export const es: Translations = {
   'slash.dmPeerNotFound': 'Nadie entre tus pares se llama "{nickname}".',
   'slash.dmAmbiguous':
     'Varios pares se llaman "{nickname}": abre la conversación desde la lista de pares.',
+  // Número 389 — error de /topic: el tema supera el tope del cable
+  // (TOPIC_MAX_LENGTH) tras recortar espacios.
+  'slash.topicTooLong': 'El tema es demasiado largo (200 caracteres como máximo).',
 
   'slash.usageLine': 'Uso: {usage}',
   'slash.errorWithUsage': '{error} {usage}',
@@ -1117,6 +1375,8 @@ export const es: Translations = {
   'slash.roomHelp': 'Únete a una sala por su nombre (se normaliza a minúsculas con guiones).',
   'slash.dmHelp': 'Abre una conversación directa cifrada con un par.',
   'slash.meHelp': 'Envía una acción: se muestra en cursiva como "* apodo acción".',
+  'slash.topicHelp':
+    'Fija la línea de tema que muestra la cabecera de la sala (200 caracteres como máximo); ejecútalo sin texto para borrarla.',
   'slash.roomsHelp': 'Lista las salas activas y el número de mensajes sin leer de cada una.',
   'slash.clearHelp': 'Borra el historial local de esta sala (solo tu navegador).',
   'slash.leaveHelp': 'Abandona la sala activa.',
@@ -1753,6 +2013,17 @@ export const es: Translations = {
   'call.expand': 'Ampliar la llamada',
   'call.expandVideo': 'Ver video',
   'call.collapse': 'Reducir la llamada',
+  /** El control de compartir pantalla (número 395): la etiqueta de inicio
+   * se muestra mientras no hay nada compartido; en cuanto la compartición
+   * está activa el control pasa a ser el Stop destacado y la línea honesta
+   * se muestra a su lado — EN VIVO y saliente, nada se graba (el estado
+   * siempre es visible, CA4). */
+  'call.screenShare.start': 'Compartir pantalla',
+  'call.screenShare.stop': 'Dejar de compartir',
+  'call.screenShare.live': 'Estás compartiendo tu pantalla — tu par la ve en vivo; no se graba nada.',
+  /** El marcador de la pantalla compartida por el par (una región activa
+   * sr-only en la vista ampliada; {nick} es el nombre del par). */
+  'call.screenShare.peerLive': '{nick} está compartiendo su pantalla',
   /** Líneas de estado de la barra de llamada ({nick} es el nombre del par). */
   'call.state.ringingOut': 'Llamando…',
   'call.state.connecting': 'Conectando…',
@@ -1806,6 +2077,11 @@ export const es: Translations = {
   'call.aria.videoCall': 'Hacer una videollamada a {nick}',
   'call.aria.mic': 'Alternar el micrófono',
   'call.aria.camera': 'Alternar la cámara',
+  /** Las pistas de acción del control de compartir pantalla (el patrón de
+   * la fila: el title nombra la ACCIÓN — una por estado, iniciar y
+   * detener). */
+  'call.aria.screenShare': 'Compartir tu pantalla',
+  'call.aria.screenShareStop': 'Dejar de compartir tu pantalla',
   /** El nombre accesible del chip de volver a la llamada (número 327;
    * {nick} es el nombre del par — el recurso «desconocido» se muestra
    * cuando ninguna vía resuelve uno, nunca un nombre inventado). */
@@ -1817,4 +2093,112 @@ export const es: Translations = {
   'call.error.mediaUnavailable': 'Micrófono o cámara no disponibles — la llamada no se inició',
   'call.error.inCall': 'Ya estás en una llamada',
   'call.error.cooldown': 'El par rechazó una llamada reciente — espera un minuto',
+
+  // -------------------------------------------------------------------------
+  // device — el popover de dispositivos en llamada (número 400, tarea 3): el
+  // affordance «Dispositivos» de la fila de controles y su superficie anclada
+  // de dos selectores (Cámara / Micrófono, «Predeterminado» primero). El
+  // cambio en vivo escribe la preferencia ANTES de llamar al cambio (el
+  // motor lee la preferencia al cambiar) y revierte con honestidad si falla:
+  // el toast de aviso declara el fallo y la llamada continúa en el
+  // dispositivo anterior. Honestidad de la enumeración: un dispositivo aún
+  // sin nombre del navegador se muestra numerado por su posición en la lista
+  // («Cámara 2»); el dispositivo preferido que la enumeración ya no muestra
+  // se renderiza con la marca «(no disponible)» en vez de desaparecer del
+  // selector en silencio.
+  // -------------------------------------------------------------------------
+
+  /** La etiqueta visible del affordance de la fila — también su nombre
+   * accesible (el patrón documentado de la fila: sin aria-label que lo
+   * sobrescriba; el title lleva la pista de la ACCIÓN). */
+  'call.device.button': 'Dispositivos',
+  /** El title del affordance: nombra la ACCIÓN (el patrón de la fila). */
+  'call.device.title': 'Elegir cámara y micrófono',
+  /** El nombre accesible de la superficie del popover (role="dialog"). */
+  'call.device.popoverAria': 'Dispositivos de la llamada',
+  /** Las dos etiquetas de grupo: el <label> visible de cada selector y, por
+   * asociación, su nombre accesible. */
+  'call.device.camera': 'Cámara',
+  'call.device.microphone': 'Micrófono',
+  /** La primera opción de ambos selectores: borra la preferencia — la
+   * siguiente captura no lleva deviceId y usa el predeterminado del
+   * navegador. */
+  'call.device.default': 'Predeterminado',
+  /** Nombres honestos para un dispositivo que el navegador aún no ha
+   * nombrado (las etiquetas pre-permiso pueden estar vacías): numerados por
+   * su posición 1-based en la enumeración — el único dato disponible,
+   * nunca un nombre inventado. */
+  'call.device.cameraFallback': 'Cámara {position}',
+  'call.device.micFallback': 'Micrófono {position}',
+  /** La marca de preferencia obsoleta: el dispositivo preferido ya no está
+   * en la enumeración (desconectado). La opción permanece en el selector —
+   * renderizada como el sustantivo del tipo más esta marca — para que la
+   * preferencia actual siga visible y revertible (obsolescencia honesta de
+   * AC2). */
+  'call.device.unavailable': '(no disponible)',
+  /** El toast del cambio en vivo fallido (aviso): la preferencia revirtió,
+   * la llamada continúa en el dispositivo anterior. */
+  'call.device.switchFailed':
+    'No se pudo cambiar el dispositivo — la llamada continúa en el anterior.',
+
+  // -------------------------------------------------------------------------
+  // voice — grabación de notas de voz en el compositor (número 391, tarea 2):
+  // el nombre del botón del micrófono, la barra de grabación (cronómetro +
+  // nota del límite + las dos salidas) y la vista previa del clip (reproducción,
+  // las tres salidas, el aviso honesto del límite). Honestidad de solo memoria:
+  // una toma descartada o regrabada se pierde; nada persiste hasta enviar.
+  // -------------------------------------------------------------------------
+
+  /** Nombre accesible Y tooltip del botón del micrófono (una sola redacción,
+   * el patrón de solo icono). El verbo primero. */
+  'voice.micAria': 'Grabar una nota de voz',
+  /** Título visible de la barra de grabación y nombre accesible del grupo. */
+  'voice.recordingTitle': 'Grabando nota de voz',
+  /** Nota estática del límite: la grabación termina sola al alcanzarlo. */
+  'voice.capNote': 'Se detiene automáticamente a los 5 minutos',
+  /** Las dos salidas de la barra de grabación: descartar la toma o finalizarla. */
+  'voice.cancel': 'Cancelar',
+  'voice.stop': 'Detener',
+  /** Plantilla del aviso sr-only educado: se repite cada ~15 s mientras se
+   * graba ({duration} es mm:ss) — nunca por cada tic de 1 s (sin spam). */
+  'voice.recordingAnnounce': 'Grabando, {duration}',
+  /** Título visible de la vista previa y nombre accesible del grupo. */
+  'voice.previewTitle': 'Nota de voz lista',
+  /** El aviso honesto que sustituye al título cuando el límite detuvo la
+   * grabación automáticamente. */
+  'voice.autoStopped': 'Detenida — se alcanzó el límite de 5 minutos',
+  /** La duración en la vista previa: el nombre accesible del elemento de
+   * audio ({duration} es mm:ss; la misma cifra se muestra como texto visible). */
+  'voice.durationAria': 'Nota de voz, {duration}',
+  /** Las tres salidas de la vista previa: entregar el archivo al flujo de
+   * envío, descartar para volver al reposo y volver a grabar, o descartar. */
+  'voice.send': 'Enviar nota de voz',
+  'voice.rerecord': 'Grabar de nuevo',
+  'voice.discard': 'Descartar',
+  /** Los avisos honestos de fallo: un inicio de micrófono rechazado (permiso
+   * denegado o micrófono ausente — el rechazo crudo de getUserMedia nunca se
+   * muestra) y un error del grabador a mitad de toma (no se guarda nada). */
+  'voice.startFailed': 'No se pudo iniciar el micrófono — revisa el permiso e inténtalo de nuevo.',
+  'voice.recordFailed': 'La grabación falló — no se guardó nada.',
+
+  // -------------------------------------------------------------------------
+  // export — la exportación del historial desde las cabeceras (número 390,
+  // tarea 2): el botón fantasma de solo icono en el grupo de acciones de
+  // ChatHeader/DmHeader y el menú anclado de dos acciones (Markdown / JSON)
+  // que abre, más la nota honesta de solo lectura. Honestidad de solo
+  // memoria: la exportación lee el historial visible y nada más — el
+  // archivo solo existe cuando la persona elige un formato y lo descarga.
+  // -------------------------------------------------------------------------
+
+  /** Nombre accesible Y tooltip del botón (una sola redacción, el patrón de
+   * solo icono); reutilizado como nombre accesible del menú. El verbo
+   * primero; «conversación» cubre sala, DM y DM manual. */
+  'export.buttonAria': 'Exportar la conversación',
+  /** Las dos acciones del menú: los formatos de exportación, verbo primero. */
+  'export.markdownAction': 'Descargar como Markdown',
+  'export.jsonAction': 'Descargar como JSON',
+  /** La sublínea honesta del menú (número 390, AC4): la exportación lee el
+   * historial en memoria de la sesión — sin almacenamiento, sin red — y un
+   * archivo solo se escribe cuando se elige un formato y se descarga. */
+  'export.memoryNote': 'Solo lectura — no se guarda nada hasta que descargues un archivo.',
 }

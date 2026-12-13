@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { en } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { pt } from '../src/i18n/pt'
 import { getLocale, setLocale, t, tPlural } from '../src/i18n/index'
 import { connectionStatusText } from '../src/stores/useAppStore'
 import {
@@ -65,8 +66,9 @@ afterEach(() => {
 })
 
 describe('dictionary parity and seed shape', () => {
-  it('mirrors every en key in es (compile contract, made visible)', () => {
+  it('mirrors every en key in es and pt (compile contract, made visible)', () => {
     expect(Object.keys(es).sort()).toEqual(Object.keys(en).sort())
+    expect(Object.keys(pt).sort()).toEqual(Object.keys(en).sort())
   })
 
   it('migrated the copy at scale (the dictionaries are no longer the seed)', () => {
@@ -209,7 +211,8 @@ describe('migrated builders resolve the exact legacy strings (en)', () => {
   })
 
   it('resolves every slash help row live through its getter', () => {
-    expect(SLASH_COMMANDS.length).toBe(8)
+    // Nine verbs: the v1 set (issue #99) plus /topic (issue #389, task 3).
+    expect(SLASH_COMMANDS.length).toBe(9)
     for (const def of SLASH_COMMANDS) {
       expect(def.help).toBe(t(`slash.${def.verb}Help` as keyof typeof en))
       expect(def.help).not.toHaveLength(0)
@@ -220,6 +223,7 @@ describe('migrated builders resolve the exact legacy strings (en)', () => {
     )
     // usage/verb stay literal English (protocol grammar) in both locales.
     expect(SLASH_COMMANDS[0]?.usage).toBe('/nick <name>')
+    expect(SLASH_COMMANDS[4]?.usage).toBe('/topic <text…>')
   })
 
   it('keeps the slash feedback lines', () => {

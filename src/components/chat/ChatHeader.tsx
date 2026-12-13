@@ -1,15 +1,64 @@
 import type { Room } from '../../stores/useAppStore'
-import { roomLinkDetail, roomStatusText } from '../../lib/rooms'
-import { useT } from '../../i18n/index'
+import { roomLinkDetail, roomModeBadge, roomStatusText } from '../../lib/rooms'
+import { useT, type TranslationKey } from '../../i18n/index'
 import { useUiStore } from '../../stores/useUiStore'
-import { GearIcon, LockIcon, MenuIcon, ShareIcon } from '../common/icons'
+import { GearIcon, GlobeIcon, LockIcon, MenuIcon, ShareIcon, ShieldIcon } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import { DirectModeChip } from './DirectModeBanner'
 import { QrSharePopover } from './QrSharePopover'
 import { RoomSwitcher } from './RoomSwitcher'
+import { TranscriptExportButton } from './TranscriptExportButton'
 import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
+
+/**
+ * Issue #386 (task 6) — the mode badge's i18n seams, keyed by the
+ * `roomModeBadge` result: the words repeat the join popover's segments
+ * verbatim (Public/Private ride the onboarding labels, Sealed rides
+ * `sidebar.sealedRoomLabel`) and the titles are the modes' honest one-line
+ * contracts (title AND accessible name). Typed records, so a key rename is
+ * a compile error.
+ */
+const MODE_BADGE_WORD_KEYS: Record<'public' | 'private' | 'sealed', TranslationKey> = {
+  public: 'chat.modeBadgePublic',
+  private: 'chat.modeBadgePrivate',
+  sealed: 'chat.modeBadgeSealed',
+}
+
+const MODE_BADGE_TITLE_KEYS: Record<'public' | 'private' | 'sealed', TranslationKey> = {
+  public: 'chat.modeBadgePublicTitle',
+  private: 'chat.modeBadgePrivateTitle',
+  sealed: 'chat.modeBadgeSealedTitle',
+}
+
+/**
+ * Issue #396 (task 3) — the badge's per-mode glyph: globe (public — findable
+ * by anyone with the name), lock (private — the password marker the h1
+ * already uses) and shield (sealed — findable by name, contents sealed; NOT
+ * an eye-off, a sealed room is not hidden per `sidebar.sealedMetadataNote`).
+ * Decoration only (IconBase is aria-hidden): the badge span keeps the honest
+ * contract as its accessible name. Typed record, like the key records — all
+ * three icons share the exact `IconProps` signature.
+ */
+const MODE_BADGE_ICONS: Record<'public' | 'private' | 'sealed', typeof GlobeIcon> = {
+  public: GlobeIcon,
+  private: LockIcon,
+  sealed: ShieldIcon,
+}
+
+/**
+ * Issue #396 (task 3) — the persistent legend's i18n seams, one key per
+ * `roomModeBadge` result: each sentence states the mode AND its honest
+ * meaning (the same contracts the `*Title` tooltips carry, spelled out), so
+ * the mode is impossible to miss. Typed record, so a key rename is a
+ * compile error.
+ */
+const MODE_LEGEND_KEYS: Record<'public' | 'private' | 'sealed', TranslationKey> = {
+  public: 'chat.modeLegendPublic',
+  private: 'chat.modeLegendPrivate',
+  sealed: 'chat.modeLegendSealed',
+}
 
 /**
  * Main-area header (spec §10.1/§10.3): '#name' with the 🔒 marker, the
@@ -70,6 +119,36 @@ import { useRoomShare, type RoomShare } from '../../hooks/useRoomShare'
  * instance: it flips the shared `useUiStore.settingsOpen` seam and ChatLayout
  * renders THE one `<SettingsModal>` for the shell (the sidebar identity
  * footer's menu opens the same instance).
+ *
+ * Issue #386 (task 6) — the room-mode badge rides the title row right after
+ * the '#name': one always-on Public/Private/Sealed word (plus the mode's
+ * honest tooltip/accessible name) so a silent public-branch downgrade — a
+ * `#room=` link — or any same-name mode confusion is visible at a glance,
+ * in every session. The word derives from the room record (`roomModeBadge`:
+ * sealed beats private defensively) and follows THAT record, so it flips on
+ * leave→rejoin in another mode.
+ *
+ * Issue #396 (task 3) — the badge alone was reported as too small to be
+ * noticed, so the mode is now stated twice, both times ALWAYS: the badge is
+ * enlarged (mode glyph + word, semibold, still the untruncatable `shrink-0
+ * whitespace-nowrap` pill) and a persistent one-line legend renders as the
+ * header's last full-width row — desktop and mobile — stating the mode and
+ * its honest meaning (chat.modeLegend*). A status line, not a banner: no
+ * dismissal, no alert styling. Both derive from the SAME `mode` value, so
+ * the sealed-beats-private precedence holds for the pair.
+ *
+ * Issue #390 (task 2) — the transcript export entry joins the trailing
+ * action cluster (after the QR trigger, before the always-on ⚙): the shared
+ * `TranscriptExportButton` opened for the active room with its '#name'
+ * label, room name and feed — read-only over memory (AC4); the component
+ * owns the contract, this header only passes the room's facts.
+ *
+ * Issue #389 (task 2) — the session topic rides under the header rows as
+ * one truncated full-width line (after the #396 legend, the header's last
+ * child): set → visible with the full text in title + accessible name,
+ * cleared → gone. Room-only (DmHeader untouched — topics are a room
+ * concept); the value is read fresh from the room record, so a live
+ * `topic` update re-renders without local state.
  */
 export function ChatHeader(props: {
   room: Room | null
@@ -89,6 +168,27 @@ export function ChatHeader(props: {
   // the caller passes the shared one, this one simply stays dormant.
   const localShare = useRoomShare(props.room)
   const share = props.share ?? localShare
+  // Issue #386 (task 6) — the badge's mode, derived once from the room
+  // record (pure, i18n-free); null tracks the no-room branch, where no
+  // badge renders.
+  const mode = props.room === null ? null : roomModeBadge(props.room)
+  // Issue #396 (task 3) — the badge's per-mode glyph, resolved from the SAME
+  // `mode` (so the legend and the icon can never disagree with the word).
+  const BadgeIcon = mode === null ? null : MODE_BADGE_ICONS[mode]
+  // Issue #389 (task 2) — the session topic, read fresh from the room record
+  // (ChatLayout derives `activeRoom` from `rooms[activeView.id]` on every
+  // render, and the task-1 fold replaces the record, so a live `topic` update
+  // re-renders this header without any local state). Defensive re-check of
+  // the task-1 normalization: `null`/`undefined` AND an empty string all mean
+  // "no topic" → the line stays hidden; anything else renders verbatim.
+  // Room-only by construction: topics are a room concept (the /topic command
+  // refuses in DMs), so DmHeader never sees this.
+  const topic =
+    props.room === null ||
+    typeof props.room.topic !== 'string' ||
+    props.room.topic.length === 0
+      ? null
+      : props.room.topic
 
   return (
     // Audit B1 — `flex-wrap` lets the status group take its own full-width
@@ -119,9 +219,10 @@ export function ChatHeader(props: {
         <h1 className="text-base font-semibold">gritos</h1>
       ) : (
         <>
-          {/* Audit B1 — the title shares row 1 only with fixed-size buttons,
-              so `min-w-0 truncate` under real width pressure still leaves a
-              readable name: the status text is the element that yields.
+          {/* Audit B1 — the title shares row 1 only with fixed-size elements
+              (the buttons and the mode badge), so `min-w-0 truncate` under
+              real width pressure still leaves a readable name: the status
+              text is the element that yields.
               Audit C7 — the title sits at the top of the type scale
               (16px/600) instead of sharing the 14px body size. */}
           <h1 className="min-w-0 truncate text-base font-semibold">
@@ -137,6 +238,36 @@ export function ChatHeader(props: {
               </span>
             )}
           </h1>
+          {/* Issue #386 (task 6) — the persistent room-mode badge, row 1
+              immediately after the '#name' (on phones it rides the B1 title
+              row): every active room states its mode at the very top, ALWAYS,
+              so a silent public-branch downgrade (a `#room=` link) or any
+              same-name mode confusion is visible at a glance. The visible
+              word follows the join popover's segments (the MODE_BADGE_*
+              records); the honest one-line tooltip is the accessible name
+              too (role="img", the DirectModeChip/lock-marker pattern — NOT
+              aria-hidden: the mode is real information, metadata the popover
+              already announces). `shrink-0 whitespace-nowrap` keeps the mode
+              readable under width pressure — the TITLE yields, never the
+              badge. The 🔒 marker inside the h1 stays untouched: the badge
+              is additive and coexists with it (a malformed sealed+password
+              record still reads sealed, never leaks 'private').
+              Issue #396 (task 3) — the #386 word-only pill was reported as
+              too small to be noticed, so the badge now leads with the mode's
+              glyph (MODE_BADGE_ICONS: globe/lock/shield) and the word renders
+              semibold: still a calm pill, but a glance can no longer miss it.
+              The a11y contract is untouched (role="img" + title/aria-label). */}
+          {mode !== null && BadgeIcon !== null && (
+            <span
+              role="img"
+              aria-label={t(MODE_BADGE_TITLE_KEYS[mode])}
+              title={t(MODE_BADGE_TITLE_KEYS[mode])}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs font-semibold text-muted"
+            >
+              <BadgeIcon size={12} />
+              {t(MODE_BADGE_WORD_KEYS[mode])}
+            </span>
+          )}
           {/* Audit B1 — the status group is one full-width row on phones
               (after the action row via `order-last basis-full`): the §10.3
               text wraps there (`sm:truncate` keeps the desktop ellipsis) so
@@ -205,6 +336,21 @@ export function ChatHeader(props: {
           >
             QR
           </button>
+          {/* Issue #390 (task 2) — the transcript export entry rides the
+              share/QR cluster, after the QR trigger and before the always-on
+              ⚙ (which stays the cluster's last control): the export is a
+              conversation-scoped action, so it lives in the room branch and
+              hands the room's facts over (the '#name' label, the RF-02 name
+              for the filename, the feed verbatim — read-only over memory).
+              The cluster's existing order and hit floors stay untouched; the
+              phone hit area is this cluster's own idiom. */}
+          <TranscriptExportButton
+            kind="room"
+            label={`#${props.room.name}`}
+            roomName={props.room.name}
+            messages={props.room.messages}
+            className={MOBILE_HIT_AREA}
+          />
         </>
       )}
 
@@ -220,6 +366,58 @@ export function ChatHeader(props: {
 
       {props.room !== null && (
         <QrSharePopover room={props.room} open={share.qrOpen} onClose={share.closeQr} />
+      )}
+
+      {/* Issue #396 (task 3) — the persistent room-mode LEGEND: one calm
+          status line under the header that states the mode AND its honest
+          meaning (the #386 badge alone was reported as too small to be
+          noticed; this line makes the mode impossible to miss even so). It
+          is a STATUS LINE, not a banner: always visible while a room is
+          active, no dismissal, no alert styling — the muted `text-xs`
+          vocabulary the header status already speaks. It renders as the
+          header's LAST full-width row at every viewport width: `basis-full`
+          takes its own flex-wrap line, and sharing the status group's
+          `order-last` means the DOM order (this row is the header's last
+          child) decides the tie — on phones the legend lands AFTER the B1
+          status row, on desktop AFTER the single §10.1 row. It derives from
+          the same `mode` (the roomModeBadge result), so the precedence rule
+          (sealed beats private) falls out automatically and the line can
+          never disagree with the badge above it. Gated on the room like the
+          badge — the no-room `gritos` branch shows no legend. */}
+      {mode !== null && (
+        <p className="order-last mt-1 basis-full text-xs text-muted">{t(MODE_LEGEND_KEYS[mode])}</p>
+      )}
+
+      {/* Issue #389 (task 2) — the session topic line: a single TRUNCATED
+          line under the header rows, rendered only while the room carries a
+          non-empty topic (cleared → `null` → the row disappears entirely —
+          no empty shell). PLACEMENT (decided by mobile health): a full-width
+          row in the flex-wrap header, following the #396 legend's placement
+          discipline — grafting the topic directly under the title would make
+          it a member of the B1 phone TITLE row (title + mode badge + four
+          action buttons already compete there), squeezing the room name
+          further under 640 px; `order-last basis-full` instead guarantees
+          the topic its own flex-wrap line at EVERY viewport width, so the
+          B1 sub-640px wrap stays: row 1 title/actions, row 2 status, then
+          the legend, then this row (both rows share `order-last`, and DOM
+          order — this element is the header's LAST child — breaks the tie,
+          so the visual order is title → status → legend → topic at both
+          bands). A status line like the legend: same muted `text-xs`
+          vocabulary, no dismissal, no banner styling. The visible value
+          truncates on one line (`min-w-0 truncate` — the row is full-width,
+          so the line yields to nothing), and NOTHING is lost to truncation:
+          the full text rides the value span's `title` AND its accessible
+          name (role="img", the DirectModeChip/lock-marker pattern — the
+          localized `chat.topicLabel` prefix stays real text in front of it).
+          The topic TEXT itself is peer content, rendered verbatim, never
+          localized. */}
+      {topic !== null && (
+        <p className="order-last mt-1 flex min-w-0 basis-full items-center gap-1 text-xs text-muted">
+          <span className="shrink-0 whitespace-nowrap">{t('chat.topicLabel')}</span>
+          <span role="img" aria-label={topic} title={topic} className="min-w-0 truncate">
+            {topic}
+          </span>
+        </p>
       )}
     </header>
   )

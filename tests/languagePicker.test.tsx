@@ -37,13 +37,14 @@ function picker(name: string): HTMLSelectElement {
 }
 
 describe('language picker (issue #119, Settings → Appearance)', () => {
-  it('renders exactly Auto / English / Español, with the persisted value selected', () => {
+  it('renders exactly Auto / English / Español / Português, with the persisted value selected', () => {
     render(<AppearanceTab />)
 
     expect([...picker('Language').options].map((option) => option.textContent)).toEqual([
       'Auto',
       'English',
       'Español',
+      'Português',
     ])
     expect(picker('Language')).toHaveValue('auto')
   })
@@ -75,6 +76,32 @@ describe('language picker (issue #119, Settings → Appearance)', () => {
       'Automático',
       'English',
       'Español',
+      'Português',
+    ])
+  })
+
+  it('selecting Português persists "pt", flips the locale and <html lang> the same way (issue #393)', () => {
+    render(<AppearanceTab />)
+
+    fireEvent.change(picker('Language'), { target: { value: 'pt' } })
+
+    // The same invariant as es: persisted choice AND live locale, no reload.
+    expect(useSettingsStore.getState().settings.language).toBe('pt')
+    expect(
+      (JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) as string) as { language: string })
+        .language,
+    ).toBe('pt')
+    expect(getLocale()).toBe('pt')
+    expect(document.documentElement.lang).toBe('pt')
+
+    // The tab re-rendered Portuguese in place; only 'Auto' translates.
+    expect(screen.getByText('Tema')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Idioma' })).toBeInTheDocument()
+    expect([...picker('Idioma').options].map((option) => option.textContent)).toEqual([
+      'Automático',
+      'English',
+      'Español',
+      'Português',
     ])
   })
 

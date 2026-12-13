@@ -3,8 +3,11 @@ import { readFile, readdir } from 'node:fs/promises'
 import { build, resolveConfig, type Plugin } from 'vite'
 import config, {
   bakedAppIdDecision,
+  parseBuildInfo,
+  stampedVersion,
   VITEST_APP_ID_FIXTURE,
   type BakedAppIdDecision,
+  type BuildInfo,
 } from '../vite.config'
 import indexHtmlSource from '../index.html?raw'
 import robotsTxt from '../public/robots.txt?raw'
@@ -255,6 +258,19 @@ const nodeProcess = (
     process?: { env: Record<string, string | undefined> }
   }
 ).process
+
+/**
+ * Issue #392 (task 1) — the ONE reviewed dynamic import of the whole app:
+ * src/lib/qrScan.ts lazily loads the jsqr QR decoder so it never rides the
+ * initial bundle. CSP review conclusion, recorded here so the tripwire
+ * stays armed for everything else: the split chunk is a same-origin script
+ * fetch governed by script-src 'self' (no meta change needed), and the
+ * offline shell already covers it — the SW precache list (gritosSwManifest)
+ * includes every emitted chunk. A SECOND dynamic import anywhere else must
+ * repeat this review and grow this allow-list deliberately. The
+ * jsqr lazy-load pin below (issue #392, task 2) keys on this same set.
+ */
+const dynamicImportAllowlist = new Set(['lib/qrScan.ts'])
 
 // Shared with the issue #104 phase-2 block below: the sw.js emitted by the
 // in-memory build, for the deterministic-version comparison against the
@@ -1081,12 +1097,14 @@ describe('PWA manifest, icons + service worker (issue #104)', () => {
     // observable in jsdom): the app source must contain none of the
     // primitives a CSP directive governs — fetch, XHR, WebSocket,
     // EventSource, workers, sendBeacon, dynamic import. If one ever lands,
-    // this fails and forces a review of the CSP meta in index.html. With
-    // the audit green, everything the app reaches at boot is already
-    // covered: same-origin shell assets (default-src/script-src/style-src
-    // 'self'; offline coverage is the precache test above), the './sw.js'
-    // registration (same-origin; phase-2 test), Trystero relay sockets —
-    // user-set URLs validated to wss: only (validateSettings.ts,
+    // this fails and forces a review of the CSP meta in index.html; the
+    // single reviewed exception (qrScan's lazy jsqr chunk, issue #392) is
+    // allow-listed by file below, with the review's conclusion recorded
+    // there. With the audit green, everything the app reaches at boot is
+    // already covered: same-origin shell assets (default-src/script-src/
+    // style-src 'self'; offline coverage is the precache test above), the
+    // './sw.js' registration (same-origin; phase-2 test), Trystero relay
+    // sockets — user-set URLs validated to wss: only (validateSettings.ts,
     // NetworkTab) — allowed by connect-src wss:, WebRTC (not governed by
     // CSP) and data: URIs for generated QR codes (img-src data:). The
     // worker's fetch handler is same-origin-gated on top (phase-2 tests),
@@ -1105,14 +1123,24 @@ describe('PWA manifest, icons + service worker (issue #104)', () => {
     ).toBe(true)
     const forbidden =
       /\bnew\s+(?:WebSocket|SharedWorker|Worker|EventSource)\b|\bXMLHttpRequest\b|\bsendBeacon\s*\(|\bfetch\s*\(|\bimport\s*\(/
+    // The same audit WITHOUT the dynamic-import primitive: the per-file
+    // pattern for the one REVIEWED allow-list entry below.
+    const forbiddenMinusDynamicImport =
+      /\bnew\s+(?:WebSocket|SharedWorker|Worker|EventSource)\b|\bXMLHttpRequest\b|\bsendBeacon\s*\(|\bfetch\s*\(/
+    // Issue #392 (task 1) — the allow-list above is the single reviewed
+    // entry; the jsqr lazy-load pin below keeps the decoder itself behind
+    // that one dynamic import.
     for (const entry of files) {
       const parent = entry.parentPath.slice(srcPath.length + 1)
       const relative = parent === '' ? entry.name : `${parent}/${entry.name}`
       const source = await readFile(`${srcPath}/${relative}`, 'utf8')
+      const pattern = dynamicImportAllowlist.has(relative)
+        ? forbiddenMinusDynamicImport
+        : forbidden
       expect(
         source,
         `raw network primitive in src/${relative} — review the CSP meta in index.html`,
-      ).not.toMatch(forbidden)
+      ).not.toMatch(pattern)
     }
   })
 
@@ -1310,4 +1338,219 @@ describe('baked appId guard (issue #325)', () => {
       VITEST_APP_ID_FIXTURE,
     )
   }, 120_000)
+})
+
+/**
+ * Issue #384 — the bottom-left build stamp's baked facts. Task 1 put the
+ * `resolveBuildInfo` shell + the `__GRITOS_BUILD_INFO__` define into
+ * vite.config.ts; this block pins the contract:
+ *
+ *  1. the pure describe grammar (parseBuildInfo) — the deploy workflow
+ *     checks out the newest vX.Y.Z tag, so `git describe --tags` on that
+ *     checkout IS the deployed version; commits past the nearest tag strip
+ *     the distance chunk (the commit field already carries the exact sha);
+ *     a `-dirty` suffix survives (an uncommitted tree says so); a bare sha
+ *     (`--always`'s no-tag fallback) yields a null version — a sha is not
+ *     a version; and
+ *  2. the plumbing — the exported config bakes a `__GRITOS_BUILD_INFO__`
+ *     define whose value is the JSON of exactly that shape (read at
+ *     runtime by src/lib/buildInfo.ts through a `typeof` guard).
+ */
+describe('build stamp bake (issue #384)', () => {
+  it('parses a tagged clean checkout — the deploy workflow’s exact shape', () => {
+    // What the Pages deploy builds: `ref: <newest v tag>`, clean tree.
+    expect(parseBuildInfo('v1.1.6\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7\n')).toEqual({
+      version: 'v1.1.6',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+  })
+
+  it('strips the describe distance — the commit field carries the exact sha', () => {
+    // Commits past the nearest tag: the version stays the tag (v1.1.0);
+    // `-42-g91e09ad` would duplicate the commit the stamp shows beside it.
+    expect(parseBuildInfo('v1.1.0-42-g91e09ad\n', '91e09adf6e568b1d41e9256c25e69657543432cb\n')).toEqual(
+      { version: 'v1.1.0', commit: '91e09adf6e568b1d41e9256c25e69657543432cb' },
+    )
+  })
+
+  it('keeps the honest -dirty suffix on a tagged dirty tree', () => {
+    expect(parseBuildInfo('v1.1.6-dirty\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7')).toEqual({
+      version: 'v1.1.6-dirty',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+    expect(parseBuildInfo('v1.1.0-3-g91e09ad-dirty\n', '91e09adf6e568b1d41e9256c25e69657543432cb')).toEqual(
+      { version: 'v1.1.0-dirty', commit: '91e09adf6e568b1d41e9256c25e69657543432cb' },
+    )
+  })
+
+  it('yields a null version for the bare-sha no-tag fallback', () => {
+    // `--always` with no v* tag at or above HEAD describes HEAD as an
+    // abbreviation — a sha is not a version, so only the commit ships.
+    expect(parseBuildInfo('91e09ad\n', '91e09adf6e568b1d41e9256c25e69657543432cb\n')).toEqual({
+      version: null,
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+    expect(parseBuildInfo('91e09ad-dirty', '91e09adf6e568b1d41e9256c25e69657543432cb')).toEqual({
+      version: null,
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+  })
+
+  it('tolerates blank git output — an undeterminable fact is null, never a guess', () => {
+    expect(parseBuildInfo('v1.1.6', '')).toEqual({ version: 'v1.1.6', commit: null })
+    expect(parseBuildInfo('   \n', '   \n')).toEqual({ version: null, commit: null })
+  })
+
+  // Issue #413 — package.json precedence: the release pipeline bumps
+  // package.json on develop BEFORE cutting the tag on main's release-merge
+  // commit, so a build from develop describes against a stale nearest tag
+  // (the reported bug: the stamp said v1.1.0 while the release was v1.1.6).
+  it('package.json ahead of the nearest tag wins — the develop-build shape', () => {
+    expect(
+      parseBuildInfo('v1.1.0-123-gdbef5cb\n', 'dbef5cb0000000000000000000000000000000000\n', '1.1.6'),
+    ).toEqual({ version: 'v1.1.6', commit: 'dbef5cb0000000000000000000000000000000000' })
+    // The dirty marker survives the switch: an uncommitted tree says so.
+    expect(parseBuildInfo('v1.1.0-2-g91e09ad-dirty', '91e09adf6e568b1d41e9256c25e69657543432cb', '1.1.6')).toEqual({
+      version: 'v1.1.6-dirty',
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+  })
+
+  it('an equal package version keeps the tag — the tagged release checkout', () => {
+    // The Pages deploy's exact shape: tag == package.json → the tag stands.
+    expect(parseBuildInfo('v1.1.6\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7\n', '1.1.6')).toEqual({
+      version: 'v1.1.6',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+  })
+
+  it('a package version behind the tag keeps the tag — no stale downgrades', () => {
+    // A checkout built from main where package.json has not caught up.
+    expect(parseBuildInfo('v1.1.6\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7\n', '1.1.5')).toEqual({
+      version: 'v1.1.6',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+  })
+
+  it('package.json takes over when describe yields no version', () => {
+    // The bare-sha `--always` fallback (shallow CI checkouts without tags):
+    // a sha is not a version, so the built tree's package.json names it.
+    expect(parseBuildInfo('91e09ad\n', '91e09adf6e568b1d41e9256c25e69657543432cb\n', '1.1.6')).toEqual({
+      version: 'v1.1.6',
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+    // Blank describe with a readable package: same takeover.
+    expect(parseBuildInfo('   \n', '', '1.1.6')).toEqual({ version: 'v1.1.6', commit: null })
+    // And without a package version the old null-version honesty holds.
+    expect(parseBuildInfo('91e09ad\n', '91e09adf6e568b1d41e9256c25e69657543432cb\n', null)).toEqual({
+      version: null,
+      commit: '91e09adf6e568b1d41e9256c25e69657543432cb',
+    })
+  })
+
+  it('a malformed package version keeps the tag grammar', () => {
+    expect(parseBuildInfo('v1.1.6\n', 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7\n', 'not-semver')).toEqual({
+      version: 'v1.1.6',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+  })
+
+  it('stampedVersion compares semver numerically, not lexically', () => {
+    expect(stampedVersion('1.1.10', 'v1.1.9')).toBe('v1.1.10')
+    expect(stampedVersion('1.2.0', 'v1.1.9')).toBe('v1.2.0')
+    expect(stampedVersion('1.1.2', 'v1.1.10')).toBe('v1.1.10')
+    // Equality keeps the tag text (no `-dirty` invented on clean trees).
+    expect(stampedVersion('1.1.9', 'v1.1.9')).toBe('v1.1.9')
+    expect(stampedVersion('1.1.9', 'v1.1.9-dirty')).toBe('v1.1.9-dirty')
+  })
+
+  it('bakes a __GRITOS_BUILD_INFO__ define of exactly the BuildInfo shape', () => {
+    // The runtime reader (src/lib/buildInfo.ts) keys on this define; this
+    // test runs inside the repo checkout, where git is available by
+    // construction (the suite imports this very config from the tree), so
+    // both facts must be determinable here — nulls would mean the git
+    // plumbing broke.
+    const baked = config.define?.['__GRITOS_BUILD_INFO__']
+    expect(baked, 'the stamp define must exist on the exported config').toBeTypeOf('string')
+    const info = JSON.parse(baked as string) as BuildInfo
+    expect(info.version, 'git describe must yield a version in the repo checkout').toMatch(/^v\d/)
+    expect(info.commit, 'git rev-parse must yield the full sha in the repo checkout').toMatch(
+      /^[0-9a-f]{40}$/,
+    )
+  })
+})
+
+/**
+ * Issue #392 (task 2) — the jsqr lazy-load pin. Task 1 put the ~250 KB QR
+ * decoder behind the app's ONE dynamic import (`lib/qrScan.ts`, the single
+ * CSP allow-list entry above), so BarcodeDetector browsers never download
+ * it and everyone else code-splits it into its own chunk. A static import
+ * anywhere would silently undo both properties: the decoder would ride the
+ * initial bundle again and the CSP audit's reviewed exception would no
+ * longer describe reality. Source-level scan (the same mold as the CSP
+ * audit above): no file in src/ may reference the `jsqr` module specifier
+ * except qrScan's single dynamic `import('jsqr')`.
+ */
+describe('jsqr lazy-load pin (issue #392, task 2)', () => {
+  /** All src/ source files, walked once, with their read contents. */
+  async function readSourceTree(): Promise<Map<string, string>> {
+    const srcPath = decodeURIComponent(new URL('../src/', import.meta.url).pathname).replace(
+      /\/$/,
+      '',
+    )
+    const files = (await readdir(srcPath, { recursive: true, withFileTypes: true })).filter(
+      (entry) => entry.isFile() && /\.(ts|tsx|css)$/.test(entry.name),
+    )
+    expect(files.length, 'the scan must have walked the real source tree').toBeGreaterThan(20)
+    const sources = new Map<string, string>()
+    for (const entry of files) {
+      const parent = entry.parentPath.slice(srcPath.length + 1)
+      const relative = parent === '' ? entry.name : `${parent}/${entry.name}`
+      sources.set(relative, await readFile(`${srcPath}/${relative}`, 'utf8'))
+    }
+    return sources
+  }
+
+  it('keeps the CSP dynamic-import allow-list single-entry: only lib/qrScan.ts', () => {
+    expect(dynamicImportAllowlist.size, 'a second entry needs its own CSP review (see above)').toBe(
+      1,
+    )
+    expect(dynamicImportAllowlist.has('lib/qrScan.ts')).toBe(true)
+  })
+
+  it('references the jsqr module ONLY through the one dynamic import in lib/qrScan.ts', async () => {
+    const sources = await readSourceTree()
+    // A STATIC module import in any form — `from 'jsqr'` (named/re-export)
+    // or a side-effect `import 'jsqr'` — would pull the decoder into the
+    // importing chunk at build time.
+    const staticImport = /\bfrom\s+['"]jsqr['"]|\bimport\s+['"]jsqr['"]/
+    // A dynamic import call anywhere: the paren form qrScan's loader uses
+    // (its `typeof import('jsqr')` type reading matches too, and lives in
+    // the same file — data strings like the license catalog's
+    // `name: 'jsqr'` never match either shape).
+    const dynamicForm = /import\s*\(\s*['"]jsqr['"]\s*\)/
+    const staticHits: string[] = []
+    const dynamicFiles: string[] = []
+    for (const [relative, source] of sources) {
+      if (staticImport.test(source)) staticHits.push(relative)
+      if (dynamicForm.test(source)) dynamicFiles.push(relative)
+    }
+    expect(
+      staticHits,
+      'jsqr must never be statically imported (the lazy chunk would ride the bundle)',
+    ).toEqual([])
+    expect(
+      dynamicFiles,
+      'the dynamic jsqr load path stays in exactly one file (issue #392, task 1)',
+    ).toEqual(['lib/qrScan.ts'])
+    // And qrScan carries exactly ONE runtime dynamic import — the cached
+    // lazy loader, not per-call re-imports. (The `typeof import('jsqr')`
+    // type annotation quotes the specifier too, but it is erased at compile
+    // time and loads nothing; the awaited call is what ships.)
+    const qrScan = sources.get('lib/qrScan.ts') ?? ''
+    expect(
+      [...qrScan.matchAll(/\bawait\s+import\s*\(\s*['"]jsqr['"]\s*\)/g)],
+      'the runtime lazy load stays a single call site',
+    ).toHaveLength(1)
+  })
 })

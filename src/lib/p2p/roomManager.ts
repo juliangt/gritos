@@ -17,6 +17,7 @@ import { deriveDmSessionKey } from './dmTransport'
 import {
   INITIAL_APP_STATE,
   useAppStore,
+  type DmChannel,
   type Message,
   type Peer,
   type RoomStatus,
@@ -42,7 +43,9 @@ import {
   parseHistBatch,
   parseHistReq,
   parsePresenceCaps,
+  parsePresenceMode,
   parseReact,
+  parseTopic,
   reactSeenKey,
   shouldProcess,
   validateReceipt,
@@ -57,6 +60,8 @@ import {
   type ReactEmoji,
   type ReactPayload,
   type ReceiptPayload,
+  type RoomModeMarker,
+  type TopicPayload,
   type TypingPayload,
 } from './protocol'
 import {
@@ -95,6 +100,7 @@ import {
 import {
   CALL_INVITE_RATE_CAP,
   CALL_Q_RATE_CAP,
+  CALL_SCREEN_MAX_BITRATE,
   CALL_TIERS,
   RATE_WINDOW_MS,
   RING_TIMEOUT_MS,
@@ -662,6 +668,8 @@ interface RoomActions {
   chat: MessageAction<Envelope>
   dm: MessageAction<Envelope>
   typing: MessageAction<TypingPayload>
+  /** Issue #389 — the session-only room topic broadcast; `null` clears. */
+  topic: MessageAction<TopicPayload>
   receipt: MessageAction<ReceiptPayload>
   /** Issue #98 — emoji reactions; broadcast, or directed via payload.to. */
   react: MessageAction<ReactPayload>
@@ -730,6 +738,29 @@ interface RoomInternals extends RoomConnection {
    * derived `roomKey` promise below).
    */
   readonly sealedPassphrase?: string
+  /**
+   * Issue #386 (task 3, GAP A) — the derivation BRANCH this connection
+   * joined with ('sealed' | 'password' | 'public'), fixed in doJoinRoom at
+   * the same place the roomId is derived: 'sealed' for a sealed join,
+   * 'password' when a positional password was present, 'public' otherwise.
+   * The local half of the per-swarm presence marker (`rm`): every presence
+   * send of this connection states it, and every received marker is judged
+   * against it. Memory-only, like `password`/`sealedPassphrase`; a rejoin
+   * re-derives it with the branch's own inputs.
+   */
+  readonly modeBranch: RoomModeMarker
+  /**
+   * Issue #386 (task 3, GAP A) — peers whose `presence` announce stated a
+   * VALID marker that differs from this connection's `modeBranch`: a
+   * different derivation branch dialing into one swarm (the convergence
+   * GAP A exists to catch). Nothing they send is processed for the
+   * connection's lifetime — the strictest mute: no announce-grace, no
+   * un-ignore (the decision came from a VALIDATED announce, §7.3). The
+   * transport mesh cannot kick a peer, so the ignore is app-layer only; a
+   * reconnect/rejoin of the swarm creates a fresh connection (and a fresh
+   * set), which is the honest lifetime.
+   */
+  readonly ignoredPeers: Set<string>
   /**
    * M4 (§9.3) — derived AES-GCM room key for password rooms, held as a
    * session-memory promise only: never persisted, never in the store.
@@ -1779,17 +1810,32 @@ export function setNickname(nickname: string): void {
  * (spec §7.1) — the announce carries the coarse `caps` capability field (the
  * exact PROTOCOL_VERSION/DM_PROTOCOL_VERSION pair this build runs); strictly
  * ADDITIVE: pre-#298 receivers ignore the unknown field, so their behavior is
- * byte-identical.
+ * byte-identical. Issue #386 (task 3) — the payload is built PER CONNECTION,
+ * each carrying that swarm's `rm` mode marker: the marker states the
+ * derivation branch of the swarm it is sent ON (a marker of one swarm would
+ * be a lie on another), so cloning per connection is the honest wire truth.
+ * `caps` rides on every payload unchanged.
+ *
+ * Issue #405 (task 3) — the caps carry the additive `dmGate` bit while the
+ * contacts-only gate is armed (`dmPolicy === 'contacts'`): "my cold room DMs
+ * drop unless you are my contact". The room swarm is where the gate bites
+ * (the task-2 receive gate is room-backed by construction), so the bit
+ * announces HERE and not on the signal swarm's whoami. The 'everyone'
+ * default omits the key entirely — the wire-cheapest honest form; the policy
+ * is snapshotted once per broadcast so every connection states the same
+ * claim.
  */
 export function broadcastPresence(): void {
   const identity = sessionIdentity
   if (identity === null) return
-  const payload: PresencePayload = {
-    nick: identity.identity.nickname,
-    fp: identity.identity.fingerprint,
-    caps: buildPresenceCaps(),
-  }
+  const dmGate = useSettingsStore.getState().settings.dmPolicy === 'contacts'
   for (const connection of connections.values()) {
+    const payload: PresencePayload = {
+      nick: identity.identity.nickname,
+      fp: identity.identity.fingerprint,
+      caps: buildPresenceCaps(dmGate),
+      rm: connection.modeBranch,
+    }
     safeSend(connection.actions.presence, payload)
   }
 }
@@ -1955,6 +2001,13 @@ function shareableFeedEnvelopes(roomId: string, limit: number): Envelope[] {
     enc: false,
     iv: null,
     body: message.text,
+    // Issue #388 (task 4) — the reply fields ride the replay too: the stored
+    // rows carry them (the receive mirror above and the own echo), so a
+    // joiner recovering the row recovers its quote header. Pass-through of
+    // already-stored values; parseEnvelope re-validates on the far side.
+    ...(message.replyTo !== undefined ? { replyTo: message.replyTo } : {}),
+    ...(message.replyExcerpt !== undefined ? { replyExcerpt: message.replyExcerpt } : {}),
+    ...(message.replyAuthor !== undefined ? { replyAuthor: message.replyAuthor } : {}),
   }))
 }
 
@@ -2086,6 +2139,7 @@ function buildRecoveredRow(
   text: string,
   encrypted: boolean,
   expiresAt: number | undefined,
+  sealed: boolean,
 ): Message {
   return {
     id: envelope.id,
@@ -2098,7 +2152,16 @@ function buildRecoveredRow(
     status: 'delivered',
     kind: 'user',
     recovered: true,
+    // Issue #405 (task 4) — a recovered row badges exactly like its live
+    // sibling: successfully opened from ciphertext in a keyed room (the
+    // caller's modeBranch decision). Placeholders never carry the flag.
+    ...(sealed ? { sealed: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 (task 4) — the same receive mirror as the live chat path:
+    // a recovered reply keeps its quote header (absent → absent).
+    ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+    ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+    ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
   }
 }
 
@@ -2213,7 +2276,17 @@ function appendRecoveredRow(
     .getState()
     .appendRecoveredMessage(
       connection.roomId,
-      buildRecoveredRow(connection.roomId, envelope, text, encrypted, expiresAt),
+      buildRecoveredRow(
+        connection.roomId,
+        envelope,
+        text,
+        encrypted,
+        expiresAt,
+        // Issue #405 (task 4) — the same append-time mode decision as the
+        // live chat path: opened-from-ciphertext rows in keyed rooms seal,
+        // public rooms and placeholders never do.
+        encrypted === false && connection.modeBranch !== 'public',
+      ),
     )
 }
 
@@ -2426,6 +2499,11 @@ async function doJoinRoom(
   roomKey?.catch((error: unknown) => {
     console.error('[gritos] room key derivation failed:', error)
   })
+  // Issue #386 (task 3) — the derivation branch of THIS join, decided where
+  // the roomId itself was derived above: the branch and the swarm id can
+  // never disagree.
+  const modeBranch: RoomModeMarker =
+    sealed !== null ? 'sealed' : password !== undefined ? 'password' : 'public'
   const connection = createConnection({
     roomId,
     name: normalized,
@@ -2436,6 +2514,7 @@ async function doJoinRoom(
     // `Room.sealed`, and the wrong-passphrase UX is placeholders + hint,
     // never the password recovery form).
     hasPassword: password !== undefined,
+    modeBranch,
     selfPeerId: selfInfo.peerId,
     roomKey,
     status: 'searching',
@@ -2461,6 +2540,10 @@ async function doJoinRoom(
     expiredCount: 0,
     recoveredCount: 0,
     historyAskDismissed: false,
+    // Issue #386 (task 3) — the convergence latch starts false on every
+    // fresh record: a leave/rejoin resets it with the record itself, so a
+    // later mismatch re-latches and the banner re-announces.
+    modeMismatch: false,
   })
 
   // Issue #31 — a password room's name stays session-only: never recorded
@@ -2971,8 +3054,24 @@ function safeSend<T>(
 export interface UnackedEntry {
   /** The wire envelope; null while the entry is still a queued DM. */
   envelope: Envelope | null
-  /** Queued-DM plaintext (decision (a)); null once the envelope exists. */
-  readonly pending: { readonly text: string; readonly id: string; readonly ttl?: number; readonly nick: string } | null
+  /**
+   * Queued-DM plaintext (decision (a)); null once the envelope exists. The
+   * reply fields ride along (issue #388, task 4): the eventual flush builds
+   * the envelope FROM the pending, so a queued reply keeps its quote header
+   * on the wire (the pendingChats parity — task 3 pinned the same for
+   * parked room chats).
+   */
+  readonly pending:
+    | {
+        readonly text: string
+        readonly id: string
+        readonly ttl?: number
+        readonly nick: string
+        readonly replyTo?: string
+        readonly replyExcerpt?: string
+        readonly replyAuthor?: string
+      }
+    | null
   firstSentAt: number
   attempts: number
   /**
@@ -3223,6 +3322,12 @@ function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternal
         body: '',
         v: DM_PROTOCOL_VERSION,
         ...(pending.ttl !== undefined ? { ttl: pending.ttl } : {}),
+        // Issue #388 (task 4) — the queued reply's fields ride the flush:
+        // the envelope is built FROM the pending, so the quote header the
+        // echo row carried is what goes out (parseEnvelope re-validates).
+        ...(pending.replyTo !== undefined ? { replyTo: pending.replyTo } : {}),
+        ...(pending.replyExcerpt !== undefined ? { replyExcerpt: pending.replyExcerpt } : {}),
+        ...(pending.replyAuthor !== undefined ? { replyAuthor: pending.replyAuthor } : {}),
       })
       envelope.id = pending.id
       try {
@@ -3384,12 +3489,19 @@ export function unackedCountsForTests(): { chats: number; dms: number } {
  * unknown fields, so their copy renders as plain text — an accepted
  * asymmetry of the no-protocol-change rendering convention (see
  * Message.isAction).
+ *
+ * Issue #388 (task 1 seam) — `opts.replyTo`/`opts.replyExcerpt`/
+ * `opts.replyAuthor` stamp the reply fields onto the outgoing envelope and
+ * are mirrored into the local echo row, so a reply quotes the original on
+ * every peer AND locally. Deliberately pass-through, like `ttl` and `v`:
+ * the receiving parser is the single gate, and when the fields are absent
+ * the wire form stays byte-identical to pre-reply builds (no keys).
  */
 export function sendChat(
   roomId: string,
   text: string,
   ttl?: number,
-  opts?: { isAction?: boolean },
+  opts?: { isAction?: boolean; replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
 ): Envelope | null {
   const connection = connections.get(roomId)
   const identity = sessionIdentity
@@ -3401,6 +3513,9 @@ export function sendChat(
     kind: 'chat',
     body: text.slice(0, MAX_PLAINTEXT_LENGTH),
     ...(ttl !== undefined ? { ttl } : {}),
+    ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+    ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+    ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
   })
 
   // Issue #301 (task 3) — isAction envelopes never resend (the issue's
@@ -3470,11 +3585,28 @@ export function sendChat(
     authorNick: envelope.nick,
     text: envelope.body,
     ts: envelope.ts,
+    // Kept EXACTLY as it always was (issue #405): the echo's `encrypted` is
+    // false in every room — the failed-decrypt placeholder semantics live on
+    // the receive path alone. The honest "this row's content was sealed" fact
+    // rides the additive `sealed` display flag below, stamped in the same
+    // keyed contexts the receive path stamps it (fixing the issue-noted echo
+    // inconsistency WITHOUT touching `encrypted`).
     encrypted: false,
     status: 'sent',
+    // Issue #405 (task 4) — the echo parity: our own row in a keyed room
+    // (password or sealed, the same join-time `modeBranch` the receive path
+    // reads) was sealed for the wire, so it badges like a received row.
+    // Public-room echoes stay unmarked.
+    ...(connection.modeBranch !== 'public' ? { sealed: true } : {}),
     ...(queued ? { queued: true } : {}),
     ...(opts?.isAction === true ? { isAction: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 — the echo mirrors the reply fields so the author's own
+    // row renders the same quote header the peers see. Unlike isAction
+    // (local-only by design), these ride the envelope too — see above.
+    ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+    ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+    ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
   })
   return envelope
 }
@@ -3493,6 +3625,22 @@ export function sendTyping(roomId: string, on: boolean): void {
   const connection = connections.get(roomId)
   if (connection === undefined) return
   safeSend(connection.actions.typing, { on } satisfies TypingPayload)
+}
+
+/**
+ * Issue #389 (task 3) — the /topic command's outgoing half: broadcasts one
+ * `topic` payload to the room's swarm (`null` clears), riding the same
+ * fire-and-forget safeSend discipline as `sendTyping` — a topic, like a
+ * typing flag, is a best-effort scalar (last write wins, no resend engine,
+ * no receipt) and an unknown roomId is a silent no-op, never an error. The
+ * LOCAL fold is NOT here: the executor's store write keeps the author's
+ * header immediate and makes the local-set → broadcast ordering visible in
+ * one place.
+ */
+export function sendRoomTopic(roomId: string, topic: string | null): void {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return
+  safeSend(connection.actions.topic, { topic } satisfies TopicPayload)
 }
 
 // ---------------------------------------------------------------------------
@@ -3530,7 +3678,9 @@ function emitDmReceived(peerId: string, nick: string, text: string): void {
  * state so the UI can show an explicit hint instead of losing messages
  * silently. A DISCONNECTED peer derives nothing (the announce and the
  * ephemeral key die with it): its state clears to `compatible` — the
- * RF-04 disconnected state owns the warning until it rejoins.
+ * RF-04 disconnected state owns the warning until it rejoins. Issue #405
+ * (task 3) — the same pass mirrors the announce's `dmGate` bit into the
+ * channel (`setDmGate`), cleared on disconnect with the same discipline.
  */
 function refreshDmAvailability(): void {
   const state = useAppStore.getState()
@@ -3552,11 +3702,20 @@ function refreshDmAvailability(): void {
           DM_PROTOCOL_VERSION,
         )
       : 'compatible'
+    // Issue #405 (task 3) — the dmGate announce mirror rides the SAME
+    // recompute: true only while the peer's latest room presence announce
+    // carried the contacts-only bit, cleared on disconnect (the announce
+    // dies with the peer, exactly like the compat signal above — a stale
+    // claim must not outlive its announce). The composer's cold-target
+    // block reads this mirror; the guard keeps the store untouched on
+    // no-transition recomputes.
+    const dmGate = available && peerCapsOf(peerId)?.dmGate === true
     // Guarded writes, as before: only real transitions touch the store.
     const flipped = available !== channel.available
     if (flipped) state.setDmAvailable(peerId, available)
     const compatEntered = compat === 'compatible' && channel.compat !== 'compatible'
     if (compat !== channel.compat) state.setDmCompat(peerId, compat)
+    if ((channel.dmGate ?? false) !== dmGate) state.setDmGate(peerId, dmGate)
     // Issue #301 (task 3) — trigger (c), ONE pass per re-reachability: the
     // false→true availability flip (a peer came back) or the compat
     // transition INTO `compatible` (a rejoining peer's announce material —
@@ -3741,8 +3900,20 @@ export function roomDmTransport(peerId: string): DmTransport | null {
  * format-incompatible peers keep the plain refusal: their channel is
  * blocked by build, not by reachability, and no flip will ever carry the
  * message.
+ *
+ * Issue #388 (task 4) — the optional `opts.replyTo`/`opts.replyExcerpt`/
+ * `opts.replyAuthor` stamp the v4 envelope header (sealDmEnvelope's field
+ * pass-through, the ttl mold) and mirror into BOTH echo rows — the queued
+ * one and the sent one — so the author's copy renders the quote the
+ * recipient renders; the queued pending carries the fields so the flip-time
+ * flush stamps them too. Absent fields keep the wire form byte-identical.
  */
-export async function sendDm(peerId: string, text: string, ttl?: number): Promise<Envelope | null> {
+export async function sendDm(
+  peerId: string,
+  text: string,
+  ttl?: number,
+  opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+): Promise<Envelope | null> {
   const identity = sessionIdentity
   const state = useAppStore.getState()
   const channel = state.dms[peerId]
@@ -3771,9 +3942,26 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
       status: 'sent',
       queued: true,
       kind: 'user',
+      // Issue #405 (task 4) — DM echoes badge like their received siblings:
+      // the queued echo's content rides the same seal once the flush runs.
+      sealed: true,
       ...(ttl !== undefined ? { expiresAt: expiresAtFor(ttl, Date.now()) } : {}),
+      // Issue #388 (task 4) — the queued echo mirrors the reply fields (the
+      // task 3 queued-park parity), and the pending below carries them so
+      // the flip-time flush stamps the eventual wire envelope too.
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     })
-    trackQueuedDm(peerId, { text, id, nick: identity.identity.nickname, ...(ttl !== undefined ? { ttl } : {}) })
+    trackQueuedDm(peerId, {
+      text,
+      id,
+      nick: identity.identity.nickname,
+      ...(ttl !== undefined ? { ttl } : {}),
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
+    })
     return null
   }
 
@@ -3794,6 +3982,9 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
         nick: identity.identity.nickname,
         to: transport.peerId,
         ...(ttl !== undefined ? { ttl } : {}),
+        ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+        ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+        ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
       },
       text,
     )
@@ -3817,7 +4008,16 @@ export async function sendDm(peerId: string, text: string, ttl?: number): Promis
       encrypted: false,
       status: 'sent',
       kind: 'user',
+      // Issue #405 (task 4) — the sent echo stamps the sealed marker like the
+      // receive mirror (the same all-DMs rule).
+      sealed: true,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
+      // Issue #388 (task 4) — the sent echo mirrors the reply fields (the
+      // sendChat echo mold): the author's row renders the same quote the
+      // recipient's receive mirror lands.
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     })
     return envelope
   } catch {
@@ -4395,6 +4595,11 @@ function createConnection(init: {
   sealedPassphrase?: string
   hasPassword: boolean
   /**
+   * Issue #386 (task 3) — the derivation branch of THIS join (§9.3/§9.4),
+   * decided in doJoinRoom where the roomId is derived.
+   */
+  modeBranch: RoomModeMarker
+  /**
    * Issue #142 — the local peerId resolved in doJoinRoom. Issue #154
    * correction: one endpoint identity per page load — this is the shared
    * page-load value, not a per-connection identity.
@@ -4418,6 +4623,16 @@ function createConnection(init: {
     chat: shim('chat', trysteroRoom.makeAction<Envelope>('chat')),
     dm: shim('dm', trysteroRoom.makeAction<Envelope>('dm')),
     typing: shim('typing', trysteroRoom.makeAction<TypingPayload>('typing')),
+    // Issue #389 — the session-only room topic registers as its own NAMED
+    // action (right after its cosmetic sibling `typing`), riding the same
+    // mixed-build tolerance analyzed in the spike comment above: actions
+    // route BY NAME, so registering one more action shifts nothing for an
+    // old peer — a pre-#389 build never registers the name, parks the
+    // reassembled payload without firing a handler (silent degradation) and
+    // keeps its own actions routing untouched. NO version bump: the Envelope
+    // contract is untouched (unknown extra fields ignored; only `v` is
+    // discriminating), and the action name itself is the additive signal.
+    topic: shim('topic', trysteroRoom.makeAction<TopicPayload>('topic')),
     receipt: shim('receipt', trysteroRoom.makeAction<ReceiptPayload>('receipt')),
     // Issue #98 phase 1 — SPIKE RESULT (mixed-build tolerance), by source
     // analysis of the installed @trystero-p2p/core 0.25.4
@@ -4566,6 +4781,8 @@ function createConnection(init: {
     password: init.password,
     sealedPassphrase: init.sealedPassphrase,
     hasPassword: init.hasPassword,
+    modeBranch: init.modeBranch,
+    ignoredPeers: new Set<string>(),
     selfPeerId: init.selfPeerId,
     roomKey: init.roomKey,
     sendChain: Promise.resolve(),
@@ -4637,7 +4854,28 @@ function createConnection(init: {
   registerFileHost(fileHost)
 
   actions.presence.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — an ignored peer stays ignored: nothing they send
+    // is processed, presence included (a re-announce with a matching marker
+    // never lifts the ignore — the decision came from a validated announce).
+    if (isIgnored(connection, peerId)) return
     if (typeof payload?.nick !== 'string' || typeof payload?.fp !== 'string') {
+      return
+    }
+    // Issue #386 (task 3, GAP A) — the room-mode marker gate, FIRST (the
+    // `caps` gate below is the other drop-whole gate; both run before any
+    // state). Tri-state per parsePresenceMode: absent = a pre-marker build,
+    // today's behavior verbatim (mixed-build rule); null = present but
+    // invalid — a protocol violation, not a mode signal — so the ENTIRE
+    // presence is dropped (no nick update, no join line, no state) and the
+    // peer is NOT ignored, exactly like the `caps === null` branch; a valid
+    // marker is compared against THIS connection's derivation branch, and a
+    // MISMATCH is the convergence signal: the peer is ignored for the
+    // connection's lifetime (§7.3 silence for this announce, the store
+    // cleaned up like a leave) and the one-shot convergence hint latches.
+    const marker = parsePresenceMode(payload)
+    if (marker === null) return
+    if (marker !== undefined && marker !== connection.modeBranch) {
+      ignoreRoomPeer(connection, peerId)
       return
     }
     // Issue #298 (spec §7.1/§7.3) — the optional `caps` announce rides the
@@ -4710,6 +4948,8 @@ function createConnection(init: {
   })
 
   actions.keys.onMessage((data, { peerId }) => {
+    // Issue #386 (task 3) — an ignored peer stores no key material (§7.3).
+    if (isIgnored(connection, peerId)) return
     // Trystero delivers binary payloads as ArrayBuffers (or TypedArrays).
     const bytes =
       data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : null
@@ -4755,6 +4995,8 @@ function createConnection(init: {
   })
 
   actions.ephkeys.onMessage((data, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no ephemeral material either.
+    if (isIgnored(connection, peerId)) return
     // Issue #93 (spec §12.1) — the session-ephemeral announce follows the
     // exact binary discipline of `keys`: Trystero delivers binary payloads
     // as ArrayBuffers (or TypedArrays), the transport cap applies, and only
@@ -4784,14 +5026,20 @@ function createConnection(init: {
   })
 
   actions.chat.onMessage((data, context) => {
+    // Issue #386 (task 3) — ignored peer: content drops before any parsing.
+    if (isIgnored(connection, context.peerId)) return
     handleChatEnvelope(connection, data, context.peerId)
   })
 
   actions.dm.onMessage((data, context) => {
+    // Issue #386 (task 3) — ignored peer: content drops before any parsing.
+    if (isIgnored(connection, context.peerId)) return
     handleDmEnvelope(connection, data, context.peerId)
   })
 
   actions.typing.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: metadata never lands either.
+    if (isIgnored(connection, peerId)) return
     if (typeof payload?.on !== 'boolean') return
     // Issue #95 — a muted peer's typing flags (room and dm) never land.
     if (isMuted(connection, peerId)) return
@@ -4809,7 +5057,18 @@ function createConnection(init: {
     }
   })
 
+  // Issue #389 — the topic receive path folds straight into the store (the
+  // minimal `setRoomTopic` action added in this task so the wire path is
+  // testable end-to-end; task 2 builds the header render on top).
+  actions.topic.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — an ignored peer sets no topic either.
+    if (isIgnored(connection, peerId)) return
+    handleTopicPayload(connection, payload, peerId)
+  })
+
   actions.receipt.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no receipt effects.
+    if (isIgnored(connection, peerId)) return
     if (!validateReceipt(payload)) return
     useAppStore.getState().markMessagesDelivered(connection.roomId, payload.ids)
     // M3 — DM messages of the same author flip to ✓✓ too (RF-04).
@@ -4822,15 +5081,21 @@ function createConnection(init: {
   // Issue #98 — reactions never touch the store in phase 1: the validated
   // payload goes through the onReact seam only (phase 2 subscribes to it).
   actions.react.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: cosmetic traffic drops too.
+    if (isIgnored(connection, peerId)) return
     handleReactPayload(connection, payload, peerId)
   })
   // Issue #102 — history gossip never touches the store in phase 1 either:
   // validated traffic goes through the onHistRequest/onRecovered seams only
   // (phase 2 consent + state subscribe there).
   actions['hist-req'].onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no gossip ask is answered.
+    if (isIgnored(connection, peerId)) return
     handleHistRequest(connection, payload, peerId)
   })
   actions.hist.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no gossip batch is ingested.
+    if (isIgnored(connection, peerId)) return
     handleHistBatch(connection, payload, peerId)
   })
   // Issue #103 (spec §12.4) — the five file actions share ONE pre-parse
@@ -4839,22 +5104,28 @@ function createConnection(init: {
   // Everything after the gate (validation, caps, credit window, framing,
   // the state machine) lives in the engine.
   actions['file-meta'].onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer, same door as the mute gate below.
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileMeta(fileHost, payload, peerId)
   })
   actions['file-chunk'].onMessage((data, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileChunk(fileHost, data, peerId)
   })
   actions['file-ack'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileAck(fileHost, payload, peerId)
   })
   actions['file-end'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileEnd(fileHost, payload, peerId)
   })
   actions['file-abort'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleFileAbort(fileHost, payload, peerId)
   })
@@ -4865,22 +5136,28 @@ function createConnection(init: {
   // stroke-log reducer, the catch-up answering) lives in the board engine
   // handlers above, driven by lib/p2p/board.ts's pure half.
   actions.draw.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer, same door as the mute gate below.
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawStroke(connection, payload, peerId)
   })
   actions['draw-req'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawRequest(connection, payload, peerId)
   })
   actions['draw-log'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawLog(connection, payload, peerId)
   })
   actions['draw-undo'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawUndoOp(connection, payload, peerId)
   })
   actions['draw-clear'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     if (isMuted(connection, peerId)) return
     handleDrawClearOp(connection, payload, peerId)
   })
@@ -4892,29 +5169,41 @@ function createConnection(init: {
   // session state machine, the media lifecycle and the quality ladder) lives
   // in the call engine handlers below, driven by lib/p2p/call.ts's pure half.
   actions['call-invite'].onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: the whole call family drops (an
+    // invite from them can never ring, an accept/hangup never lands).
+    if (isIgnored(connection, peerId)) return
     handleCallInvite(connection, payload, peerId)
   })
   actions['call-accept'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallAccept(connection, payload, peerId)
   })
   actions['call-decline'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallDecline(connection, payload, peerId)
   })
   actions['call-cancel'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallCancel(connection, payload, peerId)
   })
   actions['call-hangup'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallHangup(connection, payload, peerId)
   })
   actions['call-q'].onMessage((payload, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
     handleCallQuality(connection, payload, peerId)
   })
   actions.ping.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: no pong answer, no RTT signal.
+    if (isIgnored(connection, peerId)) return
     if (typeof payload?.t !== 'number' || !Number.isFinite(payload.t)) return
     safeSend(connection.actions.pong, { t: payload.t } satisfies PongPayload, { target: peerId })
   })
 
   actions.pong.onMessage((payload, { peerId }) => {
+    // Issue #386 (task 3) — ignored peer: their pongs feed no RTT sample.
+    if (isIgnored(connection, peerId)) return
     if (typeof payload?.t !== 'number' || !Number.isFinite(payload.t)) return
     for (const listener of pongListeners) {
       listener(connection.roomId, peerId, payload.t)
@@ -5035,12 +5324,20 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   if (identity !== null) {
     // Issue #298 — the directed presence burst carries the `caps` announce
     // like every other presence send (additive; pre-#298 joiners ignore it).
+    // Issue #386 (task 3) — it carries the swarm's `rm` mode marker too,
+    // the same per-swarm truth broadcastPresence states.
+    // Issue #405 (task 3) — the caps carry the `dmGate` bit under the
+    // contacts-only policy, exactly like broadcastPresence (the room swarm
+    // is where the gate bites); 'everyone' omits the key.
     safeSend(
       connection.actions.presence,
       {
         nick: identity.identity.nickname,
         fp: identity.identity.fingerprint,
-        caps: buildPresenceCaps(),
+        caps: buildPresenceCaps(
+          useSettingsStore.getState().settings.dmPolicy === 'contacts',
+        ),
+        rm: connection.modeBranch,
       },
       { target: peerId },
     )
@@ -5064,6 +5361,45 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   useAppStore.getState().addPeer(connection.roomId, peer)
   // M3 — the peer is (back) in a shared room: DM channels may go available.
   refreshDmAvailability()
+}
+
+/**
+ * Issue #386 (task 3) — true when `peerId` was ignored by the room-mode
+ * convergence gate (a VALID presence announce stating a different derivation
+ * branch than this connection's). Unlike mute there is no fail-open announce
+ * grace and no un-ignore: the decision was made from validated input, so
+ * every handler treats the peer as absent for the connection's lifetime.
+ */
+function isIgnored(connection: RoomInternals, peerId: string): boolean {
+  return connection.ignoredPeers.has(peerId)
+}
+
+/**
+ * Issue #386 (task 3, GAP A) — the convergence reaction: latches `peerId`
+ * into the connection's ignore set and runs the store cleanup mirroring
+ * `handlePeerLeave`'s writes (peer entry, room typing, DM typing, DM
+ * availability) PLUS the same per-peer memory cleanup, so no stale key
+ * material keeps a DM channel honest-looking for a peer this build refuses
+ * to talk to. Deliberately TRANSPORT-FREE: a mesh peer cannot be kicked, so
+ * the ignore is app-layer only — we stop processing, the sockets stay.
+ * Finishes by latching the memory-only `modeMismatch` convergence hint
+ * (idempotent; a one-way latch per room record — only a fresh join recreates
+ * the record without it). §7.3 silence for the triggering announce itself:
+ * no join line, no nick, no state from it.
+ */
+function ignoreRoomPeer(connection: RoomInternals, peerId: string): void {
+  connection.ignoredPeers.add(peerId)
+  connection.peerKeys.delete(peerId)
+  connection.peerKeyFps.delete(peerId)
+  connection.peerEphKeys.delete(peerId)
+  connection.peerEphFps.delete(peerId)
+  connection.peerCaps.delete(peerId)
+  connection.announcedPeers.delete(peerId)
+  useAppStore.getState().removePeer(connection.roomId, peerId)
+  useAppStore.getState().setTyping(connection.roomId, peerId, null)
+  useAppStore.getState().setDmTyping(peerId, null)
+  refreshDmAvailability()
+  useAppStore.getState().setRoomModeMismatch(connection.roomId, true)
 }
 
 function handlePeerLeave(connection: RoomInternals, peerId: string): void {
@@ -5185,7 +5521,26 @@ function appendRoomChat(
     encrypted,
     status: 'delivered',
     kind: 'user',
+    // Issue #405 (task 4) — the local-only sealed marker, decided HERE at
+    // append time by the room mode this connection joined with: `modeBranch`
+    // is the join-time twin of the store record's `sealed`/`hasPassword`
+    // markers (both derive from the same inputs inside doJoinRoom, so they
+    // cannot disagree), and it is already reachable on the connection this
+    // function receives — no threading needed. Every successfully-opened row
+    // in a keyed room (password or sealed) was ciphertext on the wire and
+    // rides `sealed: true`; public rooms stay unmarked (absence is the honest
+    // "not end-to-end encrypted" signal, AC4). The failed-decrypt placeholder
+    // (encrypted: true) never carries the flag — its rendering is frozen.
+    ...(encrypted === false && connection.modeBranch !== 'public' ? { sealed: true } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 (task 4) — the receive mirror: the parsed envelope's reply
+    // fields land on the receiver's row exactly as the sender's echo mirrors
+    // them (absent → absent, pass-through like ttl). The quote is decoration:
+    // a failed-seal placeholder append keeps whatever rode the header, and
+    // MessageItem's rendering gate keeps placeholders from showing it.
+    ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+    ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+    ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
   })
   // RF-09 — a received message mentioning the own nickname surfaces through
   // the mention seam (the notifications hook applies the hidden/settings/
@@ -5349,6 +5704,30 @@ function handleReactPayload(connection: RoomInternals, data: unknown, peerId: st
  */
 function consumeReactBudget(connection: RoomInternals, peerId: string): boolean {
   return consumeRollingBudget(connection.reactTimes, peerId, REACT_RATE_CAP, REACT_RATE_WINDOW_MS)
+}
+
+/**
+ * Issue #389 — receive path of one `topic` payload, following the TYPING
+ * precedent (not the react one). Receive discipline, documented: local mute
+ * gate first (issue #95 parity — a muted peer's topic never lands, the same
+ * policy as typing flags and reactions), then the pure `parseTopic`
+ * validation (violations dropped whole, silently — cosmetic class, no
+ * system lines). NO rate cap and NO replay dedup, deliberately: reactions
+ * carry REACT_RATE_CAP plus content-keyed dedup because they ACCUMULATE
+ * per-message state (counts, toggles) that replays can corrupt; a topic
+ * overwrites ONE scalar per room through the guarded, idempotent
+ * `setRoomTopic` write — a replayed or repeated identical payload is a
+ * state-reference-preserving no-op, and last-write-wins is already the
+ * documented semantic. The residual flood cost is one store set per
+ * DISTINCT value — the same class of exposure the uncapped typing action
+ * already accepts, and typing fires on every keystroke while a topic is a
+ * rare manual command.
+ */
+function handleTopicPayload(connection: RoomInternals, data: unknown, peerId: string): void {
+  if (isMuted(connection, peerId)) return
+  const payload = parseTopic(data)
+  if (payload === null) return
+  useAppStore.getState().setRoomTopic(connection.roomId, payload.topic)
 }
 
 /**
@@ -6053,10 +6432,158 @@ function appendSystemMessage(roomId: string, text: string): void {
   })
 }
 
+/**
+ * The `manual:` store-key prefix manualDmManager keys its `manualDms` slice
+ * (and its TOFU pins) with. The room path never imports that module (it
+ * imports THIS one), so the literal is restated here.
+ */
+const MANUAL_DM_KEY_PREFIX = 'manual:'
+
+/**
+ * Issue #405 (task 2) — the SESSION contact set the `contacts` DM policy
+ * gates with: a transport peerId counts as a contact when ANY of
+ *
+ *   a. an already-open DM channel with them exists in the store (any
+ *      backing): the room-backed slice keyed by the transport peerId
+ *      (`dms[peerId]` — replies inside conversations I opened always flow,
+ *      whether the channel exists because they wrote first under 'everyone'
+ *      or because I opened it myself), the signal-swarm slice keyed by
+ *      their keys-derived canonical fingerprint (`dms[<fp>]`, the `global`
+ *      channels), or the manual slice (`manualDms['manual:<fp>']` —
+ *      inherently consented, the SDP blobs were exchanged out-of-band);
+ *   b. their keys-derived fingerprint carries the out-of-band TOFU ✓
+ *      verification mark (audit G2) under ANY key the app pins that
+ *      identity under: the room transport peerId (the room `keys` handler's
+ *      pin), the canonical fingerprint (the signal swarm's pin) or the
+ *      `manual:` key (the manual flow's pin). `gritos:tofu` is the only
+ *      persisted slice consulted, so a verified peer keeps passing across
+ *      reloads;
+ *   c. they were knock-accepted this session (#105 consent). The accept
+ *      flow records consent by opening the signal-backed channel —
+ *      `openSignalChannel` → `ensureGlobalDmChannel` → `dms[<fp>]` on both
+ *      sides — so there is no separate accepted-knock set to read: branch
+ *      (c) IS the signal branch of (a).
+ *
+ * Identity discipline (the whole gate hangs on this): the sender is
+ * matched by its TRANSPORT peerId — the DTLS-authenticated endpoint id
+ * this receive path keys everything on — plus the KEYS-DERIVED identity
+ * fingerprint from the connection's `peerKeyFps` (the same crypto-trusted
+ * value the mute gate and the peer list render; still in DISPLAY form, so
+ * the fp-keyed slices compare against its canonical form). The envelope's
+ * `from`/`nick` are never consulted: a sealed DM claiming another peer's
+ * name must not buy the contact status of the peer it names.
+ *
+ * Session scope (D2 ephemerality, the documented limitation): the channels
+ * and the knock consent are memory-only and die on reload; only (b)'s
+ * verified marks persist. After a reload the gate blocks first messages
+ * again until a channel is re-established (or a knock re-accepted) — no
+ * new persistence is added here.
+ */
+function isSessionContact(connection: RoomInternals, peerId: string): boolean {
+  const state = useAppStore.getState()
+  // (a) the room-backed channel, keyed by the transport peerId (channels
+  // open by peerId on this path).
+  if (state.dms[peerId] !== undefined) return true
+  const fingerprint = connection.peerKeyFps.get(peerId)
+  // Without the announced identity key there is no fingerprint to match the
+  // fp-keyed slices with (and nothing decryptable either — the receive path
+  // discards the envelope right after the gates anyway).
+  if (fingerprint === undefined) return false
+  const canonical = canonicalFingerprint(fingerprint)
+  // (a) signal-swarm channels / (c) knock-accepted channels, keyed by the
+  // canonical fingerprint; (a) manual channels under the `manual:` key.
+  if (state.dms[canonical] !== undefined) return true
+  if (state.manualDms[`${MANUAL_DM_KEY_PREFIX}${canonical}`] !== undefined) return true
+  // (b) the TOFU verified mark under any of the app's pin keys for this
+  // identity (the pin must exist for the mark to; `isTofuVerified` reads
+  // exactly one flat record).
+  return (
+    isTofuVerified(peerId) ||
+    isTofuVerified(canonical) ||
+    isTofuVerified(`${MANUAL_DM_KEY_PREFIX}${canonical}`)
+  )
+}
+
+/**
+ * Issue #405 (task 3) — the SENDER-side sibling of `isSessionContact`, the
+ * composer's cold-target read: does THIS session show evidence that the
+ * contacts-only peer `peerId` accepts me? Pure over the passed store slices
+ * so a component can call it during render from its own reactive
+ * subscriptions (no getState() staleness, no re-render missed). Shared
+ * vocabulary with the receiver gate (the same slices, the same canonical
+ * fingerprint, the same `manual:` key), with two DELIBERATE narrowings that
+ * fall out of the sender's asymmetry — the question is not "is this peer MY
+ * contact" but "would THEIR gate pass ME", and only locally-visible facts
+ * that imply a channel exists on THEIR side count:
+ *
+ * - The fp-keyed slices stay the same two-way evidence: a signal-swarm
+ *   channel under the canonical fingerprint (`dms[<fp>]`) materializes on
+ *   BOTH sides (the knock-accept flow — the task-2 branch (c) — and the
+ *   signal receive path, whose sends materialize the sender's side), and a
+ *   manual channel (`manualDms['manual:<fp>']`) is mutual out-of-band SDP by
+ *   construction.
+ * - The room-backed branch (`dms[<transport peerId>]`) needs MORE than
+ *   existence: opening the DM view MATERIALIZES the channel locally
+ *   (`openDmChannel` → `syncDmTofuState` → `ensureDmChannel`, RF-04's
+ *   open/send/receive creation rule) without touching the target's store —
+ *   counting it would let the very act of typing into a cold view defeat the
+ *   block. The honest local evidence is a message the PEER authored landing
+ *   in the channel: their send path materialized their side before their
+ *   envelope ever reached me, so their gate passes my replies.
+ * - The TOFU branch drops out entirely: a verified mark is a ONE-SIDED act
+ *   (my ✓ on their fingerprint says nothing about their gate; their ✓ on
+ *   mine is invisible to me), so it can neither justify nor refute the
+ *   block. The honest ways out are the ones the composer's notice names:
+ *   their knock consent, an out-of-band verified exchange (which creates a
+ *   manual channel), or a room conversation they reply in.
+ *
+ * The residue is the conservative direction the block wants: every "yes"
+ * implies their-side consent, so the block never fires on a send that would
+ * have been accepted; the unavoidable false blocks (they silently opened my
+ * DM view, or verified me out-of-band, and never wrote) fail toward NOT
+ * sending — the exact spare-both-sides outcome the issue asks for.
+ */
+export function isDmGateSessionContact(
+  peerId: string,
+  canonicalFp: string | null,
+  dms: Record<string, DmChannel>,
+  manualDms: Record<string, DmChannel>,
+): boolean {
+  // The fp-keyed channels: existence alone is two-sided evidence (see above).
+  if (canonicalFp !== null) {
+    if (dms[canonicalFp] !== undefined) return true
+    if (manualDms[`${MANUAL_DM_KEY_PREFIX}${canonicalFp}`] !== undefined) return true
+  }
+  // The room-backed channel: peer-authored message evidence, never the mere
+  // existence my own open action may have created.
+  const channel = dms[peerId]
+  return (
+    channel !== undefined &&
+    channel.messages.some((message) => message.kind === 'user' && message.authorId !== 'self')
+  )
+}
+
 function handleDmEnvelope(connection: RoomInternals, data: unknown, transportPeerId: string): void {
   // Issue #95 — a muted sender is ignored before ANY work: no parse, no
   // dedup slot, no channel reconciliation, no decrypt (§7.3 silence).
   if (isMuted(connection, transportPeerId)) return
+  // Issue #405 (task 2) — the contacts-only acceptance gate, the mute
+  // gate's sibling at the same seam: with the 'contacts' policy a COLD
+  // room-backed DM from a non-contact is dropped whole and silently — no
+  // parse, no dedup slot, strictly before any channel materialization (a
+  // dropped stranger must never create a `dms` entry; §7.3 silence,
+  // mirroring the mute gate — the sender's honest signal is #298's "not
+  // confirmed" marker). ROOM-BACKED ONLY by construction: this function is
+  // reached from the room swarm's `dm` action alone — the signal-swarm and
+  // manual receive paths never enter here and stay untouched (consented by
+  // construction: knock consent and out-of-band SDP). The 'everyone'
+  // default takes the first branch and is a byte-identical no-op.
+  if (
+    useSettingsStore.getState().settings.dmPolicy === 'contacts' &&
+    !isSessionContact(connection, transportPeerId)
+  ) {
+    return
+  }
   const envelope = parseEnvelope(data)
   // Issue #138 (spec §9.2) — the parser only lets v3 dms through: a v1/v2
   // dm (old build) dies here, the accepted mixed-version degradation.
@@ -6170,7 +6697,17 @@ async function decryptDmEnvelope(
       encrypted: false,
       status: 'delivered',
       kind: 'user',
+      // Issue #405 (task 4) — every DM row's content was opened from the
+      // v3-sealed ciphertext (a plaintext DM cannot exist on the wire), so
+      // the receive mirror always stamps the local-only sealed marker.
+      sealed: true,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
+      // Issue #388 (task 4) — the DM receive mirror, the appendRoomChat
+      // spread verbatim: the parsed envelope's reply fields land on the
+      // recipient's row (absent → absent).
+      ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+      ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+      ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
     })
     refreshDmAvailability()
     // §6.4/§7.1 — the DM answers with the same debounced directed receipt
@@ -6447,6 +6984,30 @@ interface CallMediaHandles {
   remote: MediaStream | null
   /** The video sender of the bound peer connection, resolved once media establishes. */
   videoSender: RTCRtpSender | null
+  /**
+   * Issue #395 (task 1) — the live local screen-share stream, attached as its
+   * OWN second-tagged stream (metadata `kind: 'screen'`, same callId); null
+   * when not sharing (one screen share per call, v1). The camera stream and
+   * the screen stream never mix: the tier ladder's media application touches
+   * only `local`, so the screen track is unreachable from every tier step.
+   */
+  localScreen: MediaStream | null
+  /**
+   * Issue #395 (task 1) — detaches the screen video track's `ended` listener
+   * (the browser's own "Stop sharing" convergence); null when no listener is
+   * installed. Cleared at every stop and every teardown sweep.
+   */
+  localScreenEndListener: (() => void) | null
+  /**
+   * Issue #395 (task 2) — the peer's live screen-share stream, folded from an
+   * inbound stream tagged metadata `kind: 'screen'` on the live callId; null
+   * while the peer is not sharing. The fold never lets it near the camera
+   * leg (`remote`, the video sender, the established transition), and a
+   * replaced ref's tracks are never stopped locally — the peer's own
+   * removeStream/hangup owns the remote lifecycle; the teardown sweep drops
+   * the reference with the handles.
+   */
+  remoteScreen: MediaStream | null
 }
 
 /** The pure per-call sessions (call.ts), by transport peerId. Ended rows stay. */
@@ -6492,14 +7053,37 @@ const callHints = new Map<string, 'timeout' | 'offline'>()
 let callQualityPref: CallQualityPref = 'auto'
 
 /**
+ * Issue #400 (task 1) — the preferred capture devices, wired to the Settings
+ * store's `preferredCameraId`/`preferredMicId` fields at module load below
+ * (the `callQualityPref` mold: boot read + subscription; the test reset
+ * re-defaults both sides together). `null` is the browser default: the
+ * capture constraints then carry no `deviceId` at all. A stale id (the
+ * device was unplugged) never pins here — the capture helper falls back
+ * once and KEEPS the preference, so a re-attached device is honored again.
+ */
+let preferredCameraId: string | null = null
+let preferredMicId: string | null = null
+
+/**
+ * The per-kind capture constraints the media seam accepts (issue #400,
+ * task 1's additive widening of the old `{ audio: boolean; video: boolean }`):
+ * each kind stays `boolean` or becomes a `MediaTrackConstraints` object.
+ * `getUserMedia` takes boolean-or-constraints natively, so the default
+ * factory passes the object through verbatim — and structurally, every
+ * existing boolean-only caller and fake keeps compiling and passing.
+ */
+export type CallMediaConstraints = {
+  audio: boolean | MediaTrackConstraints
+  video: boolean | MediaTrackConstraints
+}
+
+/**
  * The injectable media seam (tests inject structural fakes; roomManager
  * stays the only real-RTC file, R1). The engine touches only the stream's
  * track lists and track `kind`/`enabled`/`stop()`/`applyConstraints()` —
  * nothing else — so the fakes stay structural.
  */
-export type CallMediaStreamFactory = (
-  constraints: { audio: boolean; video: boolean },
-) => Promise<MediaStream>
+export type CallMediaStreamFactory = (constraints: CallMediaConstraints) => Promise<MediaStream>
 
 let callMediaStreamFactory: CallMediaStreamFactory | null = null
 
@@ -6509,14 +7093,218 @@ export function setCallMediaStreamFactory(factory: CallMediaStreamFactory | null
 }
 
 /** The ONLY real capture path of the app (R1), used when no factory is injected. */
-function defaultCallMediaStreamFactory(constraints: {
-  audio: boolean
-  video: boolean
-}): Promise<MediaStream> {
+function defaultCallMediaStreamFactory(constraints: CallMediaConstraints): Promise<MediaStream> {
   if (typeof navigator === 'undefined' || navigator.mediaDevices?.getUserMedia === undefined) {
     return Promise.reject(new Error('media capture unavailable'))
   }
   return navigator.mediaDevices.getUserMedia({ audio: constraints.audio, video: constraints.video })
+}
+
+/**
+ * Issue #400 (task 1) — whether a capture rejection is a CONSTRAINT
+ * rejection (the stale-device fallback's domain): `OverconstrainedError`
+ * (the pinned device exists but cannot satisfy the constraints) or
+ * `NotFoundError` (the pinned `deviceId: { exact }` matches no device —
+ * the unplugged-camera case). Everything else — a permission denial, any
+ * non-constraint failure — is NOT retried; the factory rejection propagates
+ * as today's honest capture failure.
+ */
+function isConstraintRejection(error: unknown): boolean {
+  const name = typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined
+  return name === 'OverconstrainedError' || name === 'NotFoundError'
+}
+
+/**
+ * Issue #400 (task 1) — one kind's constraint value with the preferred
+ * device pinned: boolean true → `{ deviceId: { exact: id } }`; an existing
+ * constraints object → spread + add (any other keys survive); `false` stays
+ * `false` — a kind that is off is never requested. `deviceId === null` (the
+ * browser default) leaves the value untouched.
+ */
+function mergePreferredDevice(
+  value: boolean | MediaTrackConstraints,
+  deviceId: string | null,
+): boolean | MediaTrackConstraints {
+  if (deviceId === null) return value
+  if (value === true) return { deviceId: { exact: deviceId } }
+  if (typeof value === 'object') return { ...value, deviceId: { exact: deviceId } }
+  return value
+}
+
+/**
+ * Issue #400 (task 1) — the ONE capture helper behind `placeCall`,
+ * `acceptCall` and `upgradeCallCamera` (one copy, three callers): merges the
+ * current preference into each requested kind's constraints (a kind that is
+ * `false` stays off), captures, and — on a CONSTRAINT rejection only
+ * (`isConstraintRejection`) — retries ONCE with the caller's constraints
+ * MINUS the deviceId merge (the plain ask, byte-identical to the
+ * no-preference capture). The honest stale-device fallback: the call
+ * proceeds on the browser default device while the PREFERENCE IS KEPT (the
+ * device may come back, and the next capture re-merges and re-falls-back if
+ * not). Invisible to callers — the same `Promise<MediaStream>` contract
+ * either way; a second constraint rejection (or any non-constraint error)
+ * propagates exactly as today's capture failure.
+ */
+async function captureWithDeviceFallback(constraints: CallMediaConstraints): Promise<MediaStream> {
+  const merged: CallMediaConstraints = {
+    audio: mergePreferredDevice(constraints.audio, preferredMicId),
+    video: mergePreferredDevice(constraints.video, preferredCameraId),
+  }
+  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
+  try {
+    return await factory(merged)
+  } catch (error) {
+    if (!isConstraintRejection(error)) throw error
+    // The pinned device is gone (or unusable): ONE plain retry with the
+    // caller's unmerged constraints. The preference in settings is
+    // deliberately untouched — see above.
+    return factory(constraints)
+  }
+}
+
+/**
+ * Issue #395 (task 1) — the screen-share capture seam, the media seam's twin
+ * (tests inject structural fakes; roomManager stays the only real-RTC file,
+ * R1). Production's default is the app's only `getDisplayMedia`, pinned to
+ * `{ video: true, audio: false }` (no screen audio in v1). The engine touches
+ * only the stream's track lists and the tracks' `kind`/`enabled`/`stop()`/
+ * `applyConstraints()` — the SAME contract comment as the media seam above —
+ * plus the screen video track's `addEventListener('ended', ...)`/
+ * `removeEventListener('ended', ...)`, installed ONLY when the track offers
+ * that surface (a track without it — the structural fakes' contract — stays
+ * legal; the browser's "Stop sharing" convergence simply has nothing to hook
+ * and the explicit stop remains the one terminator).
+ */
+export type CallScreenStreamFactory = () => Promise<MediaStream>
+
+let callScreenStreamFactory: CallScreenStreamFactory | null = null
+
+/** Installs (or clears) the screen factory; tests only — production never calls this. */
+export function setCallScreenStreamFactory(factory: CallScreenStreamFactory | null): void {
+  callScreenStreamFactory = factory
+}
+
+/** The ONLY real screen-capture path of the app, used when no factory is injected. */
+function defaultCallScreenStreamFactory(): Promise<MediaStream> {
+  if (typeof navigator === 'undefined' || navigator.mediaDevices?.getDisplayMedia === undefined) {
+    return Promise.reject(new Error('screen capture unavailable'))
+  }
+  return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+}
+
+/**
+ * Issue #400 (task 2) — the device ENUMERATION seam, the capture factories'
+ * twin (R1: roomManager stays the app's ONE `navigator.mediaDevices` surface,
+ * so `enumerateDevices`/`devicechange` live here behind the same injectable
+ * discipline). Tests inject structural fakes; production's default reads
+ * `navigator.mediaDevices` directly. Devices are returned RAW — pre-permission
+ * lists carry empty `label`s and the UI renders its own honest "(unavailable)"/
+ * "Camera 2" fallbacks; the engine fabricates no names.
+ */
+export interface CallMediaDeviceEnumerationSeam {
+  listDevices(): Promise<MediaDeviceInfo[]>
+  onDeviceChange(cb: () => void): () => void
+}
+
+let mediaDeviceEnumerationSeam: CallMediaDeviceEnumerationSeam | null = null
+
+/**
+ * Installs (or clears) the enumeration seam; tests only — production never
+ * calls this. A swap detaches any live `devicechange` relay from the OLD seam
+ * and re-attaches it on the new one (the ONE relay subscription invariant
+ * below), so a test-installed fake never leaks into the default surface.
+ */
+export function setMediaDeviceEnumerationSeam(seam: CallMediaDeviceEnumerationSeam | null): void {
+  detachDeviceChangeRelay()
+  mediaDeviceEnumerationSeam = seam
+  if (mediaDeviceChangeListeners.size > 0) attachDeviceChangeRelay()
+}
+
+/**
+ * The ONLY real enumeration path of the app (R1), used when no seam is
+ * injected. Guarded like `defaultCallMediaStreamFactory`: an environment
+ * without `navigator.mediaDevices` gets the honest empty list and a no-op
+ * unsubscribe — never a crash.
+ */
+const defaultMediaDeviceEnumerationSeam: CallMediaDeviceEnumerationSeam = {
+  listDevices(): Promise<MediaDeviceInfo[]> {
+    if (typeof navigator === 'undefined' || navigator.mediaDevices?.enumerateDevices === undefined) {
+      return Promise.resolve([])
+    }
+    return navigator.mediaDevices.enumerateDevices()
+  },
+  onDeviceChange(cb: () => void): () => void {
+    const mediaDevices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices
+    if (mediaDevices?.addEventListener === undefined) {
+      return () => {}
+    }
+    mediaDevices.addEventListener('devicechange', cb)
+    return () => {
+      if (typeof navigator === 'undefined' || navigator.mediaDevices === undefined) return
+      navigator.mediaDevices.removeEventListener('devicechange', cb)
+    }
+  },
+}
+
+/**
+ * Issue #400 (task 2) — lists the browser's media devices split by kind:
+ * `cameras` = `videoinput`, `microphones` = `audioinput` (audio OUTPUT is
+ * deliberately out of scope — no `setSinkId` in v1). The devices come back
+ * exactly as the seam produced them: empty `label`s (the pre-permission
+ * shape) are passed through untouched.
+ */
+export async function listMediaDevices(): Promise<{
+  cameras: MediaDeviceInfo[]
+  microphones: MediaDeviceInfo[]
+}> {
+  const seam = mediaDeviceEnumerationSeam ?? defaultMediaDeviceEnumerationSeam
+  const devices = await seam.listDevices()
+  const cameras: MediaDeviceInfo[] = []
+  const microphones: MediaDeviceInfo[] = []
+  for (const device of devices) {
+    if (device.kind === 'videoinput') cameras.push(device)
+    else if (device.kind === 'audioinput') microphones.push(device)
+  }
+  return { cameras, microphones }
+}
+
+/**
+ * The UI's `devicechange` refresh subscriptions (tasks 3–4). Every listener
+ * lives in ONE module Set (the `callListeners` mold) fanned out by ONE relay
+ * subscription on the ACTIVE seam — installed on the first subscriber,
+ * released when the last unsubscribes, so the production default touches
+ * `navigator.mediaDevices` only while someone is actually listening.
+ */
+const mediaDeviceChangeListeners = new Set<() => void>()
+let deviceChangeRelayDetach: (() => void) | null = null
+
+function attachDeviceChangeRelay(): void {
+  if (deviceChangeRelayDetach !== null) return
+  const seam = mediaDeviceEnumerationSeam ?? defaultMediaDeviceEnumerationSeam
+  deviceChangeRelayDetach = seam.onDeviceChange(() => {
+    for (const listener of [...mediaDeviceChangeListeners]) listener()
+  })
+}
+
+function detachDeviceChangeRelay(): void {
+  const detach = deviceChangeRelayDetach
+  deviceChangeRelayDetach = null
+  if (detach !== null) {
+    try {
+      detach()
+    } catch {
+      // A fake/dead seam's unsubscribe contributes nothing.
+    }
+  }
+}
+
+export function onMediaDevicesChanged(cb: () => void): () => void {
+  mediaDeviceChangeListeners.add(cb)
+  attachDeviceChangeRelay()
+  return () => {
+    mediaDeviceChangeListeners.delete(cb)
+    if (mediaDeviceChangeListeners.size === 0) detachDeviceChangeRelay()
+  }
 }
 
 /** Subscribes to engine change notifications; returns the unsubscribe function. */
@@ -6723,10 +7511,11 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
   if (decision.action === 'block') {
     return { ok: false, reason: decision.reason === 'cooldown' ? 'cooldown' : 'in-call' }
   }
-  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
   let local: MediaStream
   try {
-    local = await factory({ audio: true, video: media === 'av' })
+    // Issue #400 (task 1) — the capture rides the preferred-device merge and
+    // the one-shot stale-device fallback (`captureWithDeviceFallback`).
+    local = await captureWithDeviceFallback({ audio: true, video: media === 'av' })
   } catch {
     return { ok: false, reason: 'media-unavailable' }
   }
@@ -6742,7 +7531,14 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
   if (session === null) return { ok: false, reason: 'in-call' }
   callSessions.set(peerId, session)
   callConnections.set(peerId, host)
-  callMedia.set(peerId, { local, remote: null, videoSender: null })
+  callMedia.set(peerId, {
+    local,
+    remote: null,
+    videoSender: null,
+    localScreen: null,
+    localScreenEndListener: null,
+    remoteScreen: null,
+  })
   callHints.delete(peerId)
   host.sendCallAction('call-invite', { callId, media } satisfies CallInvitePayload, peerId)
   // Issue #342 (task 3) — the placed counter: the invite folded AND crossed
@@ -6802,10 +7598,11 @@ export async function acceptCall(peerId: string): Promise<boolean> {
   // braces here, the host reads it live).
   if (host === undefined || !host.isPeerPresent(peerId)) return false
   const requested = session.requestedMedia
-  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
   let local: MediaStream
   try {
-    local = await factory({ audio: true, video: requested === 'av' })
+    // Issue #400 (task 1) — the capture rides the preferred-device merge and
+    // the one-shot stale-device fallback (`captureWithDeviceFallback`).
+    local = await captureWithDeviceFallback({ audio: true, video: requested === 'av' })
   } catch {
     const now = Date.now()
     host.sendCallAction(
@@ -6833,7 +7630,14 @@ export async function acceptCall(peerId: string): Promise<boolean> {
   )
   if (next === null || next === session) return false
   callSessions.set(peerId, next)
-  callMedia.set(peerId, { local, remote: null, videoSender: null })
+  callMedia.set(peerId, {
+    local,
+    remote: null,
+    videoSender: null,
+    localScreen: null,
+    localScreenEndListener: null,
+    remoteScreen: null,
+  })
   ensureCallLadder(peerId, granted)
   clearCallTimer(peerId)
   host.sendCallAction(
@@ -6958,10 +7762,12 @@ async function upgradeCallCamera(
 ): Promise<boolean> {
   const host = callConnections.get(peerId)
   if (host === undefined) return false
-  const factory = callMediaStreamFactory ?? defaultCallMediaStreamFactory
   let captured: MediaStream
   try {
-    captured = await factory({ audio: false, video: true })
+    // Issue #400 (task 1) — the upgrade capture rides the preferred-device
+    // merge and the one-shot stale-device fallback too (`audio: false` stays
+    // off: the merge never requests a kind that is not being captured).
+    captured = await captureWithDeviceFallback({ audio: false, video: true })
   } catch {
     // The gesture's capture was denied: nothing was folded, nothing was sent.
     return false
@@ -7023,6 +7829,426 @@ async function upgradeCallCamera(
 }
 
 /**
+ * Issue #400 (task 2) — whether a live track provably comes from the given
+ * device: `track.getSettings().deviceId === deviceId`. Structural fakes have
+ * no `getSettings` (the seam-contract guard mold), and a thrown or unusable
+ * settings read simply reports false — the caller treats it as "not
+ * determinable" and re-captures. NEVER a fabricated no-op: the capture
+ * helper's stale-device fallback makes any "last captured device" unknowable,
+ * so nothing else is tracked or guessed (the positive-evidence discipline).
+ */
+function trackComesFromDevice(track: MediaStreamTrack, deviceId: string | null): boolean {
+  if (deviceId === null) return false
+  if (typeof track.getSettings !== 'function') return false
+  let settings: unknown
+  try {
+    settings = track.getSettings()
+  } catch {
+    return false
+  }
+  if (typeof settings !== 'object' || settings === null) return false
+  return (settings as { deviceId?: unknown }).deviceId === deviceId
+}
+
+/**
+ * Issue #400 (task 2) — the live mid-call device switch, the
+ * `upgradeCallCamera` mold EXACTLY, for audio AND video (AC3): capture the
+ * kind's new track from the CURRENT preference (re-read at switch time — the
+ * switch means "capture from my preferred device now") MERGED WITH the active
+ * tier's capture clamps (the `applyCallTierToMedia` constraint values, so the
+ * switched-in track is born inside the tier, AC4; audio rides no tier
+ * constraint, R9), stop the unused capture siblings, race-check, swap the
+ * track in `media.local`, re-attach with the same `{ callId, kind: 'call' }`
+ * metadata (Trystero renegotiates on the re-add — the one-beat media pause is
+ * acceptable and honest per the issue), re-resolve the video sender (the
+ * cached one is track-identity-stale after any swap) and re-apply the tier
+ * ceiling onto it, notify. Every failure rolls fully back — the OLD track
+ * stays live until the new one is attached, so a failed switch never
+ * disrupts the call.
+ *
+ * Boundaries, deliberate:
+ *  - Gates (honest false, no capture): no live session, a phase outside
+ *    `connecting`/`active` (R6 — media negotiation only ever starts after an
+ *    accept), a missing host, or a kind whose track the call does not carry.
+ *    Switching camera on an audio-only call refuses HERE — introducing a
+ *    camera into the call is `toggleCamera`'s upgrade path
+ *    (`upgradeCallCamera`), not this function's job.
+ *  - The no-op (AC6): when the live track provably already comes from the
+ *    current preference for its kind (`trackComesFromDevice` above), the
+ *    switch resolves true without capturing — idempotent; an undeterminable
+ *    settings read re-captures instead of guessing.
+ *  - Teardown adds nothing: the swapped-in track lives in `media.local`'s
+ *    track list, so the existing `clearCallTimersAndMedia` sweep
+ *    (`stream.getTracks()` loop over `media.local`) already stops it — no new
+ *    state map, no duplicated sweep.
+ *  - AUDIO switches do no sender bookkeeping (R9: audio senders are never
+ *    tier-touched); the re-attach above already triggers Trystero's own
+ *    renegotiation for the swapped mic.
+ */
+export async function switchCallDevice(peerId: string, kind: 'audio' | 'video'): Promise<boolean> {
+  const session = callSessions.get(peerId)
+  if (session === undefined || (session.phase !== 'connecting' && session.phase !== 'active')) {
+    return false
+  }
+  const media = callMedia.get(peerId)
+  if (media === undefined) return false
+  const host = callConnections.get(peerId)
+  if (host === undefined) return false
+  const oldTrack =
+    kind === 'video'
+      ? (media.local.getVideoTracks()[0] ?? null)
+      : (media.local.getAudioTracks()[0] ?? null)
+  // The kind-boundary gate: no live track of this kind → honest refusal.
+  if (oldTrack === null) return false
+  // The idempotent no-op (AC6): already on the preferred device.
+  const preferredDeviceId = kind === 'video' ? preferredCameraId : preferredMicId
+  if (trackComesFromDevice(oldTrack, preferredDeviceId)) return true
+  // The active tier's capture clamps (AC4): the effective tier is recomputed
+  // at switch time (manual pref + nudge ceiling — the same read
+  // `applyEffectiveCallTier` applies); a call whose ladder row is somehow
+  // absent reads the honest floor (`audio-only` — no capture clamps).
+  const ladder = callLadders.get(peerId)
+  const tier = ladder !== undefined ? effectiveCallTier(peerId, ladder.tier) : 'audio-only'
+  const clamps = CALL_TIERS[tier]
+  let captured: MediaStream
+  try {
+    captured = await captureWithDeviceFallback(
+      kind === 'video'
+        ? {
+            audio: false,
+            video:
+              clamps.maxHeight === undefined && clamps.maxFps === undefined
+                ? true
+                : {
+                    ...(clamps.maxHeight !== undefined ? { height: clamps.maxHeight } : {}),
+                    ...(clamps.maxFps !== undefined ? { frameRate: clamps.maxFps } : {}),
+                  },
+          }
+        : { audio: true, video: false },
+    )
+  } catch {
+    // The gesture's capture was denied: nothing was folded, nothing was sent.
+    return false
+  }
+  const newTrack =
+    (kind === 'video' ? captured.getVideoTracks()[0] : captured.getAudioTracks()[0]) ?? null
+  // Stop every track the factory produced that is not the new target — the
+  // engine leaks no capture it does not hand to the call (the upgrade mold).
+  for (const track of captured.getTracks()) {
+    if (track !== newTrack) {
+      try {
+        track.stop()
+      } catch {
+        // A fake/dead track contributes nothing to stop.
+      }
+    }
+  }
+  if (newTrack === null) return false
+  // The await raced an end/teardown: the session row and the media handles
+  // must be the EXACT objects this switch began with.
+  const live = callSessions.get(peerId)
+  if (live !== session || !isLiveCallPhase(live.phase) || callMedia.get(peerId) !== media) {
+    try {
+      newTrack.stop()
+    } catch {
+      // Nothing to stop on a fake.
+    }
+    return false
+  }
+  // The swap: the old track comes off only once the new one is ready — it
+  // stays live through every rollback window below.
+  try {
+    media.local.removeTrack(oldTrack)
+  } catch {
+    // A stream that refuses removeTrack keeps the old track object on its
+    // list; the addTrack below still carries the switch, and the teardown
+    // sweep stops every track through the stream's own list either way.
+  }
+  try {
+    media.local.addTrack(newTrack)
+  } catch {
+    // Full rollback: the old track returns to the stream, the new one stops.
+    try {
+      media.local.addTrack(oldTrack)
+    } catch {
+      // Same policy as the removeTrack guard above.
+    }
+    try {
+      newTrack.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  try {
+    host.addStream(media.local, peerId, { callId: session.callId, kind: 'call' })
+  } catch {
+    // Attach failed: remove the new track, restore the old one, stop the new
+    // one — the pre-switch stream, byte for byte.
+    try {
+      media.local.removeTrack(newTrack)
+    } catch {
+      // A stream that refuses removeTrack keeps the track object; the next
+      // teardown stops it through the stream's own track list either way.
+    }
+    try {
+      media.local.addTrack(oldTrack)
+    } catch {
+      // Same policy.
+    }
+    try {
+      newTrack.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  // The swap succeeded: the old track is replaced — stop it NOW (it was kept
+  // live through the whole rollback window above on purpose).
+  try {
+    oldTrack.stop()
+  } catch {
+    // A fake/dead track contributes nothing to stop.
+  }
+  if (kind === 'video') {
+    // The cached video sender is track-identity-stale after a swap: reset and
+    // re-resolve (the screen-share ladder's sender-by-track discipline), then
+    // re-apply the tier so the constraints + sender ceiling land on the
+    // switched-in leg (AC4). The applied-tier latch is cleared first — the
+    // tier itself did not change, but its TARGET did, and the re-apply must
+    // not short-circuit on the unchanged value.
+    media.videoSender = null
+    resolveCallVideoSender(host, peerId)
+    callAppliedTiers.delete(peerId)
+    applyEffectiveCallTier(peerId)
+  }
+  notifyCallListeners()
+  return true
+}
+
+// ---------------------------------------------------------------------------
+// Screen share (issue #395, task 1) — the SEND path. A share is its own
+// second-tagged stream on the SAME callId (metadata `kind: 'screen'`): no
+// replaceTrack exists on Trystero's stream API, so the attach is a fresh
+// targeted `addStream` — the mid-call camera upgrade's renegotiation precedent
+// (`upgradeCallCamera` above), with the same full-rollback discipline. The
+// camera stream and the screen stream never mix, so the tier ladder's media
+// application can never touch the screen track.
+// ---------------------------------------------------------------------------
+
+/**
+ * Starts the local screen share for a live call (issue #395, task 1). ONE
+ * screen share per call (v1 — a live share refuses a second start). The
+ * capture runs through the injectable screen seam at THIS moment (the
+ * caller's button is the gesture, the R8 mold); a ringing call refuses (R6 —
+ * media negotiation only ever starts AFTER an accept, so the share attaches
+ * only in `connecting`/`active`). The `upgradeCallCamera` rollback mold
+ * governs every failure:
+ *
+ *  - factory rejection → false, nothing captured, nothing folded, nothing sent;
+ *  - the post-await race check — the session row and the media handles must
+ *    be the EXACT objects this start began with — else every captured track
+ *    is stopped and nothing attaches;
+ *  - attach failure → every track stopped, the handles state cleared, false.
+ *
+ * On success the stream is recorded on the peer's media handles, the screen
+ * video track's `ended` listener is installed (the browser's own "Stop
+ * sharing" converges on the same internal stop path as `stopScreenShare`),
+ * the UI is notified and true is returned.
+ *
+ * Issue #395 (task 4) — the ladder policy for the share: the adaptive ladder
+ * keeps governing the CALL, and the camera track stays its first drop, but
+ * the screen track gets its own fixed ceiling — `CALL_SCREEN_MAX_BITRATE`
+ * applied ONCE, here, right after the attach SUCCEEDS (and never again):
+ * tier-independent by design (the screen is content the peer is actively
+ * reading, so it neither rides `CALL_TIERS` nor steps with it) and never
+ * ladder-disabled mid-share — a quality drop shrinks camera/framerate, it
+ * does not blank the thing being looked at. See `applyCallScreenCeiling`
+ * below and the deliberate out-of-reach note on `applyCallTierToMedia`.
+ */
+export async function startScreenShare(peerId: string): Promise<boolean> {
+  const session = callSessions.get(peerId)
+  if (session === undefined || !isLiveCallPhase(session.phase)) return false
+  if (session.phase !== 'connecting' && session.phase !== 'active') return false
+  const media = callMedia.get(peerId)
+  if (media === undefined) return false
+  // ONE screen share per call (v1): the already-live share refuses a restart.
+  if (media.localScreen !== null) return false
+  const host = callConnections.get(peerId)
+  if (host === undefined) return false
+  const factory = callScreenStreamFactory ?? defaultCallScreenStreamFactory
+  let screenStream: MediaStream
+  try {
+    screenStream = await factory()
+  } catch {
+    // The gesture's capture was denied: nothing was folded, nothing was sent.
+    return false
+  }
+  const videoTrack = screenStream.getVideoTracks()[0] ?? null
+  if (videoTrack === null) {
+    // A screen share without a screen track is not one: the whole capture is
+    // stopped — the engine leaks no capture it does not hand to the call.
+    try {
+      for (const track of screenStream.getTracks()) track.stop()
+    } catch {
+      // Fake/dead tracks contribute nothing to stop.
+    }
+    return false
+  }
+  // The await raced an end/teardown: the session row and the media handles
+  // must be the EXACT objects this start began with.
+  const live = callSessions.get(peerId)
+  if (live !== session || !isLiveCallPhase(live.phase) || callMedia.get(peerId) !== media) {
+    try {
+      for (const track of screenStream.getTracks()) track.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  media.localScreen = screenStream
+  try {
+    host.addStream(screenStream, peerId, { callId: session.callId, kind: 'screen' })
+  } catch {
+    // Full rollback: no state, no live capture left behind.
+    media.localScreen = null
+    try {
+      for (const track of screenStream.getTracks()) track.stop()
+    } catch {
+      // Same policy.
+    }
+    return false
+  }
+  // Issue #395 (task 4) — the attach SUCCEEDED, so the screen track gets its
+  // own fixed sending ceiling now, applied ONCE at attach (never again; the
+  // policy note on this docblock).
+  applyCallScreenCeiling(host, peerId, screenStream)
+  installScreenEndListener(peerId, media, videoTrack)
+  notifyCallListeners()
+  return true
+}
+
+/**
+ * Applies the screen track's sending ceiling (issue #395, task 4): the
+ * sender is resolved from the host's peer connection by scanning
+ * `getSenders()` for the sender whose `track` IS the screen stream's video
+ * track — deliberately NOT the `resolveCallVideoSender` camera path, which
+ * keeps resolving only `media.local`'s video sender — and
+ * `encodings[0].maxBitrate` is set to `CALL_SCREEN_MAX_BITRATE` via
+ * `setParameters`, guarded like the tier's sender ceiling (the
+ * `applyCallTierToMedia` discipline): every failed step (unusable handle, no
+ * sender for the screen track, no encoding slot, a throwing/rejecting
+ * `setParameters`) is omitted honestly — the share is already live either
+ * way, and nothing ever crashes the attach. The ladder NEVER re-touches
+ * these parameters: one ceiling, at attach.
+ */
+function applyCallScreenCeiling(
+  host: CallTransportHost,
+  peerId: string,
+  screenStream: MediaStream,
+): void {
+  try {
+    const peerConnection = host.peerConnection(peerId)
+    if (peerConnection === null || typeof peerConnection.getSenders !== 'function') return
+    const screenTrack = screenStream.getVideoTracks()[0] ?? null
+    if (screenTrack === null) return
+    const sender = peerConnection.getSenders().find((candidate) => candidate.track === screenTrack)
+    if (sender === undefined) return
+    const parameters = sender.getParameters()
+    const encoding: RTCRtpEncodingParameters | undefined = parameters.encodings[0]
+    if (encoding === undefined) return
+    encoding.maxBitrate = CALL_SCREEN_MAX_BITRATE
+    void Promise.resolve(sender.setParameters(parameters)).catch(() => {
+      // A rejected ceiling is omitted honestly.
+    })
+  } catch {
+    // An unusable handle or a synchronous fake refusal: the ceiling step is
+    // omitted honestly, never a crash.
+  }
+}
+
+/**
+ * Stops the local screen share (issue #395, task 1) — the exported face of
+ * the internal stop path the track-`ended` listener shares. Idempotent:
+ * false only when nothing was shared. Best-effort detach first, then every
+ * track of the screen stream stops, the handles state clears, the ended
+ * listener is removed and the UI is notified.
+ */
+export function stopScreenShare(peerId: string): boolean {
+  return stopScreenShareInternal(peerId)
+}
+
+/**
+ * The ONE screen-share stop path, shared by the explicit `stopScreenShare`,
+ * the track-`ended` listener (the browser's "Stop sharing" button) and every
+ * teardown sweep. The handles field is cleared FIRST — the idempotence latch:
+ * a re-entrant stop (the ended listener racing an explicit stop or a sweep)
+ * finds nothing left to do.
+ */
+function stopScreenShareInternal(peerId: string): boolean {
+  const media = callMedia.get(peerId)
+  if (media === undefined || media.localScreen === null) return false
+  const screenStream = media.localScreen
+  media.localScreen = null
+  removeScreenEndListener(media)
+  const host = callConnections.get(peerId)
+  if (host !== undefined) {
+    try {
+      host.removeStream(screenStream, peerId)
+    } catch {
+      // Best-effort: the transport may be gone already.
+    }
+  }
+  try {
+    for (const track of screenStream.getTracks()) track.stop()
+  } catch {
+    // A fake/dead stream contributes nothing to stop.
+  }
+  notifyCallListeners()
+  return true
+}
+
+/**
+ * Installs the screen video track's `ended` listener (issue #395, task 1):
+ * the browser's own "Stop sharing" fires `ended` on the captured video track,
+ * and this listener folds that origin into the SAME internal stop path as the
+ * explicit `stopScreenShare` (idempotent — a double stop converges). The
+ * listener is removed at every stop and every teardown sweep.
+ */
+function installScreenEndListener(
+  peerId: string,
+  media: CallMediaHandles,
+  videoTrack: MediaStreamTrack,
+): void {
+  // Structural-fake guard: tracks without a listener surface keep the explicit
+  // stop as the one terminator (the seam contract comment above).
+  if (typeof videoTrack.addEventListener !== 'function') {
+    media.localScreenEndListener = null
+    return
+  }
+  const listener = () => {
+    stopScreenShareInternal(peerId)
+  }
+  videoTrack.addEventListener('ended', listener)
+  media.localScreenEndListener = () => {
+    videoTrack.removeEventListener('ended', listener)
+  }
+}
+
+/** Detaches the screen track's `ended` listener best-effort (null-safe). */
+function removeScreenEndListener(media: CallMediaHandles): void {
+  const detach = media.localScreenEndListener
+  media.localScreenEndListener = null
+  if (detach !== null) {
+    try {
+      detach()
+    } catch {
+      // A fake/dead track contributes nothing to detach.
+    }
+  }
+}
+
+/**
  * The manual quality preference (`'auto'` follows the ladder; a named tier
  * pins the applied tier exactly — the ladder is suspended). The Settings
  * store drives this setter (the wiring below); a JS caller's garbage falls
@@ -7059,6 +8285,34 @@ setQualityPref(useSettingsStore.getState().settings.callQuality)
 useSettingsStore.subscribe((state, prevState) => {
   if (state.settings.callQuality === prevState.settings.callQuality) return
   setQualityPref(state.settings.callQuality)
+})
+
+/**
+ * Issue #400 (task 1) — the preferred capture devices' Settings ⇄ engine
+ * wiring, the `callQuality` wiring's mold exactly (module-load wiring, never
+ * disposable state; the test reset re-defaults BOTH sides — the engine's
+ * pair through `resetCallEngineState`, the store through its
+ * `DEFAULT_SETTINGS` setState — so they can never drift apart):
+ *
+ * 1. BOOT READ: a persisted preference applies at module load, so a call
+ *    placed before any picker touch already pins its device.
+ * 2. SUBSCRIPTION: both fields are read together in ONE subscriber so the
+ *    pair can never be half-updated, with reference comparison on each
+ *    (`setSettings` shallow-merges, so unrelated settings writes never
+ *    re-read) — a change to either preference re-reads the pair into the
+ *    module lets above.
+ */
+preferredCameraId = useSettingsStore.getState().settings.preferredCameraId
+preferredMicId = useSettingsStore.getState().settings.preferredMicId
+useSettingsStore.subscribe((state, prevState) => {
+  if (
+    state.settings.preferredCameraId === prevState.settings.preferredCameraId &&
+    state.settings.preferredMicId === prevState.settings.preferredMicId
+  ) {
+    return
+  }
+  preferredCameraId = state.settings.preferredCameraId
+  preferredMicId = state.settings.preferredMicId
 })
 
 // ---------------------------------------------------------------------------
@@ -7338,11 +8592,28 @@ function handleCallPeerStream(
 }
 
 /**
- * The shared inbound-stream fold (both swarms): the metadata must be a plain
- * object carrying the callId of THIS peer's live connecting session — a
- * stream whose metadata matches no live call is ignored, never rendered
- * (R7). A matching stream becomes the remote leg and the session goes active
- * when both directions are attached.
+ * The shared inbound-stream fold (both swarms), the two-kind matrix (issue
+ * #395, task 2). The metadata must be a plain object carrying a string
+ * callId that matches THIS peer's live session — a stream whose metadata
+ * matches no live call is ignored, never rendered (R7). Then the metadata's
+ * `kind` picks the branch:
+ *
+ *  - `kind: 'call'` or NO kind at all (old builds never send `kind` — the
+ *    strict backward-compat pin): the camera leg, accepted only while the
+ *    session is `connecting`. A matching stream becomes the remote leg and
+ *    the session goes active when both directions are attached.
+ *  - `kind: 'screen'`: the peer's screen share, accepted in BOTH media
+ *    phases (`connecting` and `active` — a share typically arrives after the
+ *    call is already active) and never during the ringing phases (R6 — no
+ *    media before consent). It lands ONLY on `media.remoteScreen`: the
+ *    camera leg, the video sender and the established transition stay
+ *    untouched (a screen stream alone never flips the phase — that gate is
+ *    the camera streams both ways). A second screen stream replaces the ref
+ *    tolerantly (can't happen in v1 — one share per call — but the fold
+ *    never throws), and the replaced stream's tracks are never stopped
+ *    locally: the peer's own removeStream/hangup owns the remote lifecycle.
+ *  - any other kind: ignored silently (an unknown stream is never rendered,
+ *    R7).
  */
 function foldCallPeerStream(
   host: CallTransportHost,
@@ -7350,17 +8621,26 @@ function foldCallPeerStream(
   stream: MediaStream,
   metadata: unknown,
 ): void {
-  const callId =
-    typeof metadata === 'object' &&
-    metadata !== null &&
-    typeof (metadata as { callId?: unknown }).callId === 'string'
-      ? (metadata as { callId: string }).callId
-      : null
-  if (callId === null) return
+  if (typeof metadata !== 'object' || metadata === null) return
+  const parsed = metadata as { callId?: unknown; kind?: unknown }
+  if (typeof parsed.callId !== 'string') return
+  const isScreen = parsed.kind === 'screen'
+  // The camera leg is `kind: 'call'` or the absent kind of the pre-#395
+  // builds; every other value is garbage/unknown and folds nothing.
+  if (!isScreen && parsed.kind !== 'call' && parsed.kind !== undefined) return
   const session = callSessions.get(peerId)
-  if (session === undefined || session.callId !== callId || session.phase !== 'connecting') return
+  if (session === undefined || session.callId !== parsed.callId) return
   const media = callMedia.get(peerId)
   if (media === undefined) return
+  if (isScreen) {
+    // Both media phases only — never during the ring (R6: no media before
+    // consent), and never the established transition (the camera gate).
+    if (session.phase !== 'connecting' && session.phase !== 'active') return
+    media.remoteScreen = stream
+    notifyCallListeners()
+    return
+  }
+  if (session.phase !== 'connecting') return
   media.remote = stream
   resolveCallVideoSender(host, peerId)
   tryFoldCallMediaEstablished(peerId)
@@ -7660,8 +8940,19 @@ function applyEffectiveCallTier(peerId: string): void {
  * guarded). AUDIO parameters are never touched (R9): audio never drops, and
  * native Opus adapts on its own. Every failed step is omitted honestly —
  * never a crash.
+ *
+ * Issue #395 (task 4) — the screen share is deliberately OUT of reach here:
+ * this application reads `media.local` only, while the share rides its own
+ * separate MediaStream (`media.localScreen`, a second-tagged attach whose
+ * sender carries the attach-time `CALL_SCREEN_MAX_BITRATE` ceiling from
+ * `applyCallScreenCeiling`). No tier step can ever disable the screen track
+ * or re-touch the screen sender's parameters: the camera stays the ladder's
+ * first drop — the screen is never ladder-blanked.
  */
 function applyCallTierToMedia(peerId: string, tier: CallTier): void {
+  // The handles destructure is the whole reach of a tier step: `local` (the
+  // camera leg) and `videoSender` (its resolved sender). `localScreen` is a
+  // separate MediaStream — structurally unreachable below (issue #395).
   const media = callMedia.get(peerId)
   if (media === undefined) return
   const config = CALL_TIERS[tier]
@@ -7722,14 +9013,27 @@ function applyCallTierToMedia(peerId: string, tier: CallTier): void {
  * (the UI's transient "Call ended · duration" line) — deleting it is the
  * caller's explicit decision (a cancelled/declined ring leaves no session).
  * Idempotent: late calls (the hangup terminator) contribute nothing.
+ *
+ * Issue #395 (task 1) — a live screen share dies here too, through the SAME
+ * internal stop path the explicit stop uses (best-effort detach, every track
+ * stopped, the `ended` listener removed): every ending funnels through this
+ * pass — hangup fold, failed fold, decline/cancel folds, the ring timeout,
+ * `teardownConnection`'s bound-call sweep, the panic `abortAllRooms`, identity
+ * regeneration and `unregisterCallTransportHost`'s bound-call end — so "zero
+ * live tracks left" includes the screen stream in ALL sweep passes.
  */
 function clearCallTimersAndMedia(peerId: string): void {
   clearCallTimer(peerId)
   stopCallStatsLoop(peerId)
+  stopScreenShareInternal(peerId)
   const host = callConnections.get(peerId)
   const media = callMedia.get(peerId)
   if (media !== undefined) {
-    for (const stream of [media.local, media.remote]) {
+    // Issue #395 (task 2) — the remote screen ref dies with the handles here;
+    // its tracks join the same best-effort stop as the camera leg's (the
+    // peer's own removeStream/hangup owns the remote lifecycle — this local
+    // stop only guarantees zero live tracks left behind).
+    for (const stream of [media.local, media.remote, media.remoteScreen]) {
       if (stream === null) continue
       try {
         for (const track of stream.getTracks()) track.stop()
@@ -7814,8 +9118,25 @@ export interface CallEngineSnapshot {
   readonly sessions: Readonly<Record<string, CallSession>>
   /** The ONE live call's peer, when any exists. */
   readonly livePeerId: string | null
-  /** The live media refs the UI renders via `srcObject` (never the tracks). */
-  readonly media: Readonly<Record<string, { local: MediaStream | null; remote: MediaStream | null }>>
+  /**
+   * The live media refs the UI renders via `srcObject` (never the tracks).
+   * Issue #395 adds the screen state: `localScreen` is the local share's
+   * stream ref when live (the same discipline as `local`/`remote`),
+   * `screenSharing` its boolean read, and `remoteScreen` the peer's screen
+   * stream once the receive path folds it (task 2).
+   */
+  readonly media: Readonly<
+    Record<
+      string,
+      {
+        local: MediaStream | null
+        remote: MediaStream | null
+        localScreen: MediaStream | null
+        screenSharing: boolean
+        remoteScreen: MediaStream | null
+      }
+    >
+  >
   /** The live call's local track states; null when no live call or track. */
   readonly micEnabled: boolean | null
   readonly cameraEnabled: boolean | null
@@ -7842,9 +9163,27 @@ export interface CallEngineSnapshot {
 export function getCallSnapshot(): CallEngineSnapshot {
   const sessions: Record<string, CallSession> = {}
   for (const [peerId, session] of callSessions) sessions[peerId] = session
-  const media: Record<string, { local: MediaStream | null; remote: MediaStream | null }> = {}
+  const media: Record<
+    string,
+    {
+      local: MediaStream | null
+      remote: MediaStream | null
+      localScreen: MediaStream | null
+      screenSharing: boolean
+      remoteScreen: MediaStream | null
+    }
+  > = {}
   for (const [peerId, handles] of callMedia) {
-    media[peerId] = { local: handles.local, remote: handles.remote }
+    media[peerId] = {
+      local: handles.local,
+      remote: handles.remote,
+      // Issue #395 — the local share's stream ref and its boolean read, plus
+      // (task 2) the peer's screen stream folded from the `kind: 'screen'`
+      // inbound leg.
+      localScreen: handles.localScreen,
+      screenSharing: handles.localScreen !== null,
+      remoteScreen: handles.remoteScreen,
+    }
   }
   const quality: Record<
     string,
@@ -7878,8 +9217,8 @@ export function getCallSnapshot(): CallEngineSnapshot {
 
 /**
  * Test-only reset: the engine starts pristine — sessions, cooldowns, ladders,
- * media handles, timers, listeners, the injected factory and the preference.
- * Never call from production code.
+ * media handles, timers, listeners, the injected factories (media + screen)
+ * and the preference. Never call from production code.
  */
 function resetCallEngineState(): void {
   for (const peerId of [...callTimers.keys()]) clearCallTimer(peerId)
@@ -7900,7 +9239,23 @@ function resetCallEngineState(): void {
   callHints.clear()
   callListeners.clear()
   callQualityPref = 'auto'
+  // Issue #400 (task 1) — the preferred-device pair re-defaults with the
+  // quality pref (the store side is re-defaulted by resetManagerForTests'
+  // DEFAULT_SETTINGS setState, which also re-fires the subscription).
+  preferredCameraId = null
+  preferredMicId = null
   setCallMediaStreamFactory(null)
+  // Issue #395 (task 1) — the screen seam starts pristine too; the screen
+  // stream refs and their ended listeners live on the callMedia rows (cleared
+  // above, with every track already stopped by the bound-call sweeps the
+  // teardown loop ran), so no lingering screen state survives the reset.
+  setCallScreenStreamFactory(null)
+  // Issue #400 (task 2) — the enumeration seam starts pristine too: every
+  // devicechange listener clears BEFORE the seam swap (a swap re-attaches its
+  // relay while listeners exist), then the injected seam is dropped — the
+  // relay's detach rides the swap itself (the reset discipline).
+  mediaDeviceChangeListeners.clear()
+  setMediaDeviceEnumerationSeam(null)
 }
 
 /**

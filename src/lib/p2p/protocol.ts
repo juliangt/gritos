@@ -1,5 +1,5 @@
 import { newMessageId } from '../crypto/hashes'
-import { sanitizeRemoteNick } from '../nickname'
+import { NICKNAME_MAX_LENGTH, REMOTE_NICK_INVISIBLE_PATTERN, sanitizeRemoteNick } from '../nickname'
 
 /**
  * Application protocol — spec.md §7.
@@ -100,6 +100,33 @@ export const MIN_MESSAGE_TTL_S = 30
 export const MAX_MESSAGE_TTL_S = 3600
 
 /**
+ * Issue #388 — inclusive cap of the optional reply field `replyTo`, in
+ * characters. The value is a wire message id: `Envelope.id` is a
+ * `crypto.randomUUID()` (36 chars), so 100 is generous — enough headroom
+ * for any future id scheme of the same class, tight enough that the field
+ * can never become a free 4 KB string channel. Like `ttl`, the reply fields
+ * ride the envelope WITHOUT a version bump: old builds drop the unknown
+ * fields silently and render the body as a plain message (the documented
+ * §7.3 degradation).
+ */
+export const REPLY_TO_MAX_LENGTH = 100
+
+/**
+ * Issue #388 — inclusive cap of the optional reply field `replyExcerpt`,
+ * in characters AFTER the trim the chat text itself gets. The excerpt is a
+ * one-line quote header, taken from the SENDER's copy at send time and
+ * shipped IN the payload so the receiver renders the quote even when the
+ * original row is already gone (TTL sweeper or FIFO trim) — the issue's
+ * O(1)-rendering design decision, at a bounded ~120 chars per reply.
+ */
+export const REPLY_EXCERPT_MAX_LENGTH = 120
+
+// `replyAuthor` (issue #388) needs no constant of its own: its cap IS the
+// nick-length class, NICKNAME_MAX_LENGTH (24) — the same bound the envelope
+// `nick` itself is held to, since the field feeds the quote header's author
+// line and must never be able to carry a longer string than a real nick.
+
+/**
  * Issue #19 — maximum age of an incoming envelope relative to the local
  * clock. Dedup state is memory-only and resets on every reload, rejoin or
  * (for DMs) connection churn, so a captured envelope replayed later passes
@@ -168,6 +195,33 @@ export type Envelope = {
    * version — no `v` bump; unknown to old builds, which ignore it.
    */
   ttl?: number
+  /**
+   * Issue #388 — optional reply correlation, present only on a reply: the
+   * wire id (the envelope `id`) of the message being answered. Same
+   * additive contract as `ttl` — no `v` bump, old builds ignore the field —
+   * but with FIELD-LEVEL tolerance on receive (see parseEnvelope): a
+   * malformed value drops the FIELD, never the message, which proceeds as
+   * a plain chat.
+   */
+  replyTo?: string
+  /**
+   * Issue #388 — plain-text excerpt of the original text, taken from the
+   * SENDER's copy at send time and shipped IN the payload: the receiver
+   * renders the quote header even when the original row is gone (TTL
+   * sweeper, FIFO trim, or the sender never held it) — the issue's
+   * O(1)-rendering design decision. Trimmed like chat text and capped at
+   * REPLY_EXCERPT_MAX_LENGTH; rendered verbatim, never re-parsed as
+   * markdown.
+   */
+  replyExcerpt?: string
+  /**
+   * Issue #388 — the original author's nickname, the quote header's author
+   * line when the original row is gone. Sanitized with the remote-nick
+   * steps (control/invisible characters stripped, trimmed) and capped at
+   * NICKNAME_MAX_LENGTH — it can never carry a longer string than a real
+   * nick.
+   */
+  replyAuthor?: string
 }
 
 /**
@@ -176,8 +230,38 @@ export type Envelope = {
  * the DM envelope version this build sends, straight from the two constants
  * above. Coarse by contract (§12.1): exactly these two integers — never the
  * app semver, a build hash or any platform/UA string.
+ *
+ * Issue #405 (task 3) — the additive, tri-state `dmGate` bit: `true` only
+ * while the sender's contacts-only DM acceptance gate (the task-2 receiver
+ * gate) is ARMED (`dmPolicy === 'contacts'`), announcing "my cold room DMs
+ * are dropped unless you are my contact". Tri-state by contract: ABSENT (the
+ * key never rides the JSON) is the no-gate statement — both a pre-#405 build
+ * (no gate feature) and a gate-less 'everyone' build, whose announce stays
+ * byte-identical to #298's (the wire-cheapest honest form: this build never
+ * SENDS `dmGate: false`, it just omits the key; an explicit `false` is
+ * nonetheless VALID on receive — an honest future sender may state it).
+ * Strictly ADDITIVE both directions of the mixed-build matrix: old builds
+ * ignore the unknown key exactly like every other additive field (§7.3), and
+ * new builds read absence as no gate (never a guess). The bit is a UX-hint
+ * ONLY — like the whole announce (§12.1) it never gates an envelope: the
+ * receiver-side gate enforces itself, and the composer's cold-target block
+ * (task 3) is honesty, not enforcement.
  */
-export type PeerCaps = { pv: number; dmPv: number }
+export type PeerCaps = { pv: number; dmPv: number; dmGate?: boolean }
+
+/**
+ * Issue #386 (task 3, GAP A) — the room-derivation branches a `presence` `rm`
+ * marker may state: the three swarm-address derivations of §9.3/§9.4 (public
+ * hash, password-keyed hash, sealed fast hash). The tuple is the single
+ * validation source — `parsePresenceMode` accepts exactly these strings and
+ * nothing else — so a lying or buggy peer cannot turn the marker into a free
+ * string channel (the MIN/MAX_CAP_VALUE discipline of `caps`, applied to an
+ * enum).
+ */
+export const ROOM_MODE_MARKERS = ['public', 'password', 'sealed'] as const
+
+/** Issue #386 — one room-derivation branch, a value of ROOM_MODE_MARKERS. */
+export type RoomModeMarker = (typeof ROOM_MODE_MARKERS)[number]
 
 /**
  * Issue #298 (spec §7.3) — inclusive bounds of every `PeerCaps` integer on
@@ -196,9 +280,19 @@ export const MAX_CAP_VALUE = 99
  * Announce, don't negotiate (§12.1): the pair is a UX hint ONLY, never a
  * crypto input — receivers keep gating every envelope by its own `v`
  * (§7.3).
+ *
+ * Issue #405 (task 3) — `dmGate` arms the additive bit: ONLY the callers
+ * announcing on a swarm where the contacts-only gate actually bites (the
+ * room swarms — the task-2 receive gate is room-backed by construction) pass
+ * the live `dmPolicy === 'contacts'` verdict. The default (and the
+ * signal-swarm whoami, whose DMs the gate never touches) omits the key
+ * entirely — the wire-cheapest honest form: absence IS the no-gate
+ * statement, so a gate-less announce stays byte-identical to #298's.
  */
-export function buildPresenceCaps(): PeerCaps {
-  return { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION }
+export function buildPresenceCaps(dmGate = false): PeerCaps {
+  return dmGate
+    ? { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION, dmGate: true }
+    : { pv: PROTOCOL_VERSION, dmPv: DM_PROTOCOL_VERSION }
 }
 
 /**
@@ -208,8 +302,23 @@ export function buildPresenceCaps(): PeerCaps {
  * announces stay byte-identical; the unknown field is ignored on receive),
  * and on receive it is a UX hint ONLY — validated strictly by
  * parsePresenceCaps with the drop-whole discipline (§7.3).
+ *
+ * Issue #386 (task 3, GAP A) — the optional room-mode marker `rm`
+ * (RoomModeMarker) rides along too. Strictly ADDITIVE in the same sense: a
+ * pre-marker build never sends it (its announces stay byte-identical) and
+ * its absence on receive keeps today's behavior verbatim (the mixed-build
+ * rule). The marker states the derivation BRANCH the sender used for THIS
+ * swarm's id (§9.3/§9.4): the `presence` action is per-room-swarm, so the
+ * marker is inherently per-swarm — the global signal swarm's `whoami` stays
+ * untouched (no room context there).
  */
-export type PresencePayload = { nick: string; fp: string; caps?: PeerCaps }
+export type PresencePayload = {
+  nick: string
+  fp: string
+  caps?: PeerCaps
+  /** Issue #386 — the sender's derivation branch for THIS swarm (§9.3/§9.4). */
+  rm?: RoomModeMarker
+}
 
 /**
  * §7.1 — typing indicator. M3 additive optional field `dm` (§7.3: unknown
@@ -221,6 +330,35 @@ export type TypingPayload = { on: boolean; dm?: boolean }
 
 /** §7.1 — batched read receipts, max MAX_RECEIPT_BATCH ids. */
 export type ReceiptPayload = { ids: string[] }
+
+/**
+ * Issue #389 — max length of a `topic` payload string AFTER sanitization
+ * (trim), in characters. A topic is one header line; truncating on receive
+ * would show the peers a different topic than the author set, so an
+ * oversized value invalidates the WHOLE payload (the drop-whole discipline,
+ * §7.3) instead of clipping — the same reason parseEnvelope rejects, never
+ * slices, an over-cap chat body.
+ */
+export const TOPIC_MAX_LENGTH = 200
+
+/**
+ * Issue #389 — the session-only room topic (§7.1): a string SETS the topic,
+ * `null` CLEARS it. Last write wins: there is no global ordering and no
+ * topic authority — any peer's validated update overwrites the standing
+ * one. Memory-only by contract: never persisted, never in history gossip
+ * (the gossip path replays chat envelopes only), and it dies with the room
+ * record on leave/rejoin — late joiners do NOT receive a standing topic
+ * (presence-riding sync is out of scope for the issue; documented).
+ *
+ * Mixed-build safety WITHOUT a version bump: `topic` is a NEW NAMED action
+ * in createConnection, and actions route by name (the spike comment at the
+ * registration site, roomManager) — a pre-#389 build never registers the
+ * name, so it parks the reassembled payload without firing a handler
+ * (silent §12.1 degradation), and its own traffic keeps routing untouched.
+ * Unknown extra fields must be ignored; only the action name and the
+ * payload shape are discriminating (the Envelope additive contract).
+ */
+export type TopicPayload = { topic: string | null }
 
 /** §7.1 — latency probes; RTT = now − t on pong. */
 export type PingPayload = { t: number }
@@ -367,6 +505,12 @@ export class BoundedSeenIds {
  * an integer within [MIN_MESSAGE_TTL_S, MAX_MESSAGE_TTL_S] seconds — any
  * other value (0, negative, out of range, non-integer, non-number)
  * invalidates the WHOLE envelope, like every other field violation.
+ * Issue #388 — the reply fields (`replyTo`/`replyExcerpt`/`replyAuthor`)
+ * are the one FIELD-LEVEL exception: validated only when present, a
+ * malformed or oversized value drops the FIELD alone and the message
+ * proceeds as a plain chat — a reply's text is the content, the quote
+ * header is decoration (see the validation block below for the caps and
+ * the per-field treatment).
  */
 export function parseEnvelope(raw: unknown): Envelope | null {
   if (!isPlainObject(raw)) return null
@@ -426,6 +570,58 @@ export function parseEnvelope(raw: unknown): Envelope | null {
     ttl = raw.ttl
   }
 
+  // Issue #388 — the reply fields: FIELD-LEVEL tolerance, a deliberate
+  // divergence from ttl above. There, a bad value invalidates the WHOLE
+  // envelope because the value changes the message's meaning (its
+  // lifetime); here the message's content is `body` — the reply is the
+  // text, the quote header is decoration the receiver renders without when
+  // absent. So a malformed replyTo/replyExcerpt/replyAuthor drops the
+  // FIELD alone and the message proceeds as a plain chat, exactly like an
+  // unknown extra field (§7.3) — an oversized excerpt must never reject a
+  // valid chat. Values are dropped, never sliced: a silently truncated
+  // replyTo would dangle (no live message carries the shortened id) and a
+  // truncated excerpt would show peers a different quote than the author
+  // sent — dropping falls back to the no-quote rendering instead of a
+  // wrong one. Each field is validated only when PRESENT; absent stays
+  // absent (the normalized copy never grows the key, the additive
+  // mixed-build rule: old-shape parses stay byte-identical).
+  let replyTo: string | undefined
+  if (raw.replyTo !== undefined) {
+    if (
+      typeof raw.replyTo === 'string' &&
+      raw.replyTo.length > 0 &&
+      raw.replyTo.length <= REPLY_TO_MAX_LENGTH
+    ) {
+      replyTo = raw.replyTo
+    }
+  }
+  let replyExcerpt: string | undefined
+  if (raw.replyExcerpt !== undefined) {
+    if (typeof raw.replyExcerpt === 'string') {
+      // The chat-text treatment: trim, then the length cap. Control/
+      // invisible characters are NOT stripped, exactly like chat text and
+      // the topic field — message bodies are never rewritten on receive.
+      const excerpt = raw.replyExcerpt.trim()
+      if (excerpt !== '' && excerpt.length <= REPLY_EXCERPT_MAX_LENGTH) {
+        replyExcerpt = excerpt
+      }
+    }
+  }
+  let replyAuthor: string | undefined
+  if (raw.replyAuthor !== undefined) {
+    if (typeof raw.replyAuthor === 'string') {
+      // The remote-nick treatment (issue #28): strip control/invisible
+      // characters, trim — then the nick-length cap. Unlike
+      // sanitizeRemoteNick (which caps oversized input, the right behavior
+      // for the message's own `nick`), an oversized replyAuthor drops the
+      // field: truncation would silently misattribute the quote.
+      const author = raw.replyAuthor.replace(REMOTE_NICK_INVISIBLE_PATTERN, '').trim()
+      if (author !== '' && author.length <= NICKNAME_MAX_LENGTH) {
+        replyAuthor = author
+      }
+    }
+  }
+
   const envelope: Envelope = {
     // The normalized envelope carries the ACTUAL accepted version (1 or 4),
     // not a hardcoded 1: the DM receive path keys off it (v4 ⇒ the
@@ -443,6 +639,9 @@ export function parseEnvelope(raw: unknown): Envelope | null {
   }
   if (isDm) envelope.to = to
   if (ttl !== undefined) envelope.ttl = ttl
+  if (replyTo !== undefined) envelope.replyTo = replyTo
+  if (replyExcerpt !== undefined) envelope.replyExcerpt = replyExcerpt
+  if (replyAuthor !== undefined) envelope.replyAuthor = replyAuthor
   return envelope
 }
 
@@ -452,14 +651,18 @@ export function parseEnvelope(raw: unknown): Envelope | null {
  * DM_PROTOCOL_VERSION (issue #138, spec §9.2 — identity-bound E2EE).
  * Issue #96 — senders may attach `ttl` (seconds); when absent the
  * field is left off the envelope entirely (the session-lived wire form is
- * byte-identical to pre-TTL builds). Deliberately NO kind-vs-version or
- * ttl-vs-bounds validation here — the parser is the single gate (§7.3); a
- * mis-versioned envelope (or an out-of-bounds ttl) would simply be ignored
- * — the ttl case dropped whole — by every receiving peer.
+ * byte-identical to pre-TTL builds). Issue #388 — senders may attach the
+ * reply fields (`replyTo`/`replyExcerpt`/`replyAuthor`); the same
+ * leave-off-unless-asked rule keeps the no-reply wire form byte-identical
+ * to pre-reply builds. Deliberately NO kind-vs-version, ttl-vs-bounds or
+ * reply-vs-cap validation here — the parser is the single gate (§7.3); a
+ * mis-versioned envelope (or an out-of-bounds ttl, or a malformed reply
+ * field) would simply be ignored — the ttl case dropped whole, the reply
+ * fields dropped individually — by every receiving peer.
  */
 export function createEnvelope(
   fields: Pick<Envelope, 'from' | 'nick' | 'kind' | 'body'> &
-    Partial<Pick<Envelope, 'to' | 'enc' | 'iv' | 'v' | 'ttl'>>,
+    Partial<Pick<Envelope, 'to' | 'enc' | 'iv' | 'v' | 'ttl' | 'replyTo' | 'replyExcerpt' | 'replyAuthor'>>,
 ): Envelope {
   return {
     v: fields.v ?? PROTOCOL_VERSION,
@@ -473,6 +676,9 @@ export function createEnvelope(
     body: fields.body,
     ...(fields.to !== undefined ? { to: fields.to } : {}),
     ...(fields.ttl !== undefined ? { ttl: fields.ttl } : {}),
+    ...(fields.replyTo !== undefined ? { replyTo: fields.replyTo } : {}),
+    ...(fields.replyExcerpt !== undefined ? { replyExcerpt: fields.replyExcerpt } : {}),
+    ...(fields.replyAuthor !== undefined ? { replyAuthor: fields.replyAuthor } : {}),
   }
 }
 
@@ -641,6 +847,41 @@ export function parseHistBatch(raw: unknown): Envelope[] | null {
 }
 
 /**
+ * Issue #389 — `topic` payload validation (§7.1): the drop-whole mold of
+ * parseReact/parseHistReq. The payload must be a plain object whose `topic`
+ * property is either `null` (the explicit CLEAR) or a string; anything else
+ * — a missing property, a number, a boolean, an array — invalidates the
+ * WHOLE payload, silently (cosmetic class: no system lines, §7.3).
+ *
+ * The string is sanitized with the chat-text path's exact steps — TRIM,
+ * then the length cap. That path has no extractable single function to
+ * reuse (`parseChatText` does not exist): its steps live split across the
+ * boundary — the composer trims before send (ChatInput's canSend gate) and
+ * caps at sendChat/parseEnvelope (`body` ≤ MAX_PLAINTEXT_LENGTH) — so this
+ * validator MIRRORS those steps for the topic field and states the two
+ * honest deltas: (1) the cap (TOPIC_MAX_LENGTH, after trim) REJECTS
+ * instead of slicing — a truncated topic would show peers a different
+ * topic than the author set; (2) a string that trims to empty is invalid —
+ * an honest sender never broadcasts an empty topic (the composer refuses
+ * to send empty chat text), because clearing is expressed as `topic: null`.
+ * Control/invisible characters are NOT stripped, exactly like chat text:
+ * the chat receive path never rewrites message bodies, and the topic is
+ * rendered through React text nodes like every feed row.
+ *
+ * Returns a normalized copy carrying only `topic` — unknown extra fields
+ * are ignored (the additive Envelope contract) — or null to drop whole.
+ */
+export function parseTopic(raw: unknown): TopicPayload | null {
+  if (!isPlainObject(raw)) return null
+  const value = raw.topic
+  if (value === null) return { topic: null }
+  if (typeof value !== 'string') return null
+  const topic = value.trim()
+  if (topic === '' || topic.length > TOPIC_MAX_LENGTH) return null
+  return { topic }
+}
+
+/**
  * Issue #298 (spec §7.1/§7.3) — strict validation of the OPTIONAL `caps`
  * field of a received `presence` payload. Takes the WHOLE raw payload (the
  * same loose shape the receive handler already guards `nick`/`fp` against)
@@ -652,10 +893,28 @@ export function parseHistBatch(raw: unknown): Envelope[] | null {
  *   payload proceeds exactly as before (the additive case of §12.1's
  *   mixed-build matrix).
  * - `null` — `caps` PRESENT but invalid in any way (not a plain object,
- *   not exactly the two keys `pv`/`dmPv`, a non-integer, NaN, or outside
- *   1..99): the WHOLE presence payload is invalid and must be silently
- *   discarded — a capability announcement is never partially honored.
+ *   not exactly the known keys `pv`/`dmPv` plus the optional `dmGate`, a
+ *   non-integer, NaN, or outside 1..99): the WHOLE presence payload is
+ *   invalid and must be silently discarded — a capability announcement is
+ *   never partially honored.
  * - a normalized `PeerCaps` — present and valid.
+ *
+ * Issue #405 (task 3) — the additive `dmGate` bit joins the key contract:
+ * the valid shapes are exactly `{pv, dmPv}` (a pre-#405 announce, the bit
+ * absent) and exactly `{pv, dmPv, dmGate}` with a boolean. Anything else is
+ * still drop-whole — a fourth (unknown, future) key, or a missing pair
+ * member, voids the announcement whole, exactly as before. The bit itself
+ * gets FIELD-LEVEL tolerance, unlike the pair: a present-but-non-boolean
+ * `dmGate` (a string, a number, null — junk from a lying or buggy peer)
+ * reads as ABSENT, the value never honored, the announce still valid. That
+ * asymmetry is deliberate: the bit can only ever ADD a restriction
+ * downstream (the composer's cold-target block, task 3), the receiver-side
+ * gate (task 2) does not depend on it, and absence is the documented no-gate
+ * reading — so junk degrades to "no gate claim", which invents nothing and
+ * guesses nothing. (JSON cannot produce an `undefined`-valued key, but the
+ * same tolerance covers the in-memory shape.) A normalized pair is returned
+ * WITHOUT the bit in that case — the normalized form states only what is
+ * honored.
  *
  * UX hint only (§12.1): the verdict never gates an envelope — every message
  * keeps being judged by its own `v` through parseEnvelope.
@@ -665,18 +924,58 @@ export function parsePresenceCaps(raw: unknown): PeerCaps | null | undefined {
   const caps = raw.caps
   if (caps === undefined) return undefined
   if (!isPlainObject(caps)) return null
-  // EXACTLY the two keys: a missing member and an extra one both void the
-  // announcement (a half-stated pair would misstate the one thing it
-  // exists to state). `in` matches a key holding undefined — JSON cannot
-  // produce that shape, but the value check below still rejects it.
-  if (!('pv' in caps) || !('dmPv' in caps) || Object.keys(caps).length !== 2) return null
+  // The key-set contract: exactly the pair `pv`/`dmPv`, or the pair plus the
+  // optional `dmGate` bit — anything else (a missing member, an unknown
+  // fourth key) voids the whole announcement. `in` matches a key holding
+  // undefined — JSON cannot produce that shape, but the value checks below
+  // still judge it.
+  const keyCount = Object.keys(caps).length
+  const pairPresent = 'pv' in caps && 'dmPv' in caps
+  const knownShape =
+    (keyCount === 2 && pairPresent) ||
+    (keyCount === 3 && pairPresent && 'dmGate' in caps)
+  if (!knownShape) return null
   const isCapInt = (value: unknown): value is number =>
     typeof value === 'number' &&
     Number.isInteger(value) && // NaN and ±Infinity are not integers
     value >= MIN_CAP_VALUE &&
     value <= MAX_CAP_VALUE
   if (!isCapInt(caps.pv) || !isCapInt(caps.dmPv)) return null
-  return { pv: caps.pv, dmPv: caps.dmPv }
+  // Field-level tolerance for the additive bit (see above): boolean →
+  // carried as stated (`true` armed, `false` an explicit no-gate claim);
+  // anything else → absent, normalized OUT of the return, never a guess.
+  const dmGateBit: boolean | undefined =
+    'dmGate' in caps && typeof caps.dmGate === 'boolean' ? caps.dmGate : undefined
+  return dmGateBit === undefined
+    ? { pv: caps.pv, dmPv: caps.dmPv }
+    : { pv: caps.pv, dmPv: caps.dmPv, dmGate: dmGateBit }
+}
+
+/**
+ * Issue #386 (task 3, GAP A) — strict validation of the OPTIONAL `rm`
+ * room-mode marker of a received `presence` payload, mirroring
+ * parsePresenceCaps' contract EXACTLY (same loose whole-payload input, same
+ * tri-state return, same drop-whole discipline — §7.3, exactly like a bad
+ * `caps`):
+ * - `undefined` — `rm` ABSENT: a pre-#386 (legacy) sender; valid, the
+ *   payload proceeds exactly as before (the additive case of §12.1's
+ *   mixed-build matrix — the receiver keeps today's behavior verbatim).
+ * - `null` — `rm` PRESENT but invalid in any way (not a string, or a string
+ *   outside ROOM_MODE_MARKERS): the WHOLE presence payload is invalid and
+ *   must be silently discarded — a protocol violation, never partially
+ *   honored, and NEVER read as a mode signal.
+ * - a `RoomModeMarker` — present and valid: the receiver compares it against
+ *   its OWN derivation branch for the swarm (roomManager) and treats a
+ *   mismatch as the convergence signal GAP A exists to catch.
+ */
+export function parsePresenceMode(raw: unknown): RoomModeMarker | null | undefined {
+  if (!isPlainObject(raw)) return undefined
+  const rm = raw.rm
+  if (rm === undefined) return undefined
+  if (typeof rm !== 'string' || !(ROOM_MODE_MARKERS as readonly string[]).includes(rm)) {
+    return null
+  }
+  return rm as RoomModeMarker
 }
 
 /**
@@ -708,6 +1007,12 @@ export type PeerChannelCompat = 'compatible' | 'legacy' | 'formatIncompatible'
  * reactive signal: `ephkeys` present means a post-#93 build whose DM format
  * version predates the announce field — compatible, exactly the pre-#298
  * reading of that peer; nothing known at all means pre-#93 — legacy.
+ *
+ * Issue #405 (task 3) — the additive `dmGate` bit NEVER moves this verdict:
+ * the fold reads `dmPv` alone (compat is about DM FORMAT, the bit is about
+ * the sender's acceptance POLICY), so a gate holder's announce lands
+ * `compatible`/`formatIncompatible` exactly as the same announce without the
+ * bit would — pinned non-interaction in tests/protocol.test.ts.
  */
 export function derivePeerCompat(
   announced: PeerCaps | null | undefined,

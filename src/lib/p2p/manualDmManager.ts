@@ -226,7 +226,16 @@ function appendReceivedMessage(key: string, envelope: Envelope, text: string): v
     encrypted: false,
     status: 'delivered',
     kind: 'user',
+    // Issue #405 (task 4) — a manual channel's payloads are sealed under the
+    // ephemeral session (§12.2), so the receive mirror stamps the local-only
+    // sealed marker like every other DM backing.
+    sealed: true,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 (task 4) — the DM receive mirror, the room path's
+    // appendRoomChat spread verbatim (absent → absent).
+    ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+    ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+    ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
   })
 }
 
@@ -422,15 +431,24 @@ export function cancelManualDm(): void {
  * Sends a dm over the manual channel and echoes it into the store (room-DM
  * parity): false when there is no live channel, and when the single-use
  * engine refuses (§12.2 has no §10.3 queue to hide behind).
+ *
+ * Issue #388 (task 4) — the separate manual seam takes the SAME three-field
+ * reply opts as the room sendDm (extended identically, per the task): the
+ * engine stamps the v4 header and the echo row mirrors the fields.
  */
-export async function sendManualDm(key: string, text: string, ttl?: number): Promise<boolean> {
+export async function sendManualDm(
+  key: string,
+  text: string,
+  ttl?: number,
+  opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+): Promise<boolean> {
   const engine = connectedEngines.get(key)
   const identity = getSessionIdentity()
   const channel = useAppStore.getState().manualDms[key]
   if (engine === undefined || identity === null || channel === undefined) return false
   let envelope: Envelope
   try {
-    envelope = await engine.sendDm(text, ttl)
+    envelope = await engine.sendDm(text, ttl, opts)
   } catch {
     return false
   }
@@ -445,7 +463,15 @@ export async function sendManualDm(key: string, text: string, ttl?: number): Pro
     encrypted: false,
     status: 'sent',
     kind: 'user',
+    // Issue #405 (task 4) — the sent echo stamps the sealed marker like the
+    // receive mirror (the same all-DMs rule).
+    sealed: true,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 (task 4) — the sent echo mirrors the reply fields (the
+    // room sendDm sent-echo mold).
+    ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+    ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+    ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
   })
   return true
 }

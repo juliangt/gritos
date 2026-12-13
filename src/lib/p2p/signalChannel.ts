@@ -605,6 +605,14 @@ function globalDmEnabled(): boolean {
  * so their behavior is byte-identical. (The intersection annotation is what
  * lets the extra field past the WhoamiPayload action type without touching
  * the payload contract in signalChannelConstants.ts.)
+ *
+ * Issue #405 (task 3) — the caps deliberately carry NO `dmGate` bit: the
+ * contacts-only gate (the task-2 receiver gate) is room-backed by
+ * construction — the signal-swarm receive paths never enter it — so a gate
+ * holder claiming the bit here would promise a drop that never happens on
+ * THIS swarm. The bare pair stays the honest wire form; the bit rides the
+ * room swarms' announces only (buildPresenceCaps' default keeps this call
+ * bit-less).
  */
 function whoamiAnnounce(nick: string, fp: string): WhoamiPayload {
   const payload: WhoamiPayload & { caps: PeerCaps } = {
@@ -1366,7 +1374,16 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
         encrypted: false,
         status: 'delivered',
         kind: 'user',
+        // Issue #405 (task 4) — every DM row's content was opened from the
+        // v3-sealed ciphertext: the receive mirror always stamps the
+        // local-only sealed marker (the room path's rule verbatim).
+        sealed: true,
         ...(expiresAt !== undefined ? { expiresAt } : {}),
+        // Issue #388 (task 4) — the DM receive mirror, the room path's
+        // appendRoomChat spread verbatim (absent → absent).
+        ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+        ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+        ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
       })
       // §6.4/§7.1 — the debounced directed receipt (✓✓), like rooms.
       queueSignalReceipt(swarm, transportPeerId, envelope.id)
@@ -2082,6 +2099,11 @@ function flushQueuedSignalDm(swarm: SignalSwarm, channelKey: string, entry: Unac
         body: '',
         v: DM_PROTOCOL_VERSION,
         ...(pending.ttl !== undefined ? { ttl: pending.ttl } : {}),
+        // Issue #388 (task 4) — the queued reply's fields ride the flush,
+        // the room flushQueuedDm mold verbatim.
+        ...(pending.replyTo !== undefined ? { replyTo: pending.replyTo } : {}),
+        ...(pending.replyExcerpt !== undefined ? { replyExcerpt: pending.replyExcerpt } : {}),
+        ...(pending.replyAuthor !== undefined ? { replyAuthor: pending.replyAuthor } : {}),
       })
       envelope.id = pending.id
       try {
@@ -2185,8 +2207,18 @@ function resendAllSignalDms(): void {
  * swarm's unacked map. The envelope only exists once the peer is reachable
  * (the seal needs its announced material), so the echo row's id is
  * pre-generated and the eventual wire envelope is sealed over THAT id.
+ *
+ * Issue #388 (task 4) — the optional reply fields ride exactly like the
+ * room sendDm's: stamped on the v4 header via sealDmEnvelope, mirrored into
+ * both echo rows and carried by the queued pending so the flip-time flush
+ * stamps them too. Absent fields keep the wire form byte-identical.
  */
-export async function sendSignalDm(fp: string, text: string, ttl?: number): Promise<boolean> {
+export async function sendSignalDm(
+  fp: string,
+  text: string,
+  ttl?: number,
+  opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+): Promise<boolean> {
   const identity = getSessionIdentity()
   const swarm = swarmRef
   if (identity === null || swarm === null) return false
@@ -2212,13 +2244,25 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
       status: 'sent',
       queued: true,
       kind: 'user',
+      // Issue #405 (task 4) — DM echoes badge like their received siblings
+      // (the queued echo's content rides the seal once the flip flush runs).
+      sealed: true,
       ...(ttl !== undefined ? { expiresAt: Date.now() + ttl * 1000 } : {}),
+      // Issue #388 (task 4) — the queued echo mirrors the reply fields (the
+      // room sendDm queued-row mold); the pending below carries them for
+      // the flip-time flush.
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     })
     trackQueuedSignalDm(swarm, channelKey, {
       text,
       id,
       nick: identity.identity.nickname,
       ...(ttl !== undefined ? { ttl } : {}),
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     })
     return false
   }
@@ -2240,6 +2284,9 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
       nick: identity.identity.nickname,
       to: transport.peerId,
       ...(ttl !== undefined ? { ttl } : {}),
+      ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+      ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+      ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
     },
     text,
   )
@@ -2260,7 +2307,15 @@ export async function sendSignalDm(fp: string, text: string, ttl?: number): Prom
     encrypted: false,
     status: 'sent',
     kind: 'user',
+    // Issue #405 (task 4) — the sent echo stamps the sealed marker like the
+    // receive mirror (the same all-DMs rule).
+    sealed: true,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    // Issue #388 (task 4) — the sent echo mirrors the reply fields (the
+    // room sendDm sent-echo mold).
+    ...(opts?.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+    ...(opts?.replyExcerpt !== undefined ? { replyExcerpt: opts.replyExcerpt } : {}),
+    ...(opts?.replyAuthor !== undefined ? { replyAuthor: opts.replyAuthor } : {}),
   })
   return true
 }

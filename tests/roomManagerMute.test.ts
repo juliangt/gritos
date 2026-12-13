@@ -267,6 +267,21 @@ describe('typing and system lines (issue #95)', () => {
     expect(storedRoom(roomId).typing[A.id]).toBeDefined()
   })
 
+  it('never sets the room topic from a muted peer (issue #389, the typing parity)', async () => {
+    const { roomId, room } = await join()
+    await fakePeerJoins(room, A)
+    await flushMicrotasks()
+    useSettingsStore.getState().muteFingerprint(A.fingerprint, 'zorro-bravo')
+
+    room.receive('topic', { topic: 'hijacked topic' }, A.id)
+    expect(storedRoom(roomId).topic).toBeUndefined()
+
+    // Unmuted, the fold goes through again.
+    useSettingsStore.getState().unmuteFingerprint(A.fingerprint)
+    room.receive('topic', { topic: 'honest topic' }, A.id)
+    expect(storedRoom(roomId).topic).toBe('honest topic')
+  })
+
   it('suppresses join/leave system lines for muted peers, deferred until unmuted', async () => {
     const { roomId, room } = await join()
     useSettingsStore.getState().muteFingerprint(A.fingerprint, 'zorro-bravo')

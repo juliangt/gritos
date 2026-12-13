@@ -9,7 +9,9 @@ import { deriveRoomId, deriveSealedRoomId } from '../src/lib/crypto/hashes'
 import { EMPTY_ROOM_PASSWORD_TEXT } from '../src/lib/rooms'
 import { useAppStore, type Identity } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
-import { installFakeTrystero } from './fakeTrystero'
+import { useUiStore } from '../src/stores/useUiStore'
+import { buildSetupParam } from '../src/lib/setupLinks'
+import { fakePeerJoins, installFakeTrystero, makeFakeRemotePeer } from './fakeTrystero'
 import { t } from '../src/i18n/index'
 
 /**
@@ -24,6 +26,16 @@ import { t } from '../src/i18n/index'
  * the sealed prompt (no manager call, hash consumed), onboarding collects
  * the passphrase in the enter form and refuses an empty one before the
  * identity exists. The password-room recovery flow above is untouched.
+ *
+ * Issue #386 (task 4) — every UNFLAGGED link is a NAME-ONLY join (RF-05:
+ * the URL never carries the password), so it lands in the public branch
+ * even when the sender meant a private room — and a populated public
+ * namesake looks exactly like the private room expected. Every such join
+ * (chat shell, setup companion, onboarding carry-through) arms the
+ * `linkedPublicJoin` disclosure seam; the chat shell shows the
+ * LinkedPublicJoinBanner on the matching room and its button opens the
+ * password-recovery section regardless of the room's status. Sealed links
+ * never arm it.
  */
 
 let fake: ReturnType<typeof installFakeTrystero>
@@ -32,6 +44,9 @@ beforeEach(() => {
   localStorage.clear()
   window.history.pushState({}, '', '/')
   useSettingsStore.getState().resetSettings()
+  // Issue #386 (task 4) — the disclosure seam is session-only in the
+  // module-level ui store: drop any arming a previous test left behind.
+  useUiStore.getState().clearLinkedPublicJoin()
   fake = installFakeTrystero()
 })
 
@@ -355,5 +370,144 @@ describe('deep links — sealed rooms (issue #294)', () => {
       expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: linkedRoomId })
     })
     expect(useAppStore.getState().rooms[linkedRoomId]?.sealed).toBeUndefined()
+  })
+})
+
+describe('deep links — public-branch disclosure (issue #386, task 4)', () => {
+  /** Joins one v2-capable peer into the named room's fake swarm (POPULATED branch). */
+  async function populateBranch(roomId: string, peerId: string, nick: string): Promise<void> {
+    const room = fake.rooms[fake.configs.findIndex((entry) => entry.roomId === roomId)]
+    if (room === undefined) throw new Error(`expected a joined fake room for ${roomId}`)
+    await fakePeerJoins(room, await makeFakeRemotePeer(peerId), { nick })
+  }
+
+  it('an unflagged #room=lobby link into a POPULATED public branch shows the disclosure banner naming the room', async () => {
+    useAppStore.getState().setIdentity(IDENTITY)
+    window.history.pushState({}, '', '/#room=lobby')
+    render(<App />)
+
+    // The linked join dedups with the lobby auto-join (same name-only key).
+    const lobbyRoomId = await deriveRoomId('lobby')
+    await waitFor(() => {
+      expect(useAppStore.getState().rooms[lobbyRoomId]).toBeDefined()
+    })
+    await populateBranch(lobbyRoomId, 'peer-lobby', 'vecino')
+
+    // The GAP B scenario: a normal-looking, populated room on the chat
+    // shell — the banner now names the room and states the fact.
+    expect(screen.getByRole('heading', { name: '#lobby' })).toBeInTheDocument()
+    expect(
+      await screen.findByText(t('chat.linkedPublicJoinBanner', { name: 'lobby' })),
+    ).toBeInTheDocument()
+    expect(useUiStore.getState().linkedPublicJoin).toEqual({ name: 'lobby' })
+  })
+
+  it("the banner's button mounts the password form even though the room is connected and populated", async () => {
+    useAppStore.getState().setIdentity(IDENTITY)
+    window.history.pushState({}, '', '/#room=lobby')
+    render(<App />)
+
+    const lobbyRoomId = await deriveRoomId('lobby')
+    await waitFor(() => {
+      expect(useAppStore.getState().rooms[lobbyRoomId]).toBeDefined()
+    })
+    await populateBranch(lobbyRoomId, 'peer-lobby', 'vecino')
+    await screen.findByText(t('chat.linkedPublicJoinBanner', { name: 'lobby' }))
+
+    // The day-one gate would never mount the recovery section here: a
+    // connected, populated room never exhausts the not-found heuristic.
+    expect(screen.queryByRole('region', { name: 'Join with password' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Password join form' }))
+
+    const recovery = await screen.findByRole('region', { name: 'Join with password' })
+    expect(within(recovery).getByLabelText('Room name')).toHaveValue('lobby')
+  })
+
+  it('dismissing the banner hides it and the form and clears the store flag', async () => {
+    useAppStore.getState().setIdentity(IDENTITY)
+    window.history.pushState({}, '', '/#room=lobby')
+    render(<App />)
+
+    const lobbyRoomId = await deriveRoomId('lobby')
+    await waitFor(() => {
+      expect(useAppStore.getState().rooms[lobbyRoomId]).toBeDefined()
+    })
+    await screen.findByText(t('chat.linkedPublicJoinBanner', { name: 'lobby' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Password join form' }))
+    await screen.findByRole('region', { name: 'Join with password' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss the public-room notice' }))
+    await waitFor(() => {
+      expect(
+        screen.queryByText(t('chat.linkedPublicJoinBanner', { name: 'lobby' })),
+      ).not.toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Join with password' })).not.toBeInTheDocument()
+    })
+    expect(useUiStore.getState().linkedPublicJoin).toBeNull()
+  })
+
+  it('a SEALED-flagged link never arms the banner (the SealedJoinPrompt path is unchanged)', async () => {
+    useAppStore.getState().setIdentity(IDENTITY)
+    window.history.pushState({}, '', '/#room=sellada&s=1')
+    render(<App />)
+
+    await screen.findByText(t('chat.sealedDeepLinkPrompt'))
+    expect(useUiStore.getState().linkedPublicJoin).toBeNull()
+
+    // Join sealed: the room view then shows the very name the banner's
+    // gate matches, yet the disclosure must never appear.
+    fireEvent.change(screen.getByLabelText('Room password'), { target: { value: 'frase' } })
+    fireEvent.submit(screen.getByRole('form', { name: 'Join with password' }))
+
+    const sealedId = await deriveSealedRoomId('sellada')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: sealedId })
+    })
+    expect(
+      screen.queryByText(t('chat.linkedPublicJoinBanner', { name: 'sellada' })),
+    ).not.toBeInTheDocument()
+    expect(useUiStore.getState().linkedPublicJoin).toBeNull()
+  })
+
+  it('an unflagged link carried through onboarding shows the same banner once the chat shell renders', async () => {
+    window.history.pushState({}, '', '/#room=pueblo-libre')
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText('Your nickname'), {
+      target: { value: 'zorro-bravo' },
+    })
+    fireEvent.submit(screen.getByRole('form', { name: 'Enter the room' }))
+
+    const linkedRoomId = await deriveRoomId('pueblo-libre')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: linkedRoomId })
+    })
+    // The seam is the module-level store, so the arming done by
+    // OnboardingScreen survives the switch to the chat shell.
+    expect(
+      await screen.findByText(t('chat.linkedPublicJoinBanner', { name: 'pueblo-libre' })),
+    ).toBeInTheDocument()
+    expect(useUiStore.getState().linkedPublicJoin).toEqual({ name: 'pueblo-libre' })
+  })
+
+  it('the setup-link companion join arms the banner too', async () => {
+    useAppStore.getState().setIdentity(IDENTITY)
+    const param = buildSetupParam({ relays: ['wss://relay.example'], autoJoinLobby: false })
+    if (param === null) throw new Error('expected a non-null setup param')
+    window.history.pushState({}, '', `/#room=community&setup=${param}`)
+    render(<App />)
+
+    // Confirm-to-apply first (zero joins), then Apply runs the companion
+    // join — inherently name-only, so the disclosure arms with it.
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+
+    const communityId = await deriveRoomId('community')
+    await waitFor(() => {
+      expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: communityId })
+    })
+    expect(
+      await screen.findByText(t('chat.linkedPublicJoinBanner', { name: 'community' })),
+    ).toBeInTheDocument()
+    expect(useUiStore.getState().linkedPublicJoin).toEqual({ name: 'community' })
   })
 })

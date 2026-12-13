@@ -241,6 +241,127 @@ describe('deriveSealedRoomId (issue #294, §12.1 version-marker discipline)', ()
   })
 })
 
+describe('the three-mode derivation matrix (issue #386)', () => {
+  // The public, password and sealed ids share one property that keeps the
+  // room-mode swarms apart (§12.1 version-marker discipline): each branch
+  // hashes a DISTINCT version-marked prefix ('gritos/room/v1/',
+  // 'gritos/room-id/v2/', 'gritos/room-seal/v1/'), and the password branch
+  // additionally mixes PBKDF2 material in. A regression that unifies two
+  // prefixes — or that routes one branch through another's input — does not
+  // crash: it silently merges two swarms, and peers of different modes
+  // holding the same name start gossiping in one topic. These tests pin the
+  // whole matrix for 'lobby' (the reported case) plus a battery of names,
+  // and every pairwise assertion names its exact colliding pair so a
+  // regression identifies the branch that regressed, not just "some pair".
+  it('yields five pairwise-distinct ids for one name across all modes', async () => {
+    const name = 'lobby'
+    const [publicId, pwA, pwB, pwEmpty, sealedId] = await Promise.all([
+      deriveRoomId(name),
+      deriveRoomId(name, 'secret'),
+      deriveRoomId(name, 'hunter2'),
+      deriveRoomId(name, ''),
+      deriveSealedRoomId(name),
+    ])
+    // Set-level check first, then all ten pairs explicitly: a regression in
+    // ONE branch must fail on the assertion naming that pair.
+    expect(new Set([publicId, pwA, pwB, pwEmpty, sealedId]).size).toBe(5)
+    expect(publicId, `public vs password 'secret' ("${name}")`).not.toBe(pwA)
+    expect(publicId, `public vs password 'hunter2' ("${name}")`).not.toBe(pwB)
+    expect(publicId, `public vs password '' ("${name}")`).not.toBe(pwEmpty)
+    expect(publicId, `public vs sealed ("${name}")`).not.toBe(sealedId)
+    expect(pwA, `password 'secret' vs 'hunter2' ("${name}")`).not.toBe(pwB)
+    expect(pwA, `password 'secret' vs '' ("${name}")`).not.toBe(pwEmpty)
+    expect(pwA, `password 'secret' vs sealed ("${name}")`).not.toBe(sealedId)
+    expect(pwB, `password 'hunter2' vs '' ("${name}")`).not.toBe(pwEmpty)
+    expect(pwB, `password 'hunter2' vs sealed ("${name}")`).not.toBe(sealedId)
+    expect(pwEmpty, `password '' vs sealed ("${name}")`).not.toBe(sealedId)
+  })
+
+  it('is deterministic in every mode (two calls, same inputs)', async () => {
+    await expect(deriveRoomId('lobby')).resolves.toBe(await deriveRoomId('lobby'))
+    await expect(deriveRoomId('lobby', 'secret')).resolves.toBe(
+      await deriveRoomId('lobby', 'secret'),
+    )
+    // The empty password is its own deterministic input — it must keep
+    // hashing to the same keyed-namespace id on every call.
+    await expect(deriveRoomId('lobby', '')).resolves.toBe(
+      await deriveRoomId('lobby', ''),
+    )
+    await expect(deriveSealedRoomId('lobby')).resolves.toBe(
+      await deriveSealedRoomId('lobby'),
+    )
+  })
+
+  it('never lets a public id equal the sealed id of the same name', async () => {
+    // Both branches are one SHA-256 over prefix + name, so they differ ONLY
+    // by the version marker. If a refactor ever drops or unifies the prefix,
+    // these ids merge byte-for-byte — hence the per-name message.
+    for (const name of [
+      'lobby',
+      'general',
+      'a',
+      'x-y-z',
+      'mixedCASE',
+      'ñandú',
+      'sellada',
+    ]) {
+      const publicId = await deriveRoomId(name)
+      const sealedId = await deriveSealedRoomId(name)
+      expect(publicId, `public id of "${name}" equals its sealed id`).not.toBe(
+        sealedId,
+      )
+    }
+  })
+
+  it('never lets a password id equal the sealed id of the same name', async () => {
+    // The battery includes the EMPTY password: it must stay in the keyed v2
+    // namespace (deriveRoomId branches on `password !== undefined`), never
+    // collapse onto the fast-hash sealed branch.
+    for (const name of ['lobby', 'general', 'ñandú']) {
+      for (const password of ['', 'secret', 'hunter2']) {
+        const passwordId = await deriveRoomId(name, password)
+        const sealedId = await deriveSealedRoomId(name)
+        expect(
+          passwordId,
+          `password id of ("${name}", "${password}") equals its sealed id`,
+        ).not.toBe(sealedId)
+      }
+    }
+  })
+
+  it('keeps the 32-lowercase-hex format in every mode', async () => {
+    // Shared invariant of all three branches: hex(SHA-256)[0..31]. A branch
+    // drifting off this format would break topic comparison upstream even
+    // without a namespace collision.
+    const ids = await Promise.all([
+      deriveRoomId('lobby'),
+      deriveRoomId('lobby', 'secret'),
+      deriveRoomId('lobby', ''),
+      deriveSealedRoomId('lobby'),
+      deriveRoomId('ñandú'),
+      deriveSealedRoomId('ñandú'),
+    ])
+    for (const id of ids) {
+      expect(id).toMatch(ROOM_ID_LENGTH_OK)
+      expect(id).toHaveLength(ROOM_ID_LENGTH)
+    }
+  })
+
+  it('tripwire: the public id stays byte-identical to its pinned v1 vector', async () => {
+    // The public branch is the one derivation that must NEVER change: it is
+    // byte-identical to v1 (issue #151 left it untouched), and the #151 hard
+    // cutover leans on exactly that — a stale pre-#151 password shell joined
+    // a room whose id WAS this public hash, so it still shares the public
+    // topic today (issue #386 §2). If this literal ever drifts, every
+    // existing public swarm and the signal swarm (§12.5) fork at once.
+    // Same vector as the §9.4 suite above, re-asserted here as the matrix's
+    // own tripwire; the original stays untouched.
+    await expect(deriveRoomId('lobby')).resolves.toBe(
+      'fc069e4f5294ed227989c780ef61697c',
+    )
+  })
+})
+
 describe('sha256Hex', () => {
   it('hashes strings to lowercase hex (FIPS vectors)', async () => {
     await expect(sha256Hex('')).resolves.toBe(

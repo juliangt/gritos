@@ -37,6 +37,18 @@ export type TextSizeChoice = 's' | 'm' | 'l'
  */
 export type ComposerEnterChoice = 'send' | 'newline'
 
+/**
+ * Issue #405 (task 1) — the DM acceptance policy. 'everyone' (the default)
+ * keeps today's behavior: any peer sharing a room can open a room-backed DM
+ * cold. 'contacts' gates that one path: a first room-shared DM from a peer
+ * who is neither an open channel, a TOFU-verified fingerprint nor a
+ * knock-accepted peer of this session is dropped silently (replies in
+ * conversations the user opened always flow; the contact set is
+ * session-scoped and the signal-swarm knock consent + manual DMs are
+ * untouched by the gate).
+ */
+export type DmPolicy = 'everyone' | 'contacts'
+
 export interface Settings {
   /** Join #lobby automatically on start. Default: true */
   autoJoinLobby: boolean
@@ -162,6 +174,34 @@ export interface Settings {
    * the record. Default: 'auto'.
    */
   callQuality: CallQualityPref
+  /**
+   * Issue #400 — the preferred camera for peer calls: the `deviceId` of a
+   * `navigator.mediaDevices.enumerateDevices()` entry, or null for the
+   * browser default (null is a value here, not junk). At capture time the
+   * call engine pins it as `deviceId: { exact: id }` on the video kind only;
+   * if the device has vanished the capture falls back to the default device
+   * and the PREFERENCE IS KEPT (the device may come back). Rides inside
+   * `gritos:settings` (spec §8.2: no sixth localStorage key) and is wiped by
+   * the panic button like the rest of the record. Default: null.
+   */
+  preferredCameraId: string | null
+  /**
+   * Issue #400 — the preferred microphone for peer calls: the twin of
+   * `preferredCameraId`, pinned as `deviceId: { exact: id }` on the audio
+   * kind at capture time with the same stale-device fallback. Rides inside
+   * `gritos:settings` (spec §8.2: no sixth localStorage key) and is wiped by
+   * the panic button like the rest of the record. Default: null.
+   */
+  preferredMicId: string | null
+  /**
+   * Issue #405 (task 1) — the DM acceptance gate (see `DmPolicy` above for
+   * the semantics; enforcement lands in task 2 at the DM receive seam).
+   * 'everyone' is the untouched behavior and the documented default; the
+   * stricter 'contacts' is an explicit, persisted privacy decision. Rides
+   * inside `gritos:settings` (spec §8.2: no sixth localStorage key) and is
+   * wiped by the panic button like the rest of the record.
+   */
+  dmPolicy: DmPolicy
 }
 
 export interface Identity {
@@ -291,6 +331,40 @@ export interface Message {
    * needed.
    */
   receiptUnconfirmed?: boolean
+  /**
+   * Issue #388 — reply correlation, mirrored from the envelope's optional
+   * fields: `replyTo` is the referenced message's wire id (the envelope
+   * id, the same namespace reactions correlate by), resolvable only within
+   * this conversation's in-memory feed window; `replyExcerpt` is the
+   * sender-side plain-text excerpt that lets the quote header render even
+   * when the original row is gone (TTL sweeper or FIFO trim); and
+   * `replyAuthor` is the original author's nick for the quote header's
+   * author line. Present only on a reply. Optional so Message literals
+   * written before the fields existed stay valid; memory-only like every
+   * feed field — they live and die with their row.
+   */
+  replyTo?: string
+  replyExcerpt?: string
+  replyAuthor?: string
+  /**
+   * Issue #405 (task 4) — local rendering convention for a row whose content
+   * traveled sealed: the small lock badge in MessageItem's metadata row.
+   * LOCAL ONLY by design (the `isAction` docblock mold above): no protocol
+   * change — the wire envelope carries no marker and parseEnvelope rebuilds
+   * received messages without it — and the flag is set exclusively by the
+   * append paths, honestly per context: ALL DM appends (the room-backed
+   * `decryptDmEnvelope` receive path, the signal-swarm path, manual channels)
+   * and room-chat appends in keyed rooms (password + sealed, the join-time
+   * mode deciding at append time) carry `sealed: true`, as do our own echoes
+   * in those same contexts (sendChat's room echo, the DM send echoes). It is
+   * deliberately ADDITIVE display state: `encrypted` keeps its exact
+   * failed-decrypt-placeholder semantics (RF-05) and is untouched — a
+   * placeholder row never carries `sealed`. Public-room rows carry no flag:
+   * absence IS the honest "not end-to-end encrypted" signal (the room headers
+   * already badge password/sealed rooms). Memory-only like every feed field —
+   * it lives and dies with its row.
+   */
+  sealed?: boolean
 }
 
 export type RoomStatus = 'searching' | 'connected' | 'error'
@@ -467,6 +541,19 @@ export interface Room {
    */
   handshakeFailures?: number
   /**
+   * Issue #386 (task 3, GAP A) — latched fact that a peer of a DIFFERENT
+   * room mode announced itself into this swarm (a valid `presence` `rm`
+   * marker that disagrees with this connection's derivation branch — a
+   * derivation regression or stale mixed-build shell): the manager ignored
+   * the peer at the app layer and this flag drives the one-shot local
+   * security banner. Same semantics family as `iceBlocked`/`peerlessHint`:
+   * per-feed, latched (the manager latch is one-way — only a fresh join
+   * recreates the record without it), memory-only (never persisted, never
+   * notified). Optional so Room literals written before the flag existed
+   * stay valid.
+   */
+  modeMismatch?: boolean
+  /**
    * Issue #295 (R6/R9) — the room's sampled transport fact, the aggregate
    * over the per-peer link paths (`linkPaths`): all determinable peers
    * direct → 'direct', all relay → 'relay', a mix → 'mixed'; 'unknown' never
@@ -490,6 +577,23 @@ export interface Room {
    * Optional so Room literals written before it existed stay valid.
    */
   linkPaths?: Record<string, LinkPath>
+  /**
+   * Issue #389 (task 1) — the session-only room topic, folded by the
+   * `topic` wire action (`setRoomTopic`): one scalar per room, LAST WRITE
+   * WINS — there is no global ordering and no topic authority, any peer's
+   * validated update overwrites the standing one. `null` is the explicit
+   * CLEARED state; `undefined` means "never set this session" (the header
+   * renders both as no topic). Memory-only like every Room field: never
+   * persisted (the app store keeps no rooms in localStorage — spec §8.2's
+   * sole persistence surface is the `gritos:*` settings/identity keys),
+   * never in history gossip (the gossip path replays chat envelopes only),
+   * never notified; it dies with the room record on leave/rejoin, so a
+   * fresh join starts without a topic — late joiners do NOT receive a
+   * standing one (presence-riding sync is out of scope for #389,
+   * documented). Optional so Room literals written before the field
+   * existed stay valid.
+   */
+  topic?: string | null
   /**
    * Audit D6 (P2) — how many of this feed's trailing rows were unread the
    * last time this view was OPENED: captured in `setActiveView` the moment
@@ -579,6 +683,18 @@ export interface DmChannel {
    * the divider. 0/undefined = nothing unread at the last open. Memory-only.
    */
   lastReadCount?: number
+  /**
+   * Issue #405 (task 3) — true only while the peer's LATEST room presence
+   * announce carried the contacts-only `dmGate` caps bit (`PeerCaps.dmGate`,
+   * the announce-side mirror of the task-2 receiver gate): the composer's
+   * cold-target block reads this flag. Mirror of the announce, not a
+   * preference: recomputed by the room manager next to `compat`
+   * (refreshDmAvailability) — a announce that stops carrying the bit or a
+   * peer disconnect clears it to false. Room-backed channels only: the
+   * signal-swarm recompute never touches it (its whoami announce carries no
+   * bit — the gate never applies there) and manual channels never get it.
+   */
+  dmGate?: boolean
 }
 
 export type ActiveView = { kind: 'room'; id: string } | { kind: 'dm'; peerId: string }
@@ -975,6 +1091,16 @@ export interface AppActions {
    */
   bumpRoomHandshakeFailures: (roomId: string) => void
   /**
+   * Issue #386 (task 3) — latches/clears the room's `modeMismatch` convergence
+   * flag (true: a peer announced a DIFFERENT room-mode derivation branch into
+   * this swarm and was ignored at the app layer; the manager latch is
+   * one-way per room record — clearing happens only through the fresh record
+   * a leave/rejoin creates). Guarded write: unknown roomId no-ops, an
+   * identical re-latch leaves the state untouched (idempotent). Memory-only
+   * Room state like the field itself.
+   */
+  setRoomModeMismatch: (roomId: string, mismatch: boolean) => void
+  /**
    * Issue #295 (R6/R7) — stores one read-only transport sample for the room:
    * `paths` is the per-peer map the useTransportSample hook reads through the
    * roomManager seam (`getRoomTransport`), summarized into `linkSummary` with
@@ -984,6 +1110,17 @@ export interface AppActions {
    * Memory-only Room state like the fields themselves.
    */
   setRoomLinkSample: (roomId: string, paths: Record<string, LinkPath>) => void
+  /**
+   * Issue #389 (task 1) — sets/clears the room's session-only topic (the
+   * `topic` wire action's fold; the /topic command and the header render
+   * build on top in tasks 2/3). A string sets, `null` clears. Guarded
+   * write: unknown roomId no-ops, and an identical value leaves the state
+   * reference untouched — `undefined` and `null` are the same "no topic",
+   * so replayed or repeated identical broadcasts cause no render churn
+   * (last-write-wins stays honest: a DIFFERENT value always overwrites).
+   * Memory-only Room state like the field itself.
+   */
+  setRoomTopic: (roomId: string, topic: string | null) => void
   addPeer: (roomId: string, peer: Peer) => void
   updatePeer: (roomId: string, peerId: string, patch: Partial<Peer>) => void
   removePeer: (roomId: string, peerId: string) => void
@@ -1185,6 +1322,13 @@ export interface AppActions {
    */
   setDmCompat: (peerId: string, compat: PeerChannelCompat) => void
   /**
+   * Issue #405 (task 3) — writes the channel's `dmGate` announce mirror
+   * (the peer's latest room presence announce carried the contacts-only
+   * caps bit). Same guarded-write discipline and recompute seam as
+   * `setDmCompat`; room-backed channels only.
+   */
+  setDmGate: (peerId: string, dmGate: boolean) => void
+  /**
    * Issue #97 (spec §12.2) — the manual-channel mirrors of the `dms` slice
    * above, over `manualDms` (key `manual:<canonical-fingerprint>`). Same
    * guarded-write discipline; fed by the manualPeer engine callbacks.
@@ -1350,6 +1494,18 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       }
     }),
 
+  // Issue #386 (task 3) — the convergence latch, same guarded-write
+  // discipline as the sibling latches above: unknown roomId no-ops, an
+  // identical value leaves the state reference untouched (idempotent).
+  setRoomModeMismatch: (roomId, mismatch) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room || room.modeMismatch === mismatch) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, modeMismatch: mismatch } },
+      }
+    }),
+
   // Issue #295 (R6) — the transport sample: summarize with the pure
   // aggregator, then write guarded (see the interface docblock). 'unknown'
   // summaries ARE stored (an all-unknown sample is the honest "nothing
@@ -1362,6 +1518,20 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       if (room.linkSummary === summary && sameLinkPaths(room.linkPaths, paths)) return state
       return {
         rooms: { ...state.rooms, [roomId]: { ...room, linkSummary: summary, linkPaths: paths } },
+      }
+    }),
+
+  // Issue #389 (task 1) — the topic fold, the same guarded-write discipline
+  // as the sibling setters above: unknown roomId no-ops, an identical value
+  // leaves the state reference untouched (`undefined` and `null` both mean
+  // "no topic", so a replay or a repeated identical broadcast is inert while
+  // a DIFFERENT value always overwrites — last write wins).
+  setRoomTopic: (roomId, topic) =>
+    set((state) => {
+      const room = state.rooms[roomId]
+      if (!room || (room.topic ?? null) === topic) return state
+      return {
+        rooms: { ...state.rooms, [roomId]: { ...room, topic } },
       }
     }),
 
@@ -1935,6 +2105,16 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
       const channel = state.dms[peerId]
       if (channel === undefined || channel.compat === compat) return state
       return { dms: { ...state.dms, [peerId]: { ...channel, compat } } }
+    }),
+
+  // Issue #405 (task 3) — the dmGate announce mirror, the same guarded write:
+  // the stored boolean always states the LATEST announce (false = the latest
+  // announce carried no bit or the peer disconnected), never a stale claim.
+  setDmGate: (peerId, dmGate) =>
+    set((state) => {
+      const channel = state.dms[peerId]
+      if (channel === undefined || (channel.dmGate ?? false) === dmGate) return state
+      return { dms: { ...state.dms, [peerId]: { ...channel, dmGate } } }
     }),
 
   // ---------------------------------------------------------------------------

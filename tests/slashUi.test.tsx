@@ -13,6 +13,7 @@ import { SLASH_HELP_ESCAPE_HINT, SLASH_HELP_LABEL } from '../src/components/sett
 import {
   CLEAR_FEED_DIALOG_BODY,
   CLEAR_FEED_DIALOG_TITLE,
+  SLASH_POPUP_LABEL,
 } from '../src/components/settings/messages'
 import { SLASH_COMMANDS } from '../src/lib/slashCommands'
 import { t } from '../src/i18n/index'
@@ -112,6 +113,20 @@ describe('SlashHelpModal (/help overlay)', () => {
     expect(within(dialog).getByText(t('slash.shortcutSwitcherDesc'))).toBeInTheDocument()
     expect(within(dialog).getByText(t('slash.shortcutCycleKey'))).toBeInTheDocument()
     expect(within(dialog).getByText(t('slash.shortcutCycleDesc'))).toBeInTheDocument()
+  })
+
+  it('documents the panic combo as a fourth row with the honest safety property (issue #394)', () => {
+    render(<SlashHelpModal open onClose={vi.fn()} />)
+
+    const dialog = screen.getByRole('dialog', { name: SLASH_HELP_LABEL })
+    // The combo is literal chrome like its siblings; the description must
+    // carry the safety property: the shortcut only OPENS the confirmation
+    // chain — the wipe itself still requires both confirms.
+    expect(within(dialog).getByText(t('slash.shortcutPanicKey'))).toBeInTheDocument()
+    expect(within(dialog).getByText(t('slash.shortcutPanicDesc'))).toBeInTheDocument()
+    expect(t('slash.shortcutPanicKey')).toBe('Ctrl/Cmd+Shift+P')
+    expect(t('slash.shortcutPanicDesc')).toContain('double-confirmation chain')
+    expect(t('slash.shortcutPanicDesc')).toContain('still requires both confirms')
   })
 
   it('renders nothing while closed', () => {
@@ -310,5 +325,49 @@ describe('/room password recovery (ChatLayout)', () => {
 
     render(<ChatLayout />)
     expect(screen.queryByRole('region', { name: 'Join with password' })).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #389 (task 3) — the /topic row rides the SLASH_COMMANDS table, so
+// both UI endpoints pick it up for free; these tests pin that they actually
+// do: the composer autocomplete and the /help overlay.
+// ---------------------------------------------------------------------------
+
+describe('/topic autocomplete in the composer (issue #389, task 3)', () => {
+  it('typing "/t" lists exactly the /topic option with its literal usage and localized help', () => {
+    const store = useAppStore.getState()
+    store.setActiveView({ kind: 'room', id: 'room-lobby' })
+    store.upsertRoom(room())
+    render(<ChatLayout />)
+
+    fireEvent.change(screen.getByLabelText('Write a message'), { target: { value: '/t' } })
+    const listbox = screen.getByRole('listbox', { name: SLASH_POPUP_LABEL })
+    // '/t' is a unique prefix in the table: one option, the topic row.
+    expect(within(listbox).getAllByRole('option')).toHaveLength(1)
+    // The option's accessible name is usage + help: the literal-English
+    // usage (protocol grammar) and the localized description.
+    expect(
+      within(listbox).getByRole('option', {
+        name: (accessibleName) => accessibleName.includes('/topic <text…>'),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(listbox).getByRole('option', {
+        name: (accessibleName) => accessibleName.includes(t('slash.topicHelp')),
+      }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe('/help overlay /topic row (issue #389, task 3)', () => {
+  it('renders the row straight from the table: literal usage + localized description', () => {
+    render(<SlashHelpModal open onClose={vi.fn()} />)
+
+    const dialog = screen.getByRole('dialog', { name: SLASH_HELP_LABEL })
+    expect(within(dialog).getByText('/topic <text…>')).toBeInTheDocument()
+    expect(within(dialog).getByText(t('slash.topicHelp'))).toBeInTheDocument()
+    // The clearing contract is part of the shipped description.
+    expect(t('slash.topicHelp')).toContain('clear')
   })
 })

@@ -166,7 +166,7 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
     expect(fake.configs[1]?.config).toMatchObject({ identity: 'none' })
   })
 
-  it('registers exactly the 28 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103, board #300, call #320)', async () => {
+  it('registers exactly the 29 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103, board #300, call #320, topic #389)', async () => {
     const { room } = await join('lobby')
     expect([...room.actions.keys()].sort()).toEqual(
       [
@@ -197,6 +197,7 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
         'presence',
         'react',
         'receipt',
+        'topic',
         'typing',
       ].sort(),
     )
@@ -374,7 +375,7 @@ describe('status transitions (spec §10.3)', () => {
 })
 
 describe('presence and keys on peer join (§7.1)', () => {
-  it('sends presence {nick, fp, caps} and the raw 65-byte key, directed', async () => {
+  it('sends presence {nick, fp, caps, rm} and the raw 65-byte key, directed', async () => {
     const { room } = await join('lobby')
     room.peerJoin('peer-1')
     await flushMicrotasks()
@@ -384,11 +385,14 @@ describe('presence and keys on peer join (§7.1)', () => {
 
     // Issue #298 — the announce carries the coarse caps pair on top of the
     // §7.1 {nick, fp} shape (strictly additive; pre-#298 receivers ignore it).
+    // Issue #386 (task 3) — it carries the per-swarm `rm` mode marker too:
+    // this join was public, so the branch marker states 'public'.
     const presence = room.lastSend('presence')
     expect(presence.data).toEqual({
       nick: identity?.identity.nickname,
       fp: identity?.identity.fingerprint,
       caps: buildPresenceCaps(),
+      rm: 'public',
     })
     expect(presence.options).toEqual({ target: 'peer-1' })
 
@@ -396,6 +400,44 @@ describe('presence and keys on peer join (§7.1)', () => {
     expect(keys.data).toBeInstanceOf(Uint8Array)
     expect((keys.data as Uint8Array).byteLength).toBe(65)
     expect(keys.options).toEqual({ target: 'peer-1' })
+  })
+
+  // Issue #405 (task 3) — the announce builds the dmGate bit only under the
+  // 'contacts' policy, on the room swarm where the task-2 gate bites; the
+  // 'everyone' default omits the key entirely (the wire-cheapest honest
+  // form — the exact pin above, which runs under the default, stays
+  // byte-identical).
+  it('arms the caps dmGate bit only while the contacts-only policy is set, and drops the key again when it is not', async () => {
+    const { room } = await join('lobby')
+
+    // Default 'everyone': the directed join burst carries the bare pair.
+    room.peerJoin('peer-1')
+    await flushMicrotasks()
+    let presence = room.lastSend('presence')
+    expect((presence.data as { caps: Record<string, unknown> }).caps).toEqual({ pv: 1, dmPv: 4 })
+
+    // The contacts-only policy: the next announce (a fresh joiner) states
+    // the gate.
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    room.peerJoin('peer-2')
+    await flushMicrotasks()
+    presence = room.lastSend('presence')
+    expect(presence.options).toEqual({ target: 'peer-2' })
+    expect((presence.data as { caps: Record<string, unknown> }).caps).toEqual({
+      pv: 1,
+      dmPv: 4,
+      dmGate: true,
+    })
+
+    // Back to 'everyone': the key is gone again — the mirror of the live
+    // policy, never a stale claim.
+    useSettingsStore.getState().setSettings({ dmPolicy: 'everyone' })
+    room.peerJoin('peer-3')
+    await flushMicrotasks()
+    presence = room.lastSend('presence')
+    expect(presence.options).toEqual({ target: 'peer-3' })
+    expect((presence.data as { caps: Record<string, unknown> }).caps).toEqual({ pv: 1, dmPv: 4 })
+    useSettingsStore.getState().resetSettings()
   })
 
   it('applies received presence to the peer entry (nickname only, issue #149)', async () => {
@@ -491,13 +533,15 @@ describe('presence and keys on peer join (§7.1)', () => {
     expect(identity?.identity.nickname).toBe('nuevo-apodo')
     expect(useAppStore.getState().identity?.nickname).toBe('nuevo-apodo')
 
-    // Broadcast (no target) with the new nick on every active room.
+    // Broadcast (no target) with the new nick on every active room (issue
+    // #386, task 3 — each swarm's own branch marker rides along).
     const lobbyBroadcast = lobby.room.lastSend('presence')
     expect(lobbyBroadcast.options).toBeUndefined()
     expect(lobbyBroadcast.data).toEqual({
       nick: 'nuevo-apodo',
       fp: identity?.identity.fingerprint,
       caps: buildPresenceCaps(),
+      rm: 'public',
     })
     const devBroadcast = dev.room.lastSend('presence')
     expect(devBroadcast.options).toBeUndefined()
@@ -1337,6 +1381,74 @@ describe('M2 outgoing chat (RF-03, §10.3)', () => {
     expect(Object.keys(room.lastSend('chat').data as object)).not.toContain('ttl')
   })
 
+  it('stamps the reply fields on the outgoing envelope and mirrors them into the echo row (issue #388)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    const envelope = manager.sendChat(roomId, 'y de qué me hablas', undefined, {
+      replyTo: '0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      replyExcerpt: 'the original text',
+      replyAuthor: 'luna',
+    })
+    // The logical envelope carries all three…
+    expect(envelope?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(envelope?.replyExcerpt).toBe('the original text')
+    expect(envelope?.replyAuthor).toBe('luna')
+    // …the wire form carries them verbatim (pass-through, like ttl)…
+    const wire = room.lastSend('chat').data as Envelope
+    expect(wire.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(wire.replyExcerpt).toBe('the original text')
+    expect(wire.replyAuthor).toBe('luna')
+    // …and the receiving parser — every peer's gate — accepts the message.
+    expect(parseEnvelope(wire)?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    // The local echo mirrors the fields so the author's own row renders the
+    // same quote header the peers see.
+    const echo = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    expect(echo?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(echo?.replyExcerpt).toBe('the original text')
+    expect(echo?.replyAuthor).toBe('luna')
+  })
+
+  it('keeps the no-reply wire form byte-identical to pre-reply builds (issue #388)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    const envelope = manager.sendChat(roomId, 'hola')
+    const echo = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    for (const key of ['replyTo', 'replyExcerpt', 'replyAuthor']) {
+      expect(Object.keys(envelope as object)).not.toContain(key)
+      expect(Object.keys(room.lastSend('chat').data as object)).not.toContain(key)
+      expect(echo && key in echo).toBe(false)
+    }
+  })
+
+  it('a queued send keeps the reply fields: the parked envelope and the queued echo row both carry them (issue #388)', async () => {
+    const { room, roomId } = await join('lobby')
+    expect(manager.getRoomConnection(roomId)?.status).toBe('searching')
+
+    manager.sendChat(roomId, 'en cola', undefined, {
+      replyTo: '0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      replyExcerpt: 'the original text',
+      replyAuthor: 'luna',
+    })
+
+    // The queued echo row mirrors the fields already (task 4 renders the
+    // quote on the queued row)…
+    const queued = storedRoom(roomId).messages.find((message) => message.authorId === 'self')
+    expect(queued?.queued).toBe(true)
+    expect(queued?.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(queued?.replyExcerpt).toBe('the original text')
+    expect(queued?.replyAuthor).toBe('luna')
+    // …nothing has gone out yet, and the flush dispatches the stamped
+    // envelope unchanged — queued/resend keep the fields because the whole
+    // envelope parks as one unit.
+    expect(room.action('chat').sends).toHaveLength(0)
+    room.peerJoin('peer-1')
+    await flushMicrotasks()
+    const wire = room.lastSend('chat').data as Envelope
+    expect(wire.replyTo).toBe('0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(wire.replyExcerpt).toBe('the original text')
+    expect(wire.replyAuthor).toBe('luna')
+  })
+
   it('emits typing signals via sendTyping', async () => {
     const { room, roomId } = await join('lobby')
     manager.sendTyping(roomId, true)
@@ -1911,6 +2023,90 @@ describe('issue #98 — sendReact (batched like receipts, directed vs broadcast)
     const ids = [...Array.from({ length: MAX_REACT_BATCH }, (_, i) => `m-${i}`), '']
     expect(manager.sendReact(roomId, ids, '👍', true)).toBe(false)
     expect(room.action('react').sends).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #389 — the session-only room topic (task 1: wire action). The
+// receive path follows the typing precedent (mute gate + pure validator +
+// guarded store fold; no rate cap, no dedup — the handler docblock explains
+// why), so the tests pin the fold into the store, the drop-whole behavior
+// on malformed payloads and the mixed-build tolerance of the new NAMED
+// action (old builds park it, without error — no version bump).
+// ---------------------------------------------------------------------------
+
+describe('issue #389 — topic receive path (validation + store fold)', () => {
+  it('folds a valid topic into the room and clears it on null (last write wins)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    expect(storedRoom(roomId).topic).toBeUndefined() // fresh join: never set
+
+    room.receive('topic', { topic: '  movie night  ' }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBe('movie night') // trimmed at the boundary
+
+    // Last write wins: a second peer's validated update overwrites.
+    room.receive('topic', { topic: 'off-topic' }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBe('off-topic')
+
+    // `null` is the explicit CLEAR.
+    room.receive('topic', { topic: null }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBeNull()
+  })
+
+  it('writes only to the receiving room', async () => {
+    const first = await join('lobby')
+    const second = await join('dev')
+    first.room.peerJoin('peer-1')
+    second.room.peerJoin('peer-2')
+
+    first.room.receive('topic', { topic: 'lobby topic' }, 'peer-1')
+    expect(storedRoom(first.roomId).topic).toBe('lobby topic')
+    expect(storedRoom(second.roomId).topic).toBeUndefined()
+  })
+
+  it('drops malformed payloads whole, with no store write', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    room.receive('topic', { topic: 'real topic' }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBe('real topic')
+    const before = useAppStore.getState().rooms[roomId]
+
+    room.receive('topic', { junk: true }, 'peer-1') // topic property missing
+    room.receive('topic', { topic: 42 }, 'peer-1') // non-string non-null
+    room.receive('topic', { topic: true }, 'peer-1')
+    room.receive('topic', { topic: ['a'] }, 'peer-1')
+    room.receive('topic', { topic: '   ' }, 'peer-1') // trims to empty: never an honest send
+    room.receive('topic', { topic: 'x'.repeat(201) }, 'peer-1') // over the cap
+    room.receive('topic', 'movie night', 'peer-1') // not even an object
+
+    // Zero side effects: the same room record, the same topic (§7.3 silence).
+    expect(useAppStore.getState().rooms[roomId]).toBe(before)
+    expect(storedRoom(roomId).topic).toBe('real topic')
+  })
+
+  it('tolerates unknown extra fields (the additive envelope contract)', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    room.receive('topic', { topic: 'picnic', senderNote: 'ignored', v: 1 }, 'peer-1')
+    expect(storedRoom(roomId).topic).toBe('picnic')
+  })
+
+  it('pins the mixed-build tolerance: a payload parked at a handler-less mock causes no error and no write', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    // Ours registers the handler (the pin above covers the fold). Detach it
+    // to recreate the EXACT local registry state of a pre-#389 build, which
+    // never registers the 'topic' name at all.
+    expect(room.action('topic').messageHandler).not.toBeNull()
+    room.action('topic').onMessage(() => {})() // subscribe + immediate unsubscribe
+    expect(room.action('topic').messageHandler).toBeNull()
+
+    // The old build's receive: per the spike analysis (action-wire.mjs
+    // :142-177, quoted at the registration site) the reassembled payload
+    // parks in pendingActionPayloads — no handler fires, nothing throws.
+    expect(() => room.receiveUnregistered('topic', { topic: 'new-build topic' })).not.toThrow()
+    expect(room.pendingActionPayloads.topic).toEqual({ topic: 'new-build topic' }) // parked
+    expect(storedRoom(roomId).topic).toBeUndefined() // no fold anywhere
   })
 })
 
@@ -2957,5 +3153,205 @@ describe('getRelaySocketStates seam (issue #295, task 5 — R1/R7)', () => {
     expect(manager.getRelaySocketStates()['wss://relay.example']).toEqual({ open: true })
     sockets = { 'wss://relay.example': { readyState: 3 } }
     expect(manager.getRelaySocketStates()['wss://relay.example']).toEqual({ open: false })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 4) — the reply fields' receive mirror: a chat envelope
+// carrying replyTo/replyExcerpt/replyAuthor lands its three fields on the
+// receiver's row (absent → absent, exactly like isAction), and the
+// history-gossip round trip preserves them on BOTH hops — the sharer's
+// feed→envelope rebuild (shareableFeedEnvelopes) and the joiner's
+// envelope→row append (buildRecoveredRow). The replay path rebuilds rows
+// through EXPLICIT field maps (neither the same appenders nor verbatim
+// serialized JSON), so both hops were extended and are pinned here.
+// ---------------------------------------------------------------------------
+
+describe('issue #388 (task 4) — reply receive mirror (room chat)', () => {
+  it('a chat envelope carrying the reply fields appends a row with all three', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive(
+      'chat',
+      chatEnvelope({
+        id: 'id-reply',
+        body: 'respuesta',
+        replyTo: 'id-original',
+        replyExcerpt: 'el texto original',
+        replyAuthor: 'luna-cauta',
+      }),
+      'peer-1',
+    )
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row).toMatchObject({ id: 'id-reply', text: 'respuesta' })
+    expect(row?.replyTo).toBe('id-original')
+    expect(row?.replyExcerpt).toBe('el texto original')
+    expect(row?.replyAuthor).toBe('luna-cauta')
+  })
+
+  it('absent reply fields stay absent on the appended row', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive('chat', chatEnvelope({ id: 'id-plain', body: 'sin cita' }), 'peer-1')
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.replyTo).toBeUndefined()
+    expect(row?.replyExcerpt).toBeUndefined()
+    expect(row?.replyAuthor).toBeUndefined()
+  })
+
+  it('the encrypted placeholder append mirrors the header fields too (the render gate is the UI layer)', async () => {
+    // The placeholder row cannot open the body, but the reply fields ride
+    // the envelope header (visible without the key). The data layer mirrors
+    // them uniformly; MessageItem keeps placeholders from RENDERING a quote.
+    const { room, roomId } = await join('privada', 'clave-secreta')
+    room.peerJoin('peer-1')
+
+    room.receive(
+      'chat',
+      chatEnvelope({
+        id: 'id-enc',
+        enc: true,
+        iv: 'AAAA',
+        body: 'a'.repeat(64),
+        replyTo: 'id-original',
+        replyExcerpt: 'el texto original',
+      }),
+      'peer-1',
+    )
+    // The seal opens garbage → the placeholder append runs the PBKDF2 key
+    // derivation tail: real timers via the phase-3 settle helper.
+    await untilRecoveredSettled(() => {
+      expect(storedRoom(roomId).messages[0]?.encrypted).toBe(true)
+    })
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.replyTo).toBe('id-original')
+    expect(row?.replyExcerpt).toBe('el texto original')
+    expect(row?.replyAuthor).toBeUndefined()
+  })
+})
+
+describe('issue #388 (task 4) — gossip preserves the reply fields (both hops)', () => {
+  it('the sharer side: stored rows with reply fields gossip the fields in their rebuilt envelopes', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    useSettingsStore.getState().setSettings({ shareHistory: true })
+
+    // Own echo rows carry the fields (the task 3 seam): the rebuild maps
+    // them back onto the wire envelope.
+    manager.sendChat(roomId, 'la respuesta', undefined, {
+      replyTo: 'id-original',
+      replyExcerpt: 'el texto original',
+      replyAuthor: 'luna-cauta',
+    })
+    manager.sendChat(roomId, 'sin cita')
+
+    room.receive('hist-req', { n: 10 }, 'peer-1')
+    await vi.advanceTimersByTimeAsync(1_000)
+
+    const delivered = gossipedEnvelopes(room)
+    expect(delivered).toHaveLength(2)
+    expect(delivered[0]?.replyTo).toBe('id-original')
+    expect(delivered[0]?.replyExcerpt).toBe('el texto original')
+    expect(delivered[0]?.replyAuthor).toBe('luna-cauta')
+    // The no-reply row keeps the absent-form rebuild (no keys on the wire).
+    expect(delivered[1]?.replyTo).toBeUndefined()
+    expect('replyExcerpt' in (delivered[1] as Envelope)).toBe(false)
+  })
+
+  it('the joiner side: a recovered envelope carrying the fields appends a recovered row with them', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+    const old = Date.now() - 3_600_000
+
+    room.receive(
+      'hist',
+      {
+        batch: [
+          chatEnvelope({
+            id: 'id-old-reply',
+            ts: old,
+            body: 'respuesta vieja',
+            replyTo: 'id-old-original',
+            replyExcerpt: 'el texto viejo',
+            replyAuthor: 'luna-cauta',
+          }),
+        ],
+      },
+      'peer-1',
+    )
+    await flushMicrotasks()
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row).toMatchObject({ id: 'id-old-reply', recovered: true })
+    expect(row?.replyTo).toBe('id-old-original')
+    expect(row?.replyExcerpt).toBe('el texto viejo')
+    expect(row?.replyAuthor).toBe('luna-cauta')
+  })
+
+  it('a recovered envelope without the fields keeps the absent form', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive(
+      'hist',
+      { batch: [chatEnvelope({ id: 'id-old-plain', ts: Date.now() - 3_600_000 })] },
+      'peer-1',
+    )
+    await flushMicrotasks()
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.replyTo).toBeUndefined()
+    expect(row?.replyExcerpt).toBeUndefined()
+    expect(row?.replyAuthor).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — the local-only `Message.sealed` badge: the
+// public-room honesty half. The flag is decided at append time by the join
+// mode, so a public room (no password, not sealed) must leave EVERY row
+// unmarked — received, echoed and recovered — because absence IS the honest
+// "not end-to-end encrypted" signal (AC4; the room header already badges
+// keyed rooms). The keyed-room positive cases live in
+// tests/roomManagerPassword.test.ts and tests/roomManagerSealed.test.ts.
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 4) — public-room rows carry no sealed flag', () => {
+  it('received rows and own echoes in a public room stay unmarked', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive('chat', chatEnvelope({ id: 'id-clear', body: 'en claro' }), 'peer-1')
+    const received = storedRoom(roomId).messages[0]
+    expect(received?.text).toBe('en claro')
+    expect(received?.encrypted).toBe(false)
+    expect(received?.sealed).toBeUndefined()
+
+    manager.sendTestChat(roomId, 'propio en claro')
+    const echo = storedRoom(roomId).messages[1]
+    expect(echo?.authorId).toBe('self')
+    expect(echo?.sealed).toBeUndefined()
+  })
+
+  it('recovered plaintext rows in a public room stay unmarked', async () => {
+    const { room, roomId } = await join('lobby')
+    room.peerJoin('peer-1')
+
+    room.receive(
+      'hist',
+      { batch: [chatEnvelope({ id: 'id-rec', body: 'recuperado' })] },
+      'peer-1',
+    )
+    await flushMicrotasks()
+
+    const row = storedRoom(roomId).messages[0]
+    expect(row?.recovered).toBe(true)
+    expect(row?.text).toBe('recuperado')
+    expect(row?.sealed).toBeUndefined()
   })
 })

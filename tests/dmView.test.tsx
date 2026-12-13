@@ -2,11 +2,12 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ChatLayout } from '../src/components/chat/ChatLayout'
 import * as manager from '../src/lib/p2p/roomManager'
 import { TTL_SELECT_LABEL } from '../src/components/settings/messages'
 import { TOFU_STORAGE_KEY, pinTofuFingerprint } from '../src/lib/tofu'
+import { canonicalFingerprint } from '../src/lib/crypto/dm'
 import {
   INITIAL_APP_STATE,
   useAppStore,
@@ -15,6 +16,7 @@ import {
   type Room,
 } from '../src/stores/useAppStore'
 import { installFakeTrystero } from './fakeTrystero'
+import { en } from '../src/i18n/en'
 
 /**
  * M3 UI (RF-04/§10.1): the DM view reuses the chat shell — feed, typing
@@ -374,5 +376,127 @@ describe('DM view (RF-04)', () => {
     fireEvent.click(screen.getByText('luna-clara'))
     expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-2' })
     expect(useAppStore.getState().dms['peer-2']?.unread).toBe(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 3) — the composer's cold-target block, end to end through
+// ChatLayout (the store fixtures drive the verdict ChatLayout precomputes:
+// the channel's `dmGate` announce mirror + `isDmGateSessionContact`'s
+// sender-side contact evidence). The target announcing the contacts-only
+// gate with NO contact channel blocks the send with the honest notice; every
+// actual contact path (their reply landing, the knock-accept's fp-keyed
+// channel, the manual out-of-band channel) unblocks reactively; a
+// non-announcing peer renders byte-identically to before the feature.
+// ---------------------------------------------------------------------------
+
+const DM_GATED_PEER_TEXT = en['dm.gatedPeer']
+const DM_DISCONNECTED_HINT_TEXT = en['dm.disconnectedHint']
+const A_FINGERPRINT = 'A31F 09BC 77D2 4E5A'
+const A_CANONICAL_FP = canonicalFingerprint(A_FINGERPRINT)
+
+describe('DM view cold-gate block (issue #405, task 3)', () => {
+  /**
+   * Rebuilds the fixture channel as the state a COLD open of the DM view
+   * leaves (the documented open-materializes fact: openDmChannel →
+   * ensureDmChannel creates the entry with zero messages) plus the
+   * gate-announcing mirror. No peer-authored row exists — nothing ever
+   * flowed between us.
+   */
+  function seedColdGateChannel(dmGate: boolean): void {
+    const current = useAppStore.getState().dms['peer-9']
+    if (current === undefined) throw new Error('fixture channel missing')
+    useAppStore.setState({
+      dms: {
+        ...useAppStore.getState().dms,
+        'peer-9': { ...current, messages: [], unread: 0, lastReadCount: 0, dmGate },
+      },
+    })
+  }
+
+  it('blocks the send with the honest notice for a gate-announcing non-contact target, and touches no channel state', () => {
+    seedColdGateChannel(true)
+    render(<ChatLayout />)
+
+    expect(screen.getByText(DM_GATED_PEER_TEXT)).toBeInTheDocument()
+    expect(screen.queryByText(DM_DISCONNECTED_HINT_TEXT)).not.toBeInTheDocument()
+    const textarea = screen.getByLabelText('Write a message')
+    expect(textarea).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+
+    // Every send attempt dies at the composer: the stubbed bridge never
+    // fires and the channel keeps exactly its cold-open shape.
+    fireEvent.change(textarea, { target: { value: 'hola, primera vez' } })
+    expect(textarea).toHaveValue('hola, primera vez')
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(sendDm).not.toHaveBeenCalled()
+    expect(useAppStore.getState().dms['peer-9']?.messages).toHaveLength(0)
+  })
+
+  it('unblocks reactively when their reply lands: the peer-authored row is the contact evidence', async () => {
+    seedColdGateChannel(true)
+    render(<ChatLayout />)
+    expect(screen.getByText(DM_GATED_PEER_TEXT)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+
+    // Their first message lands (their send path materialized their-side
+    // channel before it reached us — the gate passes our replies now). The
+    // verdict recomputes live, no remount: waitFor gives the subscribed
+    // shell its flush.
+    useAppStore.getState().appendDmMessage('peer-9', dmMessage({ id: 'dm-reply' }))
+    await waitFor(() => {
+      expect(screen.queryByText(DM_GATED_PEER_TEXT)).not.toBeInTheDocument()
+    })
+
+    const textarea = screen.getByLabelText('Write a message')
+    expect(textarea).toBeEnabled()
+    fireEvent.change(textarea, { target: { value: 'hola! respondo' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(sendDm).toHaveBeenCalledWith('peer-9', 'hola! respondo')
+  })
+
+  it('a knock-accepted peer is not blocked: the fp-keyed channel the accept flow opened is contact evidence', () => {
+    seedColdGateChannel(true)
+    // The #105 accept flow's only session record: the signal-backed channel
+    // under the peer's keys-derived canonical fingerprint — existence alone
+    // is two-sided evidence (the accept opened it on both sides).
+    const store = useAppStore.getState()
+    store.ensureGlobalDmChannel(A_CANONICAL_FP, 'zorro-bravo', A_CANONICAL_FP)
+    render(<ChatLayout />)
+
+    expect(screen.queryByText(DM_GATED_PEER_TEXT)).not.toBeInTheDocument()
+    const textarea = screen.getByLabelText('Write a message')
+    expect(textarea).toBeEnabled()
+    fireEvent.change(textarea, { target: { value: 'aceptaste mi knock' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(sendDm).toHaveBeenCalledWith('peer-9', 'aceptaste mi knock')
+  })
+
+  it('a manual-channel peer is not blocked: the out-of-band SDP exchange is mutual consent', () => {
+    seedColdGateChannel(true)
+    useAppStore.getState().ensureManualDmChannel(`manual:${A_CANONICAL_FP}`, 'zorro-bravo', A_CANONICAL_FP)
+    render(<ChatLayout />)
+
+    expect(screen.queryByText(DM_GATED_PEER_TEXT)).not.toBeInTheDocument()
+    const textarea = screen.getByLabelText('Write a message')
+    expect(textarea).toBeEnabled()
+    fireEvent.change(textarea, { target: { value: 'canal manual' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(sendDm).toHaveBeenCalledWith('peer-9', 'canal manual')
+  })
+
+  it('renders byte-identically for a peer that announces no bit (no dmGate mirror, no notice)', () => {
+    // The plain fixture channel: no dmGate mirror at all (the peer's latest
+    // announce carried no bit — pre-#405 build or 'everyone' policy).
+    render(<ChatLayout />)
+
+    expect(screen.queryByText(DM_GATED_PEER_TEXT)).not.toBeInTheDocument()
+    const textarea = screen.getByLabelText('Write a message')
+    expect(textarea).toBeEnabled()
+    fireEvent.change(textarea, { target: { value: 'hola tranquilo' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(sendDm).toHaveBeenCalledWith('peer-9', 'hola tranquilo')
+    expect(useAppStore.getState().dms['peer-9']?.dmGate).toBeUndefined()
   })
 })

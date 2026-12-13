@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as manager from '../src/lib/p2p/roomManager'
+import { TOPIC_MAX_LENGTH } from '../src/lib/p2p/protocol'
 import { en } from '../src/i18n/en'
 import {
   createSlashExecutorContext,
@@ -59,6 +60,30 @@ function storedRoom(roomId: string) {
   return room
 }
 
+/**
+ * Issue #389 (task 3) — a minimal in-memory room record, so the /topic
+ * dispatch's DIRECT guarded store fold (setRoomTopic) has a target to hit
+ * and every test can assert the real write instead of a seam's say-so.
+ */
+function seedTopicRoom(roomId: string, topic?: string | null): string {
+  useAppStore.getState().upsertRoom({
+    id: roomId,
+    name: 'lobby',
+    hasPassword: false,
+    status: 'connected',
+    peers: [],
+    messages: [],
+    typing: {},
+    unread: 0,
+    fifoTrimmed: false,
+    expiredCount: 0,
+    recoveredCount: 0,
+    historyAskDismissed: false,
+    ...(topic !== undefined ? { topic } : {}),
+  })
+  return roomId
+}
+
 /** A context of vi.fn() seams; every test asserts exactly what was touched. */
 function makeCtx(overrides: Partial<SlashExecutorContext> = {}): SlashExecutorContext {
   return {
@@ -72,6 +97,11 @@ function makeCtx(overrides: Partial<SlashExecutorContext> = {}): SlashExecutorCo
     activeRoom: vi.fn(() => null),
     requestClearConfirmation: vi.fn(),
     leaveRoom: vi.fn(),
+    // Issue #389 (task 3) — REQUIRED seam, like its siblings: the strict
+    // interface makes a missed construction site a compile error, which
+    // beats an optional member's silent no-op hiding a production wiring
+    // drift. Tests that do not exercise /topic simply never see it called.
+    sendRoomTopic: vi.fn(),
     openHelp: vi.fn(),
     ...overrides,
   }
@@ -241,6 +271,83 @@ describe('dispatch against a fake context', () => {
     await run('/help', ctx)
     expect(ctx.openHelp).toHaveBeenCalledTimes(1)
   })
+
+  it('/TOPIC: mixed case is an unknown verb per the table\'s lowercase-only dispatch', async () => {
+    const ctx = makeCtx({ activeRoom: vi.fn(() => ({ id: 'room-topic-case', name: 'lobby' })) })
+    expect(await run('/TOPIC hola', ctx)).toEqual({ type: 'none' })
+    expect(ctx.appendSystemLine).toHaveBeenCalledTimes(1)
+    expect(ctx.appendSystemLine).toHaveBeenCalledWith(UNKNOWN_COMMAND_HINT)
+    expect(ctx.sendRoomTopic).not.toHaveBeenCalled()
+    expect(useAppStore.getState().rooms['room-topic-case']).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #389 (task 3) — /topic: the local fold is a DIRECT guarded store
+// write (asserted against the real store, the wire receive path's same
+// fold), while the broadcast rides the `sendRoomTopic` seam. The DM refusal
+// reuses the /clear//leave guard's exact shape and wording.
+// ---------------------------------------------------------------------------
+
+describe('/topic (issue #389, task 3)', () => {
+  it('sets the local topic in the store and broadcasts through the seam', async () => {
+    const roomId = seedTopicRoom('room-topic-set')
+    const ctx = makeCtx({ activeRoom: vi.fn(() => ({ id: roomId, name: 'lobby' })) })
+    expect(await run('/topic sprint planning', ctx)).toEqual({ type: 'none' })
+    expect(storedRoom(roomId).topic).toBe('sprint planning')
+    expect(ctx.sendRoomTopic).toHaveBeenCalledTimes(1)
+    expect(ctx.sendRoomTopic).toHaveBeenCalledWith(roomId, 'sprint planning')
+    expect(ctx.appendSystemLine).not.toHaveBeenCalled()
+  })
+
+  it('validates like the wire: ends trimmed, internal prose preserved, cap after trim', async () => {
+    const roomId = seedTopicRoom('room-topic-trim')
+    const ctx = makeCtx({ activeRoom: vi.fn(() => ({ id: roomId, name: 'lobby' })) })
+    await run('/topic   hola   mundo  ', ctx)
+    expect(storedRoom(roomId).topic).toBe('hola   mundo')
+    expect(ctx.sendRoomTopic).toHaveBeenCalledWith(roomId, 'hola   mundo')
+
+    // Exactly at TOPIC_MAX_LENGTH (measured AFTER trim, like parseTopic).
+    const atCap = 'a'.repeat(TOPIC_MAX_LENGTH)
+    const capCtx = makeCtx({ activeRoom: vi.fn(() => ({ id: roomId, name: 'lobby' })) })
+    await run(`/topic ${atCap}`, capCtx)
+    expect(storedRoom(roomId).topic).toBe(atCap)
+    expect(capCtx.sendRoomTopic).toHaveBeenCalledWith(roomId, atCap)
+  })
+
+  it('an empty rest CLEARS the topic locally and broadcasts the null path', async () => {
+    const roomId = seedTopicRoom('room-topic-clear', 'tema viejo')
+    const ctx = makeCtx({ activeRoom: vi.fn(() => ({ id: roomId, name: 'lobby' })) })
+    expect(await run('/topic', ctx)).toEqual({ type: 'none' })
+    expect(storedRoom(roomId).topic).toBeNull()
+    expect(ctx.sendRoomTopic).toHaveBeenCalledTimes(1)
+    expect(ctx.sendRoomTopic).toHaveBeenCalledWith(roomId, null)
+    expect(ctx.appendSystemLine).not.toHaveBeenCalled()
+  })
+
+  it('oversized: an inline error line, no store write, no broadcast', async () => {
+    const roomId = seedTopicRoom('room-topic-long', 'tema anterior')
+    const ctx = makeCtx({ activeRoom: vi.fn(() => ({ id: roomId, name: 'lobby' })) })
+    expect(await run(`/topic ${'x'.repeat(TOPIC_MAX_LENGTH + 1)}`, ctx)).toEqual({ type: 'none' })
+    expect(ctx.appendSystemLine).toHaveBeenCalledTimes(1)
+    expect(ctx.appendSystemLine).toHaveBeenCalledWith(
+      `${en['slash.topicTooLong']} Usage: /topic <text…>`,
+    )
+    expect(storedRoom(roomId).topic).toBe('tema anterior')
+    expect(ctx.sendRoomTopic).not.toHaveBeenCalled()
+  })
+
+  it('in a DM context it refuses with the no-active-room line: nothing sent, no write', async () => {
+    // makeCtx's activeRoom default is null — the DM view's shape for this
+    // guard, exactly the /clear//leave precedent's answer.
+    const ctx = makeCtx()
+    const roomsBefore = useAppStore.getState().rooms
+    expect(await run('/topic hola', ctx)).toEqual({ type: 'none' })
+    expect(ctx.appendSystemLine).toHaveBeenCalledTimes(1)
+    expect(ctx.appendSystemLine).toHaveBeenCalledWith(NO_ACTIVE_ROOM_TEXT)
+    expect(ctx.sendRoomTopic).not.toHaveBeenCalled()
+    expect(useAppStore.getState().rooms).toBe(roomsBefore)
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -390,6 +497,60 @@ describe('createSlashExecutorContext', () => {
     )
     expect(theirs).toHaveLength(1)
     expect(theirs[0]?.isAction).toBeUndefined()
+  })
+
+  it('/topic folds the local topic and broadcasts one payload to the swarm', async () => {
+    const lobby = await manager.joinRoom('lobby')
+    useAppStore.getState().setActiveView({ kind: 'room', id: lobby.roomId })
+    fake.rooms[0]?.peerJoin('peer-1')
+    await flushMicrotasks()
+
+    const ctx = createSlashExecutorContext()
+    expect(await run('/topic tema compartido', ctx)).toEqual({ type: 'none' })
+    // The author sees their own topic immediately (last write wins, the
+    // local author included — a peer topic landing later overwrites it).
+    expect(storedRoom(lobby.roomId).topic).toBe('tema compartido')
+    const sends = fake.rooms[0]!.action('topic').sends
+    expect(sends).toHaveLength(1)
+    expect(sends[0]?.data).toEqual({ topic: 'tema compartido' })
+    // A peer's copy of the same action folds through the receive path.
+    fake.rooms[0]?.receive('topic', { topic: 'tema del par' }, 'peer-1')
+    expect(storedRoom(lobby.roomId).topic).toBe('tema del par')
+  })
+
+  it('/topic clears through the same null path, locally and on the wire', async () => {
+    const lobby = await manager.joinRoom('lobby')
+    useAppStore.getState().setActiveView({ kind: 'room', id: lobby.roomId })
+    const ctx = createSlashExecutorContext()
+    await run('/topic primero', ctx)
+    expect(storedRoom(lobby.roomId).topic).toBe('primero')
+    await run('/topic', ctx)
+    expect(storedRoom(lobby.roomId).topic).toBeNull()
+    const sends = fake.rooms[0]!.action('topic').sends
+    expect(sends).toHaveLength(2)
+    expect(sends[1]?.data).toEqual({ topic: null })
+  })
+
+  it('/topic in a DM refuses with the local line; the wire and store stay untouched', async () => {
+    const lobby = await manager.joinRoom('lobby')
+    useAppStore.getState().setActiveView({ kind: 'room', id: lobby.roomId })
+    fake.rooms[0]?.peerJoin('peer-abcdef12')
+    fake.rooms[0]?.receive('presence', { nick: 'luna-cauta', fp: 'x' }, 'peer-abcdef12')
+    await flushMicrotasks()
+
+    const ctx = createSlashExecutorContext()
+    await run('/dm luna-cauta', ctx) // the precedent's route into a DM view
+    expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-abcdef12' })
+
+    const roomsBefore = useAppStore.getState().rooms
+    await run('/topic nuevo tema', ctx)
+    // No store write (reference intact), nothing on the room's wire, and
+    // the refusal line lands in the FOCUSED feed — the DM's.
+    expect(useAppStore.getState().rooms).toBe(roomsBefore)
+    expect(fake.rooms[0]!.action('topic').sends).toHaveLength(0)
+    const feed = useAppStore.getState().dms['peer-abcdef12']?.messages ?? []
+    expect(feed.at(-1)?.kind).toBe('system')
+    expect(feed.at(-1)?.text).toBe(NO_ACTIVE_ROOM_TEXT)
   })
 
   it('/leave leaves the active room through the same path as the sidebar menu', async () => {

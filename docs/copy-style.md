@@ -1,7 +1,7 @@
 # Copy style guide
 
 Audit I2 (umbrella #166): the rules every user-facing string in
-`src/i18n/en.ts` / `src/i18n/es.ts` follows. When a string breaks one, fix the
+`src/i18n/en.ts` / `src/i18n/es.ts` / `src/i18n/pt.ts` follows. When a string breaks one, fix the
 string; an exception is only real if it is named here. No silent deviations.
 
 ## Rules
@@ -40,11 +40,18 @@ string; an exception is only real if it is named here. No silent deviations.
    imperative help lines address the user directly ("Únete a una sala…").
    The es glossary (relay, par, sala, DM, huella…) lives in the header
    comment of `src/i18n/es.ts`: one concept, one word, everywhere.
+9. **Register (pt).** The pt realization of the same Romance-language
+   discipline (issue #393): você everywhere — no tu, no vós — with BR
+   lexicon where the dialects diverge (`arquivo`, `baixar`); buttons and
+   menu items take the infinitive ("Copiar", "Enviar"). The pt glossary
+   (relay, par, sala, DM, impressão digital, knock → «solicitação de
+   contato», senha vs. frase secreta…) lives in the header comment of
+   `src/i18n/pt.ts`: one concept, one word, everywhere.
 
 ## Contract
 
 Copy changes never travel alone: components and tests read the same keys, so
-an `en.ts` edit is a compile-visible test change (`tsc -b` enforces en↔es key
+an `en.ts` edit is a compile-visible test change (`tsc -b` enforces en↔es↔pt key
 parity), and the frozen wordings quoted in `docs/spec.md`,
 `docs/qa-checklist.md`, `docs/features.md` and `docs/runbook-trackers.md` are
 asserted by the `*Docs` suites. Update the string, its pins and the docs

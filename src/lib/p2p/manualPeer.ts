@@ -786,8 +786,16 @@ export class ManualPeerEngine {
    * single-use manual channel has no §10.3 queue to hide behind (deliberate
    * deviation from rooms). Returns the wire envelope so the caller can echo
    * it as its own message.
+   *
+   * Issue #388 (task 4) — the optional `reply` fields stamp the v4 header
+   * through sealDmEnvelope's field pass-through (the ttl mold; the AAD
+   * deliberately excludes the quote decoration, see DmSealFields).
    */
-  async sendDm(text: string, ttl?: number): Promise<Envelope> {
+  async sendDm(
+    text: string,
+    ttl?: number,
+    reply?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+  ): Promise<Envelope> {
     this.assertConnected()
     if (text.length > MAX_PLAINTEXT_LENGTH) {
       throw new ManualPeerError(
@@ -803,6 +811,9 @@ export class ManualPeerEngine {
         nick: this.session.identity.nickname,
         to: this.remoteId(),
         ...(ttl !== undefined ? { ttl } : {}),
+        ...(reply?.replyTo !== undefined ? { replyTo: reply.replyTo } : {}),
+        ...(reply?.replyExcerpt !== undefined ? { replyExcerpt: reply.replyExcerpt } : {}),
+        ...(reply?.replyAuthor !== undefined ? { replyAuthor: reply.replyAuthor } : {}),
       },
       text,
     )

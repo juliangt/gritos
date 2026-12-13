@@ -277,6 +277,21 @@ export function CopyIcon(props: IconProps) {
 }
 
 /**
+ * Reply action (issue #388): the classic ↩ hook arrow — a left-pointing
+ * arrowhead whose tail curves down, reading as "answer back to this".
+ * Decoration only: the Reply button and the ⋯ menu entry that render it
+ * carry the localized accessible name (`common.replyAction`).
+ */
+export function ReplyIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M8.25 5.75 4.5 9.5l3.75 3.75" />
+      <path d="M4.5 9.5h6.25a4.5 4.5 0 0 1 4.5 4.5v1.25" />
+    </IconBase>
+  )
+}
+
+/**
  * Password show action (audit G8): an eye — almond outline plus pupil.
  * Decoration only: the toggle that renders it carries the localized action
  * label (`sidebar.showPasswordAria`).
@@ -372,6 +387,78 @@ export function PencilIcon(props: IconProps) {
   return (
     <IconBase {...props}>
       <path d="M14.17 2.5a2.36 2.36 0 1 1 3.33 3.33L6.25 17.08 1.67 18.33l1.25-4.58z" />
+    </IconBase>
+  )
+}
+
+/**
+ * Composer voice-note action (issue #391, task 2): the mic glyph beside the
+ * attach entry. Decoration only: the button keeps its localized accessible
+ * name and tooltip (`voice.micAria`).
+ */
+export function MicIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="8" y="3" width="4" height="8" rx="2" />
+      <path d="M5.5 9.5v1a4.5 4.5 0 0 0 9 0v-1" />
+      <path d="M10 15v2" />
+    </IconBase>
+  )
+}
+
+/**
+ * Sealed room-mode marker (issue #396, task 3): a shield — the room is
+ * findable by name while its messages stay sealed, so the glyph must NOT be
+ * the "hidden" eye-off (a sealed room is not hidden, sidebar.sealedMetadataNote).
+ * Rides the enlarged chat-header mode badge next to the globe (public) and the
+ * lock (private). Decoration only: the badge carries the mode's honest
+ * contract as its accessible name and tooltip (the #386 role="img" pattern).
+ */
+export function ShieldIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 2.75 16.25 5v4.75c0 3.75-2.5 6.25-6.25 7.5-3.75-1.25-6.25-3.75-6.25-7.5V5z" />
+    </IconBase>
+  )
+}
+
+/**
+ * Verify-by-QR entry (issue #392, task 3): the QR pictogram — the three
+ * finder squares with their center dots plus a diagonal pair of data
+ * modules in the fourth quadrant. Added here (instead of reusing
+ * ChatHeader's legacy "QR" text-button idiom) so the DmHeader verify
+ * cluster stays one icon-only row at a single visual weight, exactly like
+ * its mark-verified sibling. Decoration only: the control that renders it
+ * carries the localized accessible name (`dm.qrVerify.entryAria`) and the
+ * ritual tooltip (`dm.qrVerify.entryHint`).
+ */
+export function QrCodeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="3.25" y="3.25" width="5.5" height="5.5" rx="1" />
+      <rect x="11.25" y="3.25" width="5.5" height="5.5" rx="1" />
+      <rect x="3.25" y="11.25" width="5.5" height="5.5" rx="1" />
+      <path d="M6 6h.01" strokeWidth={2} />
+      <path d="M14 6h.01" strokeWidth={2} />
+      <path d="M6 14h.01" strokeWidth={2} />
+      <path d="M13.75 13.75h.01" strokeWidth={2} />
+      <path d="M16.25 16.25h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}
+
+/**
+ * Transcript export entry (issue #390, task 2): the download glyph — an
+ * arrow dropping into a tray, sharing its stem tip with the arrowhead the
+ * way ArrowDownIcon does. Decoration only: the trigger that renders it
+ * carries the localized accessible name and tooltip (`export.buttonAria`).
+ */
+export function DownloadIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 3.75v8.75" />
+      <path d="M5.75 8.75 10 12.5 14.25 8.75" />
+      <path d="M3.75 16.25h12.5" />
     </IconBase>
   )
 }

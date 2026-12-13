@@ -63,6 +63,7 @@ A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling 
 - **Opt-in history gossip** — a late joiner may ask the room for its last 50 messages; peers answer only if they opted in; nothing is persisted.
 - **P2P file & image transfer** — up to 20 MB per file, consent-first (no auto-download ever), E2EE whenever the conversation is, inline images, with the SHA-256 content hash (shown before you accept, verified on completion).
 - **Shared drawing board** — a live, memory-only collaborative canvas toggled from the composer in any room or DM (fixed 10000 × 7000 geometry, 12 colors, 4 sizes, pen/eraser, author-scoped undo/clear, late-join catch-up on open).
+- **Transcript export** — download what you see (Markdown or JSON) from any room or DM header; it reads only the in-memory feed — expired messages are simply absent — and nothing is saved until you choose to download.
 
 **Input & polish**
 
@@ -72,14 +73,14 @@ A keyboard-first, two-pane chat — quick switcher (`Ctrl/Cmd+K`), room cycling 
 - **Setup QR** — share your network setup, not your secrets: from a room's QR dialog, the "Configure QR" button switches the same dialog to a generator that packs your relays, credential-free ICE servers and the auto-join preference (plus an optional room name) into a static `#setup=` link or QR that preloads another device's first visit. Scanning discloses exactly what it would change and writes nothing until confirmed; room passwords and TURN credentials never enter a link; PNG download + native share; origin-locked to the deployment — a printed code stops working if the domain moves.
 - **Stats HUD (opt-in)** — flip "Statistics" in Settings → General and a collapsible chip reports the session live: relay rows, peers with per-peer path and latency, message/file counters, wire bytes ("reset on reconnect" after a peer reconnects) and uptime — counts and sizes only, never message content, and memory-only: a reload zeroes it.
 - **Privacy controls** — mute by fingerprint, panic wipe, identity regeneration, transport-identity reset; only five `gritos:*` keys ever touch `localStorage`.
-- **About tab** — what gritos is and what it is not: the principles, the honest limits, and every library the bundle ships with its MIT notice, inside Settings; the standalone notice file ships next to the app.
+- **About tab** — what gritos is and what it is not: the principles, the honest limits, and every library the bundle ships with its license notice (MIT, plus the Apache-2.0 QR scanner), inside Settings; the standalone notice file ships next to the app.
 - **Installable PWA** — offline app shell, exact connection states, explicit "new version available" toast.
 
 Every guarantee, cap and edge case is spelled out in the **[feature reference](docs/features.md)**.
 
 ## Language
 
-Gritos speaks English and Spanish (issue #119). On first boot the UI follows your browser — a `navigator.language` starting with `es` gets Spanish, everything else English — and the choice, `Settings → Appearance → Language` (or `auto`), persists in `gritos:settings` and wins over the browser on later boots. Switching is instant: every visible string, aria-label and `<html lang>` updates without a reload, and desktop notifications follow the locale at fire time. Protocol grammar stays English in both locales — the slash verbs (`/nick`, `/room`…) and their usage strings are documented grammar, not prose.
+Gritos speaks English, Spanish and Portuguese (issues #119 and #393). On first boot the UI follows your browser — a `navigator.language` starting with `es` gets Spanish, one starting with `pt` gets Portuguese, anything else English — and the choice, `Settings → Appearance → Language` or the corner picker on the onboarding screen (both offer Auto, English, Español and Português), persists in `gritos:settings` and wins over the browser on later boots. Switching is instant: every visible string, aria-label and `<html lang>` updates without a reload, and desktop notifications follow the locale at fire time. Protocol grammar stays English in all three locales — the slash verbs (`/nick`, `/room`…) and their usage strings are documented grammar, not prose.
 
 ## How it works
 

@@ -10,9 +10,13 @@ import { useT } from '../../i18n/index'
  * a second block documents the shell's navigation shortcuts (Ctrl/Cmd+B,
  * Ctrl/Cmd+K, Alt+↑/↓): the combos are literal key names in both locales
  * (the `chat.toggleSidebarTitle` precedent) while the descriptions resolve
- * through `t`, so the block translates like the rest of the modal. Focus
- * trap, Esc and backdrop-close come from the shared Modal base; keyboard-
- * only by construction (RNF-05).
+ * through `t`, so the block translates like the rest of the modal. Issue
+ * #394 adds the panic combo (Ctrl/Cmd+Shift+P) as a fourth row under the
+ * same convention — its description carries the safety property honestly:
+ * the shortcut only OPENS the double-confirmation chain, the wipe itself
+ * still requires both explicit confirms (a door to the ritual, never a
+ * replacement). Focus trap, Esc and backdrop-close come from the shared
+ * Modal base; keyboard-only by construction (RNF-05).
  */
 export function SlashHelpModal(props: { open: boolean; onClose: () => void }) {
   const t = useT()
@@ -43,6 +47,12 @@ export function SlashHelpModal(props: { open: boolean; onClose: () => void }) {
         <li className="text-sm">
           <code className="font-mono text-text">{t('slash.shortcutCycleKey')}</code>
           <p className="text-muted">{t('slash.shortcutCycleDesc')}</p>
+        </li>
+        {/* Issue #394 — the panic combo: the row documents the DOOR, the two
+            confirms it opens stay the wipe's only destructive path. */}
+        <li className="text-sm">
+          <code className="font-mono text-text">{t('slash.shortcutPanicKey')}</code>
+          <p className="text-muted">{t('slash.shortcutPanicDesc')}</p>
         </li>
       </ul>
     </Modal>

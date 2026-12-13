@@ -16,6 +16,7 @@ describe('button variant primitives (audit C4)', () => {
       buttonStyle('secondary'),
       buttonStyle('ghost'),
       buttonStyle('danger'),
+      buttonStyle('dangerTinted'),
     ]) {
       expect(style).toContain('rounded-md')
       expect(style).toContain('disabled:opacity-50')
@@ -29,6 +30,7 @@ describe('button variant primitives (audit C4)', () => {
       buttonStyle('secondary'),
       buttonStyle('ghost'),
       buttonStyle('danger'),
+      buttonStyle('dangerTinted'),
     ]) {
       expect(style).not.toContain('outline-none')
     }
@@ -67,6 +69,22 @@ describe('button variant primitives (audit C4)', () => {
     expect(style).toContain('text-accent-text')
     expect(style).toContain('hover:opacity-90')
     expect(style).toContain('active:opacity-80')
+  })
+
+  it('dangerTinted: quiet destructive outline — no solid fill at rest (issue #412)', () => {
+    const style = buttonStyle('dangerTinted')
+    // Resting: danger-hued outline + danger TEXT on surface (the C8-pinned
+    // ≥ 4.5:1 pair) — deliberately NOT the loud accent-text-on-danger fill.
+    expect(style).toContain('border-danger/40')
+    expect(style).toContain('text-danger')
+    expect(style).not.toContain('bg-danger ')
+    expect(style).not.toContain('text-accent-text')
+    // Hover/press tint the fill subtly (never the fill's own opacity steps).
+    expect(style).toContain('hover:bg-danger/10')
+    expect(style).toContain('active:bg-danger/15')
+    expect(style).not.toContain('hover:opacity-90')
+    // The standing tone stays quiet: no font-semibold like the loud variants.
+    expect(style).not.toContain('font-semibold')
   })
 
   it('extra classes compose per call site (size, hit area, pill override)', () => {

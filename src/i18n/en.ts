@@ -24,6 +24,8 @@
  *   panic.*         the panic-button confirmations
  *   errors.*        generic error lines
  *   call.*          peer voice & video calls (§12.8)
+ *   voice.*         voice-note recording in the composer (issue #391)
+ *   export.*        the header transcript export (issue #390)
  *
  * Phase 3 moved the remaining inline component literals in: every aria-label,
  * title, placeholder and JSX string of the sidebar, the settings tabs, the
@@ -175,6 +177,25 @@ export const en = {
   'common.copyMessage': 'Copy message',
 
   /**
+   * Issue #388 (task 2) — the reply affordances: the row action (MessageItem
+   * hover-rail button AND ⋯ touch-menu entry, the `common.reactionAdd` mold
+   * of one key for both surfaces), the composer preview chip's
+   * full-context accessible name (the chip shows only the truncated
+   * plain-text excerpt) and the chip's ✕.
+   */
+
+  /** Accessible name and tooltip of the row Reply affordance and its touch-menu entry. */
+  'common.replyAction': 'Reply',
+  /**
+   * The reply chip's accessible name: the FULL context (who is being
+   * answered and what the row said), spoken instead of the truncated
+   * visible fragment.
+   */
+  'common.replyChipLabel': 'Replying to {nick}: {excerpt}',
+  /** Accessible name and tooltip of the chip's ✕ (cancels the reply). */
+  'common.replyChipDismiss': 'Cancel the reply',
+
+  /**
    * Issue #104 — the service-worker update toast (App-level, bottom corner):
    * a waiting worker means a deployed new version is ready behind this page,
    * and «Reload» is the reload that swaps it in. Component-local state only:
@@ -301,6 +322,22 @@ export const en = {
     'Only if you turn it on, whoever joins a room late and explicitly asks for it may receive up to the last 50 chat messages this tab holds in memory. Nothing is stored or sent without a request; in password rooms the bodies travel re-sealed with the room key, so only someone who knows it can read them.',
 
   /**
+   * Issue #405 (task 1) — the DM acceptance gate, the Privacy-tab toggle in
+   * the global-DM toggle's shape. The hint under the label names the CURRENT
+   * option of the two (`dmPolicyOption*`); the long disclosure below is
+   * load-bearing trust copy (pinned verbatim in the es/pt suites): what a
+   * contact is, the silent drop of a stranger's first room-shared DM, the
+   * always-flowing replies inside conversations the user opened, the
+   * session-scoped contact set (the gate re-arms on reload) and the
+   * untouched knock consent + manual DMs.
+   */
+  'settings.dmPolicyLabel': 'Direct messages',
+  'settings.dmPolicyOptionEveryone': 'Everyone',
+  'settings.dmPolicyOptionContacts': 'Only verified & accepted contacts',
+  'settings.dmPolicyHint':
+    'With contacts-only, a first direct message from a peer who shares a room with you is dropped silently unless they are a contact: someone whose fingerprint you verified with the ✓ mark, someone whose knock you accepted this session, or anyone with whom you already have a conversation open — replies in conversations you started always arrive. Contacts are remembered for this session only: after a reload, first messages are blocked again until your conversations are re-established. Knocks on the global channel keep their consent card, and manual DMs are unaffected.',
+
+  /**
    * Issue #102 phase 3 — the in-feed history-request card (empty room feed):
    * one explicit tap asks the room for its recent messages, the other
    * dismisses the offer for this join. Repeated asks are rate-limited by the
@@ -409,6 +446,19 @@ export const en = {
   /** Audit F1 — the collapsed-disclosure control: the long disclosures stay
    * complete behind a native <details>/<summary> «Read more». */
   'settings.readMore': 'Read more',
+  /**
+   * Issue #411 — the short topic named on every collapsed Privacy-tab
+   * disclosure's summary ("Read more: <topic>"), so adjacent collapsed rows
+   * are distinguishable before opening. Eight topics, one per Disclosure.
+   */
+  'settings.disclosureMutedRules': 'How the mute list works',
+  'settings.disclosureHistoryShare': 'What sharing history covers',
+  'settings.disclosureGlobalDm': 'What the global DM channel exposes',
+  'settings.disclosureDmPolicy': 'Who can DM you',
+  'settings.disclosureP2pIp': 'What room peers can see',
+  'settings.disclosureTurnAtRest': 'TURN credentials on this device',
+  'settings.disclosureIdentityAtRest': 'Your identity key on this device',
+  'settings.disclosureTransportReset': 'What the transport reset clears',
 
   /** Privacy tab — the notifications toggle with its permission-request flow.
    * The hint mirrors the browser's NotificationPermission state. */
@@ -541,6 +591,19 @@ export const en = {
   'settings.callQualityAuto': 'Auto',
   'settings.callQualityHelp': 'Auto adapts the quality to your connection.',
 
+  /**
+   * Issue #400 (task 4) — the Settings → Network pre-call "Media devices"
+   * section beside the call-quality picker. The heading names the section;
+   * the hint states the honest pre-call semantics: this surface only
+   * PREFERS (the choice applies at the next capture — place/accept/
+   * upgrade), and the in-call Devices popover is the live path. The two
+   * select labels and every option label REUSE the `call.device.*` keys —
+   * the same vocabulary the in-call popover renders (no forks).
+   */
+  'settings.mediaDevicesTitle': 'Media devices',
+  'settings.mediaDevicesHint':
+    'Applies to your next call. You can also switch devices during a call from the call controls.',
+
   /** Network tab — the ICE server list (STUN/TURN). The option values
    * ('stun'/'turn') are persisted data and stay literal; only the labels
    * and the per-row accessible names live here. */
@@ -664,7 +727,7 @@ export const en = {
 
   /** Libraries — two real tables over the catalogue scopes (shipped vs
    * build tooling): column headers, the not-shipped intro and the one-line
-   * roles. The 26 `about.lib*Role` lines follow the catalogue's order. */
+   * roles. The 27 `about.lib*Role` lines follow the catalogue's order. */
   'about.librariesHeading': 'Libraries',
   'about.librariesRuntimeHeading': 'In the app',
   'about.librariesBuildHeading': 'Build and development',
@@ -686,6 +749,7 @@ export const en = {
   'about.libTrysteroCoreRole': 'The peer-to-peer engine under the Nostr strategy.',
   'about.libNobleSecp256k1Role': 'Signs Nostr events (Schnorr signatures over secp256k1).',
   'about.libQrcodeGeneratorRole': 'Produces the invite QR matrices.',
+  'about.libJsqrRole': 'Decodes the verification QR from camera frames.',
 
   /** The build and development tooling's roles (build scope, catalogue
    * order; the About tab does not render these — but every key still
@@ -709,11 +773,22 @@ export const en = {
   'about.libTypesReactRole': 'Type definitions for React.',
   'about.libTypesReactDomRole': 'Type definitions for react-dom.',
 
+  /** Build identity (issue #384) — the facts vite.config.ts bakes from git
+   * (`__GRITOS_BUILD_INFO__`; the sidebar's BuildStamp shows the same
+   * facts in the shell's bottom-left corner). Only the labels translate:
+   * the values are raw facts, and a build with no git facts omits the
+   * whole section — never a placeholder. */
+  'about.buildHeading': 'This build',
+  'about.buildVersionLabel': 'Deployed version',
+  'about.buildCommitLabel': 'Commit',
+
   /** License notice — the shared permission text renders verbatim from the
    * catalogue (`MIT_PERMISSION_TEXT`); only the intro and gritos' own line
-   * translate. */
+   * translate. Since issue #392 the intro states the one Apache-2.0
+   * exception (jsqr) honestly instead of claiming an all-MIT bundle. */
   'about.licenseHeading': 'License',
-  'about.licenseIntro': 'Every library above ships under the MIT license.',
+  'about.licenseIntro':
+    'Every library above ships under the MIT license, with one exception: the QR scanner (jsqr) is Apache-2.0-licensed. Both grants are printed below.',
   'about.licenseOwnLine':
     'gritos itself is licensed under the MIT License — Copyright (c) 2026 Julián Garcia Tuñón.',
 
@@ -836,6 +911,64 @@ export const en = {
   'chat.statusNetRecovering': 'Reconnecting…',
   'chat.netRecoveringTooltip':
     'Your connection just dropped or switched — gritos re-checks this room automatically once it is back.',
+
+  /**
+   * Issue #386 (task 3) — the room-mode convergence hint: one calm sentence
+   * naming the FACT only (someone joined this swarm from a different room
+   * mode and was blocked locally), no protocol details, no derivation talk —
+   * the iceBlocked copy's register. `modeMismatchDismiss` is the dismiss
+   * button's accessible name (the `common.dismissNotice` mold, specialized).
+   */
+  'chat.modeMismatchBanner':
+    'Someone joined from an incompatible room mode. They have been blocked for your safety.',
+  'chat.modeMismatchDismiss': 'Dismiss the incompatible-room-mode notice',
+
+  /**
+   * Issue #386 (task 6) — the persistent chat-header mode badge. The visible
+   * word follows the join popover's segments verbatim (Public/Private reuse
+   * onboarding.roomModePublic/roomModePrivate; Sealed is
+   * sidebar.sealedRoomLabel), so no surface renames a mode. Each `*Title`
+   * is the mode's honest one-line contract — the badge's title AND its
+   * accessible name (role="img", the DirectModeChip/lock-marker pattern;
+   * never aria-hidden: the mode is metadata the popover already announces).
+   * Copy notes: no «swarm» in visible strings (audit I4); the mode words
+   * stay apart — private = encrypted (the settings.encryptedRoomHint
+   * family), sealed = sealed (the sidebar.sealedRoomHint family).
+   */
+  'chat.modeBadgePublic': 'Public',
+  'chat.modeBadgePrivate': 'Private',
+  'chat.modeBadgeSealed': 'Sealed',
+  'chat.modeBadgePublicTitle': 'Anyone who knows or guesses the name can join.',
+  'chat.modeBadgePrivateTitle':
+    'Messages travel encrypted under a password — only people who entered it can read them.',
+  'chat.modeBadgeSealedTitle': 'The room is findable by name; the messages stay sealed under the password.',
+
+  /**
+   * Issue #396 (task 3) — the persistent one-line mode legend under the
+   * header (the #386 badge was reported as too small to be noticed): each
+   * sentence names the mode AND states its honest meaning — the same
+   * contracts the `chat.modeBadge*Title` tooltips carry, spelled out as a
+   * visible line. A status line, not a banner: always visible while a room
+   * is active, no dismissal, calm wording. The legend derives from the same
+   * `roomModeBadge` precedence as the badge (sealed beats a malformed
+   * `hasPassword` marker), so the two can never disagree.
+   */
+  'chat.modeLegendPublic': 'This room is public: anyone who knows or guesses its name can join.',
+  'chat.modeLegendPrivate':
+    'This room is private: messages travel encrypted under the password — only people who entered it can read them.',
+  'chat.modeLegendSealed':
+    'This room is sealed: the room is findable by name, messages stay sealed under the passphrase.',
+
+  /**
+   * Issue #389 (task 2) — the session topic line's marker prefix, rendered
+   * before the truncated topic value in the room header (a status line like
+   * the #396 mode legend above, same calm `text-xs text-muted` register).
+   * The topic TEXT itself is peer content — never localized, rendered
+   * verbatim — and rides the line's `title` AND accessible name in full, so
+   * truncation loses nothing. Room-only: topics are a room concept, so
+   * DmHeader never renders this.
+   */
+  'chat.topicLabel': 'Topic:',
 
   /**
    * Phase 3 — the header/composer inline chrome: sidebar toggle (header +
@@ -990,6 +1123,46 @@ export const en = {
   'chat.sealedWrongPassphraseHint':
     'Your password is not opening the sealed messages: check it and enter it again.',
 
+  /**
+   * Issue #386 (task 4, GAP B) — the public-branch disclosure for a
+   * NAME-ONLY '#room' deep link: the link never carries the password
+   * (RF-05), so the join lands in the public derivation branch even when
+   * the sender meant a private room — and a populated public namesake
+   * looks exactly like the private room that was expected. One calm
+   * sentence naming the fact and the way out ({name} carries the
+   * RF-02-normalized linked name, the `chat.roomFeedLabel` interpolation):
+   * `linkedPublicJoinOpenForm` mounts the password-recovery section above
+   * regardless of the room's status, `linkedPublicJoinDismiss` is the
+   * dismiss button's accessible name (the `common.dismissNotice` mold,
+   * specialized, like `chat.modeMismatchDismiss`).
+   */
+  'chat.linkedPublicJoinBanner':
+    'You joined #{name} as a public room. If you expected a private (password) room, open the password join form below.',
+  'chat.linkedPublicJoinOpenForm': 'Password join form',
+  'chat.linkedPublicJoinDismiss': 'Dismiss the public-room notice',
+
+  /**
+   * Issue #396 (task 2) — the same-name coexistence hint: a KEYED join
+   * (password or sealed) resolved while an ACTIVE PUBLIC room of the same
+   * name stayed joined, so the session holds two same-named rooms whose
+   * sidebar rows read identically. One calm sentence naming the fact and
+   * the way out ({name} carries the shared normalized name, the
+   * `chat.roomFeedLabel` interpolation; {mode} reuses the header badge's
+   * `chat.modeBadge*` word for the ACTIVE keyed room, so the banner and the
+   * badge it sits under can never disagree): `sameNameTwinLeave` is the
+   * leave button's visible label (verb-first; the click is the explicit
+   * user action — the leave is never automatic), `sameNameTwinLeaveAria`
+   * its accessible name (spells out which room the press exits),
+   * `sameNameTwinDismiss` the ✕'s accessible name and tooltip (the
+   * `common.dismissNotice` mold, specialized, like
+   * `chat.linkedPublicJoinDismiss`).
+   */
+  'chat.sameNameTwinBanner':
+    'You are in two rooms named #{name}: this one is {mode}; the other is the public one joined earlier.',
+  'chat.sameNameTwinLeave': 'Leave public #{name}',
+  'chat.sameNameTwinLeaveAria': 'Leave the public room #{name}',
+  'chat.sameNameTwinDismiss': 'Dismiss the same-name room notice',
+
   /** Room feed accessible name (MessageFeed label; {name} stays literal). */
   'chat.roomFeedLabel': 'Messages in #{name}',
 
@@ -1029,6 +1202,18 @@ export const en = {
    */
   'chat.receiptUnconfirmed': 'not confirmed',
   'chat.receiptUnconfirmedAria': 'Sent — not confirmed yet',
+
+  /**
+   * Issue #388 (task 4) — the quoted context line of a reply row
+   * (MessageItem, above the body): `quoteGoTo` is the jump button's
+   * accessible name and tooltip (shown only while the original message is
+   * still in the feed's in-memory window), and `quoteUnavailable` is the
+   * honest fallback line for a reply that lost BOTH its original and its
+   * shipped excerpt — lowercase like the receipts family (copy-style rule
+   * 4), a state description rather than a sentence.
+   */
+  'chat.quoteGoTo': 'Go to the replied message',
+  'chat.quoteUnavailable': 'original message no longer available',
 
   // -------------------------------------------------------------------------
   // feed — system lines, separators and empty states (RF-03/RF-06, §10.4).
@@ -1086,6 +1271,20 @@ export const en = {
    */
   'feed.queuedLabel': 'Queued',
   'feed.queuedAria': 'Queued — not sent yet',
+
+  /**
+   * Issue #405 (task 4) — the DM variant of the per-row sealed badge
+   * (MessageItem's metadata row): the span's aria-label and title over the
+   * aria-hidden lock glyph. DM rows speak the E2EE fact — every DM's
+   * content travels under the v3 sealed derivation. The room variants reuse
+   * the room-header mode badge tooltips verbatim
+   * (`chat.modeBadgePrivateTitle` / `chat.modeBadgeSealedTitle`) — one
+   * vocabulary per context, no wording fork; public-room rows carry no
+   * badge at all. Wording aligned with the established E2EE family
+   * (`files.encStateSealed`), minus that key's trailing period: a badge
+   * label, not a sentence.
+   */
+  'feed.sealedRowDm': 'End-to-end encrypted',
 
   // Empty states (M6, spec §10.4 — discrete).
   /**
@@ -1209,6 +1408,21 @@ export const en = {
     'This peer runs an outdated app that cannot open our DMs — ask them to reload or update.',
 
   /**
+   * Issue #405 (task 3) — composer hint for the cold gate-announcing target:
+   * the peer announced the contacts-only `dmGate` caps bit and no contact
+   * channel exists yet, so this send would be dropped whole and silently by
+   * their receiver gate (task 2) — the composer blocks it and names the
+   * REAL ways in, each an actual contact path of the gate (their knock
+   * consent, an out-of-band verified exchange — which creates a manual
+   * channel — or a room conversation they reply in, whose reply materializes
+   * their-side channel). Rides the one blocked-status slot; a
+   * formatIncompatible verdict keeps precedence (its fix is the
+   * precondition anyway).
+   */
+  'dm.gatedPeer':
+    'This peer only accepts direct messages from their accepted contacts — open a channel first (their knock consent, a verification, or a room conversation they reply in).',
+
+  /**
    * Audit G2 (issue #267) — the verified state of a fingerprint; since
    * issue #348 it is the ✓ mark's TOOLTIP on the fingerprint row, not a
    * rendered line (the string is unchanged). The `dm.keyChangedWarning`
@@ -1278,6 +1492,73 @@ export const en = {
   'dm.globalMarkAria': 'Global DM channel — no shared room',
   'dm.globalMarkTitle':
     'No shared room — direct conversation opened by fingerprint through the global channel (opt-in)',
+
+  // -------------------------------------------------------------------------
+  // dm.qrVerify — the two-pane QR verify modal (issue #392, task 2): the
+  // out-of-band fingerprint check where both sides show and scan each
+  // other's contact code. Trust copy lives at the privacy-disclosure bar —
+  // the local-processing line is pinned verbatim in tests/qrVerifyModal.
+  // -------------------------------------------------------------------------
+
+  /** The dialog's accessible name AND visible title — both name the peer. */
+  'dm.qrVerify.dialogLabel': 'Verify {nick} with a QR code',
+  /** The ✕ button's accessible name (Esc/backdrop are the other close paths). */
+  'dm.qrVerify.closeAria': 'Close the verification dialog',
+
+  // The DmHeader entry (issue #392, task 3): the accessible name states the
+  // ACTION (the dm.markVerified mold); the tooltip carries the ritual
+  // guidance — both codes shown and scanned in person, the match marks the
+  // pin (the same promise the compare hint makes, via the camera).
+  /** The fingerprint-row entry's accessible name (the action). */
+  'dm.qrVerify.entryAria': 'Verify by QR code',
+  /** The entry's tooltip — the ritual guidance. */
+  'dm.qrVerify.entryHint':
+    'Show your QR code and scan your contact’s in person — when the fingerprints match, the scan marks them verified.',
+
+  // The "this is you" pane: my contact QR + the spaced analog fallback.
+  'dm.qrVerify.showHeading': 'This is you',
+  /** The QR-reading note: any camera app works — no gritos install needed. */
+  'dm.qrVerify.showNote':
+    'Any camera app can read this code — the fingerprint below spells out the same identity.',
+
+  // The "scan theirs" pane: gesture-gated camera + the honest states.
+  'dm.qrVerify.scanHeading': 'Scan your contact',
+  'dm.qrVerify.scanHint': 'Ask your contact to open this same dialog and show you their code.',
+  /** The explicit gesture button — the camera never auto-starts on open. */
+  'dm.qrVerify.startButton': 'Start camera',
+  /** In-progress states of the scan (ellipsis per copy rule 6). */
+  'dm.qrVerify.startingNote': 'Starting the camera…',
+  'dm.qrVerify.scanningNow': 'Looking for a gritos contact code…',
+  /** Accessible name of the live preview. */
+  'dm.qrVerify.videoLabel': 'Camera preview — point it at your contact’s QR code',
+  /** A foreign (non-Gritos) QR: calm, non-terminal — the camera keeps running. */
+  'dm.qrVerify.foreignNotice': 'This QR is not a gritos contact code — point the camera at your contact’s code.',
+  /** Trust copy (pinned verbatim in all three locales): local processing only. */
+  'dm.qrVerify.localProcessingNote':
+    'The camera runs locally — frames are decoded on this device and never sent.',
+
+  // The match: success stays visible until dismissed (auto-dismissal is the
+  // parent's business — the modal reports, the parent lights the ✓).
+  'dm.qrVerify.matchTitle': 'Verified — the fingerprint matches',
+  'dm.qrVerify.matchNote': 'The fingerprint you scanned matches the one pinned for this conversation.',
+
+  // The mismatch: the key-changed guidance tone. Both fingerprints render in
+  // the spaced display form; the promise is that NOTHING was changed.
+  'dm.qrVerify.mismatchTitle': 'The scanned fingerprint does not match',
+  'dm.qrVerify.mismatchExplain':
+    'This can be a different identity — or an interception attempt. Nothing was changed: the fingerprint pinned for this conversation stays as it was.',
+  'dm.qrVerify.scannedLabel': 'Scanned',
+  'dm.qrVerify.pinnedLabel': 'Pinned',
+
+  // Honest error states — each a visible scan-pane line, never a browser alert.
+  'dm.qrVerify.errorDenied':
+    'Camera access was denied. You can allow it in your browser’s site settings and try again.',
+  'dm.qrVerify.errorNoCamera':
+    'No camera was found on this device. You can still verify by comparing the fingerprints by eye.',
+  'dm.qrVerify.errorUnavailable':
+    'Scanning is unavailable on this device: the QR decoder is not working. You can still verify by comparing the fingerprints by eye.',
+  'dm.qrVerify.errorCameraFailed':
+    'The camera could not be started. Close other apps that may be using it and try again.',
 
   // -------------------------------------------------------------------------
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
@@ -1429,6 +1710,9 @@ export const en = {
    * navigation layer (sidebar toggle, quick switcher, room cycling). The key
    * combos are literal chrome in both locales (the `chat.toggleSidebarTitle`
    * precedent — a key name is not prose); only the descriptions translate.
+   * Issue #394 adds the panic combo as a fourth row: its description carries
+   * the safety property — the shortcut only OPENS the double-confirmation
+   * chain, the wipe itself still requires both explicit confirms.
    */
   'slash.helpShortcutsTitle': 'Keyboard shortcuts',
   'slash.shortcutSidebarKey': 'Ctrl/Cmd+B',
@@ -1438,6 +1722,9 @@ export const en = {
     'Open the quick switcher and jump to any open room or direct message',
   'slash.shortcutCycleKey': 'Alt+↑/↓',
   'slash.shortcutCycleDesc': 'Cycle through your open rooms',
+  'slash.shortcutPanicKey': 'Ctrl/Cmd+Shift+P',
+  'slash.shortcutPanicDesc':
+    "Open the panic wipe's double-confirmation chain — the wipe itself still requires both confirms",
 
   /** /clear — ConfirmDialog: what is (and is not) destroyed. */
   'slash.clearDialogTitle': 'Clear local history',
@@ -1473,6 +1760,8 @@ export const en = {
   /** /dm error: several peers share the nickname; the peer list disambiguates. */
   'slash.dmAmbiguous':
     'Several peers are named "{nickname}": open the conversation from the peer list.',
+  /** /topic error: the topic exceeds the wire cap (TOPIC_MAX_LENGTH) after trim (issue #389). */
+  'slash.topicTooLong': 'The topic is too long (200 characters max).',
 
   /**
    * 'Usage: /nick <name>' — prefix for arity and validation error lines. The
@@ -1492,6 +1781,8 @@ export const en = {
   'slash.roomHelp': 'Joins a room by its name (normalized to lowercase with hyphens).',
   'slash.dmHelp': 'Opens an encrypted direct conversation with a peer.',
   'slash.meHelp': 'Sends an action: rendered in italics as "* nickname action".',
+  'slash.topicHelp':
+    'Sets the topic line shown in the room header (200 characters max); run it with no text to clear it.',
   'slash.roomsHelp': 'Lists the active rooms and their unread counts.',
   'slash.clearHelp': 'Clears the local history of this room (your browser only).',
   'slash.leaveHelp': 'Leaves the active room.',
@@ -2313,6 +2604,17 @@ export const en = {
   'call.expand': 'Expand call',
   'call.expandVideo': 'Show video',
   'call.collapse': 'Collapse call',
+  /** The screen-share control (issue #395): the start label renders while
+   * nothing is shared; while the share is live the control becomes the
+   * prominent Stop and the honest one-liner renders beside it — LIVE and
+   * OUTBOUND, nothing recorded (the state is visible at all times, AC4). */
+  'call.screenShare.start': 'Share screen',
+  'call.screenShare.stop': 'Stop sharing',
+  'call.screenShare.live':
+    'You are sharing your screen — visible live to your peer; nothing is recorded.',
+  /** The viewer-side share marker (an sr-only live region in the expanded
+   * view; {nick} is the peer's display name). */
+  'call.screenShare.peerLive': '{nick} is sharing their screen',
   /** Live state lines of the call bar ({nick} is the peer's display name). */
   'call.state.ringingOut': 'Ringing…',
   'call.state.connecting': 'Connecting…',
@@ -2363,6 +2665,10 @@ export const en = {
   'call.aria.videoCall': 'Start video call with {nick}',
   'call.aria.mic': 'Toggle microphone',
   'call.aria.camera': 'Toggle camera',
+  /** The screen-share control's action hints (the row pattern: the title
+   * names the ACTION — one per state, start and stop). */
+  'call.aria.screenShare': 'Share your screen',
+  'call.aria.screenShareStop': 'Stop sharing your screen',
   /** The return-to-call chip's accessible name (issue #327; {nick} is the
    * peer's display name — the Unknown fallback renders when no seam
    * resolves one, never an invented name). */
@@ -2373,6 +2679,109 @@ export const en = {
   'call.error.mediaUnavailable': 'Microphone or camera unavailable — the call was not started',
   'call.error.inCall': 'You are already in a call',
   'call.error.cooldown': 'They declined a recent call — try again in a minute',
+
+  // -------------------------------------------------------------------------
+  // device — the in-call devices popover (issue #400, task 3): the control
+  // row's "Devices" affordance and its anchored two-select surface (Camera
+  // / Microphone, "Default" first). Live switching writes the preference
+  // BEFORE the switch call (the engine reads the preference at switch
+  // time) and reverts honestly on a failed switch — the warning toast
+  // states the failure and the call continues on the previous device.
+  // Enumeration honesty: a device the browser has not named yet renders
+  // numbered by its list position ("Camera 2"); the preferred device the
+  // enumeration no longer shows renders with the "(unavailable)" marker
+  // instead of silently vanishing from the select.
+  // -------------------------------------------------------------------------
+
+  /** The row affordance's visible label — also its accessible name (the
+   * row's documented pattern: no aria-label override; the title carries
+   * the ACTION hint). */
+  'call.device.button': 'Devices',
+  /** The affordance's title: names the ACTION (the row's pattern). */
+  'call.device.title': 'Choose camera and microphone',
+  /** The popover surface's accessible name (role="dialog"). */
+  'call.device.popoverAria': 'Call devices',
+  /** The two group labels: each select's visible <label> text and, by
+   * association, its accessible name. */
+  'call.device.camera': 'Camera',
+  'call.device.microphone': 'Microphone',
+  /** The first option of both selects: clears the preference — the next
+   * capture carries no deviceId and the browser default is used. */
+  'call.device.default': 'Default',
+  /** Honest fallback naming for a device the browser has not named yet
+   * (pre-permission labels may be empty): numbered by its 1-based position
+   * in the enumeration — the only fact available, never an invented name. */
+  'call.device.cameraFallback': 'Camera {position}',
+  'call.device.micFallback': 'Microphone {position}',
+  /** The stale-preference marker: the preferred device is no longer in the
+   * enumeration (unplugged). The option stays in the select — rendered as
+   * the kind noun plus this marker — so the current preference remains
+   * visible and revertible (AC2's honest staleness). */
+  'call.device.unavailable': '(unavailable)',
+  /** The failed live-switch toast (warning): the preference reverted, the
+   * call continues on the previous device. */
+  'call.device.switchFailed':
+    'The device could not be switched — the call continues on the previous one.',
+  // -------------------------------------------------------------------------
+  // voice — voice-note recording in the composer (issue #391, task 2): the
+  // mic button's name, the recording bar (timer + cap note + the two exits)
+  // and the clip preview (audio playback, the three exits, the honest cap
+  // marker). Memory-only honesty: a discarded or re-recorded take is gone;
+  // nothing persists until the user sends.
+  // -------------------------------------------------------------------------
+
+  /** The mic button's accessible name AND tooltip (one wording, the #349
+   * icon-only pattern). Verb-first (copy-style rule 2). */
+  'voice.micAria': 'Record a voice note',
+  /** The recording bar's visible title and its group accessible name. */
+  'voice.recordingTitle': 'Recording voice note',
+  /** The bar's static cap note: the recording ends by itself at the cap. */
+  'voice.capNote': 'Stops automatically at 5 minutes',
+  /** The recording bar's two exits: discard the take, or finalize it. */
+  'voice.cancel': 'Cancel',
+  'voice.stop': 'Stop',
+  /** The sr-only polite announce's template: repeated every ~15 s while
+   * recording ({duration} is mm:ss) — never per 1 s tick (no spam). */
+  'voice.recordingAnnounce': 'Recording, {duration}',
+  /** The preview bar's visible heading and its group accessible name. */
+  'voice.previewTitle': 'Voice note ready',
+  /** The honest cap marker that replaces the plain heading when the cap
+   * auto-stopped the take (task 1's onAutoStop). */
+  'voice.autoStopped': 'Stopped — 5-minute limit reached',
+  /** The preview's duration: the <audio> element's accessible name
+   * ({duration} is mm:ss; the same figure renders as visible text). */
+  'voice.durationAria': 'Voice note, {duration}',
+  /** The preview bar's three exits: hand the File to the send flow, discard
+   * to rest to record again, or discard plain. */
+  'voice.send': 'Send voice note',
+  'voice.rerecord': 'Re-record',
+  'voice.discard': 'Discard',
+  /** The honest failure lines: a rejected mic start (denied/absent mic —
+   * the raw getUserMedia rejection is never shown) and a mid-take recorder
+   * error (nothing is kept). */
+  'voice.startFailed': 'The microphone could not be started — check the permission and try again.',
+  'voice.recordFailed': 'The recording failed — nothing was kept.',
+
+  // -------------------------------------------------------------------------
+  // export — the header transcript export (issue #390, task 2): the ghost
+  // icon trigger in the ChatHeader/DmHeader action clusters and the two-
+  // action anchored menu (Markdown / JSON) it opens, plus the honest
+  // read-only subline. Memory-only honesty: the export reads the on-screen
+  // feed and nothing else — the file exists only once the user picks a
+  // format and downloads it.
+  // -------------------------------------------------------------------------
+
+  /** The trigger's accessible name AND tooltip (one wording, the #349
+   * icon-only pattern), reused as the menu's accessible name. Verb-first
+   * (copy-style rule 2); "conversation" covers room, DM and manual DM. */
+  'export.buttonAria': 'Export the conversation',
+  /** The two menu actions: the export formats, verb-first. */
+  'export.markdownAction': 'Download as Markdown',
+  'export.jsonAction': 'Download as JSON',
+  /** The menu's honest subline (issue #390, AC4): the export reads the
+   * in-memory session feed only — no storage, no network — and a file is
+   * written solely when the user picks a format and downloads it. */
+  'export.memoryNote': 'Read-only — nothing is saved until you download a file.',
 } as const
 
 /** Every legal dictionary key — the flat dotted literal union above. */

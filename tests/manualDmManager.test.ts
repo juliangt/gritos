@@ -36,6 +36,7 @@ import { generateEphemeralSession, type EphemeralSession } from '../src/lib/cryp
 import { canonicalFingerprint, clearDmKeyCache } from '../src/lib/crypto/dm'
 import type { Envelope } from '../src/lib/p2p/protocol'
 import { INITIAL_APP_STATE, useAppStore } from '../src/stores/useAppStore'
+import { useSettingsStore } from '../src/stores/useSettingsStore'
 import { TOFU_STORAGE_KEY } from '../src/lib/tofu'
 import { panicWipe } from '../src/lib/panic'
 
@@ -610,5 +611,142 @@ describe('manual DM board (issue #300, task 3)', () => {
     // The panic wipe (RF-08) clears the manual boards with everything else.
     panicWipe()
     expect(getManualDmBoardSnapshot(key)).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #388 (task 4) — the separate manual seam takes the SAME three-field
+// reply opts as the room sendDm (extended identically): the engine stamps
+// the v4 header, the echo mirrors the fields, and the receive mirror lands
+// the peer's fields on the channel row.
+// ---------------------------------------------------------------------------
+
+describe('manual reply fields (issue #388, task 4)', () => {
+  it('sendManualDm stamps the fields on the wire envelope and mirrors the echo row', async () => {
+    const { key, side } = await connectThroughManager()
+
+    expect(
+      await sendManualDm(key, 'con cita', undefined, {
+        replyTo: 'id-original',
+        replyExcerpt: 'el texto original',
+        replyAuthor: 'luna-cauta',
+      }),
+    ).toBe(true)
+
+    const echo = useAppStore.getState().manualDms[key]?.messages[0]
+    expect(echo).toMatchObject({ authorId: 'self', text: 'con cita' })
+    expect(echo?.replyTo).toBe('id-original')
+    expect(echo?.replyExcerpt).toBe('el texto original')
+    expect(echo?.replyAuthor).toBe('luna-cauta')
+
+    await until(() => side.received.length > 0, 'peer never received the dm')
+    expect(side.received[0]?.envelope.replyTo).toBe('id-original')
+    expect(side.received[0]?.envelope.replyExcerpt).toBe('el texto original')
+    expect(side.received[0]?.envelope.replyAuthor).toBe('luna-cauta')
+  })
+
+  it('a peer dm carrying the reply fields lands them on the channel row (receive mirror)', async () => {
+    const { key, side } = await connectThroughManager()
+
+    const reply = await side.engine.sendDm('de vuelta', undefined, {
+      replyTo: 'id-original',
+      replyExcerpt: 'el texto original',
+      replyAuthor: 'zorro-b',
+    })
+    expect(reply.replyTo).toBe('id-original')
+    await until(
+      () =>
+        (useAppStore.getState().manualDms[key]?.messages ?? []).some(
+          (message) => message.text === 'de vuelta' && message.authorId === key,
+        ),
+      'reply never landed on the channel',
+    )
+
+    const row = useAppStore
+      .getState()
+      .manualDms[key]?.messages.find((message) => message.text === 'de vuelta')
+    expect(row?.replyTo).toBe('id-original')
+    expect(row?.replyExcerpt).toBe('el texto original')
+    expect(row?.replyAuthor).toBe('zorro-b')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 2) — the contacts-only DM acceptance gate never reaches
+// the manual path: the gate lives in the ROOM receive path (roomManager's
+// handleDmEnvelope), and manual DMs are consented by construction (the SDP
+// blobs were exchanged out-of-band). This pins the whole flow — connect,
+// both-ways delivery — under the strictest policy.
+// ---------------------------------------------------------------------------
+
+describe("issue #405 (task 2) — policy 'contacts' leaves the manual path untouched", () => {
+  afterEach(() => {
+    // Scoped: the policy is a persisted setting — keep it out of the other
+    // describes (this file's afterEach clears storage but not the store).
+    useSettingsStore.getState().resetSettings()
+  })
+
+  it("policy 'contacts': a manual DM still connects and delivers both ways", async () => {
+    useSettingsStore.getState().setSettings({ dmPolicy: 'contacts' })
+    const { key, side } = await connectThroughManager()
+
+    // Own send: echoed into the store and delivered to the peer.
+    expect(await sendManualDm(key, 'hola manual')).toBe(true)
+    expect(useAppStore.getState().manualDms[key]?.messages[0]).toMatchObject({
+      text: 'hola manual',
+      authorId: 'self',
+    })
+    await until(() => side.received.length > 0, 'peer never received the dm')
+    await until(
+      () => useAppStore.getState().manualDms[key]?.messages[0]?.status === 'delivered',
+      'receipt never landed',
+    )
+
+    // The reverse direction: the peer's dm lands on the channel as always.
+    await side.engine.sendDm('hola de vuelta')
+    await until(
+      () =>
+        (useAppStore.getState().manualDms[key]?.messages ?? []).some(
+          (message) => message.text === 'hola de vuelta' && message.authorId === key,
+        ),
+      'reply never landed on the channel',
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #405 (task 4) — the local-only `Message.sealed` badge: the manual
+// channel half. A manual channel's payloads are sealed under the ephemeral
+// session (§12.2), so both the sent echo and the received row stamp
+// `sealed: true` at append — the same all-DMs rule as the room-backed and
+// signal backings.
+// ---------------------------------------------------------------------------
+
+describe('issue #405 (task 4) — manual DM rows arrive sealed', () => {
+  it('the sent echo and the received row both carry sealed: true', async () => {
+    const { key, side } = await connectThroughManager()
+
+    // Own send: the echo stamps the flag (additive — `encrypted` untouched).
+    expect(await sendManualDm(key, 'hola manual')).toBe(true)
+    const own = useAppStore.getState().manualDms[key]?.messages[0]
+    expect(own?.authorId).toBe('self')
+    expect(own?.sealed).toBe(true)
+    expect(own?.encrypted).toBe(false)
+
+    // The reverse direction: the peer's dm lands flagged too.
+    await side.engine.sendDm('hola de vuelta')
+    await until(
+      () =>
+        (useAppStore.getState().manualDms[key]?.messages ?? []).some(
+          (message) => message.text === 'hola de vuelta' && message.authorId === key,
+        ),
+      'reply never landed on the channel',
+    )
+    const landed = useAppStore
+      .getState()
+      .manualDms[key]
+      ?.messages.find((message) => message.text === 'hola de vuelta')
+    expect(landed?.sealed).toBe(true)
+    expect(landed?.encrypted).toBe(false)
   })
 })

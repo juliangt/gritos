@@ -573,6 +573,17 @@ export const CALL_TIERS: Record<CallTier, CallTierConfig> = {
 /** The tiers, floor → ceiling: exactly one step in either direction. */
 export const TIER_ORDER: readonly CallTier[] = ['audio-only', 'low', 'medium', 'high']
 
+/**
+ * The screen track's fixed sending ceiling, in bps (issue #395, task 4) —
+ * deliberately TIER-INDEPENDENT, hence outside `CALL_TIERS`: the screen is
+ * content the peer is actively reading, so it neither rides the ladder's
+ * tier table (those ceilings govern the CAMERA track) nor steps with it. The
+ * engine applies it ONCE, at the share's attach (`startScreenShare` →
+ * `setParameters`); the ladder never re-touches it, and a quality drop
+ * shrinks camera/framerate — it never blanks the thing being looked at.
+ */
+export const CALL_SCREEN_MAX_BITRATE = 1_500_000
+
 // ---------------------------------------------------------------------------
 // Quality ladder — the plain-record stats parser (the #295/#321 discipline)
 // ---------------------------------------------------------------------------

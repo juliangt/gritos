@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import './dom-setup'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import spec from '../docs/spec.md?raw'
 import { IDENTITY_STORAGE_KEY, loadIdentity, persistIdentity } from '../src/lib/crypto/identity'
 import {
   loadRecentRooms,
@@ -132,5 +133,102 @@ describe('UI state persistence (§8.2 gritos:ui)', () => {
 
     // Back to expanded for other suites sharing this module instance.
     fresh.getState().toggleSidebar()
+  })
+
+  it('keeps the session-only seams out of gritos:ui (issue #396, task 2)', () => {
+    // The same-name coexistence seam is memory-only, the `linkedPublicJoin`
+    // discipline verbatim (`partialize` keeps only `sidebarCollapsed`): it
+    // describes a transient overlap of this page's rooms, so arming it must
+    // not leak anything into the persisted envelope — a reload starts with
+    // no overlap warning, and the next keyed join re-arms it if true.
+    useUiStore.getState().armSameNamePublicTwin('lobby', 'room-x')
+    expect(useUiStore.getState().sameNamePublicTwin).toEqual({
+      name: 'lobby',
+      publicRoomId: 'room-x',
+    })
+    // The persist write fired (every set does): the envelope stays
+    // sidebarCollapsed-only, mirroring the live flag whatever the suites
+    // before this one left it at.
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+    useUiStore.getState().clearSameNamePublicTwin()
+    expect(useUiStore.getState().sameNamePublicTwin).toBeNull()
+  })
+
+  it('keeps the panic confirm chain out of gritos:ui (issue #394, task 1)', () => {
+    // The lifted double-confirm stage is memory-only, the `clearFeedOpen` /
+    // `linkedPublicJoin` discipline verbatim (`partialize` keeps only
+    // `sidebarCollapsed`): it describes a transient dialog ritual of this
+    // tab — the wipe reloads into a clean onboarding, so a stale stage after
+    // a reload cannot exist and no transition may leak into the persisted
+    // envelope (the envelope stays sidebarCollapsed-only after every one).
+    useUiStore.getState().openPanicConfirm()
+    expect(useUiStore.getState().panicStage).toBe('confirm')
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+
+    useUiStore.getState().advancePanicConfirm()
+    expect(useUiStore.getState().panicStage).toBe('final')
+    // Re-arming while the chain is open is a no-op: repeated triggers (the
+    // Settings button, task 2's hotkey) never restart or rewind the ritual.
+    useUiStore.getState().openPanicConfirm()
+    expect(useUiStore.getState().panicStage).toBe('final')
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+
+    // Cancel at either stage clears outright...
+    useUiStore.getState().cancelPanicConfirm()
+    expect(useUiStore.getState().panicStage).toBeNull()
+    // ...and the final confirm's explicit pre-wipe clear is its own action.
+    useUiStore.getState().advancePanicConfirm()
+    useUiStore.getState().resetPanicConfirm()
+    expect(useUiStore.getState().panicStage).toBeNull()
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+  })
+
+  it('keeps the armed reply target out of gritos:ui (issue #388, task 2)', () => {
+    // The reply chip's target is memory-only, the `sameNamePublicTwin` /
+    // `panicStage` session-slice discipline verbatim (`partialize` keeps
+    // only `sidebarCollapsed`): it carries THIS tab's feed content (a
+    // message id, a nickname, an excerpt of a row's text), so a reload
+    // must start with a clean composer and the persisted envelope must
+    // never grow reply fields. (armReply is a useUiStore setState — no
+    // other store envelope is reachable from the action, so gritos:ui is
+    // the only key the arming can ever touch.)
+    useUiStore.getState().armReply({ id: 'm0', authorNick: 'luna-cauta', excerpt: 'hola' })
+    expect(useUiStore.getState().replyTarget).toEqual({
+      id: 'm0',
+      authorNick: 'luna-cauta',
+      excerpt: 'hola',
+    })
+    // The persist write fired (every set does): the envelope stays
+    // sidebarCollapsed-only.
+    expect(JSON.parse(localStorage.getItem(UI_STORAGE_KEY) as string)).toEqual({
+      sidebarCollapsed: useUiStore.getState().sidebarCollapsed,
+    })
+    useUiStore.getState().clearReply()
+    expect(useUiStore.getState().replyTarget).toBeNull()
+  })
+
+  it('spec §8.1 documents the panic chain as a memory-only session seam (issue #394, task 3)', () => {
+    // The docs mirror of this describe: §8.1's trailing-paragraph mold
+    // (state that lives in NEITHER AppState NOR a persistence key) names
+    // the `panicStage` chain, the no-sixth-key fact and the two-door
+    // design, while §8.2's key table stays untouched at five keys.
+    expect(spec).toContain(
+      "**The ui store's session seams (issues #99, #386, #396, #394): the shell's dialog state lives in a second Zustand store and NEVER persists.**",
+    )
+    expect(spec).toContain("`panicStage: 'confirm' | 'final' | null`")
+    expect(spec).toContain('partialize` persists exactly one field, `sidebarCollapsed`')
+    expect(spec).toContain('It introduces no sixth `gritos:*` key')
+    expect(spec).toContain('two doors and one ritual')
+    expect(spec).toContain('the wipe itself still requires BOTH explicit confirms')
+    const storageKeyRows = spec.match(/^\| `gritos:/gm) ?? []
+    expect(storageKeyRows).toHaveLength(5)
   })
 })

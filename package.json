@@ -1,7 +1,7 @@
 {
   "name": "gritos",
   "private": true,
-  "version": "1.1.6",
+  "version": "1.2.0",
   "type": "module",
   "description": "Serverless P2P chat in the browser: no accounts, no backend, ephemeral by design.",
   "license": "MIT",
@@ -19,6 +19,7 @@
   "dependencies": {
     "@tailwindcss/vite": "4.3.5",
     "@trystero-p2p/nostr": "0.27.0",
+    "jsqr": "1.4.0",
     "qrcode-generator": "2.0.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",

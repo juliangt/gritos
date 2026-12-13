@@ -115,6 +115,16 @@ export const SLASH_COMMANDS = [
     },
   },
   {
+    // Issue #389 (task 3) — the room topic. Unlike /me, the EMPTY rest is a
+    // valid payload: it is the explicit CLEAR (the wire action's null path).
+    verb: 'topic',
+    arity: 'rest',
+    usage: '/topic <text…>',
+    get help(): string {
+      return t('slash.topicHelp')
+    },
+  },
+  {
     verb: 'rooms',
     arity: 'none',
     usage: '/rooms',
@@ -175,6 +185,7 @@ export type SlashCommand =
   | { kind: 'command'; verb: 'room'; room: string }
   | { kind: 'command'; verb: 'dm'; nick: string }
   | { kind: 'command'; verb: 'me'; action: string }
+  | { kind: 'command'; verb: 'topic'; topic: string }
   | { kind: 'command'; verb: 'help' | 'rooms' | 'clear' | 'leave' }
   | { kind: 'error'; verb: SlashVerb; error: SlashArgError; arg: string }
   | { kind: 'unknown'; verb: string }
@@ -280,6 +291,14 @@ function commandResult(def: SlashCommandEntry, rawArgs: string): SlashCommand {
         return { kind: 'error', verb: 'me', error: 'missing-arg', arg: '' }
       }
       return { kind: 'command', verb: 'me', action: rawArgs }
+    case 'topic':
+      // Issue #389 (task 3) — rest-of-line like /me, but the EMPTY rest is
+      // the VALID payload: '/topic' with no text is the explicit CLEAR (the
+      // wire action's `null` path), never a missing-arg error. Ends are
+      // already trimmed by the parser; internal whitespace is topic prose.
+      // The length cap is the executor's job (TOPIC_MAX_LENGTH after trim —
+      // it owns the error copy), not the grammar's.
+      return { kind: 'command', verb: 'topic', topic: rawArgs }
     case 'help':
     case 'rooms':
     case 'clear':

@@ -9,6 +9,9 @@ import { BoardPanel } from '../board/BoardCanvas'
 import { NetworkErrorBanner } from './NetworkErrorBanner'
 import { IceBlockedBanner } from './IceBlockedBanner'
 import { DirectModeBanner } from './DirectModeBanner'
+import { RoomModeMismatchBanner } from './RoomModeMismatchBanner'
+import { LinkedPublicJoinBanner } from './LinkedPublicJoinBanner'
+import { SameNameTwinBanner } from './SameNameTwinBanner'
 import { JoinRoomPopover } from '../sidebar/JoinRoomPopover'
 import { DmHeader } from '../dm/DmHeader'
 import { ManualDmWizard } from '../dm/ManualDmWizard'
@@ -56,11 +59,20 @@ import {
   setupPayloadToSettingsPatch,
   type SetupPayload,
 } from '../../lib/setupLinks'
-import { joinRoom, requestHistory, answerHistoryRequest } from '../../lib/p2p/roomManager'
+import {
+  joinRoom,
+  leaveRoom,
+  requestHistory,
+  answerHistoryRequest,
+  isDmGateSessionContact,
+} from '../../lib/p2p/roomManager'
+import { canonicalFingerprint } from '../../lib/crypto/dm'
+import { panicWipe } from '../../lib/panic'
 import { dmFeedLabel } from '../../lib/feed'
 import { disambiguatedNickname } from '../../lib/nickname'
 import {
   SUGGESTED_ROOMS,
+  roomModeBadge,
   sealedWrongPassphraseHintVisible,
   switcherEntries,
 } from '../../lib/rooms'
@@ -391,6 +403,18 @@ export function ChatLayout() {
   const cancelClearFeed = useUiStore((state) => state.cancelClearFeed)
   const slashRecoveryRoom = useUiStore((state) => state.recoveryRoom)
   const clearPasswordRecovery = useUiStore((state) => state.clearPasswordRecovery)
+  // Issue #386 (task 4, GAP B) — the name-only linked join's disclosure
+  // seam (see the store field): armed by every unflagged '#room' join on
+  // both entry screens, read here for the banner and the form offer.
+  const linkedPublicJoin = useUiStore((state) => state.linkedPublicJoin)
+  const armLinkedPublicJoin = useUiStore((state) => state.armLinkedPublicJoin)
+  const clearLinkedPublicJoin = useUiStore((state) => state.clearLinkedPublicJoin)
+  // Issue #396 (task 2) — the same-name coexistence seam (see the store
+  // field): armed by the shared joinRoomFocused seam when a keyed join
+  // overlapped an active public room of the same name, read here for the
+  // banner; the leave/dismiss actions clear it (one-shot per overlap).
+  const sameNamePublicTwin = useUiStore((state) => state.sameNamePublicTwin)
+  const clearSameNamePublicTwin = useUiStore((state) => state.clearSameNamePublicTwin)
   // Audit E4 — THE one settings modal (RF-07) for the whole shell: the
   // ChatHeader/DmHeader ⚙ and the sidebar identity footer's menu all flip
   // the same session-only `settingsOpen` seam, and this top-level instance
@@ -398,6 +422,14 @@ export function ChatLayout() {
   // in the DM view too, where ChatHeader is not mounted).
   const settingsOpen = useUiStore((state) => state.settingsOpen)
   const closeSettings = useUiStore((state) => state.closeSettings)
+  // Issue #394 (task 1) — the panic wipe's DOUBLE-confirm chain, lifted out
+  // of PrivacyTab (see the store field): the Settings button and task 2's
+  // hotkey are two doors to the same ritual, and this root renders THE one
+  // dialog pair for the whole shell (the audit E4 discipline).
+  const panicStage = useUiStore((state) => state.panicStage)
+  const advancePanicConfirm = useUiStore((state) => state.advancePanicConfirm)
+  const cancelPanicConfirm = useUiStore((state) => state.cancelPanicConfirm)
+  const resetPanicConfirm = useUiStore((state) => state.resetPanicConfirm)
   const activeView = useAppStore((state) => state.activeView)
   const rooms = useAppStore((state) => state.rooms)
   const dms = useAppStore((state) => state.dms)
@@ -521,6 +553,12 @@ export function ChatLayout() {
       void joinRoom(companionRoom.name)
         .then((connection) => {
           setLinkedRoomName(companionRoom.name)
+          // Issue #386 (task 4) — GAP B: the setup companion room is
+          // inherently name-only (a companion `&s=1` routes to the sealed
+          // prompt above, never here), so this join too may have landed in
+          // the public branch of a room the sender meant as private: arm
+          // the disclosure with the rest of the linked-join bookkeeping.
+          armLinkedPublicJoin(companionRoom.name)
           useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
         })
         .catch(() => {
@@ -576,6 +614,12 @@ export function ChatLayout() {
   // Deliberately no `linkedRoomName` arming on the sealed path either —
   // the #41 recovery form is the password-room flow, while a sealed room's
   // unreadable state speaks through the wrong-passphrase hint.
+  // Issue #386 (task 4) — every UNFLAGGED join here is name-only (the
+  // password never rides the URL, RF-05), so it may have landed in the
+  // public branch of a room the sender meant as private: the successful
+  // join arms the `linkedPublicJoin` disclosure seam alongside
+  // `linkedRoomName` (a populated public namesake must be disclosed, not
+  // silently trusted).
   useEffect(() => {
     if (deferredBootForSetupRef.current) return
     if (!window.isSecureContext) return
@@ -586,6 +630,10 @@ export function ChatLayout() {
     void joinRoom(linked.name)
       .then((connection) => {
         setLinkedRoomName(linked.name)
+        // The getState() form of the sibling setActiveView call: this boot
+        // effect runs once, so it reads the store seam directly instead of
+        // widening the deps with the (stable) action.
+        useUiStore.getState().armLinkedPublicJoin(linked.name)
         useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
       })
       .catch(() => {
@@ -624,6 +672,19 @@ export function ChatLayout() {
   //   both). Skipped while the event target is an input/textarea/select
   //   (or contentEditable): the composer owns plain and shifted arrows
   //   there, and Alt+arrows never hijack text entry.
+  // - Ctrl/Cmd+Shift+P opens the panic wipe's DOUBLE-confirmation chain
+  //   (issue #394, task 2): P for panic — the same ritual the Privacy
+  //   tab's button arms through the shared `panicStage` seam, now one
+  //   keystroke away from anywhere. The safety property: the hotkey only
+  //   OPENS the first confirm — the wipe itself still requires BOTH
+  //   explicit confirmations — so it is a shortcut to the ritual, never a
+  //   replacement. No input guard (same reasoning as Ctrl/Cmd+K): with
+  //   Ctrl/Cmd+Shift held, P cannot be ordinary typing, and preventDefault
+  //   keeps the browser from eating the combo (Firefox maps it to the
+  //   private window). The branch sits AFTER the existing ones so B/K and
+  //   the Alt-cycling behavior is untouched: both of those exclude shift
+  //   (and the arrows exclude Ctrl/Cmd), so nothing above can shadow the
+  //   combo.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -685,6 +746,29 @@ export function ChatLayout() {
         if (next === undefined) return
         state.setActiveView({ kind: 'room', id: next.id })
       }
+      // Issue #394 (task 2) — Ctrl/Cmd+Shift+P arms the panic chain's first
+      // confirm through the shared store seam, in the getState() form of
+      // the Alt+↑/↓ sibling above: the handler's reads stay dependency-free
+      // (no new effect deps). Held-key auto-repeat is dropped at the event
+      // layer so holding the combo cannot spam the dialog state machine —
+      // `openPanicConfirm` is already a no-op while the chain is open
+      // (idempotent from any non-null stage, so a repeated tap never
+      // restarts or rewinds an in-flight confirmation), but the guard makes
+      // the intent explicit where the repeats arrive. The B/K branches take
+      // no such guard by decision — their toggles predate this issue and
+      // are pinned as-is by the audit-E3 suites; no behavior change outside
+      // this issue's scope.
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'p'
+      ) {
+        event.preventDefault()
+        if (event.repeat) return
+        useUiStore.getState().openPanicConfirm()
+        return
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -707,12 +791,87 @@ export function ChatLayout() {
   useFocusTrap({ open: drawerVisible, panelRef: drawerPanelRef })
 
   const activeRoom = activeView?.kind === 'room' ? (rooms[activeView.id] ?? null) : null
+
+  // Issue #386 (task 3) — the convergence banner's per-room dismissal set,
+  // local component state like the sibling banners' internal sets, pruned
+  // with their exact derived-state-during-render mold: the primitive
+  // snapshot of latched room ids decides WHEN to re-prune (a dismissal
+  // expires as soon as its room stops being latched — the flag is one-way
+  // per record, so that happens when a fresh join recreates it or the
+  // record dies on leave), and a re-latch after a fresh join re-announces.
+  const modeMismatchLatchedIds = Object.values(rooms)
+    .filter((room) => room.modeMismatch === true)
+    .map((room) => room.id)
+    .sort()
+    .join(',')
+  const [modeMismatchDismissal, setModeMismatchDismissal] = useState<{
+    lastLatched: string
+    dismissed: Set<string>
+  }>(() => ({ lastLatched: modeMismatchLatchedIds, dismissed: new Set() }))
+  if (modeMismatchLatchedIds !== modeMismatchDismissal.lastLatched) {
+    const latched = new Set(
+      modeMismatchLatchedIds === '' ? [] : modeMismatchLatchedIds.split(','),
+    )
+    setModeMismatchDismissal({
+      lastLatched: modeMismatchLatchedIds,
+      dismissed: new Set(
+        [...modeMismatchDismissal.dismissed].filter((id) => latched.has(id)),
+      ),
+    })
+  }
+
+  // Issue #386 (task 4) — whether the recovery form was explicitly opened
+  // for a room through the LinkedPublicJoinBanner's button. Keyed per room
+  // id like the board strip's `{key, open}`: a switch reads the stale key
+  // as closed (reset without an effect, the derived-state idiom), and the
+  // banner's dismiss clears it outright. This is what makes the recovery
+  // offer POPULATION-INDEPENDENT for name-only links: the day-one gate
+  // below only mounts the form once the not-found heuristic exhausts
+  // (error/peerlessHint), which a populated public namesake never does.
+  const [linkedPublicForm, setLinkedPublicForm] = useState<{ roomId: string; open: boolean }>({
+    roomId: '',
+    open: false,
+  })
+  const linkedPublicFormOpen =
+    activeRoom !== null && linkedPublicForm.open && linkedPublicForm.roomId === activeRoom.id
+  // The recovery section's gate: the EXISTING day-one leg (a linked '#room'
+  // name or /room recovery that exhausted the not-found heuristic) is
+  // byte-identical; the banner leg ORs in the explicit open for the same
+  // room — no other behavior change.
+  const passwordRecoveryOpen =
+    activeRoom !== null &&
+    (linkedPublicFormOpen ||
+      ((linkedRoomName ?? slashRecoveryRoom) === activeRoom.name &&
+        (activeRoom.status === 'error' || activeRoom.peerlessHint === true)))
+
   // Issue #97 — a manual channel key (`manual:<fp>`) resolves from its own
   // slice; room-backed channels are looked up first (the maps are disjoint).
   const activeDm =
     activeView?.kind === 'dm'
       ? (dms[activeView.peerId] ?? manualDms[activeView.peerId] ?? null)
       : null
+  // Issue #405 (task 3) — the composer's cold-target verdict, computed HERE
+  // because the store subscriptions live here (the `dms`/`manualDms` slices
+  // above): true only for a ROOM-BACKED channel whose peer's latest announce
+  // carried the contacts-only `dmGate` bit AND whose session-contact evidence
+  // (`isDmGateSessionContact`, the sender-side read of the task-2 gate's
+  // facts) is empty — a send now would be dropped whole and silently by
+  // their gate. Global and manual backings never reach it: their receive
+  // paths never enter the gate, and their channels carry no `dmGate` mirror
+  // anyway (the manual/global guard is defense in depth). The evidence read
+  // is reactive: the peer's first landing message (or a knock-accept's
+  // fp-keyed channel) re-renders the verdict away without a remount.
+  const dmGateBlocked =
+    activeDm !== null &&
+    activeDm.dmGate === true &&
+    activeDm.manual !== true &&
+    activeDm.global !== true &&
+    !isDmGateSessionContact(
+      activeDm.peerId,
+      activeDm.peerFingerprint === null ? null : canonicalFingerprint(activeDm.peerFingerprint),
+      dms,
+      manualDms,
+    )
   // Audit D11 — the ONE room-share instance for the shell: ChatHeader owns
   // the QR popover it drives, and the empty room's feed CTAs (MessageFeed)
   // fire the same share/openQr handlers, so every invite affordance in a
@@ -1013,6 +1172,79 @@ export function ChatLayout() {
             mutually exclusive per banner (NetworkErrorBanner's selector
             skips direct-latched rooms, the ice one skips `error` rooms). */}
         <DirectModeBanner />
+        {/* Issue #386 (task 3) — the room-mode convergence banner: the
+            ACTIVE room's own one-shot security hint (a peer of a different
+            derivation branch announced itself into this swarm and was
+            ignored at the app layer). Calm slot vocabulary like the ice
+            banner; visibility is the room's `modeMismatch` latch minus the
+            per-room dismissal set above, so a fresh join's re-latch always
+            re-announces. */}
+        {activeRoom !== null &&
+          activeRoom.modeMismatch === true &&
+          !modeMismatchDismissal.dismissed.has(activeRoom.id) && (
+            <RoomModeMismatchBanner
+              onDismiss={() =>
+                setModeMismatchDismissal((prev) => {
+                  if (prev.dismissed.has(activeRoom.id)) return prev
+                  const dismissed = new Set(prev.dismissed)
+                  dismissed.add(activeRoom.id)
+                  return { lastLatched: prev.lastLatched, dismissed }
+                })
+              }
+            />
+          )}
+        {/* Issue #386 (task 4) — GAP B's disclosure: this session entered
+            the ACTIVE room through a NAME-ONLY '#room' link (the
+            `linkedPublicJoin` seam), so the join ran in the public branch
+            even if the sender meant a private room. The banner sits exactly
+            on the room it describes (name match, the recovery section's
+            own gate idiom) and states the fact plus the way out; the
+            dismiss clears the store seam itself (one-shot per linked join)
+            and any form-open state the button created. */}
+        {activeRoom !== null &&
+          linkedPublicJoin !== null &&
+          activeRoom.name === linkedPublicJoin.name && (
+            <LinkedPublicJoinBanner
+              name={linkedPublicJoin.name}
+              onOpenForm={() =>
+                setLinkedPublicForm({ roomId: activeRoom.id, open: true })
+              }
+              onDismiss={() => {
+                clearLinkedPublicJoin()
+                setLinkedPublicForm({ roomId: '', open: false })
+              }}
+            />
+          )}
+        {/* Issue #396 (task 2) — the same-name coexistence hint: a KEYED join
+            (password or sealed) resolved while an ACTIVE PUBLIC room of the
+            same name stayed joined (the `sameNamePublicTwin` seam armed by
+            the shared joinRoomFocused seam), so the sidebar holds two
+            same-named rows. The banner sits exactly on the keyed room it
+            describes (name match, keyed branch — the twin's public view of
+            the same name never shows it, "this one" would lie there) and
+            derives its last gate per render: the twin record must still
+            exist in the store, so a twin left by other means (the sidebar's
+            own ✕, a swap) clears the banner naturally, seam untouched. The
+            [Leave] exits the PUBLIC twin through the same manager path the
+            sidebar's room ✕ uses — by the seam's stored record id, so the
+            right room is targeted even after navigation; the leave is
+            user-initiated (never automatic) and each action retires the
+            seam (one-shot per overlap). */}
+        {activeRoom !== null &&
+          sameNamePublicTwin !== null &&
+          activeRoom.name === sameNamePublicTwin.name &&
+          roomModeBadge(activeRoom) !== 'public' &&
+          rooms[sameNamePublicTwin.publicRoomId] !== undefined && (
+            <SameNameTwinBanner
+              name={sameNamePublicTwin.name}
+              mode={roomModeBadge(activeRoom) === 'sealed' ? 'sealed' : 'private'}
+              onLeave={() => {
+                void leaveRoom(sameNamePublicTwin.publicRoomId)
+                clearSameNamePublicTwin()
+              }}
+              onDismiss={() => clearSameNamePublicTwin()}
+            />
+          )}
         {/* Issue #105 — inbound-knock consent cards: a non-blocking strip
             answerable wherever the user is; nothing renders while the
             global-DM opt-in is off (or no knocks are pending). The key
@@ -1057,29 +1289,35 @@ export function ChatLayout() {
             name wins, and dismissing either clears both. Issue #125 — the
             not-found state now surfaces as a peerless `searching` room over
             healthy trackers too, so the latched `peerlessHint` arms the
-            same offer alongside the plain `error` status. */}
-        {activeRoom !== null &&
-          (linkedRoomName ?? slashRecoveryRoom) === activeRoom.name &&
-          (activeRoom.status === 'error' || activeRoom.peerlessHint === true) && (
-            <section
-              aria-label={t('chat.joinWithPasswordLabel')}
-              className="flex flex-col items-center gap-2 border-b border-border bg-surface px-3 py-3"
-            >
-              <p className="text-xs text-muted">{t('chat.passwordJoinPrompt')}</p>
-              <div className="w-full max-w-xs">
-                <JoinRoomPopover
-                  initialName={activeRoom.name}
-                  // Keeping the name on join lets the form come back when a
-                  // wrong password exhausts the heuristic again; only an
-                  // explicit dismiss retires the recovery offer.
-                  onDismiss={() => {
-                    setLinkedRoomName(null)
-                    clearPasswordRecovery()
-                  }}
-                />
-              </div>
-            </section>
-          )}
+            same offer alongside the plain `error` status. Issue #386
+            (task 4) — the LinkedPublicJoinBanner's button opens the SAME
+            section for a name-only linked room regardless of its status
+            (`passwordRecoveryOpen`'s OR leg): a POPULATED public namesake
+            never exhausts the heuristic, so without it the banner's way
+            out would lead nowhere. */}
+        {activeRoom !== null && passwordRecoveryOpen && (
+          <section
+            aria-label={t('chat.joinWithPasswordLabel')}
+            className="flex flex-col items-center gap-2 border-b border-border bg-surface px-3 py-3"
+          >
+            <p className="text-xs text-muted">{t('chat.passwordJoinPrompt')}</p>
+            <div className="w-full max-w-xs">
+              <JoinRoomPopover
+                initialName={activeRoom.name}
+                // Keeping the name on join lets the form come back when a
+                // wrong password exhausts the heuristic again; only an
+                // explicit dismiss retires the recovery offer (including
+                // the #386 banner leg — the banner itself stays, so its
+                // button can reopen the form).
+                onDismiss={() => {
+                  setLinkedRoomName(null)
+                  clearPasswordRecovery()
+                  setLinkedPublicForm({ roomId: '', open: false })
+                }}
+              />
+            </div>
+          </section>
+        )}
         {activeDm !== null ? (
           <DmHeader
             channel={activeDm}
@@ -1169,6 +1407,9 @@ export function ChatLayout() {
                 global: activeDm.global === true,
                 // Issue #103 phase 4 — the file dialog's fixed recipient line.
                 peerNick: activeDm.peerNick,
+                // Issue #405 (task 3) — the precomputed cold-target verdict:
+                // blocks the send with the honest `dm.gatedPeer` notice.
+                dmGateBlocked,
               }}
               // Audit G2 (issue #267) — the composer's disconnected guidance
               // opens THE one contact-flow instance (same seam as the sidebar
@@ -1310,6 +1551,38 @@ export function ChatLayout() {
           if (activeView?.kind === 'room') useAppStore.getState().clearRoomFeed(activeView.id)
         }}
         onCancel={cancelClearFeed}
+      />
+
+      {/* Issue #394 (task 1) — the panic wipe's DOUBLE confirmation, lifted
+          verbatim from PrivacyTab (same copy keys, same danger styling, the
+          second dialog's confirm still labeled with the wipe action): the
+          Settings button and the task-2 hotkey are two doors to this same
+          ritual, so the pair renders ONCE at the layout root. The first
+          dialog only advances the store stage; the destructive wipe still
+          requires BOTH explicit confirms. The final confirm clears the stage
+          first — the wipe's reload makes a stale dialog impossible, but the
+          synchronous window stays clean — and cancel/Esc/backdrop at either
+          stage close the whole chain without touching anything. */}
+      <ConfirmDialog
+        open={panicStage === 'confirm'}
+        title={t('panic.buttonLabel')}
+        body={t('panic.dialogBody')}
+        confirmLabel={t('common.continue')}
+        danger
+        onConfirm={advancePanicConfirm}
+        onCancel={cancelPanicConfirm}
+      />
+      <ConfirmDialog
+        open={panicStage === 'final'}
+        title={t('panic.buttonLabel')}
+        body={t('panic.finalDialogBody')}
+        confirmLabel={t('panic.buttonLabel')}
+        danger
+        onConfirm={() => {
+          resetPanicConfirm()
+          void panicWipe()
+        }}
+        onCancel={cancelPanicConfirm}
       />
 
       {/* Issue #279 (task 3) — confirm-to-apply modal for `#setup=` deep links

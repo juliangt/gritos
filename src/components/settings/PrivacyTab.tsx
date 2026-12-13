@@ -4,10 +4,10 @@ import {
   requestNotificationPermission,
   type NotificationPermissionState,
 } from '../../lib/notifications'
-import { panicWipe } from '../../lib/panic'
 import { displayFingerprint, identityKeyStoredPlaintext } from '../../lib/crypto/identity'
 import { getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
 import { useAppStore } from '../../stores/useAppStore'
+import { useUiStore } from '../../stores/useUiStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
 import { ConfirmDialog } from '../common/ConfirmDialog'
 import { ACTION_AREA } from '../common/hitArea'
@@ -23,11 +23,12 @@ import { unmutePeerAction } from './messages'
  * "Your identity" section with the user's own copyable fingerprint (audit
  * E5) leads, then Notifications (the permission request flow), Muted peers
  * (issue #95), Network exposure (the opt-in history-gossip consent #102,
- * the opt-in global-DM channel #105 and the honest P2P IP-exposure note
- * #35), Data on this device (remember-recents, the at-rest storage notes
- * #24/#30 and the degraded-storage alert #155) and — LAST, in the C8 danger
- * box — the Danger zone with the destructive actions: identity
- * regeneration, the transport-identity reset (#154) and the panic wipe.
+ * the opt-in global-DM channel #105, the DM acceptance gate #405 and the
+ * honest P2P IP-exposure note #35), Data on this device (remember-recents,
+ * the at-rest storage notes #24/#30 and the degraded-storage alert #155)
+ * and — LAST, in the C8 danger box — the Danger zone with the destructive
+ * actions: identity regeneration, the transport-identity reset (#154) and
+ * the panic wipe.
  *
  * Long disclosures (the multi-line muted paragraphs) collapse behind a
  * native <details>/<summary> "Read more" (audit F1) — the full text stays
@@ -42,6 +43,12 @@ import { unmutePeerAction } from './messages'
  * reload, both user-noticeable. The permission-request button stays
  * untouched — its wait is owned by the browser's native prompt, not this
  * UI.
+ *
+ * Issue #394 (task 1) — the panic button only arms the shared session seam
+ * (`useUiStore.openPanicConfirm`): its DOUBLE-confirm dialog pair moved to
+ * the ChatLayout root (the audit E4 single-instance discipline), so task 2's
+ * keyboard hotkey opens the same ritual from anywhere. The copy/keys are
+ * unchanged — the dialogs just render one door over.
  */
 
 /**
@@ -82,8 +89,15 @@ function PrivacySection(props: {
  * multi-line disclosures (the §9.5 global-DM exposure, the history-gossip
  * consent, the P2P IP note, the at-rest storage notes, the mute-list rules)
  * collapse; short one-line hints stay visible on their controls.
+ *
+ * Issue #411 — the summary no longer reads as a bare "Read more": every
+ * disclosure carries a short `topicKey` naming what it expands ("Read
+ * more: TURN credentials on this device"), so adjacent collapsed rows are
+ * distinguishable — and their purpose readable — BEFORE opening. The AT
+ * name rides the same text (the summary's accessible name is the whole
+ * line), so screen-reader users get the topic for free too.
  */
-function Disclosure(props: { noteKey: TranslationKey }) {
+function Disclosure(props: { topicKey: TranslationKey; noteKey: TranslationKey }) {
   const t = useT()
   return (
     <details className="group text-xs text-muted">
@@ -91,7 +105,9 @@ function Disclosure(props: { noteKey: TranslationKey }) {
         <span aria-hidden="true" className="group-open:rotate-90">
           ▸
         </span>
-        {t('settings.readMore')}
+        <span>
+          {t('settings.readMore')}: {t(props.topicKey)}
+        </span>
       </summary>
       <p className="mt-1">{t(props.noteKey)}</p>
     </details>
@@ -192,8 +208,9 @@ export function PrivacyTab() {
   )
   const [regenerateDialogOpen, setRegenerateDialogOpen] = useState(false)
   const [transportDialogOpen, setTransportDialogOpen] = useState(false)
-  const [panicDialogOpen, setPanicDialogOpen] = useState(false)
-  const [panicFinalOpen, setPanicFinalOpen] = useState(false)
+  // Issue #394 (task 1) — the panic chain's first door: the button only
+  // arms the shared transient seam; ChatLayout renders the dialogs.
+  const openPanicConfirm = useUiStore((state) => state.openPanicConfirm)
   const [regenerating, setRegenerating] = useState(false)
   const [resettingTransport, setResettingTransport] = useState(false)
 
@@ -270,7 +287,7 @@ export function PrivacyTab() {
           <p className="text-xs text-muted">{t('settings.emptyMutedPeers')}</p>
         ) : (
           <>
-            <Disclosure noteKey="settings.mutedPeersHint" />
+            <Disclosure topicKey="settings.disclosureMutedRules" noteKey="settings.mutedPeersHint" />
             <ul className="flex flex-col gap-1">
               {settings.mutedFingerprints.map((fingerprint) => {
                 const nickname = getMutedNickname(fingerprint)
@@ -310,7 +327,7 @@ export function PrivacyTab() {
             checked={settings.shareHistory}
             onChange={(shareHistory) => setSettings({ shareHistory })}
           />
-          <Disclosure noteKey="settings.shareHistoryHint" />
+          <Disclosure topicKey="settings.disclosureHistoryShare" noteKey="settings.shareHistoryHint" />
         </div>
 
         {/* Issue #105 (spec §12.5) — the global-DM opt-in: flipping the
@@ -325,11 +342,36 @@ export function PrivacyTab() {
             checked={settings.globalDm}
             onChange={(globalDm) => setSettings({ globalDm })}
           />
-          <Disclosure noteKey="contact.toggleHint" />
+          <Disclosure topicKey="settings.disclosureGlobalDm" noteKey="contact.toggleHint" />
+        </div>
+
+        {/* Issue #405 (task 1) — the DM acceptance gate, in the global-DM
+            toggle's exact shape: the toggle reads checked = contacts-only
+            (the stricter state is the explicit choice, never a default),
+            the hint under the label names the CURRENT option of the two,
+            and the collapsed disclosure is the honest, complete semantics —
+            what a contact is, the silent drop, the always-flowing replies,
+            the session-scoped contact set and the untouched knock consent +
+            manual DMs. The write itself stays declarative: enforcement is
+            task 2's job at the DM receive seam. */}
+        <div className="flex flex-col gap-1">
+          <Toggle
+            label={t('settings.dmPolicyLabel')}
+            checked={settings.dmPolicy === 'contacts'}
+            hint={
+              settings.dmPolicy === 'contacts'
+                ? t('settings.dmPolicyOptionContacts')
+                : t('settings.dmPolicyOptionEveryone')
+            }
+            onChange={(contactsOnly) =>
+              setSettings({ dmPolicy: contactsOnly ? 'contacts' : 'everyone' })
+            }
+          />
+          <Disclosure topicKey="settings.disclosureDmPolicy" noteKey="settings.dmPolicyHint" />
         </div>
 
         {/* Issue #35 — P2P transparency: what room peers (and trackers) see. */}
-        <Disclosure noteKey="settings.p2pIpExposureNote" />
+        <Disclosure topicKey="settings.disclosureP2pIp" noteKey="settings.p2pIpExposureNote" />
       </PrivacySection>
 
       {/* Audit F1 — Data on this device: what the app persists locally.
@@ -343,10 +385,16 @@ export function PrivacyTab() {
         />
         {/* Issue #30 — TURN credentials at rest (the note points at the
             Network-tab toggle that keeps them memory-only). */}
-        <Disclosure noteKey="settings.turnCredentialAtRestNote" />
+        <Disclosure
+          topicKey="settings.disclosureTurnAtRest"
+          noteKey="settings.turnCredentialAtRestNote"
+        />
         <div className="flex flex-col gap-1">
           {/* Issue #24 — the wrapped identity key at rest. */}
-          <Disclosure noteKey="settings.identityKeyAtRestNote" />
+          <Disclosure
+            topicKey="settings.disclosureIdentityAtRest"
+            noteKey="settings.identityKeyAtRestNote"
+          />
           {/* Issue #155 — the degraded-storage notice: rendered only while
               the persisted record actually holds the private key
               unencrypted (a transient vault failure wrote it, and the vault
@@ -369,11 +417,14 @@ export function PrivacyTab() {
           {/* Audit H5 — the D17 busy idiom on the action that runs after the
               dialog closes: Spinner (aria-hidden) + state label ride the
               disabled dim until regenerateIdentity resolves. */}
+          {/* Issue #412 — the standing destructive actions wear the quiet
+              dangerTinted outline; the solid danger fill stays on the panic
+              button below (the one loud destructive control). */}
           <button
             type="button"
             onClick={() => setRegenerateDialogOpen(true)}
             disabled={regenerating}
-            className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+            className={buttonStyle('dangerTinted', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
           >
             {regenerating ? (
               <span className="flex items-center gap-1.5">
@@ -392,14 +443,17 @@ export function PrivacyTab() {
             reloads so every peer sees a fresh transport identity. Its long
             note collapses behind Read more (audit F1). */}
         <div className="flex flex-col gap-1">
-          <Disclosure noteKey="settings.transportIdentityNote" />
+          <Disclosure
+            topicKey="settings.disclosureTransportReset"
+            noteKey="settings.transportIdentityNote"
+          />
           {/* Audit H5 — same D17 busy idiom: the button stays disabled with
               the state label until the record clears and the reload fires. */}
           <button
             type="button"
             onClick={() => setTransportDialogOpen(true)}
             disabled={resettingTransport}
-            className={buttonStyle('secondary', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
+            className={buttonStyle('dangerTinted', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
           >
             {resettingTransport ? (
               <span className="flex items-center gap-1.5">
@@ -419,7 +473,7 @@ export function PrivacyTab() {
               themes) and gains the press/disabled states with it. */}
           <button
             type="button"
-            onClick={() => setPanicDialogOpen(true)}
+            onClick={openPanicConfirm}
             className={buttonStyle('danger', 'self-start px-3 py-1.5 text-sm') + ` ${ACTION_AREA}`}
           >
             {t('panic.buttonLabel')}
@@ -445,32 +499,6 @@ export function PrivacyTab() {
         danger
         onConfirm={() => void confirmTransportReset()}
         onCancel={() => setTransportDialogOpen(false)}
-      />
-
-      <ConfirmDialog
-        open={panicDialogOpen}
-        title={t('panic.buttonLabel')}
-        body={t('panic.dialogBody')}
-        confirmLabel={t('common.continue')}
-        danger
-        onConfirm={() => {
-          setPanicDialogOpen(false)
-          setPanicFinalOpen(true)
-        }}
-        onCancel={() => setPanicDialogOpen(false)}
-      />
-
-      <ConfirmDialog
-        open={panicFinalOpen}
-        title={t('panic.buttonLabel')}
-        body={t('panic.finalDialogBody')}
-        confirmLabel={t('panic.buttonLabel')}
-        danger
-        onConfirm={() => {
-          setPanicFinalOpen(false)
-          panicWipe()
-        }}
-        onCancel={() => setPanicFinalOpen(false)}
       />
     </div>
   )

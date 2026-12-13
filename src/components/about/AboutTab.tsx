@@ -1,17 +1,22 @@
 import type { ReactNode } from 'react'
 import { useT, type TranslationKey } from '../../i18n/index'
-import { ABOUT_CATALOG, MIT_PERMISSION_TEXT } from './aboutCatalog'
+import { readBuildInfo } from '../../lib/buildInfo'
+import { ABOUT_CATALOG, APACHE_NOTICE_TEXT, MIT_PERMISSION_TEXT } from './aboutCatalog'
 
 /**
  * About tab (issue #289, task 3): the fourth settings tab — a static, honest
  * front door. Philosophy first (six claims, never stronger than the README),
  * then the honest limits each with its own document, the library catalogue
  * rendered from `aboutCatalog.ts` in two clearly separated groups (shipped
- * vs build tooling), the MIT license notice (copyright lines + the shared
- * permission text + gritos' own notice) and the project links.
+ * vs build tooling), the license notice (the MIT copyright lines + the shared
+ * MIT permission text, then each non-MIT library's own license block — since
+ * issue #392 jsqr ships Apache-2.0 and must never sit under the MIT grant —
+ * then gritos' own notice) and the project links.
  *
  * The tab is a STATELESS render: no state, no persistence, no network — the
- * only inputs are the catalogue constants and the dictionary. Every external
+ * only inputs are the catalogue constants, the baked build facts (issue
+ * #384, read at render time so tests can stub the global) and the
+ * dictionary. Every external
  * anchor carries the markdown renderer's house convention
  * (`target="_blank"` + `rel="noopener noreferrer"`) with a translated
  * discernible name, and every cell wraps freely: the layout targets the
@@ -30,9 +35,14 @@ const LIMITATIONS_DOC_URL = 'https://github.com/juliangt/gritos/blob/main/docs/l
 
 /** The catalogue split once at module scope: a pure filter over the constant
  * array (never hardcoded names), so the component itself stays a plain
- * render with nothing to recompute. */
+ * render with nothing to recompute. The license notice needs the split one
+ * level finer (issue #392): only MIT entries' copyright lines sit above the
+ * MIT permission text, and every non-MIT entry gets its own license block
+ * with the appendix notice its license requires. */
 const RUNTIME_LIBRARIES = ABOUT_CATALOG.filter((entry) => entry.scope === 'runtime')
 const BUILD_LIBRARIES = ABOUT_CATALOG.filter((entry) => entry.scope === 'build')
+const MIT_RUNTIME_LIBRARIES = RUNTIME_LIBRARIES.filter((entry) => entry.license === 'MIT')
+const NON_MIT_RUNTIME_LIBRARIES = RUNTIME_LIBRARIES.filter((entry) => entry.license !== 'MIT')
 
 /** Philosophy — each principle renders one definition row: the bold lead
  * (dt) over its one-line claim (dd). */
@@ -90,6 +100,9 @@ function AboutSection(props: { headingKey: TranslationKey; children: ReactNode }
 
 export function AboutTab() {
   const t = useT()
+  // Issue #384 — the baked build facts, read at render time (not module
+  // load) so tests pin sections with `vi.stubGlobal` fixtures.
+  const buildInfo = readBuildInfo()
   return (
     <div className="flex flex-col gap-4">
       {/* 1. Philosophy: six modest claims as a definition list (lead + line). */}
@@ -214,14 +227,44 @@ export function AboutTab() {
         </div>
       </AboutSection>
 
-      {/* 4. License notice: the intro, every shipped copyright line from the
-          catalogue, the MIT permission text ONCE (a plain quiet paragraph —
-          never a <pre>: the authored line breaks stay via whitespace-pre-line
-          while long lines wrap at 375px), then gritos' own notice. */}
+      {/* 4. This build (issue #384): the version + commit baked from git at
+          build time (`__GRITOS_BUILD_INFO__`, src/lib/buildInfo.ts) — the
+          same facts the sidebar's BuildStamp shows in the shell's
+          bottom-left corner, here with labels and the FULL sha (the stamp
+          shortens it; this is the surface where the exact build can be
+          read out for a bug report). The measured-honesty rule renders the
+          whole section away when the build environment had no git facts —
+          never a placeholder row. */}
+      {buildInfo.version !== null || buildInfo.commit !== null ? (
+        <AboutSection headingKey="about.buildHeading">
+          <div className="flex flex-col gap-1 text-xs">
+            {buildInfo.version !== null && (
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-muted">{t('about.buildVersionLabel')}</span>
+                <span className="font-mono break-all text-right">{buildInfo.version}</span>
+              </div>
+            )}
+            {buildInfo.commit !== null && (
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-muted">{t('about.buildCommitLabel')}</span>
+                <span className="font-mono break-all text-right">{buildInfo.commit}</span>
+              </div>
+            )}
+          </div>
+        </AboutSection>
+      ) : null}
+
+      {/* 5. License notice: the intro, the MIT-shipped copyright lines, the
+          MIT permission text ONCE (a plain quiet paragraph — never a <pre>:
+          the authored line breaks stay via whitespace-pre-line while long
+          lines wrap at 375px), then each non-MIT library's own license block
+          (issue #392: jsqr ships Apache-2.0 — its copyright line must never
+          sit under the MIT grant, so it carries the appendix notice its
+          license requires instead), then gritos' own notice. */}
       <AboutSection headingKey="about.licenseHeading">
         <p className="text-xs break-words text-muted">{t('about.licenseIntro')}</p>
         <div className="flex flex-col gap-0.5">
-          {RUNTIME_LIBRARIES.map((entry) => (
+          {MIT_RUNTIME_LIBRARIES.map((entry) => (
             <p key={entry.name} className="text-xs break-words text-muted">
               {entry.copyright}
             </p>
@@ -230,13 +273,24 @@ export function AboutTab() {
         <p className="whitespace-pre-line text-xs leading-relaxed break-words text-muted">
           {MIT_PERMISSION_TEXT}
         </p>
+        {NON_MIT_RUNTIME_LIBRARIES.map((entry) => (
+          <div key={entry.name} className="mt-2 flex flex-col gap-0.5">
+            <p className="text-xs break-words text-muted">
+              <span className="font-medium">{entry.license}</span> — {entry.name}
+            </p>
+            <p className="text-xs break-words text-muted">{entry.copyright}</p>
+            <p className="whitespace-pre-line text-xs leading-relaxed break-words text-muted">
+              {APACHE_NOTICE_TEXT}
+            </p>
+          </div>
+        ))}
         <p className="text-xs break-words text-muted">
           {t('about.licenseOwnLine')}{' '}
           <ExternalLink href={LICENSE_URL} label={t('about.linksLicense')} />
         </p>
       </AboutSection>
 
-      {/* 5. Project links: three discernible names over the base URLs. */}
+      {/* 6. Project links: three discernible names over the base URLs. */}
       <AboutSection headingKey="about.linksHeading">
         <ul className="flex flex-col gap-1 text-sm">
           <li>

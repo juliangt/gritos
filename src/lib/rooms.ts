@@ -135,6 +135,29 @@ export function roomLinkDetail(room: Pick<Room, 'linkPaths'>): string | null {
 }
 
 /**
+ * Issue #386 (task 6) — the active room's mode, as the chat-header badge
+ * states it (the badge rides the title row so a silent public-branch
+ * downgrade — a `#room=` link — or any same-name mode confusion is visible
+ * at a glance, in every session). Precedence is a defensive invariant: the
+ * sealed marker WINS even if `hasPassword` were somehow true — sealed rooms
+ * have NO password (issue #294: the passphrase never travels), so a record
+ * carrying both markers is malformed and must still read as its real mode,
+ * never leak a 'private' claim. The three same-name rooms (`#lobby`
+ * public/private/sealed) are DIFFERENT store records (different derived
+ * roomIds), each carrying its own memory-only mode markers — the badge
+ * follows the room record and flips on leave→rejoin in another mode.
+ * Deliberately i18n-free (like the roomStatusText siblings): locale-live
+ * callers render the word through the `chat.modeBadge*` keys.
+ */
+export function roomModeBadge(
+  room: Pick<Room, 'hasPassword' | 'sealed'>,
+): 'public' | 'private' | 'sealed' {
+  if (room.sealed === true) return 'sealed'
+  if (room.hasPassword === true) return 'private'
+  return 'public'
+}
+
+/**
  * Audit E2 — the room/DM listing seam of the header room switcher: every
  * active room plus every open DM channel (room-backed first, manual after —
  * the exact order the Sidebar/DmList pair renders). Pure, so the switcher's

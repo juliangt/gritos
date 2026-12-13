@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
 import { ABOUT_CATALOG } from '../src/components/about/aboutCatalog'
@@ -27,14 +27,19 @@ import { installFakeTrystero } from './fakeTrystero'
  *  3. every catalogue `roleKey` resolves through `t` to real copy — a guard
  *     `tsc` cannot provide, because roleKey is a plain string in the
  *     dependency-free catalogue;
- *  4. the license notice: the MIT permission text and gritos' own line;
+ *  4. the license notice: the MIT permission text, the non-MIT library's
+ *     own Apache-2.0 block (issue #392: jsqr) and gritos' own line;
  *  5. the stateless honesty: opening the modal and clicking through every
  *     tab writes NOTHING to localStorage (the §8.2 invariant, reasoned like
  *     tests/localStorageInvariant.test.ts);
  *  6. every external anchor carries `rel="noopener noreferrer"` +
  *     `target="_blank"` and the expected URLs (project links + the runtime
  *     repositories) appear as hrefs;
- *  7. the build group is explicitly marked not-shipped.
+ *  7. the build group is explicitly marked not-shipped;
+ *  8. since issue #384, the "This build" section reads the baked
+ *     `__GRITOS_BUILD_INFO__` facts (stubbed fixtures here — the real
+ *     define value is machine-dependent) with translated labels, omits
+ *     null rows individually and the whole section when no facts exist.
  */
 
 beforeEach(() => {
@@ -88,7 +93,7 @@ describe('About tab content (issue #289)', () => {
   it('renders both library groups straight from the catalogue scopes', () => {
     const runtime = ABOUT_CATALOG.filter((entry) => entry.scope === 'runtime')
     const build = ABOUT_CATALOG.filter((entry) => entry.scope === 'build')
-    expect(runtime).toHaveLength(8)
+    expect(runtime).toHaveLength(9)
     expect(build).toHaveLength(18)
 
     renderAbout()
@@ -135,8 +140,10 @@ describe('About tab content (issue #289)', () => {
     expect(
       within(panel).getByText(/Permission is hereby granted, free of charge/),
     ).toBeInTheDocument()
-    // Every runtime copyright line (the catalogue's verbatim copy) sits
-    // above it — several libraries share a line, so at-least-one.
+    // Every runtime copyright line (the catalogue's verbatim copy) renders
+    // — the MIT ones above the MIT text, the Apache-2.0 one (jsqr, issue
+    // #392) in its own license block below it — several libraries share a
+    // line, so at-least-one.
     for (const entry of ABOUT_CATALOG.filter((e) => e.scope === 'runtime')) {
       expect(within(panel).getAllByText(entry.copyright).length).toBeGreaterThan(0)
     }
@@ -195,5 +202,63 @@ describe('About tab persistence (issue #289)', () => {
     ).toBeInTheDocument()
 
     expect(Object.keys(localStorage).sort()).toEqual(keysBefore)
+  })
+})
+
+/**
+ * Issue #384 — the "This build" section. The baked define value is
+ * machine-dependent, so every test here stubs `__GRITOS_BUILD_INFO__`
+ * (readBuildInfo reads at render time, so a stub before `renderAbout` is
+ * the whole lever); the unstub in afterEach keeps the block from leaking.
+ */
+describe('About tab build section (issue #384)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('renders the baked version and the full commit with translated labels', () => {
+    vi.stubGlobal('__GRITOS_BUILD_INFO__', {
+      version: 'v1.1.6',
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+    renderAbout()
+    const panel = aboutPanel()
+
+    expect(
+      within(panel).getByRole('heading', { name: en['about.buildHeading'] }),
+    ).toBeInTheDocument()
+    expect(within(panel).getByText(en['about.buildVersionLabel'])).toBeInTheDocument()
+    // The version value is a raw fact (no v-prefixed library version can
+    // collide with it — the tables pin unprefixed semvers).
+    expect(within(panel).getByText('v1.1.6')).toBeInTheDocument()
+    expect(within(panel).getByText(en['about.buildCommitLabel'])).toBeInTheDocument()
+    // The About surface shows the FULL sha (the sidebar stamp shortens it).
+    expect(
+      within(panel).getByText('fa7a197a0fd62362a3a5195f19f601c30d60c8f7'),
+    ).toBeInTheDocument()
+  })
+
+  it('omits null rows individually — a missing version keeps the commit row', () => {
+    vi.stubGlobal('__GRITOS_BUILD_INFO__', {
+      version: null,
+      commit: 'fa7a197a0fd62362a3a5195f19f601c30d60c8f7',
+    })
+    renderAbout()
+    const panel = aboutPanel()
+
+    expect(
+      within(panel).getByRole('heading', { name: en['about.buildHeading'] }),
+    ).toBeInTheDocument()
+    expect(within(panel).queryByText(en['about.buildVersionLabel'])).not.toBeInTheDocument()
+    expect(within(panel).getByText(en['about.buildCommitLabel'])).toBeInTheDocument()
+  })
+
+  it('renders no build section when the build had no git facts', () => {
+    vi.stubGlobal('__GRITOS_BUILD_INFO__', { version: null, commit: null })
+    renderAbout()
+
+    expect(
+      within(aboutPanel()).queryByRole('heading', { name: en['about.buildHeading'] }),
+    ).not.toBeInTheDocument()
   })
 })

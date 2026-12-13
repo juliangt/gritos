@@ -6,11 +6,26 @@ import {
   hangupCall,
   onCallChange,
   placeCall,
+  startScreenShare,
+  stopScreenShare,
+  switchCallDevice,
   toggleCamera,
   toggleMicrophone,
   type CallEngineSnapshot,
   type PlaceCallOutcome,
 } from '../lib/p2p/roomManager'
+
+/**
+ * Issue #400 (task 3) — the device-enumeration seams ride the same
+ * "callers never import the engine directly" discipline as the action
+ * wrappers: `CallDevicesPopover` reads them from HERE, so the component's
+ * real list/subscription path runs against the engine module (and the
+ * tests inject the enumeration seam engine-side, exercising exactly this
+ * path). The engine stays the ONE `navigator.mediaDevices` surface (R1);
+ * these are plain module re-exports, not per-mount closures — they carry
+ * no session state, so a stable identity comes free.
+ */
+export { listMediaDevices, onMediaDevicesChanged } from '../lib/p2p/roomManager'
 import type { CallDeclineReason, CallMedia } from '../lib/p2p/call'
 
 /**
@@ -33,6 +48,16 @@ import type { CallDeclineReason, CallMedia } from '../lib/p2p/call'
  * honestly. `toggleCamera` normalizes the engine's `boolean |
  * Promise<boolean>` (the mid-call upgrade is async, the plain flip is not)
  * into one awaited boolean.
+ *
+ * Issue #395 (task 3) adds the screen-share pair in the same mold:
+ * `startScreenShare` resolves with the honest capture outcome (false on a
+ * denied/failed capture — nothing attached, the caller's button just
+ * returns to rest), `stopScreenShare` stays the engine's idempotent sync
+ * boolean (false when nothing is shared).
+ *
+ * Issue #400 (task 3) adds the device-switch pass-through
+ * (`switchCallDevice`) plus the enumeration seams as module re-exports
+ * (`listMediaDevices`/`onMediaDevicesChanged`) for CallDevicesPopover.
  *
  * No timers here on purpose: the only cadence the UI needs is the active
  * call's duration ticker, which lives in the CallBar (a 1 s interval armed
@@ -57,6 +82,23 @@ export interface UseCallApi {
   toggleCamera(peerId: string): Promise<boolean>
   /** The microphone flip twin. */
   toggleMicrophone(peerId: string): boolean
+  /** The screen-share start (issue #395): the gesture-time display capture,
+   * resolved with the honest outcome — false on a denied/failed capture
+   * (nothing attached, nothing sent). */
+  startScreenShare(peerId: string): Promise<boolean>
+  /** The screen-share stop twin: the engine's idempotent boolean (false
+   * only when nothing was shared). */
+  stopScreenShare(peerId: string): boolean
+  /** Issue #400 (task 3) — the live mid-call device switch. The TARGET
+   * device is the CURRENT settings preference for the kind (the engine
+   * re-reads it at switch time — the engine's module lets mirror the
+   * settings store synchronously), so callers write the preference FIRST
+   * and call this second (CallDevicesPopover's documented sequencing).
+   * Resolves the honest outcome: false on a refused/failed switch (the
+   * call continues on the old device — nothing was disrupted), true when
+   * the track was swapped or the engine's AC6 no-op fired (already on the
+   * preferred device). */
+  switchCallDevice(peerId: string, kind: 'audio' | 'video'): Promise<boolean>
 }
 
 export function useCall(): UseCallApi {
@@ -82,6 +124,12 @@ export function useCall(): UseCallApi {
     [],
   )
   const mic = useCallback((peerId: string) => toggleMicrophone(peerId), [])
+  const screenStart = useCallback((peerId: string) => startScreenShare(peerId), [])
+  const screenStop = useCallback((peerId: string) => stopScreenShare(peerId), [])
+  const switchDevice = useCallback(
+    (peerId: string, kind: 'audio' | 'video') => switchCallDevice(peerId, kind),
+    [],
+  )
 
   // ONE api object per mount: consumers can safely put the wrappers in
   // effect deps without re-subscribing storms.
@@ -94,8 +142,11 @@ export function useCall(): UseCallApi {
       hangup,
       toggleCamera: camera,
       toggleMicrophone: mic,
+      startScreenShare: screenStart,
+      stopScreenShare: screenStop,
+      switchCallDevice: switchDevice,
     }),
-    [snapshot, place, accept, decline, hangup, camera, mic],
+    [snapshot, place, accept, decline, hangup, camera, mic, screenStart, screenStop, switchDevice],
   )
 }
 

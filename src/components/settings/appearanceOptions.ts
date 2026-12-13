@@ -45,10 +45,11 @@ export const COMPOSER_ENTER_OPTIONS: { value: ComposerEnterChoice; labelKey: Tra
 ]
 
 /**
- * Issue #119 — the language picker's options in persisted-value order. Only
- * 'Auto' translates (`settings.languageAuto`); 'English'/'Español' are
- * endonyms that render in their own language under every locale, so they
- * stay literal (see the dictionary note on `settings.languageLabel`).
+ * Issue #119 — the language picker's options in persisted-value order
+ * (issue #393 added Portuguese). Only 'Auto' translates
+ * (`settings.languageAuto`); 'English'/'Español'/'Português' are endonyms
+ * that render in their own language under every locale, so they stay
+ * literal (see the dictionary note on `settings.languageLabel`).
  */
 export const LANGUAGE_OPTIONS: {
   value: LanguageSetting
@@ -58,4 +59,5 @@ export const LANGUAGE_OPTIONS: {
   { value: 'auto', labelKey: 'settings.languageAuto', label: '' },
   { value: 'en', labelKey: null, label: 'English' },
   { value: 'es', labelKey: null, label: 'Español' },
+  { value: 'pt', labelKey: null, label: 'Português' },
 ]

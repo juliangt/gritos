@@ -49,7 +49,15 @@
  * (`relayIdentityKey`), a single entry gate (`validateRelayEntry`) and a
  * `MAX_RELAYS` cap applied LAST in `normalizeTrackers`, so junk or legacy
  * entries ahead of a real relay cannot consume its slot and empty the
- * list.
+ * list. Issue #400: the preferred capture devices join the pass with their
+ * own strict string-or-null rule (`normalizePreferredDeviceId`) — null is a
+ * VALUE there (the browser default), a non-empty string survives verbatim,
+ * and everything else, the empty string included, falls back so the wire
+ * constraints never carry a deviceId that cannot match a device. Issue #405:
+ * the DM acceptance policy joins the enum pass like `callQuality` — only
+ * 'everyone'/'contacts' survive verbatim, anything else falls back to
+ * 'everyone' (the untouched behavior — an unknown value is never promoted
+ * to the stricter gate).
  */
 
 import { canonicalFingerprint } from './crypto/dm'
@@ -57,6 +65,7 @@ import type { LanguageSetting } from '../i18n/index'
 import type { CallQualityPref } from './p2p/call'
 import type {
   ComposerEnterChoice,
+  DmPolicy,
   Settings,
   TextSizeChoice,
   ThemeChoice,
@@ -81,9 +90,10 @@ export const MAX_RELAYS = 5
 const THEMES: readonly ThemeChoice[] = ['light', 'dark', 'system']
 
 /**
- * Issue #119 — the only UI-language values the app knows.
+ * Issue #119 — the only UI-language values the app knows (issue #393 added
+ * 'pt'; a persisted value outside this enum falls back to 'auto').
  */
-const LANGUAGES: readonly LanguageSetting[] = ['en', 'es', 'auto']
+const LANGUAGES: readonly LanguageSetting[] = ['en', 'es', 'pt', 'auto']
 
 /** Audit C10 — the only text-size values the app knows (Small/Medium/Large). */
 const TEXT_SIZES: readonly TextSizeChoice[] = ['s', 'm', 'l']
@@ -111,6 +121,30 @@ export const CALL_QUALITY_PREFS: readonly CallQualityPref[] = [
   'medium',
   'high',
 ]
+
+/**
+ * Issue #405 — the only DM acceptance-policy values the app knows: 'everyone'
+ * (the untouched behavior — any peer sharing a room can open a room-backed DM
+ * cold) and 'contacts' (the gate: a first room-shared DM from a non-contact
+ * peer is dropped silently). Exported for the PrivacyTab control and the test
+ * suites; the type itself lives in the settings schema (useAppStore).
+ */
+export const DM_POLICIES: readonly DmPolicy[] = ['everyone', 'contacts']
+
+/**
+ * Issue #400 — the strict string-or-null pass for one preferred media-device
+ * id (the `callQuality` enum-pass discipline, adapted to an open value
+ * space): null is a VALUE here — the documented "browser default" — and
+ * survives verbatim, a non-empty string (an opaque `MediaDeviceInfo.deviceId`
+ * the app never inspects) survives verbatim, and everything else falls back
+ * to the fallback's value. The empty string is junk, not "default": whatever
+ * wrote it carried no device, and normalizing it away guarantees the capture
+ * constraints never pin a `deviceId: { exact: '' }` that cannot match any
+ * device.
+ */
+function normalizePreferredDeviceId(raw: unknown, fallback: string | null): string | null {
+  return typeof raw === 'string' && raw !== '' ? raw : fallback
+}
 
 /**
  * Issue #132 — the five `wss://` defaults baked into the retired
@@ -481,5 +515,23 @@ export function normalizeSettings(raw: unknown, fallback: Settings): Settings {
     callQuality: CALL_QUALITY_PREFS.includes(record.callQuality as CallQualityPref)
       ? (record.callQuality as CallQualityPref)
       : fallback.callQuality,
+    // Issue #400 — strict string-or-null (see `normalizePreferredDeviceId`):
+    // null is the browser default and survives; junk of any shape, the empty
+    // string included, falls back to null so the capture constraints never
+    // carry an unmatchable deviceId.
+    preferredCameraId: normalizePreferredDeviceId(
+      record.preferredCameraId,
+      fallback.preferredCameraId,
+    ),
+    preferredMicId: normalizePreferredDeviceId(record.preferredMicId, fallback.preferredMicId),
+    // Issue #405 — same enum pass as `theme`/`language`/`textSize`/
+    // `composerEnter`/`callQuality`: only the two DM_POLICIES literals
+    // survive verbatim, anything else (garbage, a guessed neighbor, a
+    // number) falls back to 'everyone' — the untouched behavior. An unknown
+    // value is never promoted to the stricter gate: the default must stay
+    // open, the restriction is always the user's explicit choice.
+    dmPolicy: DM_POLICIES.includes(record.dmPolicy as DmPolicy)
+      ? (record.dmPolicy as DmPolicy)
+      : fallback.dmPolicy,
   }
 }

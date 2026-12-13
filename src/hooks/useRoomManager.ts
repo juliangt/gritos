@@ -31,7 +31,9 @@ import {
 // boot wiring is already installed by main.tsx; these are plain functions.
 import { sendSignalDm, sendSignalDmTyping } from '../lib/p2p/signalChannel'
 import { createSessionIdentity, exportIdentityJwks, persistIdentity } from '../lib/crypto/identity'
+import { roomModeBadge } from '../lib/rooms'
 import { useAppStore } from '../stores/useAppStore'
+import { useUiStore } from '../stores/useUiStore'
 
 /**
  * UI-facing bridge to the RoomManager (plan §3: components never touch
@@ -65,7 +67,20 @@ export interface RoomManagerApi {
    * discipline reconnectAll uses). Fire-and-forget callers are unaffected.
    */
   leaveRoom: (roomId: string) => Promise<void>
-  sendChat: (roomId: string, text: string, ttl?: number, opts?: { isAction?: boolean }) => void
+  /**
+   * Issue #96 — the optional `ttl` (seconds) threads through to the
+   * envelope. Issue #99 — `opts.isAction` marks a /me's LOCAL italic echo.
+   * Issue #388 (task 3) — `opts.replyTo`/`opts.replyExcerpt`/`opts.replyAuthor`
+   * carry the composer's armed reply target (the ui-store session field) to
+   * the manager's seam, which stamps the outgoing envelope and mirrors the
+   * local echo. Pure pass-through, byte-identical wire when absent.
+   */
+  sendChat: (
+    roomId: string,
+    text: string,
+    ttl?: number,
+    opts?: { isAction?: boolean; replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+  ) => void
   sendTyping: (roomId: string, on: boolean) => void
   /**
    * Issue #98 — optimistic local reaction toggle; also sends the `react`
@@ -73,8 +88,19 @@ export interface RoomManagerApi {
    * is not whitelisted or the message id is unknown.
    */
   toggleReaction: (roomId: string, messageId: string, emo: string, to?: string) => boolean
-  /** M3 (RF-04) — encrypts and broadcasts a DM; null when it cannot send. */
-  sendDm: (peerId: string, text: string, ttl?: number) => Promise<boolean>
+  /**
+   * M3 (RF-04) — encrypts and broadcasts a DM; false when it cannot send.
+   * Issue #388 (task 4) — the optional `ttl` (seconds) and the reply opts
+   * `{ replyTo, replyExcerpt, replyAuthor }` thread through to the manager's
+   * sendDm, which stamps the v4 envelope header and mirrors both echo rows.
+   * Pure pass-through, byte-identical wire when absent.
+   */
+  sendDm: (
+    peerId: string,
+    text: string,
+    ttl?: number,
+    opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+  ) => Promise<boolean>
   /** M3 — directed DM typing signal. */
   sendDmTyping: (peerId: string, on: boolean) => void
   /** M3 — opens the DM channel with a peer and focuses it. */
@@ -169,6 +195,39 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     async (name: string, password?: string | SealedJoinOptions) => {
       try {
         const connection = await joinRoom(name, password)
+        // Issue #396 (task 2) — the same-name coexistence arming, on the one
+        // seam every user-initiated join flows through (onboarding, the
+        // JoinRoomPopover, the no-room empty state, the sealed prompt). A
+        // KEYED join (positional password — the empty string included, it
+        // derives through the password branch — or the sealed options
+        // object; `parseJoinSecret`'s discrimination mirrored) may have
+        // landed alongside an ACTIVE PUBLIC room of the same name (the
+        // default-boot #lobby auto-join being the canonical twin): if the
+        // store holds such a twin — keyless by `roomModeBadge`, excluded by
+        // id since the just-joined room is keyed by construction — arm the
+        // banner seam with that record's id. The leave stays user-initiated:
+        // this only names the twin, it never leaves anything. A public join
+        // arms nothing; it retires a stale same-name seam instead (the user
+        // just deliberately re-affirmed the public room, so the old overlap
+        // warning is moot), and a keyed join of a name whose public twin is
+        // gone cleans up its stale seam the same way. The getState() form
+        // keeps the callback deps empty (the actions are stable).
+        const keyed =
+          typeof password === 'string' ||
+          (typeof password === 'object' && password !== null && password.mode === 'sealed')
+        const ui = useUiStore.getState()
+        if (keyed) {
+          const twin = Object.values(useAppStore.getState().rooms).find(
+            (room) =>
+              room.id !== connection.roomId &&
+              room.name === connection.name &&
+              roomModeBadge(room) === 'public',
+          )
+          if (twin !== undefined) ui.armSameNamePublicTwin(connection.name, twin.id)
+          else if (ui.sameNamePublicTwin?.name === connection.name) ui.clearSameNamePublicTwin()
+        } else if (ui.sameNamePublicTwin?.name === connection.name) {
+          ui.clearSameNamePublicTwin()
+        }
         useAppStore.getState().setActiveView({ kind: 'room', id: connection.roomId })
         return { roomId: connection.roomId, error: null }
       } catch (error) {
@@ -188,8 +247,15 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
   // Issue #96 — the optional ttl (seconds) threads through to the envelope;
   // Phase 3 wires the composer selector to it. Issue #99 — the /me options
   // (local isAction echo marker) ride along; the envelope stays untouched.
+  // Issue #388 (task 3) — the reply fields pass through verbatim (the
+  // manager's own docblock owns the stamping/echo contract).
   const chat = useCallback(
-    (roomId: string, text: string, ttl?: number, opts?: { isAction?: boolean }) => {
+    (
+      roomId: string,
+      text: string,
+      ttl?: number,
+      opts?: { isAction?: boolean; replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+    ) => {
       sendChat(roomId, text, ttl, opts)
     },
     [],
@@ -204,9 +270,16 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
     return toggleReaction(roomId, messageId, emo, to)
   }, [])
 
+  // Issue #96/#388 (task 4) — the ttl pick and the reply opts pass through
+  // verbatim (the manager's own docblock owns the stamping/echo contract;
+  // the boolean is the sent-or-not surface the composer needs).
   const dm = useCallback(
-    (peerId: string, text: string, ttl?: number) =>
-      sendDm(peerId, text, ttl).then((envelope) => envelope !== null),
+    (
+      peerId: string,
+      text: string,
+      ttl?: number,
+      opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
+    ) => sendDm(peerId, text, ttl, opts).then((envelope) => envelope !== null),
     [],
   )
 

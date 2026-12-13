@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { en, type TranslationKey } from '../src/i18n/en'
 import { es } from '../src/i18n/es'
+import { pt } from '../src/i18n/pt'
 import { NICKNAME_ADJECTIVES, NICKNAME_NOUNS } from '../src/lib/nickname'
 
 /**
@@ -18,12 +19,15 @@ import { NICKNAME_ADJECTIVES, NICKNAME_NOUNS } from '../src/lib/nickname'
  *     opt-in is «activación voluntaria»), with a dictionary-wide ban on
  *     the rejected mistranslations,
  *  3. the FROZEN fragments (the 'gritos — ' prefix, the 'zorro-bravo'
- *     example) and the per-key `{placeholder}` token set — Spanish may
- *     reflow word order, never lose or retokenize a placeholder,
+ *     example) and the per-key `{placeholder}` token set — a locale may
+ *     reflow word order, never lose or retokenize a placeholder (the
+ *     token sweep runs over EVERY shipped dictionary: en/es/pt, issue
+ *     #393),
  *  4. register consistency: tuteo everywhere, no vosotros forms.
  *
- * The en↔es key parity and the runtime call-time liveness stay pinned by
- * tests/i18nCopy.test.ts; this file only judges the Spanish side.
+ * The en↔es↔pt key parity is compile-enforced by `Translations` (and made
+ * visible by tests/i18nCopy.test.ts); this file only judges the Spanish
+ * side beyond the shared token sweep.
  */
 
 const keys = Object.keys(en) as TranslationKey[]
@@ -40,10 +44,21 @@ const frozenRoomKeys = new Set<TranslationKey>([
   'notifications.mentionTitle', // '#{room}' is a placeholder token, not prose
 ])
 
-describe('placeholder tokens survive the Spanish reflow', () => {
-  it('every es value carries exactly the {tokens} of its en template', () => {
-    for (const key of keys) {
-      expect(tokens(es[key]), `token drift on ${key}`).toEqual(tokens(en[key]))
+describe('placeholder tokens survive every locale reflow', () => {
+  it('every shipped dictionary value carries exactly the {tokens} of its en template', () => {
+    // One sweep over ALL shipped dictionaries (issue #393): any locale may
+    // reflow word order, never lose or retokenize a placeholder. The
+    // DICTIONARIES registry in src/i18n/index.ts holds exactly these.
+    const shipped = [
+      ['es', es],
+      ['pt', pt],
+    ] as const
+    for (const [locale, dictionary] of shipped) {
+      for (const key of keys) {
+        expect(tokens(dictionary[key]), `token drift on ${key} (${locale})`).toEqual(
+          tokens(en[key]),
+        )
+      }
     }
   })
 })
@@ -83,6 +98,18 @@ describe('load-bearing privacy disclosures (verbatim es pins)', () => {
     expect(es['panic.finalDialogBody']).toBe(
       'Esta acción es definitiva: se cerrarán todas las conexiones y la aplicación se recargará para empezar de cero.',
     )
+  })
+
+  it('pins the panic combo row of the /help shortcuts block (issue #394)', () => {
+    // The combo is literal chrome in both locales; the es description quotes
+    // the wipe button verbatim and carries the safety property: the shortcut
+    // only opens the confirmation chain — el borrado en sí sigue
+    // requiriendo ambas confirmaciones.
+    expect(es['slash.shortcutPanicKey']).toBe('Ctrl/Cmd+Shift+P')
+    expect(es['slash.shortcutPanicDesc']).toBe(
+      'Abrir la doble confirmación de «Borrarlo todo y salir» — el borrado en sí sigue requiriendo ambas confirmaciones',
+    )
+    expect(es['slash.shortcutPanicDesc']).toContain(es['panic.buttonLabel'])
   })
 
   it('pins the TOFU fingerprint-change warning (#22)', () => {
@@ -437,6 +464,32 @@ describe('stats HUD settings toggle copy (issue #321, task 3; label by #342 task
   })
 })
 
+describe('DM acceptance gate copy (issue #405, task 1)', () => {
+  it('pins the dmPolicy label, the two option words and the honest disclosure verbatim', () => {
+    // The Privacy-tab gate toggle (the global-DM toggle's shape): the label,
+    // the two option words (the current one renders as the toggle's hint)
+    // and the load-bearing trust disclosure — what a contact is, the silent
+    // drop of a stranger's first room-shared DM, the always-flowing replies
+    // inside conversations the user opened, the session-scoped contact set
+    // (the gate re-arms on reload) and the untouched knock consent + manual
+    // DMs. Verbatim like the other honest-state disclosures. The es voice
+    // keeps «sala» (room glossary), «solicitud de contacto» (knock
+    // glossary) and tuteo throughout; "DM" is the established es loanword.
+    expect(en['settings.dmPolicyLabel']).toBe('Direct messages')
+    expect(es['settings.dmPolicyLabel']).toBe('Mensajes directos')
+    expect(en['settings.dmPolicyOptionEveryone']).toBe('Everyone')
+    expect(es['settings.dmPolicyOptionEveryone']).toBe('Todos')
+    expect(en['settings.dmPolicyOptionContacts']).toBe('Only verified & accepted contacts')
+    expect(es['settings.dmPolicyOptionContacts']).toBe('Solo contactos verificados y aceptados')
+    expect(en['settings.dmPolicyHint']).toBe(
+      'With contacts-only, a first direct message from a peer who shares a room with you is dropped silently unless they are a contact: someone whose fingerprint you verified with the ✓ mark, someone whose knock you accepted this session, or anyone with whom you already have a conversation open — replies in conversations you started always arrive. Contacts are remembered for this session only: after a reload, first messages are blocked again until your conversations are re-established. Knocks on the global channel keep their consent card, and manual DMs are unaffected.',
+    )
+    expect(es['settings.dmPolicyHint']).toBe(
+      'Con «solo contactos», el primer mensaje directo de un par que comparta una sala contigo se descarta en silencio, a menos que sea un contacto: alguien cuya huella verificaste con la marca ✓, alguien cuya solicitud de contacto aceptaste en esta sesión, o cualquier persona con la que ya tienes una conversación abierta — las respuestas en las conversaciones que tú iniciaste siempre llegan. Los contactos se recuerdan solo durante esta sesión: tras recargar, los primeros mensajes vuelven a bloquearse hasta que tus conversaciones se restablezcan. Las solicitudes del canal global conservan su tarjeta de consentimiento, y los DM manuales no se ven afectados.',
+    )
+  })
+})
+
 describe('sealed-room copy (issue #294)', () => {
   it('pins the six sealed-room keys verbatim in both dictionaries', () => {
     // The mode label (open decision 3, made minimal by issue #313, task 7:
@@ -501,6 +554,36 @@ describe('sealed-room copy (issue #294)', () => {
     expect(es['sidebar.hidePasswordAria']).toBe('Ocultar contraseña')
     expect(en['settings.emptyRoomPassword']).toBe('Write a password for the encrypted room')
     expect(es['settings.emptyRoomPassword']).toBe('Escribe una contraseña para la sala cifrada')
+  })
+})
+
+describe('room-mode legend copy (issue #396, task 3)', () => {
+  it('pins the three legend strings verbatim in both dictionaries', () => {
+    // The persistent header legend states each mode's honest meaning as a
+    // sentence — security copy in the load-bearing category (the public
+    // room's joinability, the private password's reach, the sealed
+    // passphrase's seal), so exact-text pins like the disclosures above.
+    // The es voice keeps «sala» everywhere and «contraseña» for BOTH
+    // secret kinds (the sealed-room reuse rule guarded in the describe
+    // above: one concept, one word), with estar for the sealed state.
+    expect(en['chat.modeLegendPublic']).toBe(
+      'This room is public: anyone who knows or guesses its name can join.',
+    )
+    expect(es['chat.modeLegendPublic']).toBe(
+      'Esta sala es pública: cualquier persona que conozca o adivine su nombre puede entrar.',
+    )
+    expect(en['chat.modeLegendPrivate']).toBe(
+      'This room is private: messages travel encrypted under the password — only people who entered it can read them.',
+    )
+    expect(es['chat.modeLegendPrivate']).toBe(
+      'Esta sala es privada: los mensajes viajan cifrados bajo la contraseña — solo las personas que la introdujeron pueden leerlos.',
+    )
+    expect(en['chat.modeLegendSealed']).toBe(
+      'This room is sealed: the room is findable by name, messages stay sealed under the passphrase.',
+    )
+    expect(es['chat.modeLegendSealed']).toBe(
+      'Esta sala está sellada: se encuentra por nombre; los mensajes quedan sellados bajo la contraseña.',
+    )
   })
 })
 

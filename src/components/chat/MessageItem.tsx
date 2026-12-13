@@ -10,8 +10,8 @@ import {
   toggleReaction,
   unmuteFromUi,
 } from '../../lib/p2p/roomManager'
-import { REACT_EMOJIS, type ReactEmoji } from '../../lib/p2p/protocol'
-import { useT } from '../../i18n/index'
+import { REACT_EMOJIS, REPLY_EXCERPT_MAX_LENGTH, type ReactEmoji } from '../../lib/p2p/protocol'
+import { useT, type TranslationKey } from '../../i18n/index'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
 import {
@@ -19,12 +19,17 @@ import {
   CopyIcon,
   DoubleCheckIcon,
   EllipsisIcon,
+  LockIcon,
   MutedSpeakerIcon,
+  ReplyIcon,
   SmileIcon,
   TimerIcon,
 } from '../common/icons'
 import { muteAuthorAction, reactionChipTooltip, reactQuickPickLabel } from '../settings/messages'
 import { showToast, showUndoToast } from '../common/toastStore'
+import { useUiStore } from '../../stores/useUiStore'
+import { useAppStore } from '../../stores/useAppStore'
+import { roomModeBadge } from '../../lib/rooms'
 import type { Message, Peer } from '../../stores/useAppStore'
 
 /** One aggregated chip: a whitelisted emoji and the peerIds reacting with it. */
@@ -110,6 +115,40 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
     return
   }
   toggleReaction(roomId, messageId, emo)
+}
+
+/**
+ * Issue #388 (task 4) — the quoted context line a reply row renders above
+ * its body. `original` is MessageFeed's in-window resolution of the row's
+ * `replyTo` (undefined when the row quotes nothing or the feed did not
+ * resolve — standalone mounts; null when the id is not in the in-memory
+ * window). The original is a valid jump target only when it is a REAL user
+ * row: system lines and failed-decrypt placeholders are never reply
+ * targets (task 2's arming gate mirrored on the render side), so resolving
+ * to one keeps the quote non-interactive.
+ */
+function quoteTargetOf(
+  original: Message | null | undefined,
+): Message | null {
+  if (original === undefined || original === null) return null
+  if (original.kind !== 'user' || original.encrypted === true) return null
+  return original
+}
+
+/**
+ * Issue #388 (task 4) — the quote's excerpt, single-line and capped: the
+ * payload's `replyExcerpt` (the sender's send-time copy — it survives the
+ * original's expiry, the issue's O(1)-rendering decision) with the
+ * resolvable original's text as the field-level-dropped fallback, sliced to
+ * REPLY_EXCERPT_MAX_LENGTH. `truncatedByCap` flags the cap's own cut (an
+ * excerpt AT the cap may have been shortened — the ellipsis below marks it
+ * honestly; an exactly-cap-length original is a benign false positive).
+ */
+function quoteExcerptOf(message: Message, original: Message | null): string | null {
+  const raw = message.replyExcerpt ?? (original !== null ? original.text : undefined)
+  if (raw === undefined) return null
+  const excerpt = raw.slice(0, REPLY_EXCERPT_MAX_LENGTH)
+  return excerpt.length >= REPLY_EXCERPT_MAX_LENGTH ? `${excerpt}…` : excerpt
 }
 
 /**
@@ -272,6 +311,38 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * reports a denied clipboard (`common.copyFailed`) — the Sidebar/DmHeader
  * pattern. System lines keep no affordances.
  *
+ * Issue #388 (task 2) — every replyable user row (a chat/dm row with an id;
+ * NOT the system lines, which early-return before any affordance, and NOT
+ * the failed-decrypt `encrypted: true` placeholders, which have no real
+ * text to quote) gains a Reply affordance on BOTH per-row surfaces — a ↩
+ * hover-rail button (leading the rail) and a «Reply» entry in the ⋯ menu.
+ * Activating either arms the composer's reply target: a memory-only
+ * UI-store session field (`useUiStore.armReply` — the composer is this
+ * row's sibling with no prop chain, the same seam discipline as the
+ * reaction/mute/copy imports) that ChatInput's preview chip reads; task 3
+ * consumes it at send time.
+ *
+ * Issue #388 (task 4) — the quoted context line: a row carrying reply
+ * fields (`replyTo`/`replyExcerpt`/`replyAuthor`, the mirrored envelope
+ * fields) renders a calm, muted header line ABOVE its body, INSIDE the
+ * bubble — ↩ glyph (the shared ReplyIcon), the quoted author's nick
+ * (payload `replyAuthor` first — it survives the original's expiry — with
+ * the resolvable original's `authorNick` as the field-level-dropped
+ * fallback) and a single-line plain-text excerpt capped at
+ * REPLY_EXCERPT_MAX_LENGTH with an ellipsis when the cap did the cutting.
+ * The excerpt is NEVER markdown: plain text nodes only. When the original
+ * is still in the feed's in-memory window (MessageFeed resolves `replyTo`
+ * and passes the row down), the quote is a real button (accessible name
+ * «Go to the replied message») whose click scrolls the original row into
+ * view (the row root carries `data-message-id`, the scroll is a plain
+ * `scrollIntoView` over the feed's scroller semantics); when it is not,
+ * the quote is a non-interactive line — the excerpt IS the content. Only a
+ * reply that lost BOTH the original AND its excerpt (a field-level-dropped
+ * payload) renders the honest fallback line «original message no longer
+ * available». Own rows render the quote identically; system lines
+ * early-return before any of it, and `encrypted` placeholders are excluded
+ * from the resolvable-target set (never reply targets, task 2).
+ *
  * Issue #102 — a recovered row (opt-in history gossip, `recovered: true`)
  * keeps the full bubble vocabulary — author, HH:MM, Markdown body — but is
  * rendered slightly dimmed (an opacity step, the system lines' muted
@@ -288,6 +359,21 @@ function reactToMessage(roomId: string, messageId: string, emo: string): void {
  * (whose `from`/`nick` the sharer declares) additionally carry a visible
  * recovered badge: a replayed row can never pass as an ordinary row of the
  * peer it names.
+ *
+ * Issue #405 (task 4) — the per-row sealed badge: a row carrying the
+ * local-only `Message.sealed` flag (stamped by the append paths on every row
+ * whose content traveled sealed — ALL DMs and password/sealed-room rows,
+ * own echoes included; public-room rows stay unmarked, absence IS the honest
+ * "not end-to-end encrypted" signal) renders a small aria-hidden lock glyph
+ * in the metadata row (right after the TTL badge, before the recovered
+ * badge, on BOTH row shapes) with a context-distinct tooltip/accessible
+ * name: DM rows speak the E2EE fact (`feed.sealedRowDm`), room rows reuse
+ * the room-header mode badge tooltips verbatim (`chat.modeBadgePrivateTitle`
+ * / `chat.modeBadgeSealedTitle`, picked by the room record's join-time
+ * markers through the shared `roomModeBadge` pure — no wording fork).
+ * Failed-decrypt placeholders (`encrypted: true`) never carry the flag and
+ * render exactly as before; the flag is display state only — receipts,
+ * reactions and every other row behavior are untouched.
  *
  * Wrapped in React.memo (M6, RNF-03): every prop is stable while the
  * message is unchanged — `message` is immutable, `peers`/`mentionCandidates`
@@ -310,6 +396,16 @@ export const MessageItem = memo(function MessageItem(props: {
   peers: readonly Peer[]
   mentionCandidates: readonly string[]
   ownNickname: string
+  /**
+   * Issue #388 (task 4) — MessageFeed's resolution of this row's `replyTo`
+   * against the in-memory window: the original row, `null` when the id is
+   * absent, and `undefined` when there is nothing to resolve (no `replyTo`,
+   * or a standalone mount without the feed). A primitive-presence prop on
+   * purpose: rows without `replyTo` always get `undefined`, so the memo
+   * contract stays untouched for them, and a resolution flip re-renders
+   * exactly the quote rows whose affordance changes.
+   */
+  quotedOriginal?: Message | null
 }) {
   // Issue #98 — bar visibility lives in two orthogonal flags: `hovered`
   // follows the pointer, `pinned` is the click/focus-open state. Hooks run
@@ -325,6 +421,29 @@ export const MessageItem = memo(function MessageItem(props: {
   // key, so the hooks are unconditional.
   const [menuOpen, setMenuOpen] = useState(false)
   const rowRef = useRef<HTMLDivElement>(null)
+  // Issue #388 (task 2) — the Reply action's store seam, subscribed as the
+  // action only (a stable reference, so the row never re-renders from it).
+  // The composer is this row's SIBLING under ChatLayout (no prop chain —
+  // the same reason the reactions/mute/copy paths import their seams
+  // directly instead of taking callbacks, keeping the memo contract
+  // untouched), so the armed reply target travels through the memory-only
+  // UI-store session field (`replyTarget`) that ChatInput's preview chip
+  // reads.
+  const armReply = useUiStore((state) => state.armReply)
+  // Issue #405 (task 4) — the room row's badge variant source: the room
+  // record's join-time mode markers, resolved through the SAME pure
+  // `roomModeBadge` the header badge uses (sealed beats password beats
+  // public). A PRIMITIVE selector on purpose (the ownNickname discipline:
+  // the value is join-time-fixed, so rows re-render only if a record's
+  // markers ever flipped — they cannot mid-session): the selector runs per
+  // store write but its boolean output keeps every unrelated append a no-op
+  // for this row. DM rows never read rooms (their roomId is `dm:*`); a
+  // standalone mount without a room record degrades to the password-room
+  // variant — the honest default for a keyed row of unknown mode.
+  const roomMode = useAppStore((state) => {
+    const room = state.rooms[props.message.roomId]
+    return room === undefined ? ('private' as const) : roomModeBadge(room)
+  })
 
   // Audit D1 — PeerList menu dismissal: Escape closes it wherever focus
   // sits (window level) and a pointer-down outside the row closes it.
@@ -438,6 +557,92 @@ export const MessageItem = memo(function MessageItem(props: {
       })
   }
 
+  // Issue #388 (task 2) — the Reply affordance: every user row past the
+  // system-line early return carries an id (the Message contract), so the
+  // only honest gate left is the failed-decrypt placeholder — an
+  // `encrypted: true` row renders the RF-05 🔒 line instead of the real
+  // text, so there is nothing to quote and no author worth naming: no
+  // Reply there. Unlike the reaction gate (which needs a room swarm and
+  // drops manual channels), arming a reply is a purely LOCAL store write —
+  // no wire call happens until task 3's send wiring — so every chat/dm row
+  // qualifies, manual channels included.
+  const replyOffered = props.message.encrypted !== true
+  // The target the composer's chip shows: the row's displayed name (the
+  // issue #153 announced-nickname authority, resolved at arm time) and the
+  // body's raw text truncated to the wire's excerpt cap — the chip then
+  // renders the stored excerpt verbatim and task 3 can pass it straight
+  // through the send seam's `replyExcerpt` (already within REPLY_EXCERPT_MAX_LENGTH).
+  const replyToMessage = () => {
+    armReply({
+      id: props.message.id,
+      authorNick: displayName,
+      excerpt: props.message.text.slice(0, REPLY_EXCERPT_MAX_LENGTH),
+    })
+  }
+
+  // Issue #388 (task 4) — the quoted context line (the derivation the
+  // helpers above keep pure). The quote renders on any user row carrying
+  // reply fields; the resolvable original upgrades it to a jump button.
+  const quotedOriginal = quoteTargetOf(props.quotedOriginal)
+  const quoteNick =
+    props.message.replyAuthor ?? (quotedOriginal !== null ? quotedOriginal.authorNick : undefined)
+  const quoteExcerpt = quoteExcerptOf(props.message, quotedOriginal)
+  // The same honest gate as the Reply affordance above: a failed-decrypt
+  // placeholder never renders a quote (the 🔒 row has no quoted context to
+  // show), and system lines never reach this code (the early return).
+  const quoteOffered =
+    props.message.encrypted !== true &&
+    (props.message.replyTo !== undefined || props.message.replyExcerpt !== undefined)
+  // The jump: scroll the ORIGINAL row into view. The row root carries
+  // `data-message-id` (the only DOM anchor the feed rows expose), so the
+  // feed's scroller semantics decide the rest — a plain scrollIntoView.
+  const goToQuotedOriginal = () => {
+    if (props.message.replyTo === undefined) return
+    document
+      .querySelector(`[data-message-id="${CSS.escape(props.message.replyTo)}"]`)
+      ?.scrollIntoView({ block: 'center' })
+  }
+  const quoteLine =
+    quoteOffered &&
+    (quoteExcerpt !== null ? (
+      quotedOriginal !== null ? (
+        /* Resolvable original: a real button — the a11y name is the
+           action («Go to the replied message»), the visible content is
+           the quote itself. Calm and muted, inside the bubble's top; the
+           single-line excerpt truncates via CSS too (a narrow bubble). */
+        <button
+          type="button"
+          aria-label={t('chat.quoteGoTo')}
+          title={t('chat.quoteGoTo')}
+          onClick={goToQuotedOriginal}
+          className="mb-1 flex w-full min-w-0 items-center gap-1 border-l-2 border-border pl-2 text-left text-xs text-muted hover:text-text"
+        >
+          <ReplyIcon size={12} className="shrink-0" />
+          {quoteNick !== undefined && (
+            <span className="shrink-0 font-medium">{quoteNick}</span>
+          )}
+          <span className="min-w-0 flex-1 truncate">{quoteExcerpt}</span>
+        </button>
+      ) : (
+        /* Unresolvable original WITH an excerpt: the excerpt IS the
+           content — the same line, non-interactive. */
+        <span className="mb-1 flex w-full min-w-0 items-center gap-1 border-l-2 border-border pl-2 text-xs text-muted">
+          <ReplyIcon size={12} className="shrink-0" />
+          {quoteNick !== undefined && (
+            <span className="shrink-0 font-medium">{quoteNick}</span>
+          )}
+          <span className="min-w-0 flex-1 truncate">{quoteExcerpt}</span>
+        </span>
+      )
+    ) : (
+      /* No excerpt AND unresolvable (a field-level-dropped reply): the
+         honest fallback line, non-interactive like its sibling above. */
+      <span className="mb-1 flex w-full min-w-0 items-center gap-1 border-l-2 border-border pl-2 text-xs text-muted">
+        <ReplyIcon size={12} className="shrink-0" />
+        {t('chat.quoteUnavailable')}
+      </span>
+    ))
+
   // Audit D4 — the row chrome that BOTH row shapes render, extracted once:
   // other-author rows keep every piece on the author line, own rows carry
   // the same elements on the body's trailing meta cluster — identical JSX,
@@ -499,6 +704,43 @@ export const MessageItem = memo(function MessageItem(props: {
         <TimerIcon size={12} />
       </span>
     )
+  // Issue #405 (task 4) — the per-row sealed badge: a small lock glyph for
+  // every row whose content traveled sealed (`Message.sealed`, set honestly
+  // by the append paths — local-only, never on the wire). The tooltip is
+  // DISTINCT per context, reusing the established vocabulary so no wording
+  // forks:
+  // - DM rows speak the E2EE fact (`feed.sealedRowDm` — "End-to-end
+  //   encrypted"; the only new key: no feed/dm key carried that line, and
+  //   `files.encStateSealed` is the file-notice family's own scoped copy).
+  // - Room rows reuse the room-header mode badge tooltips VERBATIM
+  //   (`chat.modeBadgePrivateTitle` / `chat.modeBadgeSealedTitle` — the
+  //   room-key contract the header already words for password/sealed rooms),
+  //   picked by the roomMode selector above (sealed beats password).
+  // Public-room rows never carry the flag, so they render nothing here —
+  // absence IS the honest "not end-to-end encrypted" signal (AC4), and a
+  // stray flag on a public record's row would be a lie worth suppressing.
+  // A11y is the ttlBadge mold exactly: decorative aria-hidden glyph, the
+  // wrapper span's aria-label + title keep speaking the context copy.
+  const sealedTooltipKey: TranslationKey | null =
+    props.message.sealed !== true
+      ? null
+      : props.message.roomId.startsWith('dm:')
+        ? 'feed.sealedRowDm'
+        : roomMode === 'sealed'
+          ? 'chat.modeBadgeSealedTitle'
+          : roomMode === 'private'
+            ? 'chat.modeBadgePrivateTitle'
+            : null
+  const sealedBadge =
+    sealedTooltipKey !== null && (
+      <span
+        className="text-xs text-muted"
+        aria-label={t(sealedTooltipKey)}
+        title={t(sealedTooltipKey)}
+      >
+        <LockIcon size={12} />
+      </span>
+    )
   // Audit D9 (P2) — a queued own message (appended while the room was still
   // searching; Message.queued) must not pass for a delivered one: it renders
   // a distinct pending marker in the receipt slot — the aria-hidden hollow
@@ -554,6 +796,23 @@ export const MessageItem = memo(function MessageItem(props: {
             own ? 'right-0' : 'left-0'
           }`}
         >
+          {/* Issue #388 (task 2) — the Reply entry leads the menu (the
+              conversation's primary action), mirrored on the hover rail
+              below; only rows with a gate pass render it, exactly like the
+              reaction entry above. */}
+          {replyOffered && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                replyToMessage()
+              }}
+              className={`rounded-md px-2 py-1 text-left hover:bg-bg ${ACTION_AREA}`}
+            >
+              {t('common.replyAction')}
+            </button>
+          )}
           {reactionsOffered && (
             <button
               type="button"
@@ -596,6 +855,26 @@ export const MessageItem = memo(function MessageItem(props: {
         </div>
       )}
     </span>
+  )
+  // Issue #388 (task 2) — the fine-pointer Reply affordance: the hover/
+  // focus-within reveal, ghost styling and inline hit area of the 🙂/copy/
+  // 🔇 rail buttons, leading the rail (the touch menu mirrors the same
+  // order). The ⋯ menu above exposes the same action on coarse pointers.
+  const replyButton = replyOffered && (
+    <button
+      type="button"
+      aria-label={t('common.replyAction')}
+      title={t('common.replyAction')}
+      onClick={replyToMessage}
+      className={
+        buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+        ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
+      }
+    >
+      {/* Audit C1 — the ↩ glyph is the shared ReplyIcon (aria-hidden); the
+          button's aria-label/title keep speaking the action. */}
+      <ReplyIcon size={14} />
+    </button>
   )
   const reactionOpener =
     reactionsOffered && (
@@ -679,6 +958,12 @@ export const MessageItem = memo(function MessageItem(props: {
   return (
     <div
       ref={rowRef}
+      // Issue #388 (task 4) — the quote button's scroll target anchor: the
+      // row's only DOM address, resolved by the original's message id (a
+      // UUID — unique across conversations, so the document-level query
+      // cannot cross feeds). System lines carry no anchor: they are never
+      // reply targets, and a rogue `replyTo` naming one simply no-ops.
+      data-message-id={props.message.id}
       className={`group relative flex flex-col ${own ? 'items-end' : 'items-start'}${
         props.message.recovered === true ? ' opacity-70' : ''
       }${props.grouped ? ' -mt-0.5' : ''}`}
@@ -743,10 +1028,16 @@ export const MessageItem = memo(function MessageItem(props: {
             )}
             {timeEl}
             {ttlBadge}
+            {sealedBadge}
             {recoveredBadge}
             {touchTrigger}
           </div>
         )}
+        {/* Issue #388 (task 4) — the quoted context line rides INSIDE the
+            bubble's top, above the body, on BOTH row shapes (own rows
+            render it identically — the issue's contract). It never renders
+            on system lines (the early return above) or placeholders. */}
+        {quoteLine}
         {bodyContent}
         {own && (
           /* Audit D4 — the own row's trailing meta: HH:MM + the ✓/✓✓
@@ -764,6 +1055,7 @@ export const MessageItem = memo(function MessageItem(props: {
           <span className="ml-2 inline-flex items-baseline gap-1 whitespace-nowrap text-xs text-muted">
             {timeEl}
             {ttlBadge}
+            {sealedBadge}
             {queuedReceipt ? (
               /* Audit D9 — the queued pending marker rides the exact receipt
                   slot of the D4 cluster: the hollow clock glyph (the shared
@@ -818,18 +1110,20 @@ export const MessageItem = memo(function MessageItem(props: {
             {touchTrigger}
           </span>
         )}
-        {/* Issue #311 — the fine-pointer action rail: the 🙂/copy/🔇 buttons
-            float OUTSIDE the bubble's inner edge (own rows grow leftward,
-            others' rightward), vertically centered and OUT of flow, so the
-            D1 hover/focus reveal shifts nothing. Coarse pointers hide the
-            rail entirely — the ⋯ triggers above carry the same actions
-            inside the bubble. Each button keeps its D1 reveal classes and
-            A5 hit area; the row root stays the `.group` hover scope. */}
+        {/* Issue #311 — the fine-pointer action rail: the ↩/🙂/copy/🔇
+            buttons float OUTSIDE the bubble's inner edge (own rows grow
+            leftward, others' rightward), vertically centered and OUT of
+            flow, so the D1 hover/focus reveal shifts nothing. Coarse
+            pointers hide the rail entirely — the ⋯ triggers above carry the
+            same actions inside the bubble. Each button keeps its D1 reveal
+            classes and A5 hit area; the row root stays the `.group` hover
+            scope. Issue #388 (task 2) — the Reply button leads the rail. */}
         <span
           className={`pointer-coarse:hidden absolute top-1/2 flex -translate-y-1/2 items-center gap-1 ${
             own ? 'right-full pr-1.5' : 'left-full pl-1.5'
           }`}
         >
+          {replyButton}
           {reactionOpener}
           {copyButton}
           {muteButton}
