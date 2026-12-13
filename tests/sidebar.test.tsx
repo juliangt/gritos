@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { SelfInfo } from '@trystero-p2p/nostr'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
+import { RoomList } from '../src/components/sidebar/RoomList'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import { useToastStore } from '../src/components/common/toastStore'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
@@ -1588,6 +1589,16 @@ describe('Sidebar identity footer (audit E4)', () => {
     const trigger = screen.getByRole('button', { name: TRIGGER_NAME })
     const footer = trigger.closest('footer')
     expect(footer).not.toBeNull()
+    // Issue #425 (task 4) — circular monogram avatar with first grapheme + direct Settings button.
+    const avatar = footer?.querySelector('span[aria-hidden="true"]') as HTMLElement | null
+    expect(avatar).not.toBeNull()
+    expect(avatar).toHaveTextContent('z')
+    expect(avatar).toHaveClass('rounded-full', 'h-8', 'w-8')
+    expect(avatar?.style.color).toMatch(/^var\(--gritos-author-\d+\)$/)
+
+    const settingsBtn = within(footer as HTMLElement).getByRole('button', { name: 'Settings' })
+    expect(settingsBtn).toHaveClass('min-h-10', 'min-w-10', 'inline-flex')
+
     // The nickname: bold, truncated, on the footer's left (C4-adjacent E4
     // compactness — no status line, just the name).
     const nickname = within(footer as HTMLElement).getByText('zorro-bravo')
@@ -1596,6 +1607,19 @@ describe('Sidebar identity footer (audit E4)', () => {
     expect(trigger).toHaveClass('min-h-10', 'min-w-10', 'inline-flex')
     // Pinned: the footer never scrolls away with the lists.
     expect(footer).toHaveClass('shrink-0')
+  })
+
+  it('direct Settings button opens THE one settings modal in one click (issue #425, task 4)', () => {
+    seedStore()
+    seedIdentity()
+    render(<SidebarWithSharedSettings />)
+    expect(useUiStore.getState().settingsOpen).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+
+    expect(useUiStore.getState().settingsOpen).toBe(true)
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.queryByRole('menu', { name: TRIGGER_NAME })).not.toBeInTheDocument()
   })
 
   it('renders no footer without an identity (standalone renders stay unchanged)', () => {
@@ -1805,5 +1829,62 @@ describe('Anchored join popover (audit G8)', () => {
     expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
     expect(useUiStore.getState().joinPopoverName).toBeNull()
     expect(screen.getByRole('button', { name: '+ Join' })).toHaveFocus()
+  })
+})
+
+describe('Sidebar quick switcher & inline join header (issue #425, task 4)', () => {
+  it('renders a pinned Quick search button above the scroll container and invokes onOpenQuickSwitcher', () => {
+    seedStore()
+    const onOpenQuickSwitcher = vi.fn()
+    render(<Sidebar onOpenQuickSwitcher={onOpenQuickSwitcher} />)
+
+    const quickSearch = screen.getByRole('button', { name: 'Quick search…' })
+    expect(quickSearch).toHaveClass('min-h-10', 'inline-flex', 'shrink-0')
+    expect(quickSearch.querySelector('svg')).not.toBeNull()
+    const kbd = quickSearch.querySelector('kbd')
+    expect(kbd).not.toBeNull()
+    expect(kbd).toHaveAttribute('aria-hidden', 'true')
+    expect(kbd).toHaveTextContent('⌘K')
+
+    const scrollable = screen
+      .getByRole('region', { name: 'Active rooms' })
+      .closest('.overflow-y-auto')
+    expect(scrollable?.contains(quickSearch)).toBe(false)
+
+    fireEvent.click(quickSearch)
+    expect(onOpenQuickSwitcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits the Quick search button when onOpenQuickSwitcher is omitted', () => {
+    seedStore()
+    render(<Sidebar />)
+    expect(screen.queryByRole('button', { name: 'Quick search…' })).not.toBeInTheDocument()
+  })
+
+  it('places + Join inline inside the Active rooms section header and omits it when RoomList is standalone', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    const activeSection = screen.getByRole('region', { name: 'Active rooms' })
+    const joinBtn = within(activeSection).getByRole('button', { name: '+ Join' })
+    const heading = within(activeSection).getByRole('heading', { level: 2, name: 'Active' })
+    expect(joinBtn.parentElement).toBe(heading.parentElement)
+    expect(joinBtn).toHaveAttribute('aria-haspopup', 'dialog')
+
+    cleanup()
+    render(
+      <RoomList
+        rooms={[]}
+        recentRooms={[]}
+        showRecents={false}
+        showSuggestions={false}
+        activeRoomId={null}
+        onOpenRoom={vi.fn()}
+        onLeaveRoom={vi.fn()}
+        onJoinByName={vi.fn()}
+        onToggleSuggestions={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '+ Join' })).not.toBeInTheDocument()
   })
 })

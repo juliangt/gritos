@@ -21,6 +21,7 @@ import {
   PaperclipIcon,
   PencilIcon,
   RefreshIcon,
+  SearchIcon,
   ShareIcon,
   SmileIcon,
   TimerIcon,
@@ -57,6 +58,7 @@ const ICONS = [
   PaperclipIcon,
   PencilIcon,
   MarkdownIcon,
+  SearchIcon,
 ] as const
 
 describe('icon set (audit C1)', () => {

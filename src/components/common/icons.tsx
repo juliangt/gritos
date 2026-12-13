@@ -478,3 +478,17 @@ export function MarkdownIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Quick-switcher search trigger (issue #425, task 4): magnifying glass glyph.
+ * Decoration only: the button that renders it carries its own localized label
+ * (`sidebar.quickSearch`).
+ */
+export function SearchIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="8.75" cy="8.75" r="5.25" />
+      <path d="m12.5 12.5 4 4" />
+    </IconBase>
+  )
+}

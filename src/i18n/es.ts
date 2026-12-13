@@ -1213,6 +1213,9 @@ export const es: Translations = {
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------
 
+  // Botón de acceso al cambiador rápido en la parte superior de la barra lateral.
+  'sidebar.quickSearch': 'Búsqueda rápida…',
+
   // Auditoría I2 — sin corchetes; prefijo «+ » y mayúscula inicial, como los
   // hermanos «+ Invitación» / «+ Contacto» (docs/copy-style.md, regla 3).
   'sidebar.joinEntry': '+ Unirse',

@@ -961,6 +961,7 @@ export function ChatLayout() {
       onRoomOpened={() => setDrawerOpen(false)}
       onOpenManualDm={() => setManualWizardOpen(true)}
       onOpenContact={() => setContactFlow({ open: true, prefill: null })}
+      onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
     />
   )
 

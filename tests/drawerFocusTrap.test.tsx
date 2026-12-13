@@ -242,10 +242,10 @@ describe('Drawer identity footer (audit E4)', () => {
 
     // B5's pl-safe/pr-safe live on the fixed overlay framing the whole panel;
     // the pinned footer adds no inset/scroll classes of its own, so the
-    // notch clearance is untouched.
+    // notch clearance is untouched (motion-safe: is the audit C6 guard, not an inset).
     expect(drawer).toHaveClass('pl-safe', 'pr-safe')
     const trigger = within(drawer).getByRole('button', { name: TRIGGER_NAME })
-    expect(trigger.className).not.toMatch(/safe|absolute inset/)
+    expect(trigger.className).not.toMatch(/(?:^|\s)[pm][trblxy]?-safe|absolute inset/)
   })
 })
 

@@ -1103,6 +1103,9 @@ export const pt: Translations = {
   // peers section, the DM list and the join-by-name form.
   // -------------------------------------------------------------------------
 
+  // Botão de acesso à troca rápida no topo da barra lateral.
+  'sidebar.quickSearch': 'Busca rápida…',
+
   // Auditoria I2 — sem colchetes; prefixo «+ » e inicial maiúscula, como os
   // irmãos «+ Convite» / «+ Contato» (docs/copy-style.md, regra 3).
   'sidebar.joinEntry': '+ Entrar',

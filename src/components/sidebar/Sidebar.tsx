@@ -8,9 +8,10 @@ import { useSettingsStore } from '../../stores/useSettingsStore'
 import { useUiStore } from '../../stores/useUiStore'
 import { renderInPortal, useAnchoredPopover } from '../../hooks/useAnchoredPopover'
 import { displayFingerprint } from '../../lib/crypto/identity'
+import { authorColor } from '../../lib/color'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
-import { EllipsisIcon } from '../common/icons'
+import { EllipsisIcon, GearIcon, SearchIcon } from '../common/icons'
 import { BuildStamp } from '../common/BuildStamp'
 import { showToast } from '../common/toastStore'
 import { useRoomManager } from '../../hooks/useRoomManager'
@@ -85,6 +86,8 @@ function IdentityFooter() {
       })
   }
 
+  const avatarInitial = Array.from(identity.nickname.trim())[0] ?? '?'
+
   return (
     // Issue #384 — the footer is two rows now: the flex-col wrapper keeps
     // the nickname/⋯ row intact (the menu still anchors to the `relative`
@@ -97,19 +100,37 @@ function IdentityFooter() {
       ref={footerRef}
       className="relative mt-2 flex shrink-0 flex-col gap-0.5 border-t border-border pt-2"
     >
-      <div className="flex min-w-0 items-center gap-1">
-        <span className="min-w-0 flex-1 truncate font-semibold">{identity.nickname}</span>
-        <button
-          type="button"
-          onClick={() => setMenuOpen((open) => !open)}
-          aria-expanded={menuOpen}
-          aria-haspopup="menu"
-          aria-label={t('sidebar.accountActionsLabel')}
-          title={t('sidebar.accountActionsLabel')}
-          className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          aria-hidden="true"
+          style={{ color: authorColor(identity.fingerprint) }}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-bg text-xs font-semibold uppercase"
         >
-          <EllipsisIcon size={16} />
-        </button>
+          {avatarInitial}
+        </span>
+        <span className="min-w-0 flex-1 truncate font-semibold">{identity.nickname}</span>
+        <div className="flex shrink-0 items-center">
+          <button
+            type="button"
+            onClick={openSettings}
+            aria-label={t('common.settings')}
+            title={t('common.settings')}
+            className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
+          >
+            <GearIcon size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            aria-label={t('sidebar.accountActionsLabel')}
+            title={t('sidebar.accountActionsLabel')}
+            className={buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`}
+          >
+            <EllipsisIcon size={16} />
+          </button>
+        </div>
       </div>
       <BuildStamp />
       {menuOpen && (
@@ -156,6 +177,7 @@ export function Sidebar(props: {
   onRoomOpened?: () => void
   onOpenManualDm?: () => void
   onOpenContact?: () => void
+  onOpenQuickSwitcher?: () => void
 }) {
   const t = useT()
   const rooms = useAppStore((state) => state.rooms)
@@ -255,6 +277,25 @@ export function Sidebar(props: {
     // pinned below. Padding stays on the root, so the drawer's B5 safe-area
     // insets keep framing the whole sidebar.
     <div className="flex h-full w-64 flex-col border-r border-border bg-surface p-3 text-sm">
+      {props.onOpenQuickSwitcher !== undefined && (
+        <button
+          type="button"
+          onClick={props.onOpenQuickSwitcher}
+          title={t('chat.quickSwitcherLabel')}
+          className={`mb-3 w-full shrink-0 justify-between gap-2 rounded-lg border border-border bg-bg/70 px-2.5 py-1.5 text-xs text-muted hover:border-border-strong hover:text-text motion-safe:transition-colors ${ACTION_AREA}`}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <SearchIcon size={15} />
+            <span className="truncate">{t('sidebar.quickSearch')}</span>
+          </span>
+          <kbd
+            aria-hidden="true"
+            className="pointer-coarse:hidden hidden shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 font-sans text-[10px] leading-none text-muted sm:inline"
+          >
+            ⌘K
+          </kbd>
+        </button>
+      )}
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
         <RoomList
           rooms={roomList}
@@ -266,53 +307,40 @@ export function Sidebar(props: {
           onLeaveRoom={(roomId) => leaveRoom(roomId)}
           onJoinByName={(name) => void joinByName(name)}
           onToggleSuggestions={() => setSettings({ showSuggestedRooms: !showSuggestions })}
+          joinTriggerRef={joinTriggerRef}
+          joinExpanded={joinFormOpen}
+          onToggleJoin={() => setJoinOpen((open) => !open)}
         />
 
-        <div className="flex flex-col gap-2">
-          {/* Audit C4 — the '[+ Join]' entry is the secondary variant (a
-              standalone control, not a list row). Audit G8 — the trigger
-              announces the floating form it owns and carries the anchor ref
-              the portaled popover hangs from. */}
-          <button
-            type="button"
-            ref={joinTriggerRef}
-            onClick={() => setJoinOpen((open) => !open)}
-            aria-expanded={joinFormOpen}
-            aria-haspopup="dialog"
-            className={buttonStyle('secondary', 'px-2 py-1.5 text-left text-sm font-medium') + ` ${ACTION_AREA}`}
-          >
-            {t('sidebar.joinEntry')}
-          </button>
-          {joinFormOpen &&
-            // Audit G8 — portaled to body, fixed under the trigger (the E8
-            // anchor discipline shared with the peer menu): opening it can
-            // no longer push the sidebar content down, and no sidebar scroll
-            // container can clip it. The wrapper is the sidebar's inner
-            // width (w-64 minus its padding) so the form keeps its size.
-            renderInPortal(
-              <div
-                ref={joinPopoverRef}
-                style={{ position: 'fixed', top: joinPos.top, left: joinPos.left }}
-                className="z-10 w-[232px]"
-              >
-                <JoinRoomPopover
-                  // Issue #87: a rejected joinByName (e.g. the RF-02 cap) surfaces
-                  // inside this popover; onJoined/onDismiss clear it with it.
-                  // Issue #99: an executor request prefills the name.
-                  // Audit E7: the rejected join's name rides along, so a cap
-                  // rejection can offer 'Leave & join' with a known target.
-                  initialName={joinPopoverName ?? undefined}
-                  managerError={joinError}
-                  attemptedName={joinAttemptName ?? undefined}
-                  onJoined={() => {
-                    closeJoinForm()
-                    props.onRoomOpened?.()
-                  }}
-                  onDismiss={closeJoinForm}
-                />
-              </div>,
-            )}
-        </div>
+        {joinFormOpen &&
+          // Audit G8 — portaled to body, fixed under the trigger (the E8
+          // anchor discipline shared with the peer menu): opening it can
+          // no longer push the sidebar content down, and no sidebar scroll
+          // container can clip it. The wrapper is the sidebar's inner
+          // width (w-64 minus its padding) so the form keeps its size.
+          renderInPortal(
+            <div
+              ref={joinPopoverRef}
+              style={{ position: 'fixed', top: joinPos.top, left: joinPos.left }}
+              className="z-10 w-[232px]"
+            >
+              <JoinRoomPopover
+                // Issue #87: a rejected joinByName (e.g. the RF-02 cap) surfaces
+                // inside this popover; onJoined/onDismiss clear it with it.
+                // Issue #99: an executor request prefills the name.
+                // Audit E7: the rejected join's name rides along, so a cap
+                // rejection can offer 'Leave & join' with a known target.
+                initialName={joinPopoverName ?? undefined}
+                managerError={joinError}
+                attemptedName={joinAttemptName ?? undefined}
+                onJoined={() => {
+                  closeJoinForm()
+                  props.onRoomOpened?.()
+                }}
+                onDismiss={closeJoinForm}
+              />
+            </div>,
+          )}
 
         {/* Issue #343 — the peer menu's view-opening actions (Direct message,
             Voice/Video call success) ride the SAME drawer-close seam the

@@ -1565,6 +1565,9 @@ export const en = {
   // peers section, the DM list and the join-by-name form. Phase 3 namespace.
   // -------------------------------------------------------------------------
 
+  /** Quick Switcher trigger button at the top of the sidebar (issue #425, task 4). */
+  'sidebar.quickSearch': 'Quick search…',
+
   /** '+ Join' entry button. Audit I2 — the '[+ Join]' bracket chrome is
    * gone: the plain '+ ' affordance, sentence case after it, matching the
    * '+ Invite' / '+ Contact' siblings (docs/copy-style.md rule 3). */
