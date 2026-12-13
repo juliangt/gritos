@@ -127,7 +127,7 @@ npm run dev            # start the dev server
 Open two browser tabs, pick a nickname, and you are two peers.
 
 <p align="center">
-  <img src="docs/img/onboarding.png" alt="The gritos onboarding screen: nickname, room configuration (Public / Private / Sealed), relay picker and a live summary" width="560" />
+  <img src="docs/img/onboarding.png" alt="The gritos onboarding screen: nickname, room configuration (Public / Private / Sealed), relay defaults and a live summary" width="560" />
 </p>
 
 Requires Node.js ≥ 26 and npm ≥ 11; any evergreen browser over **HTTPS or localhost**. Requirements, the script table, the appId configuration and troubleshooting: **[docs/installation.md](docs/installation.md)**.
