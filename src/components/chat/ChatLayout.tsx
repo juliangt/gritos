@@ -1147,7 +1147,7 @@ export function ChatLayout() {
               focus/Esc contract above), and a slide-out would need a
               delayed-unmount state machine for one cosmetic frame. */}
           <div
-            className="gritos-fade-in absolute inset-0 bg-black/50"
+            className="gritos-fade-in absolute inset-0 bg-black/50 backdrop-blur-[2px]"
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
@@ -1156,8 +1156,9 @@ export function ChatLayout() {
             tabIndex={-1}
             // Audit C2 — the drawer is a floating panel like a modal, so it
             // rides the lg elevation token instead of an ad-hoc Tailwind
-            // shadow default.
-            className="gritos-drawer-in relative h-full flex flex-col shadow-elevated-lg focus:outline-none"
+            // shadow default. Solid `bg-surface` keeps the top bar (BrandMark
+            // + ✕) opaque over the blurred backdrop and header beneath it.
+            className="gritos-drawer-in relative h-full flex flex-col bg-surface shadow-elevated-lg focus:outline-none"
           >
             {/* Audit B6 — the drawer had zero close controls inside the
                 panel: only the backdrop or picking a room closed it. The ✕
@@ -1171,7 +1172,7 @@ export function ChatLayout() {
                 a natural header: the BrandMark (20 px, aria-hidden) anchors
                 the left edge while the ✕ keeps the right, so the drawer
                 reads as the app's own surface. */}
-            <div className="flex shrink-0 items-center justify-between px-2 pt-2">
+            <div className="flex shrink-0 items-center justify-between border-r border-border bg-surface px-2 pt-2">
               <BrandMark size={20} className="ml-1" />
               <button
                 type="button"
