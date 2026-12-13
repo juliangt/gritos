@@ -777,6 +777,11 @@ export const es: Translations = {
   'chat.toggleSidebarAria': 'Mostrar u ocultar la barra lateral',
   'chat.toggleSidebarTitle': 'Mostrar u ocultar la barra lateral (Ctrl/Cmd+B)',
 
+  // Número 425 (tarea 5) — panel/cajón contextual de participantes.
+  'chat.participantsToggleAria': 'Participantes ({count})',
+  'chat.participantsPanelLabel': 'Participantes',
+  'chat.participantsCloseAria': 'Cerrar participantes',
+
   // Auditoría E2 — el cambiador compacto de salas de la cabecera, visible
   // solo con la barra lateral colapsada en escritorio: el nombre accesible
   // y el tooltip del disparador (el total sin leer se añade al renderizar

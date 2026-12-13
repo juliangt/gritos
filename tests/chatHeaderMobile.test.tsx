@@ -2,7 +2,7 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
 import { useAppStore, type Peer, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
@@ -209,6 +209,59 @@ describe('ChatHeader — mobile layout (audit B1)', () => {
 
     rerender(<ChatHeader room={room()} onToggleSidebar={vi.fn()} hideSettings={false} />)
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
+  })
+
+  it('renders the Participants toggle before Share when onToggleParticipants is provided (issue #425, task 5)', () => {
+    const onToggle = vi.fn()
+    const { rerender } = render(
+      <ChatHeader
+        room={room()}
+        onToggleSidebar={vi.fn()}
+        participantsOpen={false}
+        onToggleParticipants={onToggle}
+      />,
+    )
+
+    const toggle = screen.getByRole('button', { name: 'Participants (2)' })
+    expect(toggle).toHaveAttribute('title', 'Participants (2)')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle.querySelector('svg')).not.toBeNull()
+    expect(toggle).toHaveTextContent('2')
+    // E1 invariant: never '2 people' inside the toggle button.
+    expect(screen.queryByText('2 people')).not.toBeInTheDocument()
+    expect(toggle).toHaveClass('rounded-full', 'max-sm:min-h-10', 'max-sm:min-w-10')
+    expect(toggle).not.toHaveClass('bg-surface')
+
+    const share = screen.getByRole('button', { name: 'Share room' })
+    const cluster = share.parentElement as HTMLElement
+    expect(toggle.parentElement).toBe(cluster)
+    const buttons = Array.from(cluster.children)
+    expect(buttons.indexOf(toggle)).toBeLessThan(buttons.indexOf(share))
+
+    fireEvent.click(toggle)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <ChatHeader
+        room={room()}
+        onToggleSidebar={vi.fn()}
+        participantsOpen={true}
+        onToggleParticipants={onToggle}
+      />,
+    )
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle).toHaveClass('border', 'bg-surface')
+
+    // Omitted when room is null or callback is absent.
+    rerender(
+      <ChatHeader
+        room={null}
+        onToggleSidebar={vi.fn()}
+        participantsOpen={false}
+        onToggleParticipants={onToggle}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: /^Participants/ })).not.toBeInTheDocument()
   })
 
   it('carries the topic line as the LAST full-width row — the B1 two-row wrap stays intact (issue #389, task 2)', () => {

@@ -251,4 +251,29 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     expect(composer.value).toBe('**hola**')
     expect(screen.getByRole('group', { name: 'Markdown formatting' })).toBeInTheDocument()
   })
+
+  it('opens the contextual Participants panel as a desktop aside when not in compact-shell mode (issue #425, task 5)', async () => {
+    const realMatchMedia = window.matchMedia.bind(window)
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      ...realMatchMedia(query),
+      matches: false,
+    }))
+
+    await renderMobileApp()
+    expect(screen.queryByRole('complementary', { name: 'Participants' })).not.toBeInTheDocument()
+
+    const toggle = screen.getByRole('button', { name: 'Participants (0)' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const panel = screen.getByRole('complementary', { name: 'Participants' })
+    expect(panel.tagName).toBe('ASIDE')
+    expect(within(panel).getByRole('region', { name: 'Peers' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Participants' })).not.toBeInTheDocument()
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close participants' }))
+    expect(screen.queryByRole('complementary', { name: 'Participants' })).not.toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
 })

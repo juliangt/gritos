@@ -83,15 +83,13 @@ const SELECTED_ROW_CLASSES =
  * modal) and the focus-on-open hand live in the local effects below, and
  * the arrow cycling stays row-specific.
  *
- * Issue #343 — the actions that leave the sidebar (Direct message, and the
- * call entries on SUCCESS — a refusal keeps the user here with the warning
- * toast) fire the optional `onViewOpened` callback: Sidebar feeds it with
- * the same `onRoomOpened` seam the room/DM rows and the join popover fire,
- * so the compact-shell drawer (which only closes through that seam today)
- * closes and the DM view + call strip become visible. Entries that do not
- * navigate (Copy fingerprint, Mute/Unmute) never fire it — the user stays
- * in the sidebar. The desktop persistent aside ignores the callback: it
- * only flips the drawer state, which exists in the compact shell alone.
+ * Issue #343 / #425 (task 5) — the actions that leave the room view
+ * (Direct message, and the call entries on SUCCESS — a refusal keeps the
+ * user here with the warning toast) fire the optional `onViewOpened`
+ * callback: ChatLayout passes it inside the contextual Participants
+ * panel/drawer so it closes and the DM view + call strip become visible.
+ * Entries that do not navigate (Copy fingerprint, Mute/Unmute) never fire
+ * it — the user stays in the Participants panel/drawer.
  */
 export function PeerList({
   room,

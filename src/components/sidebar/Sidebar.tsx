@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { RoomList } from './RoomList'
-import { PeerList } from './PeerList'
 import { DmList } from './DmList'
 import { JoinRoomPopover } from './JoinRoomPopover'
 import { useAppStore } from '../../stores/useAppStore'
@@ -164,11 +163,11 @@ function IdentityFooter() {
 }
 
 /**
- * Collapsible sidebar (spec §10.1): *Activas*, *Sugeridas*, *Recientes*
- * (RF-02), [+ Unirse] popover, the *Pares* section of the active view
- * (RF-06) and the "Direct messages" channels with their unread badges
- * (RF-04). Visibility/collapse is owned by the layout (desktop persistence
- * under `gritos:ui`; mobile drawer), this component renders the content.
+ * Collapsible sidebar (spec §10.1): Quick search, *Activas*, *Sugeridas*,
+ * *Recientes* (RF-02), [+ Unirse] popover, and the "Direct messages" channels
+ * with their unread badges (RF-04). Visibility/collapse is owned by the
+ * layout (desktop persistence under `gritos:ui`; mobile drawer), this
+ * component renders the content.
  * Audit E4 — a pinned identity footer (own nickname + the account menu)
  * sits below the lists: the lists keep the one scroll container, the footer
  * never scrolls away.
@@ -215,7 +214,6 @@ export function Sidebar(props: {
   const dmList = [...Object.values(dms), ...Object.values(manualDms)]
   const activeRoomId =
     activeView?.kind === 'room' && rooms[activeView.id] !== undefined ? activeView.id : null
-  const activeRoom = activeRoomId !== null ? rooms[activeRoomId] : null
   const activeDmPeerId = activeView?.kind === 'dm' ? activeView.peerId : null
 
   const openRoom = (roomId: string) => {
@@ -341,17 +339,6 @@ export function Sidebar(props: {
               />
             </div>,
           )}
-
-        {/* Issue #343 — the peer menu's view-opening actions (Direct message,
-            Voice/Video call success) ride the SAME drawer-close seam the
-            room/DM rows and the join popover fire (`onRoomOpened`): in the
-            compact shell ChatLayout closes the drawer with it, so the DM
-            view + call strip are not left underneath the z-30 overlay.
-            Non-navigating entries (Copy fingerprint, Mute/Unmute) never call
-            it, and the desktop persistent aside is untouched — the callback
-            only flips the drawer state, which exists in the compact shell
-            alone. */}
-        <PeerList room={activeRoom} onViewOpened={props.onRoomOpened} />
 
         <DmList
           channels={dmList}

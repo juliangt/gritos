@@ -981,6 +981,11 @@ export const en = {
   'chat.toggleSidebarAria': 'Show or hide the sidebar',
   'chat.toggleSidebarTitle': 'Show or hide the sidebar (Ctrl/Cmd+B)',
 
+  /** Issue #425 (task 5) — contextual Participants panel/drawer chrome. */
+  'chat.participantsToggleAria': 'Participants ({count})',
+  'chat.participantsPanelLabel': 'Participants',
+  'chat.participantsCloseAria': 'Close participants',
+
   /**
    * Audit E2 — the compact header room switcher, rendered only while the
    * desktop sidebar is collapsed. The trigger's accessible name and

@@ -492,3 +492,19 @@ export function SearchIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Participants panel toggle (issue #425, task 5): two-person silhouette
+ * glyph. Decoration only: the button that renders it carries the localized
+ * accessible name (`chat.participantsToggleAria`) and numeric peer count.
+ */
+export function UsersIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="7.5" cy="6.75" r="2.75" />
+      <path d="M2.5 16.25a5 5 0 0 1 10 0" />
+      <path d="M13.25 4.35a2.5 2.5 0 0 1 0 4.8" />
+      <path d="M14.5 11.75a4.5 4.5 0 0 1 3 4.5" />
+    </IconBase>
+  )
+}

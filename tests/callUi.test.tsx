@@ -1596,13 +1596,16 @@ describe('call entry points (issue #320, task 4 decision 1b)', () => {
         <FeedbackToast />
       </>,
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Participants (1)' }))
     fireEvent.click(screen.getAllByText('zorro-bravo')[0]?.closest('button') as HTMLElement)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Voice call' }))
     expect(placeCall).toHaveBeenCalledWith('peer-9', 'audio')
     await act(async () => {})
     expect(openDm).toHaveBeenCalledWith('peer-9')
 
-    // The video entry asks for 'av' the same way.
+    // Reopen the Participants panel (successful call placement closed it via
+    // onViewOpened) and exercise the video entry the same way.
+    fireEvent.click(screen.getByRole('button', { name: 'Participants (1)' }))
     fireEvent.click(screen.getAllByText('zorro-bravo')[0]?.closest('button') as HTMLElement)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Video call' }))
     expect(placeCall).toHaveBeenCalledWith('peer-9', 'av')
@@ -1620,6 +1623,7 @@ describe('call entry points (issue #320, task 4 decision 1b)', () => {
         <FeedbackToast />
       </>,
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Participants (1)' }))
     fireEvent.click(screen.getAllByText('zorro-bravo')[0]?.closest('button') as HTMLElement)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Voice call' }))
     await act(async () => {})

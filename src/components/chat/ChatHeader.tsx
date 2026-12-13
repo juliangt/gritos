@@ -11,6 +11,7 @@ import {
   QrCodeIcon,
   ShareIcon,
   ShieldIcon,
+  UsersIcon,
 } from '../common/icons'
 import { StatusDot } from '../common/StatusDot'
 import { MOBILE_HIT_AREA } from '../common/hitArea'
@@ -172,6 +173,10 @@ export function ChatHeader(props: {
   showSwitcher?: boolean
   /** Issue #425 — omit the header ⚙ when the open desktop sidebar exposes Settings. */
   hideSettings?: boolean
+  /** Issue #425 (task 5) — whether the contextual Participants panel/drawer is open. */
+  participantsOpen?: boolean
+  /** Issue #425 (task 5) — toggles the contextual Participants panel/drawer. */
+  onToggleParticipants?: () => void
 }) {
   const t = useT()
   // Audit E4 — the ⚙ flips the SHARED settings seam (useUiStore.settingsOpen):
@@ -371,6 +376,24 @@ export function ChatHeader(props: {
         <div className="flex shrink-0 items-center gap-0.5 sm:ml-auto">
           {props.room !== null && (
             <>
+              {props.onToggleParticipants !== undefined && (
+                <button
+                  type="button"
+                  onClick={props.onToggleParticipants}
+                  aria-label={t('chat.participantsToggleAria', { count: props.room.peers.length })}
+                  title={t('chat.participantsToggleAria', { count: props.room.peers.length })}
+                  aria-expanded={props.participantsOpen === true}
+                  className={
+                    buttonStyle(
+                      props.participantsOpen ? 'secondary' : 'ghost',
+                      'inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-muted hover:text-text',
+                    ) + ` ${MOBILE_HIT_AREA}`
+                  }
+                >
+                  <UsersIcon size={16} />
+                  <span>{props.room.peers.length}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={share.shareRoom}
