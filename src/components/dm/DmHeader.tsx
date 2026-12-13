@@ -110,7 +110,12 @@ import { QrVerifyModal } from './QrVerifyModal'
  * read-only over memory (AC4); the component owns the contract, this header
  * only passes the channel's facts.
  */
-export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: () => void }) {
+export function DmHeader(props: {
+  channel: DmChannel | null
+  onToggleSidebar: () => void
+  /** Issue #425 — omit the header ⚙ when the open desktop sidebar exposes Settings. */
+  hideSettings?: boolean
+}) {
   const t = useT()
   // Audit E4 — the ⚙ flips the SHARED settings seam (useUiStore.settingsOpen);
   // ChatLayout renders the one `<SettingsModal>` for the whole shell.
@@ -191,7 +196,7 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
     // index.css; 0 elsewhere, so browser/desktop layouts are unchanged).
     // Issue #348 — on phones the flanking icon buttons top-align with the
     // nickname row (row 1 owns ☰ 📞 ⚙); at ≥640 px there is one row anyway.
-    <header className="flex items-center gap-2 border-b border-border bg-surface px-3 pt-safe-2 pb-2 max-sm:items-start">
+    <header className="flex items-center gap-2 border-b border-border bg-surface-glass px-3 pt-safe-2 pb-2 max-sm:items-start">
       {/* Audit C4 — the header's quiet icon controls are the ghost variant,
           composed with the shared hit area. */}
       <button
@@ -243,7 +248,7 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
                 onClick={copyFingerprint}
                 aria-label={t('dm.copyFingerprint')}
                 title={t('dm.copyFingerprint')}
-                className="cursor-pointer text-left font-mono max-sm:break-words sm:shrink-0"
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-left font-mono hover:bg-bg/70 hover:text-text max-sm:break-words sm:shrink-0"
               >
                 {fingerprint}
               </button>
@@ -295,7 +300,7 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
                 role="img"
                 aria-label={t('dm.verifiedAria')}
                 title={t('dm.verifiedNotice')}
-                className="inline-flex shrink-0 items-center text-accent"
+                className="inline-flex shrink-0 items-center rounded-full border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-accent"
               >
                 <CheckIcon size={12} />
               </span>
@@ -345,15 +350,17 @@ export function DmHeader(props: { channel: DmChannel | null; onToggleSidebar: ()
         />
       )}
 
-      <button
-        type="button"
-        onClick={openSettings}
-        aria-label={t('common.settings')}
-        title={t('common.settings')}
-        className={buttonStyle('ghost') + ` ${HIT_AREA}`}
-      >
-        <GearIcon />
-      </button>
+      {props.hideSettings !== true && (
+        <button
+          type="button"
+          onClick={openSettings}
+          aria-label={t('common.settings')}
+          title={t('common.settings')}
+          className={buttonStyle('ghost') + ` ${HIT_AREA}`}
+        >
+          <GearIcon />
+        </button>
+      )}
 
       {/* Issue #392 (task 3) — the verify dialog itself: one instance per
           header, mounted while a channel exists and flipped by the local

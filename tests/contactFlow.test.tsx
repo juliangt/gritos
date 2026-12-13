@@ -1022,7 +1022,7 @@ describe('#contacto deep link', () => {
 
     expect(screen.queryByRole('dialog', { name: CONTACT_DIALOG_LABEL })).not.toBeInTheDocument()
     expect(window.location.hash).toBe('')
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Account and settings' })).toBeInTheDocument()
   })
 })
 

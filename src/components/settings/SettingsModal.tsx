@@ -1,8 +1,16 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, useState, type ComponentType, type KeyboardEvent } from 'react'
 import { Modal } from '../common/Modal'
 import { ACTION_AREA, HIT_AREA } from '../common/hitArea'
 import { buttonStyle } from '../common/buttonStyles'
-import { CloseIcon } from '../common/icons'
+import {
+  CloseIcon,
+  InfoIcon,
+  PaletteIcon,
+  ShieldIcon,
+  SlidersIcon,
+  WifiIcon,
+  type IconProps,
+} from '../common/icons'
 import { useT, type TranslationKey } from '../../i18n/index'
 import { AboutTab } from '../about/AboutTab'
 import { AppearanceTab } from './AppearanceTab'
@@ -47,12 +55,16 @@ const tabId = (id: SettingsTab): string => `settings-tab-${id}`
 
 /** Labels are dictionary KEYS: they resolve through `t` at render time, so
  * a tab row is never frozen at module-load locale (issue #119). */
-const TABS: { id: SettingsTab; labelKey: TranslationKey }[] = [
-  { id: 'general', labelKey: 'settings.tabGeneral' },
-  { id: 'network', labelKey: 'settings.tabNetwork' },
-  { id: 'privacy', labelKey: 'settings.tabPrivacy' },
-  { id: 'appearance', labelKey: 'settings.tabAppearance' },
-  { id: 'about', labelKey: 'settings.tabAbout' },
+const TABS: {
+  id: SettingsTab
+  labelKey: TranslationKey
+  icon: ComponentType<IconProps>
+}[] = [
+  { id: 'general', labelKey: 'settings.tabGeneral', icon: SlidersIcon },
+  { id: 'network', labelKey: 'settings.tabNetwork', icon: WifiIcon },
+  { id: 'privacy', labelKey: 'settings.tabPrivacy', icon: ShieldIcon },
+  { id: 'appearance', labelKey: 'settings.tabAppearance', icon: PaletteIcon },
+  { id: 'about', labelKey: 'settings.tabAbout', icon: InfoIcon },
 ]
 
 export function SettingsModal(props: {
@@ -87,7 +99,7 @@ export function SettingsModal(props: {
       // custom-className ones (FileSendDialog, the file image viewer). Only
       // this dialog keeps the tabpanel as the sole inner scroller, so the
       // gutter is reserved on the tabpanel (below), not by touching Modal.
-      className="flex w-full max-w-md flex-col rounded-lg border border-border-strong bg-surface p-4 outline-none"
+      className="flex w-full max-w-md sm:max-w-2xl flex-col rounded-xl border border-border-strong bg-surface p-4 sm:p-5 outline-none"
     >
       <SettingsModalContent initialTab={props.initialTab ?? 'general'} onClose={props.onClose} />
     </Modal>
@@ -101,19 +113,21 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
   // keyboard handler can move focus together with the selection.
   const tabRefs = useRef(new Map<SettingsTab, HTMLButtonElement>())
 
-  // Audit A6 — APG tabs keyboard interaction: Left/Right walk the tabs with
-  // wrapping (the strip is horizontal; the app renders LTR only), Home/End
-  // jump to the ends, and activation is automatic — the selection follows
-  // focus in the same keystroke. preventDefault keeps the arrows from
-  // scrolling the modal's inner overflow panel.
+  // Audit A6 — APG tabs keyboard interaction: Left/Right (mobile horizontal
+  // pill bar) and Up/Down (desktop vertical rail) walk the tabs with
+  // wrapping, Home/End jump to the ends, and activation is automatic — the
+  // selection follows focus in the same keystroke. preventDefault keeps
+  // the arrows from scrolling the modal's inner overflow panel.
   const onTablistKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const currentIndex = TABS.findIndex((tab) => tab.id === activeTab)
     let next: SettingsTab
     switch (event.key) {
       case 'ArrowRight':
+      case 'ArrowDown':
         next = TABS[(currentIndex + 1) % TABS.length].id
         break
       case 'ArrowLeft':
+      case 'ArrowUp':
         next = TABS[(currentIndex - 1 + TABS.length) % TABS.length].id
         break
       case 'Home':
@@ -157,82 +171,79 @@ function SettingsModalContent(props: { initialTab: SettingsTab; onClose: () => v
         </button>
       </div>
 
-      {/* Issue #342 (task 1) — the fifth tab outgrows narrow viewports: five
-          text-sm labels with the A5 padding total ~400 px while the max-w-md
-          panel only offers ~296 px at a 360 px screen, so the strip scrolls
-          horizontally (overflow-x-auto) and each tab is shrink-0 to keep its
-          full label and ≥40 px hit area instead of being squeezed. The A6
-          keyboard pattern is untouched — arrows/Home/End still walk the TABS
-          array, preventDefault keeps the keystrokes from scrolling this
-          scroller, and focus() brings an off-screen tab into view. */}
-      <div
-        role="tablist"
-        aria-label={t('settings.sectionsAria')}
-        onKeyDown={onTablistKeyDown}
-        className="mt-3 flex shrink-0 gap-1 overflow-x-auto border-b border-border"
-      >
-        {TABS.map((tab) => {
-          const selected = activeTab === tab.id
-          return (
-            <button
-              key={tab.id}
-              ref={(node) => {
-                if (node === null) tabRefs.current.delete(tab.id)
-                else tabRefs.current.set(tab.id, node)
-              }}
-              type="button"
-              role="tab"
-              id={tabId(tab.id)}
-              aria-controls={TAB_PANEL_ID}
-              aria-selected={selected}
-              // Audit A6 — roving tabindex: only the selected tab is in the
-              // Tab order; the arrows carry focus across the strip instead.
-              tabIndex={selected ? 0 : -1}
-              onClick={() => setActiveTab(tab.id)}
-              // Audit A5 — the ~32 px tab rows grow a ≥40 px hit area; the
-              // underline and label styling are untouched. Issue #342 (task
-              // 1) — shrink-0 keeps the label at its natural width inside the
-              // now-scrollable strip (see the tablist comment above).
-              className={
-                selected
-                  ? `shrink-0 rounded-t-md border-b-2 border-accent px-3 py-1.5 text-sm font-semibold ${ACTION_AREA}`
-                  : `shrink-0 rounded-t-md border-b-2 border-transparent px-3 py-1.5 text-sm text-muted hover:text-text ${ACTION_AREA}`
-              }
-            >
-              {t(tab.labelKey)}
-            </button>
-          )
-        })}
-      </div>
+      {/* Issue #425 (task 8) — responsive two-column shell: horizontal
+          scrollable pill bar on narrow screens (`overflow-x-auto`, `shrink-0`
+          tabs so every label and ≥40 px hit area stays intact) and a
+          vertical left navigation rail (`sm:w-44 sm:flex-col`) beside the
+          single inner-scrolling tabpanel on `sm:` and wider. */}
+      <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 sm:flex-row sm:gap-5">
+        <div
+          role="tablist"
+          aria-label={t('settings.sectionsAria')}
+          onKeyDown={onTablistKeyDown}
+          className="flex shrink-0 gap-1 overflow-x-auto pb-1 sm:w-44 sm:flex-col sm:overflow-visible sm:border-r sm:border-border sm:pr-3 sm:pb-0"
+        >
+          {TABS.map((tab) => {
+            const selected = activeTab === tab.id
+            const Icon = tab.icon
+            return (
+              <button
+                key={tab.id}
+                ref={(node) => {
+                  if (node === null) tabRefs.current.delete(tab.id)
+                  else tabRefs.current.set(tab.id, node)
+                }}
+                type="button"
+                role="tab"
+                id={tabId(tab.id)}
+                aria-controls={TAB_PANEL_ID}
+                aria-selected={selected}
+                // Audit A6 — roving tabindex: only the selected tab is in the
+                // Tab order; the arrows carry focus across the strip instead.
+                tabIndex={selected ? 0 : -1}
+                onClick={() => setActiveTab(tab.id)}
+                className={
+                  selected
+                    ? `shrink-0 gap-2 whitespace-nowrap rounded-lg bg-fill-subtle px-2.5 py-1.5 text-sm font-semibold text-text sm:w-full sm:justify-start ${ACTION_AREA}`
+                    : `shrink-0 gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm text-muted hover:bg-bg hover:text-text sm:w-full sm:justify-start ${ACTION_AREA}`
+                }
+              >
+                <Icon size={16} />
+                {t(tab.labelKey)}
+              </button>
+            )
+          })}
+        </div>
 
-      {/* Audit A6 — one panel labelled by the ACTIVE tab (aria-labelledby
-          replaces the static aria-label), focusable per the APG so Tab
-          lands inside the panel from the strip.
+        {/* Audit A6 — one panel labelled by the ACTIVE tab (aria-labelledby
+            replaces the static aria-label), focusable per the APG so Tab
+            lands inside the panel from the strip.
 
-          Issue #341 (task 3) — reserve a scroll gutter under macOS Safari's
-          overlay scrollbars: they take no layout space and are composited
-          OVER this edge, so their ~10-15 px hit region sat on the right end
-          of the full-width option rows (SegmentedControl labels, Toggle
-          glyphs) and swallowed the clicks. `pr-3` (12 px) clears that strip
-          as the fallback for Safari versions without `scrollbar-gutter`;
-          `[scrollbar-gutter:stable]` is the durable fix — the gutter is
-          reserved even while the scrollbar is hidden, so the layout never
-          shifts and no scrollbar ever covers the rows. The scroll contract
-          is otherwise unchanged: `min-h-0 flex-1 overflow-y-auto` keeps this
-          panel the only inner scroller of the flex column (single-scrollbar
-          AC7). */}
-      <div
-        role="tabpanel"
-        id={TAB_PANEL_ID}
-        aria-labelledby={tabId(activeTab)}
-        tabIndex={0}
-        className="mt-3 min-h-0 flex-1 overflow-y-auto pr-3 [scrollbar-gutter:stable]"
-      >
-        {activeTab === 'general' && <GeneralTab />}
-        {activeTab === 'network' && <NetworkTab />}
-        {activeTab === 'privacy' && <PrivacyTab />}
-        {activeTab === 'appearance' && <AppearanceTab />}
-        {activeTab === 'about' && <AboutTab />}
+            Issue #341 (task 3) — reserve a scroll gutter under macOS Safari's
+            overlay scrollbars: they take no layout space and are composited
+            OVER this edge, so their ~10-15 px hit region sat on the right end
+            of the full-width option rows (SegmentedControl labels, Toggle
+            glyphs) and swallowed the clicks. `pr-3` (12 px) clears that strip
+            as the fallback for Safari versions without `scrollbar-gutter`;
+            `[scrollbar-gutter:stable]` is the durable fix — the gutter is
+            reserved even while the scrollbar is hidden, so the layout never
+            shifts and no scrollbar ever covers the rows. The scroll contract
+            is otherwise unchanged: `min-h-0 flex-1 overflow-y-auto` keeps this
+            panel the only inner scroller of the flex column (single-scrollbar
+            AC7). */}
+        <div
+          role="tabpanel"
+          id={TAB_PANEL_ID}
+          aria-labelledby={tabId(activeTab)}
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto pr-3 [scrollbar-gutter:stable]"
+        >
+          {activeTab === 'general' && <GeneralTab />}
+          {activeTab === 'network' && <NetworkTab />}
+          {activeTab === 'privacy' && <PrivacyTab />}
+          {activeTab === 'appearance' && <AppearanceTab />}
+          {activeTab === 'about' && <AboutTab />}
+        </div>
       </div>
     </>
   )

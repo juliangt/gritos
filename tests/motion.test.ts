@@ -77,23 +77,30 @@ describe('guarded motion (src/styles/index.css, audit C6 / K1)', () => {
     }
   })
 
-  it('defines the modal and drawer entrance keyframes', () => {
+  it('defines the modal, popover, and drawer entrance keyframes', () => {
     expect(stylesCss).toContain('@keyframes gritos-fade-in')
     expect(stylesCss).toContain('@keyframes gritos-modal-in')
     expect(stylesCss).toContain('@keyframes gritos-drawer-in')
-    // The panel starts slightly scaled down; the drawer enters from the
-    // left edge. Both end states are the identity, so no fill mode needed.
+    expect(stylesCss).toContain('@keyframes gritos-popover-in')
+    expect(stylesCss).toContain('@keyframes gritos-drawer-right-in')
+    // The panel starts slightly scaled down; the drawers enter from their
+    // respective edges. All end states are the identity, so no fill mode needed.
     expect(stylesCss).toContain('scale(0.98)')
+    expect(stylesCss).toContain('scale(0.97)')
     expect(stylesCss).toContain('translateX(-100%)')
+    expect(stylesCss).toContain('translateX(100%)')
   })
 
-  it('applies the entrance classes at 150 ms', () => {
+  it('applies the entrance classes inside the guard', () => {
     const guarded = stylesCss.slice(stylesCss.indexOf(GUARD))
-    for (const cls of ['gritos-fade-in', 'gritos-modal-in', 'gritos-drawer-in']) {
+    for (const cls of ['gritos-fade-in', 'gritos-modal-in', 'gritos-drawer-in', 'gritos-drawer-right-in']) {
       expect(guarded).toMatch(
         new RegExp(`\\.${cls}\\s*\\{\\s*animation:\\s*${cls} 150ms ease-out;`),
       )
     }
+    expect(guarded).toMatch(
+      /\.gritos-popover-in\s*\{\s*animation:\s*gritos-popover-in 120ms ease-out;/,
+    )
   })
 
   it('guards EVERY motion declaration behind prefers-reduced-motion: no-preference', () => {
@@ -108,6 +115,8 @@ describe('guarded motion (src/styles/index.css, audit C6 / K1)', () => {
     expect(guarded).toContain('.gritos-fade-in')
     expect(guarded).toContain('.gritos-modal-in')
     expect(guarded).toContain('.gritos-drawer-in')
+    expect(guarded).toContain('.gritos-popover-in')
+    expect(guarded).toContain('.gritos-drawer-right-in')
   })
 
   it('puts the motion rules in the base layer, so utilities keep overriding', () => {
@@ -135,7 +144,7 @@ describe('motion consumers (Modal.tsx, ChatLayout.tsx)', () => {
       '`gritos-modal-in max-h-[90dvh] overflow-y-auto shadow-elevated-lg ${props.className}`',
     )
     expect(modalTsx).toContain(
-      "'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-lg border border-border-strong bg-surface p-4 shadow-elevated-lg outline-none",
+      "'gritos-modal-in w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-xl border border-border-strong bg-surface p-4 shadow-elevated-lg outline-none",
     )
   })
 

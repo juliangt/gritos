@@ -794,9 +794,14 @@ describe('ChatInput slash popup (issue #99 Phase 3)', () => {
     fireEvent.change(textarea(), { target: { value: '/' } })
 
     const listbox = slashListbox()
-    // Audit C2 — the popup floats above the composer (absolute, z-20), so
-    // it carries the md elevation token and the strong border token.
-    expect(listbox).toHaveClass('shadow-elevated-md', 'border-border-strong')
+    // Audit C2 / Issue #425 — the popup floats above the composer (absolute, z-20),
+    // carrying the md elevation token, strong border, rounded-xl, and popover entrance.
+    expect(listbox).toHaveClass(
+      'gritos-popover-in',
+      'rounded-xl',
+      'shadow-elevated-md',
+      'border-border-strong',
+    )
     // Audit A12 — the combobox pattern exists only while the popup is open.
     expect(textarea()).toHaveAttribute('role', 'combobox')
     expect(textarea()).toHaveAttribute('aria-expanded', 'true')
@@ -1092,8 +1097,13 @@ describe('ChatInput mention popup (audit D13)', () => {
     fireEvent.change(textarea(), { target: { value: '@' } })
 
     const listbox = mentionListbox()
-    // Audit C2 — the same floating-panel vocabulary as the slash popup.
-    expect(listbox).toHaveClass('shadow-elevated-md', 'border-border-strong')
+    // Audit C2 / Issue #425 — the same floating-panel vocabulary as the slash popup.
+    expect(listbox).toHaveClass(
+      'gritos-popover-in',
+      'rounded-xl',
+      'shadow-elevated-md',
+      'border-border-strong',
+    )
     // Audit A12/D13 — the combobox pattern exists only while the popup is
     // open, and names ITS listbox.
     expect(textarea()).toHaveAttribute('role', 'combobox')
@@ -1332,14 +1342,16 @@ describe('ChatInput markdown help panel (issue #346, task 2)', () => {
     return { toggle, panel: screen.getByRole('group', { name: PANEL_LABEL }) }
   }
 
-  it('rests as a ghost toggle: aria-expanded false, tooltip, ≥40 px hit area', () => {
+  it('rests as a ghost icon toggle: aria-expanded false, tooltip, ≥40 px hit area', () => {
     render(<ChatInput room={makeRoom()} />)
 
     const toggle = screen.getByRole('button', { name: TOGGLE_NAME })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).toHaveAttribute('title', TOGGLE_NAME)
+    expect(toggle).toHaveTextContent('')
+    expect(toggle.querySelector('svg')).not.toBeNull()
     expect(toggle).toHaveClass('min-h-10') // ACTION_AREA (audit A5)
-    expect(toggle).toHaveClass('hover:bg-bg') // the ghost variant (audit C4)
+    expect(toggle).toHaveClass('hover:bg-bg', 'rounded-lg') // the ghost variant (audit C4 / #425)
     expect(screen.queryByRole('group', { name: PANEL_LABEL })).not.toBeInTheDocument()
   })
 
@@ -1426,11 +1438,12 @@ describe('ChatInput markdown help panel (issue #346, task 2)', () => {
     expect(textarea().parentElement).toContainElement(panel)
     // Bounded to the bar's width, so a ~375 px phone keeps it in-viewport.
     expect(panel).toHaveClass('w-full', 'max-w-md')
-    // Height bounded with internal scroll on short screens; C2 elevation.
+    // Height bounded with internal scroll on short screens; C2 elevation & #425 popover surface.
     expect(panel).toHaveClass('max-h-64', 'overflow-y-auto')
     expect(panel).toHaveClass(
+      'gritos-popover-in',
       'z-20',
-      'rounded-lg',
+      'rounded-xl',
       'border-border-strong',
       'bg-surface',
       'shadow-elevated-md',
@@ -1729,18 +1742,44 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
     vi.unstubAllGlobals()
   })
 
-  it('uses a 2-column grid pairing textarea and Send on row 1 while secondary tools wrap on row 2', () => {
+  it('uses quiet ghost controls for toolbar icon buttons and primary for an open board toggle (issue #425)', () => {
+    const first = render(<ChatInput room={makeRoom()} board={{ open: false, onToggle: vi.fn() }} />)
+    for (const label of [
+      en['chat.markdownHelpToggle'],
+      en['chat.ttlToggle'],
+      en['files.attachLabel'],
+      en['board.openAria'],
+    ]) {
+      const btn = screen.getByRole('button', { name: label })
+      expect(btn).toHaveClass('hover:bg-bg', 'rounded-lg', 'text-muted')
+    }
+    first.unmount()
+
+    render(<ChatInput room={makeRoom()} board={{ open: true, onToggle: vi.fn() }} />)
+    expect(screen.getByRole('button', { name: en['board.openAria'] })).toHaveClass(
+      'bg-accent',
+      'rounded-lg',
+    )
+  })
+
+  it('uses a unified composer card with a 2-column grid pairing full-width textarea above toolbar and bottom-right Send', () => {
     render(<ChatInput room={makeRoom()} />)
 
-    // Issue #312 — the form is the full-bleed chrome strip only: border,
-    // surface background and safe-area padding stay edge-to-edge.
+    // Issue #312 / #425 — the form is the full-bleed frosted chrome strip only:
+    // border, glass surface and safe-area padding stay edge-to-edge.
     const form = screen.getByRole('form', { name: en['chat.composerLabel'] })
-    expect(form).toHaveClass('border-t', 'border-border', 'bg-surface', 'px-3', 'pt-2', 'pb-safe-2')
+    expect(form).toHaveClass(
+      'border-t',
+      'border-border',
+      'bg-surface-glass',
+      'px-3',
+      'pt-2',
+      'pb-safe-2',
+    )
     expect(form).not.toHaveClass('relative', 'grid')
 
-    // The #310 2-column grid moved onto the centered reading-column
-    // wrapper inside the strip; `relative` keeps both popups anchored
-    // above the textarea's left edge.
+    // The centered reading-column wrapper is the unified rounded composer card
+    // (`relative` keeps popups anchored above its top-left edge).
     const grid = textarea().parentElement as HTMLElement
     expect(grid).toHaveClass(
       'relative',
@@ -1749,10 +1788,24 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
       'w-full',
       'max-w-3xl',
       'grid-cols-[minmax(0,1fr)_auto]',
+      'rounded-xl',
+      'border',
+      'border-border-strong',
+      'bg-bg',
+      'shadow-elevated-sm',
+      'focus-within:border-accent',
     )
 
     const input = textarea()
-    expect(input).toHaveClass('col-start-1', 'col-end-2', 'row-start-1', 'sm:col-end-3', 'min-w-0')
+    expect(input).toHaveClass(
+      'col-start-1',
+      'col-end-3',
+      'row-start-1',
+      'min-w-0',
+      'border-0',
+      'bg-transparent',
+      'outline-none',
+    )
 
     const sendButtons = screen.getAllByRole('button', { name: 'Send' })
     expect(sendButtons).toHaveLength(1)
@@ -1760,11 +1813,10 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
     expect(sendButton).toHaveClass(
       'col-start-2',
       'col-end-3',
-      'row-start-1',
+      'row-start-2',
       'shrink-0',
       'self-end',
-      'sm:row-start-2',
-      'sm:self-center',
+      'rounded-lg',
       'text-xs',
       'min-h-10',
     )
@@ -1773,9 +1825,8 @@ describe('ChatInput mobile composer resilience (issue #310)', () => {
     expect(toolbar).not.toBeNull()
     expect(toolbar).toHaveClass(
       'col-start-1',
-      'col-end-3',
+      'col-end-2',
       'row-start-2',
-      'sm:col-end-2',
       'max-sm:flex-wrap',
     )
     // Send sits as a direct grid child of the centered column wrapper,
@@ -1955,7 +2006,7 @@ describe('ChatInput voice notes (issue #391, task 2)', () => {
     expect(mic).toHaveAttribute('title', MIC_ARIA)
     expect(mic).toHaveTextContent('') // icon-only since #349
     expect(mic.querySelector('svg')).not.toBeNull()
-    expect(mic).toHaveClass('min-h-10', 'inline-flex', 'items-center') // ACTION_AREA (audit A5)
+    expect(mic).toHaveClass('min-h-10', 'inline-flex', 'items-center', 'hover:bg-bg', 'rounded-lg') // ACTION_AREA (audit A5) + quiet ghost (#425)
     expect(mic).toBeEnabled()
   })
 
@@ -1992,9 +2043,11 @@ describe('ChatInput voice notes (issue #391, task 2)', () => {
     const { controller, clip } = await startRecording(onPendingVoiceFile)
     const blobSize = clip.blob.size
 
-    // The recording bar replaces the composer: timer present, textarea gone.
+    // The recording bar replaces the composer: timer present, textarea gone, consistent card frame.
     expect(startVoiceRecordingStub).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('group', { name: en['voice.recordingTitle'] })).toBeInTheDocument()
+    const recordingBar = screen.getByRole('group', { name: en['voice.recordingTitle'] })
+    expect(recordingBar).toBeInTheDocument()
+    expect(recordingBar).toHaveClass('rounded-xl', 'border', 'border-border-strong', 'bg-bg', 'px-3', 'py-2')
     expect(screen.queryByLabelText('Write a message')).toBeNull()
     expect(screen.getByText('0:00')).toBeInTheDocument()
     expect(screen.getByText(en['voice.capNote'])).toBeInTheDocument()
@@ -2009,9 +2062,11 @@ describe('ChatInput voice notes (issue #391, task 2)', () => {
     await act(async () => {})
     expect(controller.stop).toHaveBeenCalledTimes(1)
 
-    // The preview bar: audio from a temporary object URL, duration shown.
+    // The preview bar: audio from a temporary object URL, duration shown, consistent card frame.
     expect(createObjectUrlMock).toHaveBeenCalledWith(clip.blob)
-    expect(screen.getByRole('group', { name: en['voice.previewTitle'] })).toBeInTheDocument()
+    const previewBar = screen.getByRole('group', { name: en['voice.previewTitle'] })
+    expect(previewBar).toBeInTheDocument()
+    expect(previewBar).toHaveClass('rounded-xl', 'border', 'border-border-strong', 'bg-bg', 'px-3', 'py-2')
     const audio = screen.getByLabelText(en['voice.durationAria'].replace('{duration}', '0:12'))
     expect(audio.tagName).toBe('AUDIO')
     expect(audio).toHaveAttribute('src', 'blob:voice-mock')

@@ -86,7 +86,7 @@ function ProfileSection() {
   }
 
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-2 rounded-xl border border-border bg-bg/50 p-3.5">
       <h3 className="text-sm font-semibold">{t('settings.profileHeading')}</h3>
       <form aria-label={t('settings.changeNicknameLabel')} onSubmit={submitNickname} className="flex flex-col gap-1">
         <label className="text-xs font-medium text-muted" htmlFor="settings-nickname">
@@ -150,7 +150,7 @@ function InstallAppSection() {
   const { canInstall, promptInstall } = useInstallPrompt()
   if (!canInstall) return null
   return (
-    <div className="flex flex-col items-start gap-1 border-t border-border pt-3">
+    <div className="flex flex-col items-start gap-1 rounded-xl border border-border bg-bg/50 p-3.5">
       <p className="text-xs text-muted">{t('settings.installAppHint')}</p>
       <button
         type="button"
@@ -173,96 +173,102 @@ export function AppearanceTab() {
   const setSidebarCollapsed = useUiStore((state) => state.setSidebarCollapsed)
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       {/* Audit F2 — the nickname editor leads the tab as its own section. */}
       <ProfileSection />
 
-      {/* Audit F5 — the theme pick as a segmented control (real same-name
-          radios re-styled; the write path is untouched): the settings
-          store is the single source of truth and useTheme applies the
-          choice live. */}
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium">{t('settings.themeLabel')}</legend>
-        <SegmentedControl
-          name="theme"
-          value={settings.theme}
-          onChange={(theme) => setSettings({ theme })}
-          options={THEME_OPTIONS.map((option) => ({
-            value: option.value,
-            label: t(option.labelKey),
-          }))}
-        />
-      </fieldset>
+      {/* Display & language card */}
+      <div className="flex flex-col gap-3.5 rounded-xl border border-border bg-bg/50 p-3.5">
+        {/* Audit F5 — the theme pick as a segmented control (real same-name
+            radios re-styled; the write path is untouched): the settings
+            store is the single source of truth and useTheme applies the
+            choice live. */}
+        <fieldset className="flex flex-col gap-1">
+          <legend className="text-sm font-medium">{t('settings.themeLabel')}</legend>
+          <SegmentedControl
+            name="theme"
+            value={settings.theme}
+            onChange={(theme) => setSettings({ theme })}
+            options={THEME_OPTIONS.map((option) => ({
+              value: option.value,
+              label: t(option.labelKey),
+            }))}
+          />
+        </fieldset>
 
-      {/* Audit C10 (P3, umbrella #166) — the text-size pick, now on the F5
-          segmented control like the theme group above it: the tab writes
-          the settings store only, and the live application is useTextSize's
-          `data-textsize` attribute on <html>. The segment's spacing classes
-          stay rem-exact under every step — only the `--text-*` variables
-          move. */}
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium">{t('settings.textSizeLabel')}</legend>
-        <SegmentedControl
-          name="textsize"
-          value={settings.textSize}
-          onChange={(textSize) => setSettings({ textSize })}
-          options={TEXT_SIZE_OPTIONS.map((option) => ({
-            value: option.value,
-            label: t(option.labelKey),
-          }))}
-        />
-      </fieldset>
+        {/* Audit C10 (P3, umbrella #166) — the text-size pick, now on the F5
+            segmented control like the theme group above it: the tab writes
+            the settings store only, and the live application is useTextSize's
+            `data-textsize` attribute on <html>. The segment's spacing classes
+            stay rem-exact under every step — only the `--text-*` variables
+            move. */}
+        <fieldset className="flex flex-col gap-1">
+          <legend className="text-sm font-medium">{t('settings.textSizeLabel')}</legend>
+          <SegmentedControl
+            name="textsize"
+            value={settings.textSize}
+            onChange={(textSize) => setSettings({ textSize })}
+            options={TEXT_SIZE_OPTIONS.map((option) => ({
+              value: option.value,
+              label: t(option.labelKey),
+            }))}
+          />
+        </fieldset>
 
-      {/* Audit D15 (P3, umbrella #166) — the composer Enter-key pick, now on
-          the F5 segmented control like the theme/text-size groups above:
-          the tab writes the settings store only, and ChatInput applies the
-          pick live to its very next keystroke (no reload). The two modes:
-          'send' (the untouched default — Enter sends, Shift+Enter breaks
-          the line) and 'newline' (plain Enter breaks the line for
-          Shift-less touch keyboards; Ctrl/Cmd+Enter or the Send button
-          send). The slash/mention popups keep picking on Enter in both
-          modes. */}
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium">{t('settings.composerEnterLabel')}</legend>
-        <SegmentedControl
-          name="composerenter"
-          value={settings.composerEnter}
-          onChange={(composerEnter) => setSettings({ composerEnter })}
-          options={COMPOSER_ENTER_OPTIONS.map((option) => ({
-            value: option.value,
-            label: t(option.labelKey),
-          }))}
-        />
-      </fieldset>
+        <fieldset className="flex flex-col gap-1">
+          <legend className="text-sm font-medium">{t('settings.languageLabel')}</legend>
+          {/* Audit D16 — the themed StyledSelect chrome (native semantics
+              kept, OS artwork stripped); the small-enumeration groups above
+              stay segmented radios (audit F5) on purpose — select vs radio
+              vocabulary, one of each in the tab. */}
+          <StyledSelect
+            value={settings.language}
+            // Issue #119 invariant: one helper writes the setting AND applies
+            // the locale (store-only writes would need a reload to show).
+            onChange={(event) => setLanguagePreference(event.target.value as LanguageSetting)}
+            aria-label={t('settings.languageLabel')}
+            className="text-sm"
+          >
+            {LANGUAGE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.labelKey === null ? option.label : t(option.labelKey)}
+              </option>
+            ))}
+          </StyledSelect>
+        </fieldset>
+      </div>
 
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium">{t('settings.languageLabel')}</legend>
-        {/* Audit D16 — the themed StyledSelect chrome (native semantics
-            kept, OS artwork stripped); the small-enumeration groups above
-            stay segmented radios (audit F5) on purpose — select vs radio
-            vocabulary, one of each in the tab. */}
-        <StyledSelect
-          value={settings.language}
-          // Issue #119 invariant: one helper writes the setting AND applies
-          // the locale (store-only writes would need a reload to show).
-          onChange={(event) => setLanguagePreference(event.target.value as LanguageSetting)}
-          aria-label={t('settings.languageLabel')}
-          className="text-sm"
-        >
-          {LANGUAGE_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.labelKey === null ? option.label : t(option.labelKey)}
-            </option>
-          ))}
-        </StyledSelect>
-      </fieldset>
+      {/* Composer & workspace card */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-bg/50 p-3.5">
+        {/* Audit D15 (P3, umbrella #166) — the composer Enter-key pick, now on
+            the F5 segmented control like the theme/text-size groups above:
+            the tab writes the settings store only, and ChatInput applies the
+            pick live to its very next keystroke (no reload). The two modes:
+            'send' (the untouched default — Enter sends, Shift+Enter breaks
+            the line) and 'newline' (plain Enter breaks the line for
+            Shift-less touch keyboards; Ctrl/Cmd+Enter or the Send button
+            send). The slash/mention popups keep picking on Enter in both
+            modes. */}
+        <fieldset className="flex flex-col gap-1">
+          <legend className="text-sm font-medium">{t('settings.composerEnterLabel')}</legend>
+          <SegmentedControl
+            name="composerenter"
+            value={settings.composerEnter}
+            onChange={(composerEnter) => setSettings({ composerEnter })}
+            options={COMPOSER_ENTER_OPTIONS.map((option) => ({
+              value: option.value,
+              label: t(option.labelKey),
+            }))}
+          />
+        </fieldset>
 
-      <div className="border-t border-border pt-3">
-        <Toggle
-          label={t('settings.collapseSidebarLabel')}
-          checked={sidebarCollapsed}
-          onChange={setSidebarCollapsed}
-        />
+        <div className="border-t border-border pt-2">
+          <Toggle
+            label={t('settings.collapseSidebarLabel')}
+            checked={sidebarCollapsed}
+            onChange={setSidebarCollapsed}
+          />
+        </div>
       </div>
 
       {/* Audit J3 — the install entry, last and only while installable. */}

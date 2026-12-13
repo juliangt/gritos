@@ -141,8 +141,10 @@ export function RelayPicker({ disabled = false }: { disabled?: boolean }) {
           aria-expanded={expanded}
           aria-controls={BODY_ID}
           className={
-            buttonStyle('ghost', 'w-full px-1 py-1 text-left text-sm font-medium') +
-            ' flex items-center gap-1.5'
+            buttonStyle(
+              'ghost',
+              'w-full rounded-lg px-2 py-1.5 text-left text-sm font-medium text-muted hover:text-text',
+            ) + ' flex items-center gap-2'
           }
         >
           <ChevronDownIcon
@@ -156,7 +158,10 @@ export function RelayPicker({ disabled = false }: { disabled?: boolean }) {
       </h2>
 
       {expanded && (
-        <div id={BODY_ID} className="flex flex-col gap-2">
+        <div
+          id={BODY_ID}
+          className="flex flex-col gap-3 rounded-xl border border-border bg-bg/60 p-3"
+        >
           {/* The mode pick: the fieldset names the group through its legend
               AND carries the disabled floor natively (a disabled fieldset
               disables the radio group inside it). Issue #313, task 8 — the
@@ -170,6 +175,7 @@ export function RelayPicker({ disabled = false }: { disabled?: boolean }) {
               name="onboarding-relay-mode"
               value={mode}
               onChange={pickMode}
+              className="rounded-lg"
               options={[
                 { value: 'default', label: t('onboarding.relaysModeDefault') },
                 { value: 'custom', label: t('onboarding.relaysModeCustom') },
@@ -210,7 +216,7 @@ export function RelayPicker({ disabled = false }: { disabled?: boolean }) {
                           disabled={disabled}
                           onClick={() => removeFromPanel(removeRelay(trackers, url))}
                           className={
-                            buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') +
+                            buttonStyle('ghost', 'rounded-lg px-1.5 py-1 text-muted hover:text-text') +
                             ` ${HIT_AREA}`
                           }
                         >
@@ -227,7 +233,7 @@ export function RelayPicker({ disabled = false }: { disabled?: boolean }) {
                   would EXCEED it — a selected relay stays untick-able. */}
               <fieldset className="flex flex-col gap-1">
                 <legend className="text-sm font-medium">{t('onboarding.relaysCatalogLegend')}</legend>
-                <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-md border border-border p-2">
+                <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-lg border border-border bg-surface p-2.5">
                   {DEFAULT_RELAY_URLS.map((url) => {
                     const checked = selectedKeys.has(relayIdentityKey(url))
                     return (
@@ -271,12 +277,14 @@ export function RelayPicker({ disabled = false }: { disabled?: boolean }) {
                       setDraft(event.target.value)
                       setEntryError(null)
                     }}
-                    className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-xs focus:border-accent"
+                    className="min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-2.5 py-1.5 text-xs focus:border-accent"
                   />
                   <button
                     type="submit"
                     disabled={disabled}
-                    className={buttonStyle('secondary', 'px-2 py-1 text-xs') + ` ${ACTION_AREA}`}
+                    className={
+                      buttonStyle('secondary', 'rounded-lg px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+                    }
                   >
                     {t('onboarding.relaysAddButton')}
                   </button>

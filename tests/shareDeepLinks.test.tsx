@@ -110,7 +110,7 @@ describe('deep links — chat shell (existing identity)', () => {
       expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: lobbyRoomId })
     })
     expect(fake.joinRoomFn).toHaveBeenCalledTimes(1) // lobby only
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Account and settings' })).toBeInTheDocument()
     expect(window.location.hash).toBe('')
   })
 
@@ -127,7 +127,7 @@ describe('deep links — chat shell (existing identity)', () => {
     await new Promise((resolve) => setTimeout(resolve, 25))
     expect(useAppStore.getState().activeView).toBeNull()
     expect(fake.joinRoomFn).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Account and settings' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '+ Join' })).toBeInTheDocument()
     expect(window.location.hash).toBe('')
   })

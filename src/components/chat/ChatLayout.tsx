@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Sidebar } from '../sidebar/Sidebar'
+import { PeerList } from '../sidebar/PeerList'
 import { ChatHeader } from './ChatHeader'
 import { MessageFeed } from './MessageFeed'
 import { TypingBar } from './TypingBar'
@@ -149,12 +150,12 @@ function NoRoomEmptyState() {
   }
 
   return (
-    <main className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+    <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-10 text-center">
       {/* Audit C9 — the decorative brand mark above the hint: aria-hidden
           (the hint already names the app's state), 40 px per the audit's
           32–48 px window, centered by the block's own flex column. */}
       <BrandMark size={40} />
-      <p className="max-w-sm text-sm text-muted">{t('chat.noActiveRoomHint')}</p>
+      <p className="max-w-sm text-sm leading-relaxed text-muted">{t('chat.noActiveRoomHint')}</p>
       {/* The D11 CTA row's exact vocabulary: shared variants + the ≥40 px
           ACTION_AREA hit floor (audits A5/C4), wrapping on narrow screens. */}
       <div className="flex flex-wrap items-center justify-center gap-2">
@@ -162,7 +163,7 @@ function NoRoomEmptyState() {
           type="button"
           onClick={() => setJoinOpen((open) => !open)}
           aria-expanded={joinOpen}
-          className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+          className={buttonStyle('primary', 'px-4 py-1.5 text-xs') + ` ${ACTION_AREA}`}
         >
           {t('chat.noActiveRoomJoinCta')}
         </button>
@@ -171,7 +172,9 @@ function NoRoomEmptyState() {
             key={name}
             type="button"
             onClick={() => void joinByName(name)}
-            className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+            className={
+              buttonStyle('secondary', 'rounded-full px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+            }
           >
             #{name}
           </button>
@@ -435,6 +438,9 @@ export function ChatLayout() {
   const dms = useAppStore((state) => state.dms)
   const manualDms = useAppStore((state) => state.manualDms)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // Issue #425 (task 5) — contextual right-hand Participants panel (desktop)
+  // / slide-over drawer (mobile) for the active room's peer list.
+  const [participantsOpen, setParticipantsOpen] = useState(false)
   // Issue #97 — the manual-DM wizard is layout-level state: both entry
   // points (sidebar "+ Invite", tracker-error banner shortcut) flip it
   // and the modal renders once, over everything.
@@ -791,6 +797,14 @@ export function ChatLayout() {
   useFocusTrap({ open: drawerVisible, panelRef: drawerPanelRef })
 
   const activeRoom = activeView?.kind === 'room' ? (rooms[activeView.id] ?? null) : null
+  const participantsVisible = participantsOpen && activeRoom !== null
+  const participantsDrawerVisible = isMobile && participantsVisible
+  const participantsPanelRef = useRef<HTMLDivElement>(null)
+  useFocusTrap({
+    open: participantsDrawerVisible,
+    panelRef: participantsPanelRef,
+    onEscape: () => setParticipantsOpen(false),
+  })
 
   // Issue #386 (task 3) — the convergence banner's per-room dismissal set,
   // local component state like the sibling banners' internal sets, pruned
@@ -950,19 +964,43 @@ export function ChatLayout() {
     return () => window.clearTimeout(handle)
   }, [activeRoomId, historyAskFeedbackPhase])
 
-  // Issue #343 — this drawer-close seam also rides one level deeper: Sidebar
-  // feeds the same callback to PeerList as `onViewOpened`, so the peer menu's
-  // view-opening actions (Direct message, Voice/Video call success) close the
-  // compact-shell drawer too. On the desktop persistent aside the callback is
-  // a natural no-op: it only flips `drawerOpen`, and the drawer renders only
-  // under MOBILE_QUERY (`drawerVisible`), so the aside's behavior is unchanged.
+  // Compact-shell drawer-close seam: room/DM rows and the join popover close
+  // the left sidebar drawer on mobile.
   const sidebar = (
     <Sidebar
       onRoomOpened={() => setDrawerOpen(false)}
       onOpenManualDm={() => setManualWizardOpen(true)}
       onOpenContact={() => setContactFlow({ open: true, prefill: null })}
+      onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
     />
   )
+
+  // Issue #425 (task 5) — shared Participants panel content rendered in the
+  // desktop right-hand aside or the mobile slide-over drawer.
+  const participantsContent =
+    activeRoom !== null ? (
+      <>
+        <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+            {t('chat.participantsPanelLabel')}
+          </span>
+          <button
+            type="button"
+            onClick={() => setParticipantsOpen(false)}
+            aria-label={t('chat.participantsCloseAria')}
+            title={t('chat.participantsCloseAria')}
+            className={
+              buttonStyle('ghost', 'px-1.5 py-1 text-muted hover:text-text') + ` ${HIT_AREA}`
+            }
+          >
+            <CloseIcon size={16} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <PeerList room={activeRoom} onViewOpened={() => setParticipantsOpen(false)} />
+        </div>
+      </>
+    ) : null
 
   // Issue #102 phase 3 — the history-request card policy for the ACTIVE
   // room: offered only while the feed holds no chat rows yet (system join/
@@ -1109,7 +1147,7 @@ export function ChatLayout() {
               focus/Esc contract above), and a slide-out would need a
               delayed-unmount state machine for one cosmetic frame. */}
           <div
-            className="gritos-fade-in absolute inset-0 bg-black/50"
+            className="gritos-fade-in absolute inset-0 bg-black/50 backdrop-blur-[2px]"
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
@@ -1118,8 +1156,9 @@ export function ChatLayout() {
             tabIndex={-1}
             // Audit C2 — the drawer is a floating panel like a modal, so it
             // rides the lg elevation token instead of an ad-hoc Tailwind
-            // shadow default.
-            className="gritos-drawer-in relative h-full flex flex-col shadow-elevated-lg focus:outline-none"
+            // shadow default. Solid `bg-surface` keeps the top bar (BrandMark
+            // + ✕) opaque over the blurred backdrop and header beneath it.
+            className="gritos-drawer-in relative h-full flex flex-col bg-surface shadow-elevated-lg focus:outline-none"
           >
             {/* Audit B6 — the drawer had zero close controls inside the
                 panel: only the backdrop or picking a room closed it. The ✕
@@ -1133,7 +1172,7 @@ export function ChatLayout() {
                 a natural header: the BrandMark (20 px, aria-hidden) anchors
                 the left edge while the ✕ keeps the right, so the drawer
                 reads as the app's own surface. */}
-            <div className="flex shrink-0 items-center justify-between px-2 pt-2">
+            <div className="flex shrink-0 items-center justify-between border-r border-border bg-surface px-2 pt-2">
               <BrandMark size={20} className="ml-1" />
               <button
                 type="button"
@@ -1325,6 +1364,7 @@ export function ChatLayout() {
               if (isMobile) setDrawerOpen((open) => !open)
               else toggleSidebar()
             }}
+            hideSettings={!isMobile && !sidebarCollapsed}
           />
         ) : (
           <ChatHeader
@@ -1339,6 +1379,9 @@ export function ChatLayout() {
             // hidden on DESKTOP (on mobile the ☰ opens the drawer, so the
             // B1 header rows stay untouched and the trigger never renders).
             showSwitcher={!isMobile && sidebarCollapsed}
+            hideSettings={!isMobile && !sidebarCollapsed}
+            participantsOpen={participantsVisible}
+            onToggleParticipants={() => setParticipantsOpen((open) => !open)}
           />
         )}
         {activeDm !== null ? (
@@ -1500,6 +1543,37 @@ export function ChatLayout() {
           </>
         )}
       </div>
+
+      {!isMobile && participantsVisible && (
+        <aside
+          aria-label={t('chat.participantsPanelLabel')}
+          className="flex w-64 shrink-0 flex-col border-l border-border bg-surface p-3 text-sm"
+        >
+          {participantsContent}
+        </aside>
+      )}
+
+      {participantsDrawerVisible && (
+        <div
+          className="fixed inset-0 z-30 flex justify-end pl-safe pr-safe"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('chat.participantsPanelLabel')}
+        >
+          <div
+            className="gritos-fade-in absolute inset-0 bg-black/50"
+            onClick={() => setParticipantsOpen(false)}
+            aria-hidden="true"
+          />
+          <div
+            ref={participantsPanelRef}
+            tabIndex={-1}
+            className="gritos-drawer-right-in relative flex h-full w-72 max-w-[85vw] flex-col border-l border-border bg-surface p-3 text-sm shadow-elevated-lg focus:outline-none"
+          >
+            {participantsContent}
+          </div>
+        </div>
+      )}
 
       {/* Issue #97 — one wizard instance for both entry points; Esc and the
           backdrop cancel the pending flow (engine dispose, no traces). */}

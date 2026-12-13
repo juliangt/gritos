@@ -2,32 +2,21 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
 import { useAppStore, type Peer, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
 
 /**
- * Issue #386 (task 6) — the persistent room-mode badge in the chat header.
- * Every active room states its mode at the very top of the chat area (row 1,
- * immediately after the '#name'), ALWAYS: Public / Private / Sealed — the
- * same words the join popover's segments use — with the mode's honest
- * one-line tooltip as title AND accessible name, so a silent public-branch
- * downgrade (a `#room=` link) or any same-name mode confusion is visible at
- * a glance in every session. The word derives from the room record
- * (`roomModeBadge`): the three same-name rooms are DIFFERENT store records,
- * each carrying its own memory-only mode markers, so a rerender with another
- * mode flips the badge. The derivation's defensive invariant (sealed wins
- * even if `hasPassword` were somehow true — sealed rooms have NO password
- * per issue #294) is pinned through the render too.
- *
- * Issue #396 (task 3) — the badge was reported as too small to be noticed,
- * so it is enlarged (mode glyph + semibold word, same a11y contract) and a
- * persistent one-line legend renders as the header's LAST full-width row,
- * stating the mode and its honest meaning (a status line, not a banner —
- * always visible, no dismissal). The legend derives from the SAME `mode`,
- * so the precedence rule is pinned for the pair, and the no-room branch
- * renders neither.
+ * Issue #386 (task 6) + issue #425 (task 2) — the interactive room-mode badge
+ * and anchored mode/info popover in the chat header. Every active room states
+ * its mode at the very top of the chat area (row 1, immediately after the
+ * '#name'), ALWAYS: Public / Private / Sealed — with the mode's honest one-line
+ * tooltip as title AND accessible name on the pill button. Clicking the badge
+ * opens an anchored popover showing the mode icon + label + honest legend,
+ * optional topic, and optional transport link detail, replacing the permanent
+ * full-width legend row that previously added an extra vertical row to every
+ * room header.
  */
 
 beforeEach(() => {
@@ -78,16 +67,15 @@ const PRIVATE_LEGEND =
 const SEALED_LEGEND =
   'This room is sealed: the room is findable by name, messages stay sealed under the passphrase.'
 
-describe('ChatHeader — room-mode badge (issue #386, task 6)', () => {
-  it('a public room shows the public word with its honest tooltip, in the title row', () => {
+describe('ChatHeader — room-mode badge (issue #386, task 6; interactive pill in #425)', () => {
+  it('a public room shows the public pill button with its honest tooltip, in the title row', () => {
     render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
 
-    const badge = screen.getByText('Public')
+    const badge = screen.getByRole('button', { name: PUBLIC_TITLE })
+    expect(badge).toHaveTextContent('Public')
     expect(badge).toHaveAttribute('title', PUBLIC_TITLE)
-    // The badge is real information for screen readers (never aria-hidden):
-    // the tooltip sentence IS its accessible name (role="img", the
-    // DirectModeChip/lock-marker pattern).
-    expect(screen.getByRole('img', { name: PUBLIC_TITLE })).toBe(badge)
+    expect(badge).toHaveAttribute('aria-expanded', 'false')
+    expect(badge).toHaveAttribute('aria-haspopup', 'dialog')
 
     // Placement: row 1, immediately after the '#name' h1 — a direct child of
     // the header (so on phones it rides the B1 title row), and the h1 is its
@@ -102,22 +90,22 @@ describe('ChatHeader — room-mode badge (issue #386, task 6)', () => {
     expect(title).toHaveClass('min-w-0', 'truncate')
   })
 
-  it('a password room shows the private word with its honest tooltip', () => {
+  it('a password room shows the private pill button with its honest tooltip', () => {
     render(<ChatHeader room={room({ hasPassword: true })} onToggleSidebar={vi.fn()} />)
 
-    const badge = screen.getByText('Private')
+    const badge = screen.getByRole('button', { name: PRIVATE_TITLE })
+    expect(badge).toHaveTextContent('Private')
     expect(badge).toHaveAttribute('title', PRIVATE_TITLE)
-    expect(screen.getByRole('img', { name: PRIVATE_TITLE })).toBe(badge)
     expect(screen.queryByText('Public')).not.toBeInTheDocument()
     expect(screen.queryByText('Sealed')).not.toBeInTheDocument()
   })
 
-  it('a sealed room shows the sealed word with its honest tooltip', () => {
+  it('a sealed room shows the sealed pill button with its honest tooltip', () => {
     render(<ChatHeader room={room({ sealed: true })} onToggleSidebar={vi.fn()} />)
 
-    const badge = screen.getByText('Sealed')
+    const badge = screen.getByRole('button', { name: SEALED_TITLE })
+    expect(badge).toHaveTextContent('Sealed')
     expect(badge).toHaveAttribute('title', SEALED_TITLE)
-    expect(screen.getByRole('img', { name: SEALED_TITLE })).toBe(badge)
     expect(screen.queryByText('Public')).not.toBeInTheDocument()
     expect(screen.queryByText('Private')).not.toBeInTheDocument()
   })
@@ -171,89 +159,108 @@ describe('ChatHeader — room-mode badge (issue #386, task 6)', () => {
     expect(lock.closest('h1')).toBe(screen.getByRole('heading', { level: 1 }))
   })
 
-  it('the badge is enlarged (issue #396, task 3): a mode glyph + semibold word, guards intact', () => {
+  it('the badge has a mode glyph + semibold word, pill styling, and guards intact', () => {
     render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
 
-    const badge = screen.getByText('Public')
-    // The word-only pill was reported as too small to be noticed: the badge
-    // now leads with the mode's glyph (a decorative aria-hidden svg — the
-    // accessible name stays the honest title on the span) and the word
-    // renders semibold. Still a calm pill, still untruncatable: the B1
-    // guards (the TITLE yields, never the badge) are untouched.
+    const badge = screen.getByRole('button', { name: PUBLIC_TITLE })
     expect(badge.querySelector('svg')).not.toBeNull()
-    expect(badge).toHaveClass('font-semibold')
-    expect(badge).toHaveClass('shrink-0', 'whitespace-nowrap')
-    expect(screen.getByRole('img', { name: PUBLIC_TITLE })).toBe(badge)
+    expect(badge).toHaveClass('font-semibold', 'rounded-full', 'shrink-0', 'whitespace-nowrap')
   })
 })
 
-describe('ChatHeader — room-mode legend (issue #396, task 3)', () => {
-  it('a public room renders the public legend sentence under the header', () => {
+describe('ChatHeader — interactive mode/info popover (issue #425, task 2)', () => {
+  it('does not render the mode legend permanently in the header; opens it on click in an anchored popover', () => {
     render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
 
-    const legend = screen.getByText(PUBLIC_LEGEND)
-    expect(legend).toBeInTheDocument()
-    expect(screen.queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
-    expect(screen.queryByText(SEALED_LEGEND)).not.toBeInTheDocument()
+    expect(screen.queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    const badge = screen.getByRole('button', { name: PUBLIC_TITLE })
+    fireEvent.click(badge)
+
+    expect(badge).toHaveAttribute('aria-expanded', 'true')
+    const dialog = screen.getByRole('dialog', { name: 'Public' })
+    expect(dialog).toHaveClass('gritos-popover-in', 'rounded-xl', 'border-border-strong', 'bg-surface')
+    expect(within(dialog).getByText('Public')).toBeInTheDocument()
+    expect(within(dialog).getByText(PUBLIC_LEGEND)).toBeInTheDocument()
+    expect(dialog.querySelector('svg')).not.toBeNull()
   })
 
-  it('a password room renders the private legend sentence', () => {
+  it('a password room shows the private legend sentence inside the popover', () => {
     render(<ChatHeader room={room({ hasPassword: true })} onToggleSidebar={vi.fn()} />)
 
-    expect(screen.getByText(PRIVATE_LEGEND)).toBeInTheDocument()
-    expect(screen.queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
-    expect(screen.queryByText(SEALED_LEGEND)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: PRIVATE_TITLE }))
+    const dialog = screen.getByRole('dialog', { name: 'Private' })
+    expect(within(dialog).getByText(PRIVATE_LEGEND)).toBeInTheDocument()
+    expect(within(dialog).queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(SEALED_LEGEND)).not.toBeInTheDocument()
   })
 
-  it('a sealed room renders the sealed legend sentence', () => {
+  it('a sealed room shows the sealed legend sentence inside the popover', () => {
     render(<ChatHeader room={room({ sealed: true })} onToggleSidebar={vi.fn()} />)
 
-    expect(screen.getByText(SEALED_LEGEND)).toBeInTheDocument()
-    expect(screen.queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
-    expect(screen.queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: SEALED_TITLE }))
+    const dialog = screen.getByRole('dialog', { name: 'Sealed' })
+    expect(within(dialog).getByText(SEALED_LEGEND)).toBeInTheDocument()
+    expect(within(dialog).queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
   })
 
-  it('the legend follows the roomModeBadge precedence: malformed sealed+password reads sealed, never private', () => {
-    // Same defensive invariant as the badge (issue #294: sealed rooms have
-    // NO password) — the legend derives from the SAME `mode` value, so the
-    // precedence falls out automatically and the two can never disagree.
+  it('follows roomModeBadge precedence inside the popover: malformed sealed+password reads sealed', () => {
     render(<ChatHeader room={room({ sealed: true, hasPassword: true })} onToggleSidebar={vi.fn()} />)
 
-    expect(screen.getByText(SEALED_LEGEND)).toBeInTheDocument()
-    expect(screen.queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
-    expect(screen.queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
-    expect(screen.getByText('Sealed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: SEALED_TITLE }))
+    const dialog = screen.getByRole('dialog', { name: 'Sealed' })
+    expect(within(dialog).getByText(SEALED_LEGEND)).toBeInTheDocument()
+    expect(within(dialog).queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
   })
 
-  it('the legend is a full-width header row AFTER the status group, calm status-line styling', () => {
+  it('displays the full topic and transport link detail inside the popover when present', () => {
+    render(
+      <ChatHeader
+        room={room({
+          topic: 'Release freeze on Friday',
+          linkPaths: { a: 'direct', b: 'direct', c: 'relay' },
+        })}
+        onToggleSidebar={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: PUBLIC_TITLE }))
+    const dialog = screen.getByRole('dialog', { name: 'Public' })
+    expect(within(dialog).getByText('Topic:')).toBeInTheDocument()
+    expect(within(dialog).getByText('Release freeze on Friday')).toBeInTheDocument()
+    expect(within(dialog).getByText('2 direct P2P · 1 via TURN')).toBeInTheDocument()
+  })
+
+  it('closes on Esc (returning focus to the badge) and on outside click', () => {
     render(<ChatHeader room={room()} onToggleSidebar={vi.fn()} />)
 
-    const header = screen.getByRole('banner')
-    const legend = screen.getByText(PUBLIC_LEGEND)
-    // A direct child of the header, on its own full-width flex line
-    // (`basis-full`), sharing the status group's `order-last`: with the
-    // shared order value the DOM order decides the tie, and the legend is
-    // the header's LAST child — so it renders AFTER the B1 status row on
-    // phones and after the single §10.1 row at ≥640 px.
-    expect(legend.parentElement).toBe(header)
-    expect(legend).toHaveClass('order-last', 'basis-full')
-    const statusGroup = screen.getByText('Connected · 2 people with you').closest('div')
-    expect(statusGroup).not.toBeNull()
-    const children = Array.from(header.children)
-    expect(children.indexOf(legend)).toBeGreaterThan(children.indexOf(statusGroup as Element))
+    const badge = screen.getByRole('button', { name: PUBLIC_TITLE })
+    fireEvent.click(badge)
+    expect(screen.getByRole('dialog', { name: 'Public' })).toBeInTheDocument()
 
-    // STATUS LINE, not banner: the header status' calm muted text, no
-    // dismissal control, no alert vocabulary in the styling.
-    expect(legend).toHaveClass('text-xs', 'text-muted')
-    expect(legend.className).not.toMatch(/danger|warning|success|accent/)
+    // Esc closes and returns focus to the badge trigger.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Public' })).not.toBeInTheDocument()
+    expect(badge).toHaveAttribute('aria-expanded', 'false')
+    expect(document.activeElement).toBe(badge)
+
+    // Reopen, then outside pointer-down closes.
+    fireEvent.click(badge)
+    expect(screen.getByRole('dialog', { name: 'Public' })).toBeInTheDocument()
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('dialog', { name: 'Public' })).not.toBeInTheDocument()
   })
 
-  it('with no active room the legend is gone too (the gritos h1 branch)', () => {
+  it('with no active room neither badge nor legend popover renders (the gritos h1 branch)', () => {
     render(<ChatHeader room={null} onToggleSidebar={vi.fn()} />)
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('gritos')
     expect(screen.queryByText(PUBLIC_LEGEND)).not.toBeInTheDocument()
     expect(screen.queryByText(PRIVATE_LEGEND)).not.toBeInTheDocument()
     expect(screen.queryByText(SEALED_LEGEND)).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

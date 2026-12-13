@@ -720,6 +720,11 @@ export const pt: Translations = {
   'chat.toggleSidebarAria': 'Mostrar ou ocultar a barra lateral',
   'chat.toggleSidebarTitle': 'Mostrar ou ocultar a barra lateral (Ctrl/Cmd+B)',
 
+  // Número 425 (tarefa 5) — painel/gaveta contextual de participantes.
+  'chat.participantsToggleAria': 'Participantes ({count})',
+  'chat.participantsPanelLabel': 'Participantes',
+  'chat.participantsCloseAria': 'Fechar participantes',
+
   // Auditoria E2 — o trocador compacto de salas do cabeçalho, visível só
   // com a barra lateral recolhida no desktop: o nome acessível e o tooltip
   // do gatilho (o total não lido é acrescentado ao renderizar através do
@@ -1102,6 +1107,9 @@ export const pt: Translations = {
   // sidebar — the sidebar sections (RF-02/RF-06, §10.1): room lists, the
   // peers section, the DM list and the join-by-name form.
   // -------------------------------------------------------------------------
+
+  // Botão de acesso à troca rápida no topo da barra lateral.
+  'sidebar.quickSearch': 'Busca rápida…',
 
   // Auditoria I2 — sem colchetes; prefixo «+ » e inicial maiúscula, como os
   // irmãos «+ Convite» / «+ Contato» (docs/copy-style.md, regra 3).
@@ -1632,6 +1640,10 @@ export const pt: Translations = {
   'onboarding.linkedRoomPrefix': 'Você entrará na sala',
   'onboarding.linkedRoomSuffix': 'pelo link compartilhado.',
   'onboarding.insecureContextError': 'Não foi possível criar a identidade local (contexto não seguro).',
+
+  // Issue #425, task 7 — título discreto acima da seção secundária de
+  // personalização abaixo do botão principal Entrar →.
+  'onboarding.customizeHeading': 'Personalizar',
 
   // Issue #292 — the room section of the enter form: the destination room's
   // name and its visibility — Pública (today's plain named room) or Privada

@@ -91,7 +91,7 @@ function ExternalLink(props: { href: string; label: string }) {
 function AboutSection(props: { headingKey: TranslationKey; children: ReactNode }) {
   const t = useT()
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-2 rounded-xl border border-border bg-bg/50 p-3.5">
       <h3 className="text-sm font-semibold">{t(props.headingKey)}</h3>
       {props.children}
     </section>
@@ -104,7 +104,7 @@ export function AboutTab() {
   // load) so tests pin sections with `vi.stubGlobal` fixtures.
   const buildInfo = readBuildInfo()
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       {/* 1. Philosophy: six modest claims as a definition list (lead + line). */}
       <AboutSection headingKey="about.philosophyHeading">
         <dl className="flex flex-col gap-2">

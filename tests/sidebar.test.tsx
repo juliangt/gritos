@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { SelfInfo } from '@trystero-p2p/nostr'
 import { Sidebar } from '../src/components/sidebar/Sidebar'
+import { PeerList } from '../src/components/sidebar/PeerList'
+import { RoomList } from '../src/components/sidebar/RoomList'
 import { FeedbackToast } from '../src/components/common/FeedbackToast'
 import { useToastStore } from '../src/components/common/toastStore'
 import { SettingsModal } from '../src/components/settings/SettingsModal'
@@ -93,6 +95,10 @@ function seedStore() {
   store.setRecentRooms(['antigua', 'dev'])
 }
 
+function activeLobby(): Room | null {
+  return useAppStore.getState().rooms['room-lobby'] ?? null
+}
+
 describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
   it('renders Active with unread badges, status dots and the lock placeholder', () => {
     seedStore()
@@ -129,9 +135,15 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(screen.queryByRole('region', { name: 'Recent rooms' })).not.toBeInTheDocument()
   })
 
-  it('lists the peers of the active view with latency marks and dedup suffixes (audit A8)', () => {
+  it('omits PeerList so the navigation sidebar stays focused on rooms, DMs and identity (issue #425, task 5)', () => {
     seedStore()
     render(<Sidebar />)
+    expect(screen.queryByRole('region', { name: 'Peers' })).not.toBeInTheDocument()
+  })
+
+  it('lists the peers of the active view with latency marks and dedup suffixes (audit A8)', () => {
+    seedStore()
+    render(<PeerList room={activeLobby()} />)
     const pares = screen.getByRole('region', { name: 'Peers' })
     // Audit A8 — the 🟢🟡🔴⚪ emoji scale is gone; every peer row carries a
     // shape-coded mark whose accessible name states the band AND the value.
@@ -153,7 +165,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     // One peer without a measurement: the hollow 'none' mark — its state
     // text instead of a value, never a bare colored dot.
     useAppStore.getState().updatePeer('room-lobby', 'peer-aaaa3f1', { latencyMs: null })
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
     // tabIndex={0} on the role="img" mark: keyboard focus announces
     // 'good latency · 42 ms', the same information pointer users get.
     const measured = screen.getAllByRole('img', { name: 'good latency · 42 ms' })
@@ -322,16 +334,15 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
 
   it('peer menu opens the M3 DM view: Direct message focuses the channel (RF-04)', () => {
     seedStore()
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
     // The peer button carries the latency dot in its accessible name; find
     // it by its visible text.
     fireEvent.click(screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement)
     const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
     expect(menu).toBeInTheDocument()
-    // Audit C2 — the menu floats over the sidebar (E8: portaled to body,
-    // fixed, z-10), so it carries the md elevation token and the strong
-    // border token; the old hairline sat at ≈1.15:1 against the surface it
-    // overlays.
+    // Audit C2 — the menu floats over the panel, so it carries the md
+    // elevation token and the strong border token; the old hairline sat at
+    // ≈1.15:1 against the surface it overlays.
     expect(menu).toHaveClass('shadow-elevated-md', 'border-border-strong')
     const directMessage = screen.getByRole('menuitem', { name: 'Direct message' })
     expect(directMessage).toBeEnabled()
@@ -348,7 +359,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
 
   it('peer menu closes on Escape and returns the focus to the trigger (§10.1, audit A7)', () => {
     seedStore()
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
     const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
     fireEvent.click(trigger)
     expect(screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })).toBeInTheDocument()
@@ -361,7 +372,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
 
   it('peer menu closes on a pointer-down outside the section (§10.1)', () => {
     seedStore()
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
     const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
     fireEvent.click(trigger)
     expect(screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })).toBeInTheDocument()
@@ -373,15 +384,17 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
 
   it('the open peer menu is an in-flow collapsible inside the pressed row (issue #335)', () => {
     seedStore()
-    render(<Sidebar />)
+    render(
+      <div className="overflow-y-auto">
+        <PeerList room={activeLobby()} />
+      </div>,
+    )
     const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
     fireEvent.click(trigger)
 
     const menu = screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })
-    // Issue #335 — in the compact shell the sidebar is the drawer (fixed,
-    // z-30) and the old portaled z-10 fixed surface painted underneath it:
-    // in the DOM but never visible or clickable. The panel now renders IN
-    // FLOW, inside the sidebar's `overflow-y-auto` scroll container.
+    // Issue #335 — the panel renders IN FLOW, inside its `overflow-y-auto`
+    // scroll container.
     const scrollable = screen.getByRole('region', { name: 'Peers' }).closest('.overflow-y-auto')
     expect(scrollable).not.toBeNull()
     expect(scrollable?.contains(menu)).toBe(true)
@@ -395,7 +408,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
     expect(trigger).toHaveAttribute('aria-controls', menu.id)
-    // The in-flow panel cannot go stale: scrolling the sidebar container
+    // The in-flow panel cannot go stale: scrolling the container
     // does NOT close it (the old floating-anchor contract closed here).
     fireEvent.scroll(scrollable as HTMLElement)
     expect(screen.getByRole('menu', { name: 'Actions for luna-cauta·a3f1' })).toBeInTheDocument()
@@ -409,7 +422,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     // call (issue #320, task 4), Copy fingerprint, Mute.
     const store = useAppStore.getState()
     store.updatePeer('room-lobby', 'peer-aaaa3f1', { fingerprint: 'A31F 09BC 77D2 4E5A' })
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
     const trigger = screen.getByText('luna-cauta·a3f1').closest('button') as HTMLElement
     // Audit A7 — the trigger announces the popover it owns, like the
     // account menu and the room switcher.
@@ -452,7 +465,7 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     store.updatePeer('room-lobby', 'peer-aaaa3f1', { fingerprint: 'DEAD BEEF DEAD BEEF' })
     store.ensureDmChannel('peer-aaaa3f1', 'luna-cauta', 'A31F 09BC 77D2 4E5A')
     store.setDmKeyChanged('peer-aaaa3f1', true)
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
 
     // Visible ⚠ marker on the peer entry.
     expect(screen.getByLabelText('fingerprint changed')).toBeInTheDocument()
@@ -517,7 +530,12 @@ describe('Sidebar (spec §10.1, RF-02, RF-06)', () => {
     const store = useAppStore.getState()
     store.ensureDmChannel('peer-aaaa3f1', 'luna-cauta', 'A31F 09BC 77D2 4E5A')
     store.setDmAvailable('peer-aaaa3f1', true)
-    render(<Sidebar />)
+    render(
+      <>
+        <Sidebar />
+        <PeerList room={activeLobby()} />
+      </>,
+    )
 
     // Audit A4 selected treatment: 3px accent bar on the leading edge.
     const accentBar = [
@@ -1190,7 +1208,7 @@ describe('PeerList local mute (issue #95)', () => {
 
   it('Mute mutes by canonical fingerprint and announces the local line (issue #95)', () => {
     seedMutePeer(true)
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
     openPeerMenu()
     fireEvent.click(screen.getByRole('menuitem', { name: 'Mute' }))
 
@@ -1203,7 +1221,7 @@ describe('PeerList local mute (issue #95)', () => {
   it('muting a peer with an open DM channel confirms first; cancel keeps the list (issue #95)', () => {
     seedMutePeer(true)
     useAppStore.getState().ensureDmChannel('peer-aaaa3f1', 'luna-cauta', PEER_FP)
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
     openPeerMenu()
     fireEvent.click(screen.getByRole('menuitem', { name: 'Mute' }))
 
@@ -1226,7 +1244,7 @@ describe('PeerList local mute (issue #95)', () => {
   it('a muted peer offers Unmute and announces the local unmute line (issue #95)', () => {
     seedMutePeer(true)
     expect(useSettingsStore.getState().muteFingerprint(PEER_FP, 'luna-cauta')).toBe(true)
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
     openPeerMenu()
     expect(screen.queryByRole('menuitem', { name: 'Mute' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('menuitem', { name: 'Unmute' }))
@@ -1237,7 +1255,7 @@ describe('PeerList local mute (issue #95)', () => {
 
   it('Mute stays disabled until the peer announces a fingerprint (issue #95, #149)', () => {
     seedMutePeer(false)
-    render(<Sidebar />)
+    render(<PeerList room={activeLobby()} />)
     openPeerMenu()
     expect(screen.getByRole('menuitem', { name: 'Mute' })).toBeDisabled()
     // Same gate as Copy fingerprint: without an identity there is nothing
@@ -1295,112 +1313,112 @@ describe('Peer-menu drawer-close seam (issue #343, task 1)', () => {
   })
 
   it('Direct message fires the drawer-close seam and focuses the channel', () => {
-    const onRoomOpened = vi.fn()
+    const onViewOpened = vi.fn()
     seedSeamPeer()
-    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    render(<PeerList room={activeLobby()} onViewOpened={onViewOpened} />)
     openSeamMenu()
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Direct message' }))
 
-    // The seam fired exactly once (ChatLayout closes the drawer with it) and
-    // the DM view actually opened underneath.
-    expect(onRoomOpened).toHaveBeenCalledTimes(1)
+    // The seam fired exactly once (ChatLayout closes the panel/drawer with it)
+    // and the DM view actually opened underneath.
+    expect(onViewOpened).toHaveBeenCalledTimes(1)
     expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-aaaa3f1' })
   })
 
   it('a successful voice call fires the drawer-close seam only once placeCall resolves', async () => {
-    const onRoomOpened = vi.fn()
+    const onViewOpened = vi.fn()
     seedSeamPeer()
     vi.mocked(placeCall).mockResolvedValue({ ok: true })
-    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    render(<PeerList room={activeLobby()} onViewOpened={onViewOpened} />)
     openSeamMenu()
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Voice call' }))
     // The seam lives in the SUCCESS branch only: before the placement
-    // resolves nothing has left the sidebar yet.
-    expect(onRoomOpened).not.toHaveBeenCalled()
+    // resolves nothing has left the panel yet.
+    expect(onViewOpened).not.toHaveBeenCalled()
     await act(async () => {})
 
     expect(placeCall).toHaveBeenCalledWith('peer-aaaa3f1', 'audio')
-    expect(onRoomOpened).toHaveBeenCalledTimes(1)
+    expect(onViewOpened).toHaveBeenCalledTimes(1)
     expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-aaaa3f1' })
   })
 
   it('a successful video call fires the drawer-close seam the same way', async () => {
-    const onRoomOpened = vi.fn()
+    const onViewOpened = vi.fn()
     seedSeamPeer()
     vi.mocked(placeCall).mockResolvedValue({ ok: true })
-    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    render(<PeerList room={activeLobby()} onViewOpened={onViewOpened} />)
     openSeamMenu()
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Video call' }))
     await act(async () => {})
 
     expect(placeCall).toHaveBeenCalledWith('peer-aaaa3f1', 'av')
-    expect(onRoomOpened).toHaveBeenCalledTimes(1)
+    expect(onViewOpened).toHaveBeenCalledTimes(1)
     expect(useAppStore.getState().activeView).toEqual({ kind: 'dm', peerId: 'peer-aaaa3f1' })
   })
 
   it('a refused call keeps the drawer open: the seam never fires', async () => {
-    const onRoomOpened = vi.fn()
+    const onViewOpened = vi.fn()
     seedSeamPeer()
     vi.mocked(placeCall).mockResolvedValue({ ok: false, reason: 'in-call' })
-    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    render(<PeerList room={activeLobby()} onViewOpened={onViewOpened} />)
     openSeamMenu()
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Voice call' }))
     await act(async () => {})
 
-    // A refusal keeps the user in the sidebar (the honest warning toast is
+    // A refusal keeps the user in the panel (the honest warning toast is
     // the callUi suite's seam) — no navigation, no drawer close.
-    expect(onRoomOpened).not.toHaveBeenCalled()
+    expect(onViewOpened).not.toHaveBeenCalled()
     expect(useAppStore.getState().activeView).toEqual({ kind: 'room', id: 'room-lobby' })
   })
 
-  it('Copy fingerprint never fires the seam (the user stays in the sidebar)', async () => {
-    const onRoomOpened = vi.fn()
+  it('Copy fingerprint never fires the seam (the user stays in the panel)', async () => {
+    const onViewOpened = vi.fn()
     seedSeamPeer()
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(window.navigator, 'clipboard', {
       value: { writeText },
       configurable: true,
     })
-    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    render(<PeerList room={activeLobby()} onViewOpened={onViewOpened} />)
     openSeamMenu()
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Copy fingerprint' }))
     await act(async () => {})
 
     // The copy itself ran (the clipboard stub got the spaced fingerprint);
-    // the seam did not — a non-navigating action keeps the drawer open.
+    // the seam did not — a non-navigating action keeps the panel/drawer open.
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText).toHaveBeenCalledWith(PEER_FP)
-    expect(onRoomOpened).not.toHaveBeenCalled()
+    expect(onViewOpened).not.toHaveBeenCalled()
   })
 
   it('Mute never fires the seam (the drawer stays open)', () => {
-    const onRoomOpened = vi.fn()
+    const onViewOpened = vi.fn()
     seedSeamPeer()
-    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    render(<PeerList room={activeLobby()} onViewOpened={onViewOpened} />)
     openSeamMenu()
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Mute' }))
 
     expect(useSettingsStore.getState().settings.mutedFingerprints).toHaveLength(1)
-    expect(onRoomOpened).not.toHaveBeenCalled()
+    expect(onViewOpened).not.toHaveBeenCalled()
   })
 
   it('Unmute never fires the seam (the drawer stays open)', () => {
-    const onRoomOpened = vi.fn()
+    const onViewOpened = vi.fn()
     seedSeamPeer()
     expect(useSettingsStore.getState().muteFingerprint(PEER_FP, 'luna-cauta')).toBe(true)
-    render(<Sidebar onRoomOpened={onRoomOpened} />)
+    render(<PeerList room={activeLobby()} onViewOpened={onViewOpened} />)
     openSeamMenu()
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Unmute' }))
 
     expect(useSettingsStore.getState().settings.mutedFingerprints).toEqual([])
-    expect(onRoomOpened).not.toHaveBeenCalled()
+    expect(onViewOpened).not.toHaveBeenCalled()
   })
 })
 
@@ -1588,6 +1606,16 @@ describe('Sidebar identity footer (audit E4)', () => {
     const trigger = screen.getByRole('button', { name: TRIGGER_NAME })
     const footer = trigger.closest('footer')
     expect(footer).not.toBeNull()
+    // Issue #425 (task 4) — circular monogram avatar with first grapheme + direct Settings button.
+    const avatar = footer?.querySelector('span[aria-hidden="true"]') as HTMLElement | null
+    expect(avatar).not.toBeNull()
+    expect(avatar).toHaveTextContent('z')
+    expect(avatar).toHaveClass('rounded-full', 'h-8', 'w-8')
+    expect(avatar?.style.color).toMatch(/^var\(--gritos-author-\d+\)$/)
+
+    const settingsBtn = within(footer as HTMLElement).getByRole('button', { name: 'Settings' })
+    expect(settingsBtn).toHaveClass('min-h-10', 'min-w-10', 'inline-flex')
+
     // The nickname: bold, truncated, on the footer's left (C4-adjacent E4
     // compactness — no status line, just the name).
     const nickname = within(footer as HTMLElement).getByText('zorro-bravo')
@@ -1596,6 +1624,19 @@ describe('Sidebar identity footer (audit E4)', () => {
     expect(trigger).toHaveClass('min-h-10', 'min-w-10', 'inline-flex')
     // Pinned: the footer never scrolls away with the lists.
     expect(footer).toHaveClass('shrink-0')
+  })
+
+  it('direct Settings button opens THE one settings modal in one click (issue #425, task 4)', () => {
+    seedStore()
+    seedIdentity()
+    render(<SidebarWithSharedSettings />)
+    expect(useUiStore.getState().settingsOpen).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+
+    expect(useUiStore.getState().settingsOpen).toBe(true)
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.queryByRole('menu', { name: TRIGGER_NAME })).not.toBeInTheDocument()
   })
 
   it('renders no footer without an identity (standalone renders stay unchanged)', () => {
@@ -1805,5 +1846,62 @@ describe('Anchored join popover (audit G8)', () => {
     expect(screen.queryByRole('form', { name: 'Join by name' })).not.toBeInTheDocument()
     expect(useUiStore.getState().joinPopoverName).toBeNull()
     expect(screen.getByRole('button', { name: '+ Join' })).toHaveFocus()
+  })
+})
+
+describe('Sidebar quick switcher & inline join header (issue #425, task 4)', () => {
+  it('renders a pinned Quick search button above the scroll container and invokes onOpenQuickSwitcher', () => {
+    seedStore()
+    const onOpenQuickSwitcher = vi.fn()
+    render(<Sidebar onOpenQuickSwitcher={onOpenQuickSwitcher} />)
+
+    const quickSearch = screen.getByRole('button', { name: 'Quick search…' })
+    expect(quickSearch).toHaveClass('min-h-10', 'inline-flex', 'shrink-0')
+    expect(quickSearch.querySelector('svg')).not.toBeNull()
+    const kbd = quickSearch.querySelector('kbd')
+    expect(kbd).not.toBeNull()
+    expect(kbd).toHaveAttribute('aria-hidden', 'true')
+    expect(kbd).toHaveTextContent('⌘K')
+
+    const scrollable = screen
+      .getByRole('region', { name: 'Active rooms' })
+      .closest('.overflow-y-auto')
+    expect(scrollable?.contains(quickSearch)).toBe(false)
+
+    fireEvent.click(quickSearch)
+    expect(onOpenQuickSwitcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits the Quick search button when onOpenQuickSwitcher is omitted', () => {
+    seedStore()
+    render(<Sidebar />)
+    expect(screen.queryByRole('button', { name: 'Quick search…' })).not.toBeInTheDocument()
+  })
+
+  it('places + Join inline inside the Active rooms section header and omits it when RoomList is standalone', () => {
+    seedStore()
+    render(<Sidebar />)
+
+    const activeSection = screen.getByRole('region', { name: 'Active rooms' })
+    const joinBtn = within(activeSection).getByRole('button', { name: '+ Join' })
+    const heading = within(activeSection).getByRole('heading', { level: 2, name: 'Active' })
+    expect(joinBtn.parentElement).toBe(heading.parentElement)
+    expect(joinBtn).toHaveAttribute('aria-haspopup', 'dialog')
+
+    cleanup()
+    render(
+      <RoomList
+        rooms={[]}
+        recentRooms={[]}
+        showRecents={false}
+        showSuggestions={false}
+        activeRoomId={null}
+        onOpenRoom={vi.fn()}
+        onLeaveRoom={vi.fn()}
+        onJoinByName={vi.fn()}
+        onToggleSuggestions={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '+ Join' })).not.toBeInTheDocument()
   })
 })

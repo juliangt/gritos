@@ -34,6 +34,7 @@ import { StyledSelect } from '../common/StyledSelect'
 import { FileSendDialog } from './FileSendDialog'
 import {
   CloseIcon,
+  MarkdownIcon,
   MicIcon,
   PaperclipIcon,
   PencilIcon,
@@ -1205,7 +1206,7 @@ export function ChatInput(props: {
       <form
         aria-label={t('chat.composerLabel')}
         onSubmit={handleSubmit}
-        className="border-t border-border bg-surface px-3 pt-2 pb-safe-2"
+        className="border-t border-border bg-surface-glass px-3 pt-2 pb-safe-2"
       >
         {/* Issue #388 (task 2) — the reply preview chip: the composer's
             armed reply, rendered ABOVE the input as its own row inside the
@@ -1256,7 +1257,13 @@ export function ChatInput(props: {
             </button>
           </div>
         )}
-        <div className="relative mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 sm:gap-x-3 sm:gap-y-1">
+        <div
+          className={
+            voiceState === 'idle'
+              ? 'relative mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 rounded-xl border border-border-strong bg-bg px-2.5 pt-2 pb-1.5 shadow-elevated-sm focus-within:border-accent'
+              : 'relative mx-auto w-full max-w-3xl'
+          }
+        >
           {/* Issue #391 (task 2) — all floating composer chrome and the
               composer content itself render only at rest: the recording and
               preview bars REPLACE the composer while a voice note is in
@@ -1267,7 +1274,7 @@ export function ChatInput(props: {
               id={SLASH_LISTBOX_ID}
               role="listbox"
               aria-label={t('slash.popupLabel')}
-              className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface py-1 shadow-elevated-md"
+              className="gritos-popover-in absolute bottom-full left-0 z-20 mb-1.5 max-h-64 w-full max-w-md overflow-y-auto rounded-xl border border-border-strong bg-surface py-1 shadow-elevated-md"
             >
               {slashCandidates.map((def, index) => (
                 <li
@@ -1300,7 +1307,7 @@ export function ChatInput(props: {
               id={MENTION_LISTBOX_ID}
               role="listbox"
               aria-label={t('chat.mentionPopupLabel')}
-              className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface py-1 shadow-elevated-md"
+              className="gritos-popover-in absolute bottom-full left-0 z-20 mb-1.5 max-h-64 w-full max-w-md overflow-y-auto rounded-xl border border-border-strong bg-surface py-1 shadow-elevated-md"
             >
               {mentionMatches.map((nick, index) => (
                 <li
@@ -1341,7 +1348,7 @@ export function ChatInput(props: {
               id={MARKDOWN_HELP_PANEL_ID}
               role="group"
               aria-label={t('chat.markdownHelpPanelLabel')}
-              className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full max-w-md overflow-y-auto rounded-lg border border-border-strong bg-surface p-2 shadow-elevated-md"
+              className="gritos-popover-in absolute bottom-full left-0 z-20 mb-1.5 max-h-64 w-full max-w-md overflow-y-auto rounded-xl border border-border-strong bg-surface p-2 shadow-elevated-md"
             >
               <ul className="flex flex-col gap-0.5 py-1">
                 {MARKDOWN_HELP_ROWS.map((row) => (
@@ -1519,7 +1526,7 @@ export function ChatInput(props: {
                   setHint(null)
                 }
               }}
-              className="col-start-1 col-end-2 row-start-1 min-h-10 max-h-36 compact-shell:max-h-24 w-full min-w-0 resize-none rounded-md border border-border-strong bg-bg px-3 py-2 text-sm focus:border-accent disabled:opacity-50 sm:col-end-3"
+              className="col-start-1 col-end-3 row-start-1 min-h-10 max-h-36 compact-shell:max-h-24 w-full min-w-0 resize-none border-0 bg-transparent px-1 py-1 text-sm outline-none disabled:opacity-50"
             />
           )}
           {/* Audit A5 — every control in this bar carries a ≥40 px hit area
@@ -1538,7 +1545,7 @@ export function ChatInput(props: {
               the wrap classes stay). At ≥640 px the bar is the untouched
               single row. */}
           {voiceState === 'idle' && (
-            <div className="col-start-1 col-end-3 row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted max-sm:flex-wrap sm:col-end-2 sm:gap-3">
+            <div className="col-start-1 col-end-2 row-start-2 flex min-w-0 items-center gap-1 text-xs text-muted max-sm:flex-wrap sm:gap-1.5">
               {/* Issue #346 (task 2) — the Markdown help toggle, leading the
                 helper row in the slot the always-on hint span vacated: help
                 is now opt-in, one quiet ghost control. Visible in BOTH
@@ -1547,9 +1554,9 @@ export function ChatInput(props: {
                 is blocked (reading help is passive, the board-toggle
                 precedent). aria-expanded + aria-controls name the open
                 panel; the accessible name and tooltip are the same
-                localized phrase; the visible word stays the proper noun.
-                A5 — the ACTION_AREA box keeps the ≥40 px floor around the
-                `text-xs` label; C4 — the ghost variant, like the chip ✕. */}
+                localized phrase.
+                A5 — the ACTION_AREA box keeps the ≥40 px floor; C4 — the
+                ghost variant, like the chip ✕. */}
               <button
                 ref={markdownHelpToggleRef}
                 type="button"
@@ -1559,11 +1566,11 @@ export function ChatInput(props: {
                 aria-controls={markdownHelpOpen ? MARKDOWN_HELP_PANEL_ID : undefined}
                 onClick={() => setMarkdownHelpOpen((open) => !open)}
                 className={
-                  buttonStyle('ghost', 'px-2 text-muted hover:text-text text-xs') +
+                  buttonStyle('ghost', 'rounded-lg px-2 py-1.5 text-muted hover:text-text') +
                   ` ${ACTION_AREA}`
                 }
               >
-                Markdown
+                <MarkdownIcon />
               </button>
               {/* Audit D15 — the newline-mode helper line: names the send paths
                 (Ctrl/Cmd+Enter, and the always-visible Send button) that
@@ -1597,7 +1604,8 @@ export function ChatInput(props: {
                 disabled={blocked}
                 onClick={() => setTtlPickerOpen((open) => !open)}
                 className={
-                  buttonStyle('ghost', 'px-2 py-1.5 text-muted hover:text-text') + ` ${ACTION_AREA}`
+                  buttonStyle('ghost', 'rounded-lg px-2 py-1.5 text-muted hover:text-text') +
+                  ` ${ACTION_AREA}`
                 }
               >
                 <TimerIcon />
@@ -1677,7 +1685,10 @@ export function ChatInput(props: {
                   title={t('files.attachButton')}
                   disabled={blocked}
                   onClick={() => setFileDialogOpen(true)}
-                  className={buttonStyle('secondary', 'px-2 py-1.5') + ` ${ACTION_AREA}`}
+                  className={
+                    buttonStyle('ghost', 'rounded-lg px-2 py-1.5 text-muted hover:text-text') +
+                    ` ${ACTION_AREA}`
+                  }
                 >
                   <PaperclipIcon />
                 </button>
@@ -1700,7 +1711,10 @@ export function ChatInput(props: {
                   title={t('voice.micAria')}
                   disabled={blocked}
                   onClick={startVoiceNote}
-                  className={buttonStyle('secondary', 'px-2 py-1.5') + ` ${ACTION_AREA}`}
+                  className={
+                    buttonStyle('ghost', 'rounded-lg px-2 py-1.5 text-muted hover:text-text') +
+                    ` ${ACTION_AREA}`
+                  }
                 >
                   <MicIcon />
                 </button>
@@ -1720,8 +1734,12 @@ export function ChatInput(props: {
                   aria-pressed={props.board.open}
                   onClick={props.board.onToggle}
                   className={
-                    buttonStyle(props.board.open ? 'primary' : 'secondary', 'px-2 py-1.5') +
-                    ` ${ACTION_AREA}`
+                    buttonStyle(
+                      props.board.open ? 'primary' : 'ghost',
+                      props.board.open
+                        ? 'rounded-lg px-2 py-1.5'
+                        : 'rounded-lg px-2 py-1.5 text-muted hover:text-text',
+                    ) + ` ${ACTION_AREA}`
                   }
                 >
                   <PencilIcon />
@@ -1825,7 +1843,7 @@ export function ChatInput(props: {
               className={
                 buttonStyle(
                   'primary',
-                  'col-start-2 col-end-3 row-start-1 shrink-0 self-end px-3 py-1.5 text-xs sm:row-start-2 sm:self-center',
+                  'col-start-2 col-end-3 row-start-2 shrink-0 self-end rounded-lg px-3.5 py-1.5 text-xs',
                 ) + ` ${ACTION_AREA}`
               }
             >
@@ -1844,7 +1862,7 @@ export function ChatInput(props: {
             <div
               role="group"
               aria-label={t('voice.recordingTitle')}
-              className="col-span-full flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1"
+              className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-border-strong bg-bg px-3 py-2 shadow-elevated-sm"
             >
               <span aria-live="polite" className="sr-only">
                 {voiceAnnounce}
@@ -1888,7 +1906,7 @@ export function ChatInput(props: {
               aria-label={
                 voicePreview.autoStopped ? t('voice.autoStopped') : t('voice.previewTitle')
               }
-              className="col-span-full flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1"
+              className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-border-strong bg-bg px-3 py-2 shadow-elevated-sm"
             >
               <span className="font-medium text-text">
                 {voicePreview.autoStopped ? t('voice.autoStopped') : t('voice.previewTitle')}

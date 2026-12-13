@@ -792,7 +792,7 @@ export const MessageItem = memo(function MessageItem(props: {
         <div
           role="menu"
           aria-label={t('common.messageActions')}
-          className={`absolute top-full z-10 mt-1 flex flex-col rounded-lg border border-border-strong bg-surface p-1 text-xs shadow-elevated-md ${
+          className={`gritos-popover-in absolute top-full z-10 mt-1 flex flex-col rounded-xl border border-border-strong bg-surface p-1 text-xs shadow-elevated-md ${
             own ? 'right-0' : 'left-0'
           }`}
         >
@@ -867,7 +867,7 @@ export const MessageItem = memo(function MessageItem(props: {
       title={t('common.replyAction')}
       onClick={replyToMessage}
       className={
-        buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+        buttonStyle('ghost', 'rounded-full p-1 text-muted hover:text-text') +
         ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
       }
     >
@@ -892,7 +892,7 @@ export const MessageItem = memo(function MessageItem(props: {
         // Audit D1 — hover/focus-within reveal (HOVER_REVEAL), dropped
         // on coarse pointers in favor of the ⋯ menu above.
         className={
-          buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+          buttonStyle('ghost', 'rounded-full p-1 text-muted hover:text-text') +
           ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
         }
       >
@@ -909,7 +909,7 @@ export const MessageItem = memo(function MessageItem(props: {
         title={muteAuthorAction(displayName)}
         onClick={muteAuthor}
         className={
-          buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+          buttonStyle('ghost', 'rounded-full p-1 text-muted hover:text-text') +
           ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
         }
       >
@@ -928,7 +928,7 @@ export const MessageItem = memo(function MessageItem(props: {
       title={t('common.copyMessage')}
       onClick={copyMessage}
       className={
-        buttonStyle('ghost', 'px-0.5 text-muted hover:text-text') +
+        buttonStyle('ghost', 'rounded-full p-1 text-muted hover:text-text') +
         ` ${INLINE_HIT_AREA} ${HOVER_REVEAL}`
       }
     >
@@ -964,7 +964,7 @@ export const MessageItem = memo(function MessageItem(props: {
       // cannot cross feeds). System lines carry no anchor: they are never
       // reply targets, and a rogue `replyTo` naming one simply no-ops.
       data-message-id={props.message.id}
-      className={`group relative flex flex-col ${own ? 'items-end' : 'items-start'}${
+      className={`group relative flex flex-col ${own ? 'items-end' : 'items-start pl-9'}${
         props.message.recovered === true ? ' opacity-70' : ''
       }${props.grouped ? ' -mt-0.5' : ''}`}
       onMouseEnter={() => setHovered(true)}
@@ -1119,8 +1119,8 @@ export const MessageItem = memo(function MessageItem(props: {
             classes and A5 hit area; the row root stays the `.group` hover
             scope. Issue #388 (task 2) — the Reply button leads the rail. */}
         <span
-          className={`pointer-coarse:hidden absolute top-1/2 flex -translate-y-1/2 items-center gap-1 ${
-            own ? 'right-full pr-1.5' : 'left-full pl-1.5'
+          className={`${HOVER_REVEAL} absolute top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-full border border-border bg-surface/95 px-1 py-0.5 shadow-elevated-sm backdrop-blur-sm ${
+            own ? 'right-full mr-1.5' : 'left-full ml-1.5'
           }`}
         >
           {replyButton}
@@ -1158,7 +1158,7 @@ export const MessageItem = memo(function MessageItem(props: {
         <div
           role="group"
           aria-label={t('common.reactionBar')}
-          className={`gritos-fade-in absolute top-full z-10 mt-1 flex gap-0.5 rounded-lg border border-border-strong bg-surface p-1 shadow-elevated-md ${
+          className={`gritos-popover-in absolute top-full z-10 mt-1 flex gap-0.5 rounded-xl border border-border-strong bg-surface p-1 shadow-elevated-md ${
             own ? 'right-0' : 'left-0'
           }`}
         >
@@ -1210,6 +1210,18 @@ export const MessageItem = memo(function MessageItem(props: {
             )
           })}
         </div>
+      )}
+      {!own && !props.grouped && (
+        /* Issue #425 (task 6) — compact circular monogram on incoming group-start
+           rows, positioned in the row's pl-9 gutter so grouped rows align neatly
+           and the bubble stays the row's firstElementChild. */
+        <span
+          aria-hidden="true"
+          style={{ color: authorColor(props.message.authorId) }}
+          className="absolute left-0 top-0 flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full border border-border bg-surface text-xs font-semibold uppercase"
+        >
+          {Array.from(displayName.trim())[0] ?? '?'}
+        </span>
       )}
     </div>
   )

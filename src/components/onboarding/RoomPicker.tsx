@@ -148,7 +148,7 @@ function PasswordRow({
           spellCheck={false}
           value={password}
           onChange={(event) => onPasswordChange(event.target.value)}
-          className="min-w-0 flex-1 rounded-md border border-border-strong bg-bg px-2 py-1.5 text-sm focus:border-accent"
+          className="min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm focus:border-accent"
         />
         <button
           type="button"
@@ -156,7 +156,9 @@ function PasswordRow({
           aria-label={showPassword ? t('sidebar.hidePasswordAria') : t('sidebar.showPasswordAria')}
           title={showPassword ? t('sidebar.hidePasswordAria') : t('sidebar.showPasswordAria')}
           disabled={disabled}
-          className={buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`}
+          className={
+            buttonStyle('ghost', 'rounded-lg px-2 text-muted hover:text-text') + ` ${HIT_AREA}`
+          }
         >
           {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
         </button>
@@ -239,8 +241,10 @@ export function RoomPicker({
           aria-expanded={open}
           aria-controls={ROOM_BODY_ID}
           className={
-            buttonStyle('ghost', 'w-full px-1 py-1 text-left text-sm font-medium') +
-            ' flex items-center gap-1.5'
+            buttonStyle(
+              'ghost',
+              'w-full rounded-lg px-2 py-1.5 text-left text-sm font-medium text-muted hover:text-text',
+            ) + ' flex items-center gap-2'
           }
         >
           <ChevronDownIcon
@@ -258,7 +262,10 @@ export function RoomPicker({
           collapsed; the drafts survive because the parent owns them. */}
       <fieldset disabled={disabled} className="flex flex-col gap-2">
         {open && (
-          <div id={ROOM_BODY_ID} className="flex flex-col gap-2">
+          <div
+            id={ROOM_BODY_ID}
+            className="flex flex-col gap-3 rounded-xl border border-border bg-bg/60 p-3"
+          >
             {/* The name field: the visible label keeps the plain wording, the
                 aria-label carries the destination context (two room-name
                 inputs exist in the app — the sidebar join form has the other).
@@ -290,7 +297,7 @@ export function RoomPicker({
                   aria-invalid={nameInvalid}
                   aria-describedby={nameInvalid ? NAME_ERROR_ID : undefined}
                   onChange={(event) => onNameChange(event.target.value)}
-                  className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
+                  className="min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-3 py-2 text-base focus:border-accent"
                 />
                 <button
                   type="button"
@@ -299,7 +306,8 @@ export function RoomPicker({
                   aria-label={t('onboarding.roomSurpriseAria')}
                   title={t('onboarding.roomSurpriseAria')}
                   className={
-                    buttonStyle('ghost', 'px-1.5 text-muted hover:text-text') + ` ${HIT_AREA}`
+                    buttonStyle('ghost', 'rounded-lg px-2 text-muted hover:text-text') +
+                    ` ${HIT_AREA}`
                   }
                 >
                   {/* Decoration only — the accessible name states the action. */}
@@ -333,6 +341,7 @@ export function RoomPicker({
               name="onboarding-room-mode"
               value={mode}
               onChange={onModeChange}
+              className="rounded-lg"
               options={[
                 { value: 'public', label: t('onboarding.roomModePublic') },
                 { value: 'private', label: t('onboarding.roomModePrivate') },

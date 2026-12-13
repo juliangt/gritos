@@ -2,7 +2,7 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ChatHeader } from '../src/components/chat/ChatHeader'
 import { useAppStore, type Peer, type Room } from '../src/stores/useAppStore'
 import { useSettingsStore } from '../src/stores/useSettingsStore'
@@ -143,29 +143,32 @@ describe('ChatHeader — session topic line (issue #389, task 2)', () => {
     expect(screen.getByRole('img', { name: LONG_TOPIC })).toBe(value)
   })
 
-  it('the topic coexists with the #386 badge and the #396 legend, both untouched', () => {
+  it('the topic coexists with the #386 interactive badge and renders inside the info popover', () => {
     render(<ChatHeader room={room({ topic: TOPIC })} onToggleSidebar={vi.fn()} />)
 
     // The badge keeps its honest contract…
-    const badge = screen.getByText('Public')
+    const badge = screen.getByRole('button', { name: 'Anyone who knows or guesses the name can join.' })
+    expect(badge).toHaveTextContent('Public')
     expect(badge).toHaveAttribute('title', 'Anyone who knows or guesses the name can join.')
 
-    // …the legend keeps its sentence, and the topic row is the header's LAST
-    // full-width child — after the legend (DOM order breaks the shared
-    // `order-last` tie), so the visual order is title → status → legend →
-    // topic at every viewport width.
+    // …and the topic row is the header's LAST full-width child after the
+    // status group (no always-visible legend row in the header).
     const header = screen.getByRole('banner')
-    const legend = screen.getByText(
-      'This room is public: anyone who knows or guesses its name can join.',
-    )
     const topicRow = screen.getByText('Topic:').closest('p')
     expect(topicRow).not.toBeNull()
     expect(topicRow?.parentElement).toBe(header)
     expect(topicRow).toHaveClass('order-last', 'basis-full')
     const children = Array.from(header.children)
-    expect(children.indexOf(legend)).toBeGreaterThan(
+    expect(children.indexOf(topicRow as Element)).toBeGreaterThan(
       children.indexOf(screen.getByText('Connected · 2 people with you').closest('div') as Element),
     )
-    expect(children.indexOf(topicRow as Element)).toBeGreaterThan(children.indexOf(legend))
+
+    // Opening the mode/info popover displays both the legend and the full topic.
+    fireEvent.click(badge)
+    const dialog = screen.getByRole('dialog', { name: 'Public' })
+    expect(dialog).toHaveTextContent(
+      'This room is public: anyone who knows or guesses its name can join.',
+    )
+    expect(dialog).toHaveTextContent(TOPIC)
   })
 })
