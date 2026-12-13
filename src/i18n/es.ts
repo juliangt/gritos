@@ -1753,6 +1753,10 @@ export const es: Translations = {
   'onboarding.linkedRoomSuffix': 'del enlace compartido.',
   'onboarding.insecureContextError': 'No se pudo crear la identidad local (contexto no seguro).',
 
+  // Issue #425, task 7 — encabezado discreto sobre la sección secundaria de
+  // personalización debajo del botón principal Entrar →.
+  'onboarding.customizeHeading': 'Personalizar',
+
   // Issue #292 — the room section of the enter form (between the nickname
   // field and the action row): the destination room's name (arriving
   // written with the shared lobby default, redrawn as a four-word name by

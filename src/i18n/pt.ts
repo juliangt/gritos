@@ -1641,6 +1641,10 @@ export const pt: Translations = {
   'onboarding.linkedRoomSuffix': 'pelo link compartilhado.',
   'onboarding.insecureContextError': 'Não foi possível criar a identidade local (contexto não seguro).',
 
+  // Issue #425, task 7 — título discreto acima da seção secundária de
+  // personalização abaixo do botão principal Entrar →.
+  'onboarding.customizeHeading': 'Personalizar',
+
   // Issue #292 — the room section of the enter form: the destination room's
   // name and its visibility — Pública (today's plain named room) or Privada
   // (the existing §9.3/§9.4 password room). The Privada password row REUSES

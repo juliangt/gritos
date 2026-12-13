@@ -2315,6 +2315,11 @@ export const en = {
    * of load-bearing privacy strings.
    */
 
+  /** Issue #425, task 7 — quiet muted heading above the progressive-disclosure
+   * customization section (Room configuration + Relay configuration) below the
+   * primary Enter CTA inside the hero card. */
+  'onboarding.customizeHeading': 'Customize',
+
   /** Issue #313, task 6 — the collapsed disclosure's heading button: the
    * whole room configuration folds behind it by default (the relay
    * picker's APG pattern), so this toggle IS the section's visible title.

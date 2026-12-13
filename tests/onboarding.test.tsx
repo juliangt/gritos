@@ -1185,8 +1185,8 @@ describe('OnboardingScreen room section — the collapsed disclosure (issue #313
   })
 })
 
-describe('OnboardingScreen column order and form-associated Enter button (issue #313, task 13)', () => {
-  it('stacks Room configuration directly above Relay configuration with Enter → at the very bottom', () => {
+describe('OnboardingScreen column order and form-associated Enter button (issue #313, task 13 / #425, task 7)', () => {
+  it('places primary Enter → right after Nickname and tucks Room/Relay configuration into the customization section below', () => {
     render(<OnboardingScreen />)
 
     const nicknameField = input()
@@ -1195,28 +1195,45 @@ describe('OnboardingScreen column order and form-associated Enter button (issue 
     const enterButton = screen.getByRole('button', { name: en['onboarding.enterButton'] })
     const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
 
-    // Document order: Nickname → Room configuration → Relay configuration → Enter →.
-    expect(nicknameField.compareDocumentPosition(roomToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+    // Document order: Nickname → Enter → → Room configuration → Relay configuration.
+    expect(nicknameField.compareDocumentPosition(enterButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    expect(enterButton.compareDocumentPosition(roomToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     )
     expect(roomToggle.compareDocumentPosition(relayToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     )
-    expect(relayToggle.compareDocumentPosition(enterButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    )
 
     // RelayPicker stays outside the enter form (no nested-form hazard), while
-    // the bottom Enter button targets the enter form via HTML5 `form="..."`.
+    // Enter → stays associated with the enter form via HTML5 `form="..."`.
     expect(enterForm.contains(relayToggle)).toBe(false)
-    expect(enterForm.contains(enterButton)).toBe(false)
+    expect(enterForm.contains(enterButton)).toBe(true)
     expect(enterForm).toHaveAttribute('id', 'onboarding-enter-form')
     expect(enterButton).toHaveAttribute('type', 'submit')
     expect(enterButton).toHaveAttribute('form', 'onboarding-enter-form')
     expect((enterButton as HTMLButtonElement).form).toBe(enterForm)
   })
 
-  it('clicking the bottom Enter → button submits the form via form="onboarding-enter-form", creating the identity and joining #lobby', async () => {
+  it('frames the primary flow in a hero card with a live destination chip that tracks room and mode changes (issue #425, task 7)', () => {
+    render(<OnboardingScreen />)
+    const enterForm = screen.getByRole('form', { name: en['onboarding.formAria'] })
+    const heroCard = enterForm.parentElement as HTMLElement
+
+    expect(heroCard).toHaveClass('rounded-2xl', 'border', 'bg-surface', 'shadow-elevated-md')
+    expect(within(enterForm).getByText(`#lobby · ${en['onboarding.roomModePublic']}`)).toBeInTheDocument()
+    expect(within(heroCard).getByText(en['onboarding.customizeHeading'])).toBeInTheDocument()
+
+    openRoomConfig()
+    fireEvent.change(roomInput(), { target: { value: 'campfire' } })
+    fireEvent.click(sealedRadio())
+    expect(
+      within(enterForm).getByText(`#campfire · ${en['sidebar.sealedRoomLabel']}`),
+    ).toBeInTheDocument()
+  })
+
+  it('clicking Enter → submits the form via form="onboarding-enter-form", creating the identity and joining #lobby', async () => {
     render(<OnboardingScreen />)
     fireEvent.change(input(), { target: { value: 'zorro-bravo' } })
 
