@@ -189,7 +189,7 @@ export const ABOUT_CATALOG: LibraryEntry[] = [
   },
   {
     name: 'vite',
-    version: '8.4.1',
+    version: '8.4.2',
     scope: 'build',
     license: 'MIT',
     copyright: 'Copyright (c) 2019-present, VoidZero Inc. and Vite contributors',
@@ -303,7 +303,7 @@ export const ABOUT_CATALOG: LibraryEntry[] = [
   },
   {
     name: 'typescript-eslint',
-    version: '8.74.0',
+    version: '8.75.0',
     scope: 'build',
     license: 'MIT',
     copyright: 'Copyright (c) 2019 typescript-eslint and other contributors',
