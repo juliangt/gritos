@@ -2,7 +2,7 @@
 import './dom-setup'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ChatLayout } from '../src/components/chat/ChatLayout'
 import * as manager from '../src/lib/p2p/roomManager'
 import { TTL_SELECT_LABEL } from '../src/components/settings/messages'
@@ -349,9 +349,11 @@ describe('DM view (RF-04)', () => {
     useAppStore.getState().setActiveView({ kind: 'room', id: 'room-lobby' })
     render(<ChatLayout />)
 
-    // The peer entry and the sidebar DM channel share the nickname; the
-    // Pares section renders first in the sidebar DOM.
-    fireEvent.click(screen.getAllByText('zorro-bravo')[0]?.closest('button') as HTMLElement)
+    // Open the contextual Participants panel from the header toggle, then act
+    // on the peer row inside the Peers region (DM list shares the nickname).
+    fireEvent.click(screen.getByRole('button', { name: /participants/i }))
+    const peersRegion = screen.getByRole('region', { name: 'Peers' })
+    fireEvent.click(within(peersRegion).getByText('zorro-bravo').closest('button') as HTMLElement)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Direct message' }))
 
     expect(openDm).toHaveBeenCalledWith('peer-9')
