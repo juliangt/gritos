@@ -150,12 +150,12 @@ function NoRoomEmptyState() {
   }
 
   return (
-    <main className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+    <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-10 text-center">
       {/* Audit C9 — the decorative brand mark above the hint: aria-hidden
           (the hint already names the app's state), 40 px per the audit's
           32–48 px window, centered by the block's own flex column. */}
       <BrandMark size={40} />
-      <p className="max-w-sm text-sm text-muted">{t('chat.noActiveRoomHint')}</p>
+      <p className="max-w-sm text-sm leading-relaxed text-muted">{t('chat.noActiveRoomHint')}</p>
       {/* The D11 CTA row's exact vocabulary: shared variants + the ≥40 px
           ACTION_AREA hit floor (audits A5/C4), wrapping on narrow screens. */}
       <div className="flex flex-wrap items-center justify-center gap-2">
@@ -163,7 +163,7 @@ function NoRoomEmptyState() {
           type="button"
           onClick={() => setJoinOpen((open) => !open)}
           aria-expanded={joinOpen}
-          className={buttonStyle('primary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+          className={buttonStyle('primary', 'px-4 py-1.5 text-xs') + ` ${ACTION_AREA}`}
         >
           {t('chat.noActiveRoomJoinCta')}
         </button>
@@ -172,7 +172,9 @@ function NoRoomEmptyState() {
             key={name}
             type="button"
             onClick={() => void joinByName(name)}
-            className={buttonStyle('secondary', 'px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`}
+            className={
+              buttonStyle('secondary', 'rounded-full px-3 py-1.5 text-xs') + ` ${ACTION_AREA}`
+            }
           >
             #{name}
           </button>

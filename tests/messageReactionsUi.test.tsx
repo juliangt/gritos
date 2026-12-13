@@ -246,6 +246,7 @@ describe('quick-pick bar', () => {
     expect(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
     const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    expect(menu).toHaveClass('rounded-xl', 'gritos-popover-in')
     expect(within(menu).getByRole('menuitem', { name: COPY_MESSAGE_LABEL })).toBeInTheDocument()
     expect(within(menu).queryByRole('menuitem', { name: REACTION_ADD_LABEL })).not.toBeInTheDocument()
   })
@@ -352,6 +353,7 @@ describe('message row actions (audit D1)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
     const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    expect(menu).toHaveClass('rounded-xl', 'gritos-popover-in')
     // Same label, same store action as the inline mute button.
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Mute @luna-cauta' }))
 
@@ -457,6 +459,7 @@ describe('copy message (audit D13)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
     const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    expect(menu).toHaveClass('rounded-xl', 'gritos-popover-in')
     fireEvent.click(within(menu).getByRole('menuitem', { name: COPY_MESSAGE_LABEL }))
 
     expect(writeText).toHaveBeenCalledWith('hola 0')
@@ -534,8 +537,8 @@ describe('reaction bar overlay (audit D3)', () => {
     // motion-guarded fade class (C6: resolves to nothing under `reduce`).
     const bar = screen.getByRole('group', { name: REACTION_BAR_LABEL })
     expect(bar).toHaveClass('shadow-elevated-md')
-    expect(bar).toHaveClass('bg-surface', 'border-border-strong')
-    expect(bar).toHaveClass('gritos-fade-in')
+    expect(bar).toHaveClass('bg-surface', 'border-border-strong', 'rounded-xl')
+    expect(bar).toHaveClass('gritos-popover-in')
     // Anchored to the action side, mirroring the row alignment like the D1
     // menu: an own row grows the bar leftward from its bubble's edge.
     expect(bar).toHaveClass('right-0')
@@ -627,7 +630,21 @@ describe('reaction UI around the bubble (issue #311)', () => {
     const opener = screen.getByRole('button', { name: REACTION_ADD_LABEL })
     const rail = opener.parentElement as HTMLElement
     expect(rail.parentElement).toBe(bubble)
-    expect(rail).toHaveClass('absolute', 'top-1/2', '-translate-y-1/2', 'left-full', 'pl-1.5')
+    expect(rail).toHaveClass(
+      'absolute',
+      'top-1/2',
+      '-translate-y-1/2',
+      'left-full',
+      'ml-1.5',
+      'rounded-full',
+      'border',
+      'border-border',
+      'bg-surface/95',
+      'shadow-elevated-sm',
+      'backdrop-blur-sm',
+      'opacity-0',
+      'group-hover:opacity-100',
+    )
     expect(rail).not.toHaveClass('right-full')
     expect(bubble).toHaveClass('px-3', 'py-2')
 
@@ -660,7 +677,7 @@ describe('reaction UI around the bubble (issue #311)', () => {
     const ownRail = screen.getByRole('button', { name: REACTION_ADD_LABEL })
       .parentElement as HTMLElement
     expect(ownRail.parentElement).toBe(ownBubble)
-    expect(ownRail).toHaveClass('right-full', 'pr-1.5')
+    expect(ownRail).toHaveClass('right-full', 'mr-1.5', 'rounded-full', 'shadow-elevated-sm')
     expect(ownRail).not.toHaveClass('left-full')
     expect(chipsRow().previousElementSibling).toBe(ownBubble)
   })
@@ -710,6 +727,7 @@ describe('reply action (issue #388, task 2)', () => {
     // Reply entry — there is no honest text to quote.
     fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
     const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    expect(menu).toHaveClass('rounded-xl', 'gritos-popover-in')
     expect(
       within(menu).queryByRole('menuitem', { name: REPLY_ACTION_LABEL }),
     ).not.toBeInTheDocument()
@@ -739,6 +757,7 @@ describe('reply action (issue #388, task 2)', () => {
     // closes the menu into the armed state, like every action entry.
     fireEvent.click(screen.getByRole('button', { name: MESSAGE_ACTIONS_LABEL }))
     const menu = screen.getByRole('menu', { name: MESSAGE_ACTIONS_LABEL })
+    expect(menu).toHaveClass('rounded-xl', 'gritos-popover-in')
     fireEvent.click(within(menu).getByRole('menuitem', { name: REPLY_ACTION_LABEL }))
     expect(useUiStore.getState().replyTarget).toEqual({
       id: 'm0',
