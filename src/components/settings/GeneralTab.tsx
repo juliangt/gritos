@@ -21,25 +21,27 @@ export function GeneralTab() {
   const setSettings = useSettingsStore((state) => state.setSettings)
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* RF-02 — join #lobby automatically when the app starts. Same
-          single-field write as before the move (issue #342 task 1). */}
-      <Toggle
-        label={t('settings.autoJoinLobbyLabel')}
-        checked={settings.autoJoinLobby}
-        onChange={(autoJoinLobby) => setSettings({ autoJoinLobby })}
-      />
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-bg/50 p-3.5">
+        {/* RF-02 — join #lobby automatically when the app starts. Same
+            single-field write as before the move (issue #342 task 1). */}
+        <Toggle
+          label={t('settings.autoJoinLobbyLabel')}
+          checked={settings.autoJoinLobby}
+          onChange={(autoJoinLobby) => setSettings({ autoJoinLobby })}
+        />
 
-      {/* Issue #321 — the floating stats HUD's settings entry (moved from
-          NetworkTab by issue #342 task 1; the label text rename is issue
-          #342 task 2). Persistence only: the flag rides the existing
-          `setSettings` path; the engine's seam is the task-4 hook. */}
-      <Toggle
-        label={t('settings.statsHudLabel')}
-        checked={settings.statsHud}
-        hint={t('settings.statsHudHint')}
-        onChange={(statsHud) => setSettings({ statsHud })}
-      />
+        {/* Issue #321 — the floating stats HUD's settings entry (moved from
+            NetworkTab by issue #342 task 1; the label text rename is issue
+            #342 task 2). Persistence only: the flag rides the existing
+            `setSettings` path; the engine's seam is the task-4 hook. */}
+        <Toggle
+          label={t('settings.statsHudLabel')}
+          checked={settings.statsHud}
+          hint={t('settings.statsHudHint')}
+          onChange={(statsHud) => setSettings({ statsHud })}
+        />
+      </div>
     </div>
   )
 }

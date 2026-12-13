@@ -508,3 +508,65 @@ export function UsersIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Settings General tab icon (issue #425, task 8): three horizontal slider
+ * tracks with circular thumb markers. Decoration only: the tab button carries
+ * the localized tab label.
+ */
+export function SlidersIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3.5 5.5h3.5M10.5 5.5h6" />
+      <circle cx="8.75" cy="5.5" r="1.75" />
+      <path d="M3.5 10h7.5M14.5 10h2" />
+      <circle cx="12.75" cy="10" r="1.75" />
+      <path d="M3.5 14.5h2M9 14.5h7.5" />
+      <circle cx="7.25" cy="14.5" r="1.75" />
+    </IconBase>
+  )
+}
+
+/**
+ * Settings Network tab icon (issue #425, task 8): three concentric Wi-Fi
+ * arcs above a center dot. Decoration only: the tab button carries the
+ * localized tab label.
+ */
+export function WifiIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M2.5 7.75a10.6 10.6 0 0 1 15 0" />
+      <path d="M4.75 10a7.4 7.4 0 0 1 10.5 0" />
+      <path d="M7.25 12.5a3.9 3.9 0 0 1 5.5 0" />
+      <path d="M10 15.25h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}
+
+/**
+ * Settings Appearance tab icon (issue #425, task 8): an artist's palette
+ * with paint dots. Decoration only: the tab button carries the localized tab
+ * label.
+ */
+export function PaletteIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 2.75a7.25 7.25 0 0 0 0 14.5c.85 0 1.5-.65 1.5-1.5 0-.4-.15-.75-.4-1.02-.23-.26-.35-.58-.35-.93 0-.83.67-1.5 1.5-1.5h1.5a3.5 3.5 0 0 0 3.5-3.5c0-3.35-3.25-6.05-7.25-6.05Z" />
+      <path d="M6.75 8.5h.01M9.25 6.25h.01M12.75 6.75h.01M14 9.5h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}
+
+/**
+ * Settings About tab icon (issue #425, task 8): circled "i" glyph.
+ * Decoration only: the tab button carries the localized tab label.
+ */
+export function InfoIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M10 9.5v4.25" />
+      <path d="M10 6.5h.01" strokeWidth={2} />
+    </IconBase>
+  )
+}

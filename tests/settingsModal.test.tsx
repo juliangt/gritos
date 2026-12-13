@@ -224,6 +224,37 @@ describe('SettingsModal shell (RF-07, RNF-05)', () => {
     // the tabpanel stays the only inner scroller of the flex-column panel.
     expect(scroller).toHaveClass('min-h-0', 'flex-1', 'overflow-y-auto')
   })
+
+  it('uses a responsive two-column rail layout with decorative tab icons (issue #425, task 8)', () => {
+    renderModal()
+
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    expect(dialog).toHaveClass('max-w-md', 'sm:max-w-2xl', 'rounded-xl', 'p-4', 'sm:p-5')
+
+    const tablist = screen.getByRole('tablist', { name: 'Settings sections' })
+    const tabpanel = screen.getByRole('tabpanel')
+    const layoutWrapper = tablist.parentElement as HTMLElement
+    expect(layoutWrapper).toBe(tabpanel.parentElement)
+    expect(layoutWrapper).toHaveClass('flex', 'min-h-0', 'flex-1', 'flex-col', 'sm:flex-row')
+    expect(tablist).toHaveClass(
+      'overflow-x-auto',
+      'sm:w-44',
+      'sm:flex-col',
+      'sm:border-r',
+      'sm:border-border',
+    )
+
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs).toHaveLength(5)
+    expect(tabs[0]).toHaveClass('rounded-lg', 'bg-fill-subtle', 'font-semibold', 'text-text')
+    expect(tabs[1]).toHaveClass('rounded-lg', 'text-muted')
+    for (const tabEl of tabs) {
+      const svg = tabEl.querySelector('svg')
+      expect(svg).toBeInTheDocument()
+      expect(svg).toHaveAttribute('aria-hidden', 'true')
+      expect(svg).toHaveAttribute('viewBox', '0 0 20 20')
+    }
+  })
 })
 
 describe('Tabs pattern — APG (audit A6)', () => {
@@ -348,6 +379,35 @@ describe('Tabs pattern — APG (audit A6)', () => {
     fireEvent.keyDown(tab('About'), { key: 'Home' })
     expect(tab('General')).toHaveFocus()
     expect(tab('General')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('ArrowDown/ArrowUp move selection AND focus together for the vertical rail, with wrap-around', () => {
+    renderModal()
+    const general = tab('General')
+    general.focus()
+
+    const down = createEvent.keyDown(general, { key: 'ArrowDown' })
+    fireEvent(general, down)
+    expect(down.defaultPrevented).toBe(true)
+    expect(tab('Network')).toHaveFocus()
+    expect(tab('Network')).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.keyDown(tab('Network'), { key: 'ArrowDown' })
+    fireEvent.keyDown(tab('Privacy'), { key: 'ArrowDown' })
+    fireEvent.keyDown(tab('Appearance'), { key: 'ArrowDown' })
+    expect(tab('About')).toHaveFocus()
+    expect(tab('About')).toHaveAttribute('aria-selected', 'true')
+
+    // Wraps from last to first on ArrowDown, and first to last on ArrowUp.
+    fireEvent.keyDown(tab('About'), { key: 'ArrowDown' })
+    expect(tab('General')).toHaveFocus()
+    expect(tab('General')).toHaveAttribute('aria-selected', 'true')
+
+    const up = createEvent.keyDown(tab('General'), { key: 'ArrowUp' })
+    fireEvent(tab('General'), up)
+    expect(up.defaultPrevented).toBe(true)
+    expect(tab('About')).toHaveFocus()
+    expect(tab('About')).toHaveAttribute('aria-selected', 'true')
   })
 
   it('the NetworkErrorBanner deep link still lands on the Network tab', () => {
