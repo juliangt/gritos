@@ -177,7 +177,7 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     )
   })
 
-  it('keeps the mobile composer Send anchored on row 1 and caps textarea growth at 96px (issue #310)', async () => {
+  it('keeps the mobile composer Send anchored at bottom-right and caps textarea growth at 96px (issue #310 / #425)', async () => {
     await renderMobileApp()
 
     // Issue #312 — the #310 grid placement resolves against the centered
@@ -193,7 +193,7 @@ describe('Responsive drawer layout (≤960 px wide or ≤500 px tall)', () => {
     const sendButton = screen.getByRole('button', { name: 'Send' })
 
     expect(textarea).toHaveClass('row-start-1', 'col-start-1', 'compact-shell:max-h-24')
-    expect(sendButton).toHaveClass('row-start-1', 'col-start-2', 'min-h-10', 'inline-flex', 'items-center')
+    expect(sendButton).toHaveClass('row-start-2', 'col-start-2', 'self-end', 'min-h-10', 'inline-flex', 'items-center')
 
     Object.defineProperty(textarea, 'scrollHeight', { value: 220, configurable: true })
     fireEvent.change(textarea, { target: { value: 'one\ntwo\nthree\nfour\nfive' } })

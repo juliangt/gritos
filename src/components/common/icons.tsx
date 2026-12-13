@@ -462,3 +462,19 @@ export function DownloadIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+/**
+ * Markdown formatting help toggle (issue #425, task 3): clean `</>`
+ * code/formatting glyph replacing the plain-text "Markdown" button in the
+ * composer toolbar. Decoration only: the toggle keeps its localized
+ * accessible name and tooltip (`chat.markdownHelpToggle`).
+ */
+export function MarkdownIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6.5 6.5 3 10l3.5 3.5" />
+      <path d="m11.25 5.25-2.5 9.5" />
+      <path d="M13.5 6.5 17 10l-3.5 3.5" />
+    </IconBase>
+  )
+}
