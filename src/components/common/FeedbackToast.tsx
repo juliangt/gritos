@@ -64,7 +64,7 @@ export function FeedbackToast() {
     <div
       role="status"
       data-kind={toast.kind}
-      className={`gritos-fade-in fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-xs shadow-elevated-sm compact-shell:top-safe-24 compact-shell:bottom-auto compact-shell:left-1/2 compact-shell:right-auto compact-shell:w-fit compact-shell:-translate-x-1/2 border-l-4 ${KIND_ACCENT_CLASSES[toast.kind]}`}
+      className={`gritos-fade-in fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border border-border bg-surface/95 px-3 py-2 text-xs shadow-elevated-sm backdrop-blur-md compact-shell:top-safe-24 compact-shell:bottom-auto compact-shell:left-1/2 compact-shell:right-auto compact-shell:w-fit compact-shell:-translate-x-1/2 border-l-4 ${KIND_ACCENT_CLASSES[toast.kind]}`}
     >
       <p className="min-w-0 flex-1 text-muted">{toast.message}</p>
       {action !== null && (

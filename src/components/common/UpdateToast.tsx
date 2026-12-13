@@ -62,7 +62,7 @@ export function UpdateToast() {
       // dismissible text, which the audit accepts; interactive controls stay
       // clear. True desktop (≥961 px wide AND ≥501 px tall) keeps the
       // bottom-right corner.
-      className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-xs shadow-elevated-sm compact-shell:top-safe-24 compact-shell:bottom-auto compact-shell:left-1/2 compact-shell:right-auto compact-shell:w-fit compact-shell:-translate-x-1/2"
+      className="gritos-fade-in fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border border-border bg-surface/95 px-3 py-2 text-xs shadow-elevated-sm backdrop-blur-md compact-shell:top-safe-24 compact-shell:bottom-auto compact-shell:left-1/2 compact-shell:right-auto compact-shell:w-fit compact-shell:-translate-x-1/2"
     >
       <p className="min-w-0 flex-1 text-muted">{t('common.updateAvailable')}</p>
       <button

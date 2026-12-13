@@ -78,9 +78,9 @@
    * in dark theme the border-strong boundary (audit A2) carries the edge
    * and the shadow adds the depth cue on top. Pinned by tests/color.test.ts.
    */
-  --gritos-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.1);
-  --gritos-shadow-md: 0 2px 4px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.12);
-  --gritos-shadow-lg: 0 4px 8px rgb(0 0 0 / 0.08), 0 12px 32px rgb(0 0 0 / 0.16);
+  --gritos-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.05), 0 2px 6px rgb(0 0 0 / 0.08);
+  --gritos-shadow-md: 0 2px 6px rgb(0 0 0 / 0.06), 0 8px 20px rgb(0 0 0 / 0.1);
+  --gritos-shadow-lg: 0 6px 12px rgb(0 0 0 / 0.08), 0 18px 40px rgb(0 0 0 / 0.16);
 
   /*
    * Author identity palette (spec §10.4, audit A1): 12 fixed entries,
@@ -140,9 +140,9 @@
 
   /* Dark shades of the elevation shadows (see :root; audit C2) — deeper
    * and stronger, since shadows read worse on dark surfaces. */
-  --gritos-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.55);
-  --gritos-shadow-md: 0 2px 4px rgb(0 0 0 / 0.5), 0 4px 12px rgb(0 0 0 / 0.65);
-  --gritos-shadow-lg: 0 4px 8px rgb(0 0 0 / 0.55), 0 16px 40px rgb(0 0 0 / 0.75);
+  --gritos-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4), 0 2px 6px rgb(0 0 0 / 0.5);
+  --gritos-shadow-md: 0 2px 6px rgb(0 0 0 / 0.45), 0 8px 20px rgb(0 0 0 / 0.6);
+  --gritos-shadow-lg: 0 6px 12px rgb(0 0 0 / 0.55), 0 20px 48px rgb(0 0 0 / 0.75);
 
   /* Dark shades of the same 12 author entries (same indexing; see :root). */
   --gritos-author-0: #db5757;
@@ -361,6 +361,12 @@ html[data-textsize='l'] {
   padding-right: env(safe-area-inset-right);
 }
 
+/* Frosted translucent surface for sticky headers and floating overlays (issue #425). */
+@utility bg-surface-glass {
+  background-color: color-mix(in oklab, var(--gritos-surface) 88%, transparent);
+  backdrop-filter: blur(12px);
+}
+
 body {
   background-color: var(--gritos-bg);
   color: var(--gritos-text);
@@ -388,6 +394,12 @@ body {
    */
   button:not(:disabled) {
     cursor: pointer;
+  }
+
+  /* Subtle, theme-aware scrollbars for scrollable feeds and panels (issue #425). */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--gritos-border-strong) 45%, transparent) transparent;
   }
 }
 
@@ -430,6 +442,30 @@ body {
 @keyframes gritos-drawer-in {
   from {
     transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+/* Popover / floating menu entrance (issue #425). Inert keyframes only —
+ * applied inside the prefers-reduced-motion guard below. */
+@keyframes gritos-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Right-side drawer entrance (issue #425). Inert keyframes only — applied
+ * inside the prefers-reduced-motion guard below. */
+@keyframes gritos-drawer-right-in {
+  from {
+    transform: translateX(100%);
   }
   to {
     transform: translateX(0);
@@ -503,6 +539,14 @@ body {
 
     .gritos-drawer-in {
       animation: gritos-drawer-in 150ms ease-out;
+    }
+
+    .gritos-popover-in {
+      animation: gritos-popover-in 120ms ease-out;
+    }
+
+    .gritos-drawer-right-in {
+      animation: gritos-drawer-right-in 150ms ease-out;
     }
 
     /* Issue #320 — the inbound-call ring dot's pulse (~1.2 s, subtle).
