@@ -243,15 +243,40 @@ export const settingsHost = {
     return coreState().getSettings()
   },
   setSettings(partial: Partial<Settings>): void {
-    // Issue #431 — the only settings write the engine performs is the
+    // Issue #431 — the only settings write the ENGINE performs is the
     // signal-swarm opt-in toggle (`setGlobalDmEnabled`); it travels as an
     // event like every other write, and the host persists it wherever its
-    // settings live.
+    // settings live. Issue #435 — the capability modules (host-side code)
+    // ride the same event path for the three feature settings the engine
+    // consumes (`dmPolicy` live; `callQuality` + the capture pair through
+    // their engine seams): one write shape, one apply path per host.
     if (Object.keys(partial).length === 1 && partial.globalDm !== undefined) {
       emitCoreEvent({ type: 'settings:global_dm', on: partial.globalDm })
       return
     }
-    throw new Error('settingsHost.setSettings only supports { globalDm } from the engine')
+    if (Object.keys(partial).length === 1 && partial.dmPolicy !== undefined) {
+      emitCoreEvent({ type: 'settings:dm_policy', policy: partial.dmPolicy })
+      return
+    }
+    if (Object.keys(partial).length === 1 && partial.callQuality !== undefined) {
+      emitCoreEvent({ type: 'settings:call_quality', pref: partial.callQuality })
+      return
+    }
+    if (
+      Object.keys(partial).length === 2 &&
+      partial.preferredCameraId !== undefined &&
+      partial.preferredMicId !== undefined
+    ) {
+      emitCoreEvent({
+        type: 'settings:preferred_devices',
+        cameraId: partial.preferredCameraId,
+        micId: partial.preferredMicId,
+      })
+      return
+    }
+    throw new Error(
+      'settingsHost.setSettings supports only { globalDm }, { dmPolicy }, { callQuality } or { preferredCameraId, preferredMicId }',
+    )
   },
   muteFingerprint(fingerprint: string, nickname: string): boolean {
     return coreState().muteFingerprint(fingerprint, nickname)
