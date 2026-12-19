@@ -81,6 +81,7 @@ import {
   type CallTransportHost,
   type UnackedEntry,
 } from './roomManager'
+import { setIdentityNicknameAnnouncer } from '../core/identityAnnounce'
 import {
   CALL_INVITE_RATE_CAP,
   CALL_Q_RATE_CAP,
@@ -1838,6 +1839,23 @@ registerSwarmNetWatchSurface({
   // swarm scope's own burst cap).
   resendOnRecovery: resendAllSignalDms,
 })
+
+// ---------------------------------------------------------------------------
+// Nickname re-announce registration (issue #432) — module-load wiring
+// ---------------------------------------------------------------------------
+
+/**
+ * Registers this engine as the signal-swarm half of the nickname
+ * re-announce (spec §12.5): the room manager's `setNickname` fires the
+ * neutral `announceIdentityNicknameChange` seam after its room broadcast,
+ * and this module's `noteIdentityNicknameChanged` sends the swarm's whoami.
+ * Previously that half rode a HOST-side store subscription (src/bootstrap);
+ * the engine-side firing serves SDK hosts that drive the engine directly,
+ * with the same single announce per change. Wiring, not disposable state —
+ * never cleared by resetSignalChannelForTests (the announcer reads the live
+ * `swarmRef`, so it no-ops honestly while the swarm is not joined).
+ */
+setIdentityNicknameAnnouncer(noteIdentityNicknameChanged)
 
 // ---------------------------------------------------------------------------
 // Public surface
