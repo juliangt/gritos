@@ -71,6 +71,15 @@ export type CoreErrorCode =
    * meaningful, `index` (the offending array position).
    */
   | 'invalid_config'
+  /**
+   * Issue #434 — a second live client was requested while one is already
+   * running (the engine is module-state-based: Trystero swarms, the net
+   * watcher and the binding registry are process-wide singletons, so one
+   * client per page is the honest contract). Params: none. The fix is
+   * `client.destroy()` on the live instance first — the guard is a
+   * guardrail, not a lock: it never blocks a creation after a teardown.
+   */
+  | 'already_initialized'
 
 /**
  * System-line codes for the local feed lines the engine produces (peer
