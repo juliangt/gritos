@@ -11,6 +11,7 @@ import {
 } from '@trystero-p2p/nostr'
 import { resolveTrysteroAppId } from './appId'
 import { runtimeGritosConfig } from '../core/config'
+import { clearEngineEphemeralStorage } from '../core/storage'
 import { announceIdentityNicknameChange } from '../core/identityAnnounce'
 import { deriveRoomId, deriveSealedRoomId, newMessageId } from '../crypto/hashes'
 import type { DmTransport } from './dmTransport'
@@ -9525,6 +9526,10 @@ export function destroy(): void {
   identityPromise = null
   // Issue #93 — no session-ephemeral material survives either.
   setEphemeralSession(null)
+  // Issue #433 — the zero-trace mode's in-memory records (the per-session
+  // TOFU pins and recent rooms the persistence facade held) die with the
+  // engine: destroy leaves NOTHING recoverable, from memory or storage.
+  clearEngineEphemeralStorage()
   // Issue #291 — direct mode is session-only module state: destroy returns
   // the relay pool to 'auto' (a reload does the same).
   setDirectMode(false)

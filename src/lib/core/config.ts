@@ -40,8 +40,8 @@
  *
  * Scope note: the full `createGritosClient()` public API is issue #434 —
  * this module deliberately stops at the engine-level seams it will wrap.
- * The `persistence` field is likewise a TYPE CONTRACT ONLY (see
- * `StorageAdapter`): its behavior is issue #433's.
+ * The `persistence` field's behavior lives in `src/lib/core/storage` (issue
+ * #433: the zero-trace ephemeral mode and the built-in adapters).
  *
  * This module is pure: no engine imports (the validation helpers it uses
  * are pure `src/lib` modules), no DOM, no React, no Zustand, no i18n.
@@ -62,11 +62,12 @@ import { isValidNickname } from '../nickname'
 
 /**
  * The storage seam the `persistence: StorageAdapter` option promises
- * (issue #432 — the CONTRACT only; its behavior is issue #433's). The shape
- * mirrors the subset of the DOM `Storage` interface the engine's persistence
- * actually uses, so `'localStorage'` is the built-in adapter and a host can
- * bring its own (session-only memory, IndexedDB-backed, a host framework's
- * storage — anything speaking these three methods).
+ * (issue #432 — the CONTRACT; issue #433 gave it behavior — see
+ * `src/lib/core/storage`). The shape mirrors the subset of the DOM `Storage`
+ * interface the engine's persistence actually uses, so `'localStorage'` is
+ * the built-in adapter and a host can bring its own (session-only memory,
+ * IndexedDB-backed, a host framework's storage — anything speaking these
+ * three methods).
  */
 export interface StorageAdapter {
   /** Returns the value stored under `key`, or null when absent. */
@@ -75,9 +76,37 @@ export interface StorageAdapter {
   setItem(key: string, value: string): void
   /** Removes `key` (a no-op when absent). */
   removeItem(key: string): void
+  /**
+   * Issue #433 — optional best-effort wipe of the records the engine may
+   * have written (the panic teardown's lever). Omitting it is valid: the
+   * engine then simply cannot wipe a host adapter's contents. The built-in
+   * adapters scope it honestly — memory drops its whole map, DOM storage
+   * only the engine's `gritos:*` namespace keys.
+   */
+  clear?(): void
 }
 
-/** The `GritosConfig.persistence` union (see `StorageAdapter`). */
+/**
+ * Issue #433 — selects where the engine's OWN persistence lives (identity
+ * records, TOFU pins, recent rooms — see `src/lib/core/storage`, the
+ * behavior side of this contract):
+ *
+ * - `'none'` (the DEFAULT) — the zero-trace ephemeral mode: every
+ *   engine-owned record stays in JS memory (`memoryStorageAdapter`), zero
+ *   `localStorage`/`sessionStorage`/IndexedDB writes for the whole engine
+ *   lifetime, the identity keypair never leaves memory, and the
+ *   IndexedDB-backed key vault is bypassed entirely. Reload/destroy/panic
+ *   discard everything.
+ * - `'localStorage'` — the SPA's documented behavior (§8.2): the same
+ *   records through the DOM `localStorage` adapter, the key vault included.
+ *   The SPA bootstrap pins this mode explicitly (see `bindGritosCore`) —
+ *   the SDK default above must not silently change what the installed app
+ *   persists.
+ * - a `StorageAdapter` — the host's own storage for the engine's records.
+ *
+ * The mode is read per operation; flipping it re-configures where the NEXT
+ * write lands (no migration between modes — see `src/lib/core/storage`).
+ */
 export type GritosPersistence = 'none' | 'localStorage' | StorageAdapter
 
 /**
@@ -124,11 +153,11 @@ export type GritosPersistence = 'none' | 'localStorage' | StorageAdapter
  *   `online`/`offline`/`visibility` transitions. Default: true. When false
  *   the watcher still records the transition for diagnostics (stats, call
  *   degradation) but executes no recovery.
- * - `persistence` — TYPE CONTRACT ONLY (issue #432): selects where the
- *   engine's persistence lives once issue #433 implements the behavior.
- *   `'localStorage'` (the default) is today's behavior; `'none'` selects
- *   the future ephemeral mode; a `StorageAdapter` brings the host's own
- *   storage.
+ * - `persistence` — selects where the engine's own persistence lives (see
+ *   `GritosPersistence` and `src/lib/core/storage`): `'none'` (the default,
+ *   issue #433's zero-trace ephemeral mode — zero browser storage writes),
+ *   `'localStorage'` (the SPA's documented §8.2 behavior, pinned by the SPA
+ *   bootstrap), or a host-supplied `StorageAdapter`.
  */
 export interface GritosConfig {
   readonly appId?: string
@@ -165,8 +194,15 @@ export const DEFAULT_MAX_ACTIVE_ROOMS = 4
 /** The net watcher's recovery decisions run by default (issue #301). */
 export const DEFAULT_AUTO_RECONNECT = true
 
-/** Default persistence target until issue #433 implements the behavior. */
-export const DEFAULT_PERSISTENCE: GritosPersistence = 'localStorage'
+/**
+ * Issue #433 — the engine's default persistence target: the zero-trace
+ * ephemeral mode. An SDK embed that does not configure `persistence` writes
+ * NOTHING to `localStorage`, `sessionStorage` or IndexedDB — the
+ * differentiator the SDK exists for. Persisting hosts (the SPA bootstrap,
+ * explicit embedders) opt in by pinning `'localStorage'` (or their own
+ * adapter) in their `configureGritosCore` statement.
+ */
+export const DEFAULT_PERSISTENCE: GritosPersistence = 'none'
 
 /** The registry's pristine value: every host-fallback field unset. */
 export const DEFAULT_GRITOS_CONFIG: ResolvedGritosConfig = {

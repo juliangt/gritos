@@ -1,4 +1,5 @@
 import { canonicalFingerprint } from './crypto/dm'
+import { engineStorage } from './core/storage'
 
 /**
  * TOFU pin store — issue #22. Persists the first-seen fingerprint per peer
@@ -18,6 +19,13 @@ import { canonicalFingerprint } from './crypto/dm'
  * Same conventions as the other `gritos:*` stores (spec §8.2): null-safe
  * (tests, private modes — never throws) and corruption-safe (invalid JSON
  * → empty map). Wiped by the panic button (RF-08).
+ *
+ * Issue #433 — the record's home is the engine's resolved persistence
+ * adapter (`src/lib/core/storage`): the SPA's `'localStorage'` mode keeps
+ * the §8.2 behavior byte-identical, and the zero-trace `'none'` mode keeps
+ * the pins strictly in JS memory — TOFU still works WITHIN the session
+ * (per-session pinning), while a reload/destroy/panic forgets every pin
+ * and no browser storage API is ever touched.
  */
 
 export const TOFU_STORAGE_KEY = 'gritos:tofu'
@@ -47,12 +55,13 @@ export function pinMatchesFingerprint(pinned: string, live: string): boolean {
 }
 
 /**
- * Reads the pins; null-safe and corruption-safe. Legacy bare-string values
- * (pre-G2 builds) normalize to `{fingerprint}` records with no mark.
+ * Reads the pins; corruption-safe. Legacy bare-string values (pre-G2
+ * builds) normalize to `{fingerprint}` records with no mark. Issue #433:
+ * the engine's resolved persistence adapter is the store — in `'none'`
+ * mode the pins live (and die) in JS memory.
  */
 export function loadTofuPins(): Record<string, TofuPin> {
-  if (typeof localStorage === 'undefined') return {}
-  const raw = localStorage.getItem(TOFU_STORAGE_KEY)
+  const raw = engineStorage().getItem(TOFU_STORAGE_KEY)
   if (raw === null) return {}
   try {
     const parsed = JSON.parse(raw) as unknown
@@ -88,13 +97,12 @@ export function loadTofuPins(): Record<string, TofuPin> {
   }
 }
 
-/** Writes the pins under `gritos:tofu`; null-safe. */
+/** Writes the pins to the resolved persistence adapter; failure-safe. */
 export function saveTofuPins(pins: Record<string, TofuPin>): void {
-  if (typeof localStorage === 'undefined') return
   try {
-    localStorage.setItem(TOFU_STORAGE_KEY, JSON.stringify(pins))
+    engineStorage().setItem(TOFU_STORAGE_KEY, JSON.stringify(pins))
   } catch {
-    // Quota/privacy-mode failures are non-fatal: TOFU degrades to
+    // Quota/host-adapter failures are non-fatal: TOFU degrades to
     // per-session pinning and the advisory warning simply cannot persist.
   }
 }
