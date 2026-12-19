@@ -4,8 +4,6 @@
  * most-recent-first, capped, only kept while `rememberRooms` is active.
  */
 
-import type { AppState } from '../stores/useAppStore'
-
 export const ROOMS_STORAGE_KEY = 'gritos:rooms'
 
 /** Ring size for the recent-rooms list (plan M2: "cap ~10"). */
@@ -40,7 +38,7 @@ export function removeRecentRoom(name: string): void {
 }
 
 /** Reads `{recent}` from localStorage; null-safe and corruption-safe. */
-export function loadRecentRooms(): AppState['recentRooms'] {
+export function loadRecentRooms(): string[] {
   if (typeof localStorage === 'undefined') return []
   const raw = localStorage.getItem(ROOMS_STORAGE_KEY)
   if (raw === null) return []

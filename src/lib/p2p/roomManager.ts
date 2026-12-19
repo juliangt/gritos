@@ -1,6 +1,5 @@
 import {
   clearUserIdentity,
-  defaultRelayUrls,
   getRelaySockets,
   joinRoom as trysteroJoinRoom,
   type JoinRoomConfig,
@@ -15,7 +14,6 @@ import { deriveRoomId, deriveSealedRoomId, newMessageId } from '../crypto/hashes
 import type { DmTransport } from './dmTransport'
 import { deriveDmSessionKey } from './dmTransport'
 import {
-  INITIAL_APP_STATE,
   useAppStore,
   type DmChannel,
   type Message,
@@ -23,7 +21,7 @@ import {
   type RoomStatus,
   type Settings,
 } from '../../stores/useAppStore'
-import { DEFAULT_SETTINGS, getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
+import { getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
 import { createEnvelope, buildPresenceCaps, PROTOCOL_VERSION } from './protocol'
 import {
   BoundedSeenIds,
@@ -175,6 +173,7 @@ import {
   type NetWatchTransition,
 } from './netWatch'
 import { t } from '../../i18n/index'
+import { coreState, emitCoreEvent } from '../core/contract'
 import { dropRecentRoom, pushRecentRoom, removeRecentRoom, saveRecentRooms } from '../recentRooms'
 import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
 import { joinSystemLine, leaveSystemLine, muteSystemLine, unmuteSystemLine } from '../feed'
@@ -389,12 +388,15 @@ import {
  */
 
 /**
- * Issue #288 — Trystero's default Nostr relay pool, re-exported as the
- * catalog seam: lib/relays.ts and the relay picker read it from here so
- * nothing else imports trystero (plan §3: this module is the app's single
- * Trystero surface).
+ * Issue #288 / #431 — Trystero's default Nostr relay pool. The catalog is
+ * DEFINED in lib/relays.ts (the pure relay module) so the relay picker and
+ * the settings UI never pull this engine into their module graph; this
+ * re-export keeps the engine's existing consumers working. The transport
+ * itself needs no literal: an empty `trackers` list already means "the
+ * library's own defaults" (buildSwarmConfig only overrides with a
+ * non-empty list).
  */
-export const DEFAULT_RELAY_URLS: readonly string[] = defaultRelayUrls
+export { DEFAULT_RELAY_URLS } from '../relays'
 
 /** RF-02 — normalized names: 1–32 chars of [a-z0-9_-]. */
 export const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
@@ -1217,34 +1219,89 @@ function resolveNetWatchNavigator(): NetWatchNavigator {
 }
 
 /**
- * Dependency-injection seam: swaps the navigator the watcher listens to so
- * tests (and only tests) drive the transitions with a fake. `null` restores
- * the real browser surface; either way the three listeners are re-attached
- * to the resolved seam (a swap never leaves a handler on the old one).
+ * Issue #431 — the watcher's window listeners now have an EXPLICIT
+ * lifecycle instead of attaching at module load: the host starts the
+ * watcher (`startNetWatch`, from the bootstrap bind) and can stop it
+ * (`stopNetWatch`, from `destroy`) with the handlers fully detached —
+ * no listener survives a stop. `setNetWatchNavigator` keeps its role as
+ * the test injection seam: it detaches whatever the current seam holds,
+ * swaps the implementation and re-attaches when the watcher is running
+ * (a swap never leaves a handler on the old seam).
  */
-export function setNetWatchNavigator(navigator: NetWatchNavigator | null): void {
-  const previous = resolveNetWatchNavigator()
+let netWatchRunning = false
+
+/** Builds the one handler per transition type the watcher funnels. */
+function makeNetWatchHandler(
+  type: 'online' | 'offline' | 'visibilitychange',
+  seam: NetWatchNavigator,
+): () => void {
+  return (): void => {
+    if (type === 'visibilitychange') {
+      // A hidden→hidden or visible→hidden flip is not a recovery moment:
+      // only the VISIBLE transition feeds the policy (R9; the policy
+      // refuses hidden-document facts as contradictory input anyway).
+      if (!seam.isDocumentVisible()) return
+      handleNetWatchTransition('visibility-visible')
+      return
+    }
+    handleNetWatchTransition(type)
+  }
+}
+
+/** Detaches the CURRENT handlers from the CURRENT seam (stop/swap helper). */
+function detachNetWatchHandlers(): void {
+  const seam = resolveNetWatchNavigator()
   for (const type of ['online', 'offline', 'visibilitychange'] as const) {
     const handler = netWatchHandlers[type]
-    if (handler !== undefined) previous.removeListener(type, handler)
+    if (handler !== undefined) seam.removeListener(type, handler)
   }
-  netWatchNavigatorImpl = navigator
-  const next = resolveNetWatchNavigator()
+}
+
+/** Attaches fresh handlers to the CURRENT seam (start/swap helper). */
+function attachNetWatchHandlers(): void {
+  const seam = resolveNetWatchNavigator()
   for (const type of ['online', 'offline', 'visibilitychange'] as const) {
-    const handler = (): void => {
-      if (type === 'visibilitychange') {
-        // A hidden→hidden or visible→hidden flip is not a recovery moment:
-        // only the VISIBLE transition feeds the policy (R9; the policy
-        // refuses hidden-document facts as contradictory input anyway).
-        if (!next.isDocumentVisible()) return
-        handleNetWatchTransition('visibility-visible')
-        return
-      }
-      handleNetWatchTransition(type)
-    }
+    const handler = makeNetWatchHandler(type, seam)
     netWatchHandlers[type] = handler
-    next.addListener(type, handler)
+    seam.addListener(type, handler)
   }
+}
+
+/**
+ * Starts the watcher: attaches the `online` / `offline` /
+ * `visibilitychange` listeners to the resolved navigator seam. Idempotent —
+ * a second start while running is a no-op (no duplicate handlers). The host
+ * bootstrap calls this once at bind; `destroy` reverses it.
+ */
+export function startNetWatch(): void {
+  if (netWatchRunning) return
+  netWatchRunning = true
+  attachNetWatchHandlers()
+}
+
+/**
+ * Stops the watcher: detaches every listener this engine attached. After a
+ * stop the watcher receives no transitions until the next `startNetWatch`.
+ */
+export function stopNetWatch(): void {
+  if (!netWatchRunning) return
+  netWatchRunning = false
+  detachNetWatchHandlers()
+}
+
+/**
+ * Dependency-injection seam: swaps the navigator the watcher listens to so
+ * tests (and only tests) drive the transitions with a fake. `null` restores
+ * the real browser surface. While the watcher is running, the listeners are
+ * re-attached to the resolved seam (a swap never leaves a handler on the
+ * old one); while stopped, only the seam is recorded — the next
+ * `startNetWatch` attaches there.
+ */
+export function setNetWatchNavigator(navigator: NetWatchNavigator | null): void {
+  const wasRunning = netWatchRunning
+  if (wasRunning) detachNetWatchHandlers()
+  netWatchNavigatorImpl = navigator
+  if (wasRunning) attachNetWatchHandlers()
 }
 
 /**
@@ -1394,12 +1451,11 @@ function handleNetWatchTransition(transition: NetWatchTransition): void {
 }
 
 /**
- * Module-load wiring (the onReact/onRecovered precedent — subscriptions are
- * wiring, never disposable state): the session-wide listeners attach once
- * through the resolved seam. `setNetWatchNavigator` re-attaches them when a
- * test swaps the seam; `resetManagerForTests` restores the real one.
+ * Issue #431 — the module-load attach is GONE: the watchers' listeners now
+ * belong to the explicit lifecycle (`startNetWatch` / `stopNetWatch`), and
+ * the host bootstrap starts them at bind. `setNetWatchNavigator` remains
+ * the test injection seam; `resetManagerForTests` restores the real one.
  */
-setNetWatchNavigator(null)
 
 /**
  * Trystero room handle of an auxiliary swarm — re-exported so the signal
@@ -1446,17 +1502,20 @@ function buildSwarmConfig(settings: Settings): JoinRoomConfig {
  * servers produced: the `iceBlocked` latch of every live room clears the
  * moment the rows change, and the user's next attempt (reconnectAll from
  * the Network tab, or any manual rejoin) re-judges with the new ICE
- * configuration. Reference comparison: `setSettings` shallow-merges, so an
- * untouched iceServers array keeps its identity and unrelated settings
- * writes never trigger this. The handshake-failure tally is NOT reset — it
- * counts what already happened, like every per-feed counter.
+ * configuration. The handshake-failure tally is NOT reset — it counts what
+ * already happened, like every per-feed counter.
+ *
+ * Issue #431 — the SETTINGS SUBSCRIPTION moved to the host (src/bootstrap
+ * subscribes to its own store): the engine exposes this idempotent seam and
+ * the host calls it when its `iceServers` rows change. The engine cannot
+ * observe the host's settings store itself — it only sees what the
+ * `CoreStateAdapter` hands it.
  */
-useSettingsStore.subscribe((state, prevState) => {
-  if (state.settings.iceServers === prevState.settings.iceServers) return
-  for (const roomId of Object.keys(useAppStore.getState().rooms)) {
-    useAppStore.getState().setRoomIceBlocked(roomId, false)
+export function noteIceServersChanged(): void {
+  for (const roomId of Object.keys(coreState().getRooms())) {
+    emitCoreEvent({ type: 'room:ice_blocked', roomId, blocked: false })
   }
-})
+}
 
 /**
  * Issue #154 — clears the persistent transport identity of the configured
@@ -8266,54 +8325,27 @@ export function setQualityPref(pref: CallQualityPref): void {
 }
 
 /**
- * Issue #320 (task 5) — the Settings ⇄ engine wiring, module-load wiring
- * like the `iceServers` subscription above (subscriptions are wiring, never
- * disposable state; the test reset re-defaults BOTH sides — the engine's
- * pref through `resetCallEngineState`, the store through its
- * `DEFAULT_SETTINGS` setState — so they can never drift apart):
- *
- * 1. BOOT READ: the persisted preference applies at module load, so a call
- *    placed before any picker touch already honors it.
- * 2. SUBSCRIPTION: a picker change mid-call re-applies INSTANTLY —
- *    `setQualityPref` recomputes the effective tier (preference clamp +
- *    nudge ceiling) for every live ladder and re-applies the tier to the
- *    media (capture constraints + sender ceiling) in the same pass, then
- *    notifies the UI. Reference comparison: `setSettings` shallow-merges,
- *    so unrelated settings writes never re-apply.
+ * Issue #320 (task 5) — the Settings ⇄ engine wiring, the #431 seam mold:
+ * the SUBSCRIPTION lives in the host (src/bootstrap subscribes to its own
+ * settings store); the engine exposes `setQualityPref` as the seam and the
+ * host drives it at boot (the persisted preference applies at bind, so a
+ * call placed before any picker touch already honors it) and on every
+ * picker change (a mid-call change re-applies INSTANTLY — see
+ * `setQualityPref`). Reference comparison on the host side: `setSettings`
+ * shallow-merges, so unrelated settings writes never re-apply.
  */
-setQualityPref(useSettingsStore.getState().settings.callQuality)
-useSettingsStore.subscribe((state, prevState) => {
-  if (state.settings.callQuality === prevState.settings.callQuality) return
-  setQualityPref(state.settings.callQuality)
-})
 
 /**
  * Issue #400 (task 1) — the preferred capture devices' Settings ⇄ engine
- * wiring, the `callQuality` wiring's mold exactly (module-load wiring, never
- * disposable state; the test reset re-defaults BOTH sides — the engine's
- * pair through `resetCallEngineState`, the store through its
- * `DEFAULT_SETTINGS` setState — so they can never drift apart):
- *
- * 1. BOOT READ: a persisted preference applies at module load, so a call
- *    placed before any picker touch already pins its device.
- * 2. SUBSCRIPTION: both fields are read together in ONE subscriber so the
- *    pair can never be half-updated, with reference comparison on each
- *    (`setSettings` shallow-merges, so unrelated settings writes never
- *    re-read) — a change to either preference re-reads the pair into the
- *    module lets above.
+ * wiring, the `callQuality` seam's mold exactly: the host reads its
+ * settings store (boot read + ONE subscriber for both fields so the pair
+ * can never be half-updated) and hands the pair to this seam. A change to
+ * either preference re-reads the pair into the module lets above.
  */
-preferredCameraId = useSettingsStore.getState().settings.preferredCameraId
-preferredMicId = useSettingsStore.getState().settings.preferredMicId
-useSettingsStore.subscribe((state, prevState) => {
-  if (
-    state.settings.preferredCameraId === prevState.settings.preferredCameraId &&
-    state.settings.preferredMicId === prevState.settings.preferredMicId
-  ) {
-    return
-  }
-  preferredCameraId = state.settings.preferredCameraId
-  preferredMicId = state.settings.preferredMicId
-})
+export function setPreferredCaptureDevices(cameraId: string | null, micId: string | null): void {
+  preferredCameraId = cameraId
+  preferredMicId = micId
+}
 
 // ---------------------------------------------------------------------------
 // Wire receive paths (the gate order tightens cost: mute → parse → cap →
@@ -9402,8 +9434,11 @@ export function resetManagerForTests(): void {
   // (a test-installed fake is detached; the registration is a test concern,
   // like the joinRoom factory above).
   setNetWatchNavigator(null)
-  useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS } })
-  useAppStore.setState({ ...INITIAL_APP_STATE })
+  // Issue #431 — the store reset is the HOST's half of the test reset: the
+  // engine asks the bound adapter to restore its stores (the SPA adapter
+  // mirrors the previous direct INITIAL_APP_STATE / DEFAULT_SETTINGS
+  // setState). The engine itself never touches the host's store modules.
+  coreState().resetStoresForTests?.()
 }
 
 // ---------------------------------------------------------------------------

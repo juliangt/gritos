@@ -113,6 +113,7 @@ import {
 } from './signalChannelConstants'
 import { useAppStore } from '../../stores/useAppStore'
 import { useSettingsStore } from '../../stores/useSettingsStore'
+import { coreState } from '../core/contract'
 import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
 
 /**
@@ -1738,29 +1739,45 @@ function applyGlobalDmSetting(): void {
 }
 
 // ---------------------------------------------------------------------------
-// Module-load wiring (the react/history precedent: subscriptions are wiring,
-// never disposable state — resetSignalChannelForTests drops state only)
+// Host-facing seams (issue #431) — the module previously wired its own
+// store subscriptions here at load; the subscriptions moved to the host
+// (src/bootstrap subscribes to its own stores). The engine exposes the
+// reactions as idempotent seams the host calls from its subscribers, and
+// the boot read as an explicit init the host calls once after binding.
 // ---------------------------------------------------------------------------
 
-useSettingsStore.subscribe((state, prev) => {
-  if (state.settings.globalDm !== prev.settings.globalDm) applyGlobalDmSetting()
-})
+/**
+ * The host's `settings.globalDm` subscriber calls this on every change of
+ * that one field: on → join the swarm, off → leave it (tearing down the
+ * swarm state).
+ */
+export function noteGlobalDmSettingChanged(): void {
+  applyGlobalDmSetting()
+}
 
-// Boot: join immediately when the persisted setting is already on.
-if (globalDmEnabled()) void joinSignalSwarm()
+/**
+ * The boot read (previously a module-load statement): joins the signal
+ * swarm immediately when the host's persisted setting is already on. The
+ * host calls this ONCE from its bind, after the state adapter is installed.
+ */
+export function initSignalChannelFromSettings(): void {
+  if (globalDmEnabled()) void joinSignalSwarm()
+}
 
-// Nickname changes re-announce presence (spec §12.5: on connect and on
-// nickname change), watched through the store the room path writes. Issue
-// #150: the `fp` field stays on the wire for older builds only (our own
-// honest value — mixed-build compat); post-#150 receivers derive it.
-useAppStore.subscribe((state, prev) => {
+/**
+ * The host's identity subscriber calls this whenever the session identity's
+ * NICKNAME changed (spec §12.5: presence re-announces on connect and on
+ * nickname change). Issue #150: the `fp` field stays on the wire for older
+ * builds only (our own honest value — mixed-build compat); post-#150
+ * receivers derive it.
+ */
+export function noteIdentityNicknameChanged(): void {
   const swarm = swarmRef
-  if (swarm === null) return
-  if (state.identity === null || prev.identity === null) return
-  if (state.identity.nickname === prev.identity.nickname) return
+  const identity = coreState().getIdentity()
+  if (swarm === null || identity === null) return
   // Issue #298 — the re-announce carries the `caps` field like every send.
-  safeSend(swarm.actions.whoami, whoamiAnnounce(state.identity.nickname, state.identity.fingerprint))
-})
+  safeSend(swarm.actions.whoami, whoamiAnnounce(identity.nickname, identity.fingerprint))
+}
 
 // Identity regeneration: re-announce the FINAL new material (identity keys +
 // fresh session-ephemeral key) to every present peer, room-path parity —
