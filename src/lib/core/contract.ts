@@ -58,6 +58,19 @@ export type CoreErrorCode =
   | 'invalid_nickname'
   /** The room's relays/trackers are unreachable (§10.3 heuristic verdict). */
   | 'relay_unreachable'
+  /**
+   * A configured relay entry failed validation (issue #432). Params:
+   * `entry` (the rejected string) and `reason` (the `RelayEntryReason`
+   * from `src/lib/validateSettings.ts`: malformed / not-allowed /
+   * legacy-tracker / duplicate / full).
+   */
+  | 'invalid_relay'
+  /**
+   * A runtime-configuration field has an invalid value or type (issue
+   * #432). Params: `field` (the rejected `GritosConfig` key) plus, where
+   * meaningful, `index` (the offending array position).
+   */
+  | 'invalid_config'
 
 /**
  * System-line codes for the local feed lines the engine produces (peer

@@ -389,6 +389,22 @@ export function normalizeIceServers(raw: unknown, keepCredentials: boolean): RTC
     .filter((server): server is RTCIceServer => server !== null)
 }
 
+/**
+ * Issue #432 — the strict single-entry ICE validation for the runtime
+ * configuration (`GritosConfig.iceServers`): rebuilds one entry through the
+ * exact rules settings rehydration applies (`normalizeIceServer` — urls as a
+ * string or string array of stun:/turn:/turns: URLs, optional string
+ * username/credential, every other key dropped), KEEPING credentials: a
+ * runtime config is process memory the host owns, not persisted storage, so
+ * the #30 credential-stripping (a storage concern) does not apply here.
+ * Returns the rebuilt entry, or null when the entry is junk — the config
+ * layer turns null into a structured `invalid_config` error instead of the
+ * silent drop rehydration performs.
+ */
+export function validateIceServerEntry(raw: unknown): RTCIceServer | null {
+  return normalizeIceServer(raw, true)
+}
+
 function normalizeMaxActiveRooms(raw: unknown, fallback: Settings): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback.maxActiveRooms
   return Math.min(MAX_ACTIVE_ROOMS, Math.max(MIN_ACTIVE_ROOMS, Math.trunc(raw)))
