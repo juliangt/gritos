@@ -10,6 +10,8 @@ import {
   setRelayConnectivity,
 } from '@trystero-p2p/nostr'
 import { resolveTrysteroAppId } from './appId'
+import { runtimeGritosConfig } from '../core/config'
+import { announceIdentityNicknameChange } from '../core/identityAnnounce'
 import { deriveRoomId, deriveSealedRoomId, newMessageId } from '../crypto/hashes'
 import type { DmTransport } from './dmTransport'
 import { deriveDmSessionKey } from './dmTransport'
@@ -1453,6 +1455,12 @@ function handleNetWatchTransition(transition: NetWatchTransition): void {
   // live call's honest degradation (offline) and its one-tick re-judge
   // (online). Engine-side wiring only — the pure policy above is untouched.
   handleCallNetWatchTransition(transition)
+  // Issue #432 — the runtime config's `autoReconnect` switch: false disables
+  // the micro-outage RECOVERY decisions (no latch, no clear, no re-judge —
+  // the host took over recovery on its own), while the diagnostics above
+  // keep observing the transitions. Re-configuring the switch and restarting
+  // the watcher restores the automatic behavior.
+  if (!runtimeGritosConfig().autoReconnect) return
   const documentVisible = resolveNetWatchNavigator().isDocumentVisible()
   const facts = gatherNetWatchFacts(documentVisible)
   const decision =
@@ -1476,12 +1484,24 @@ export type AuxiliarySwarmRoom = TrysteroRoom
 
 /**
  * §9.4 Trystero config shared by every swarm join: appId always (issue #90,
- * resolved per join so a missing variable surfaces as a join error, never a
- * broken import); custom trackers/ICE replace the defaults only when the
- * user configured them (RF-07).
+ * resolved per join so a missing value surfaces as a join error, never a
+ * broken import); custom trackers/ICE replace the defaults only when
+ * configured (RF-07).
+ *
+ * Issue #432 — every value now resolves through the RUNTIME configuration
+ * registry first (`src/lib/core/config`): the appId is the configured
+ * `GritosConfig.appId` (the SPA bootstrap injects the build-environment
+ * variable there — the engine itself never reads the build environment),
+ * and an explicitly configured relay/ICE list OVERRIDES the host settings
+ * adapter's, which keeps the SPA's settings-driven path (the bootstrap
+ * configures no relays/ICE) while giving SDK hosts their injection point.
+ * Unconfigured fields keep the exact pre-#432 fallback chain: host settings
+ * → (relays) the transport's bundled default relays (`DEFAULT_RELAY_URLS`,
+ * the library's own default when no relayConfig is passed).
  */
 function buildSwarmConfig(settings: Settings): JoinRoomConfig {
-  const config: JoinRoomConfig = { appId: resolveTrysteroAppId() }
+  const runtime = runtimeGritosConfig()
+  const config: JoinRoomConfig = { appId: resolveTrysteroAppId(runtime.appId) }
   // Issue #154 — `identity: 'none'`: the transport user identity is EPHEMERAL
   // and nothing persists it. Nothing in `src/` consumes Trystero's `userId`,
   // so the persisted mode `'local'` (issue #142) bought nothing in exchange
@@ -1497,11 +1517,13 @@ function buildSwarmConfig(settings: Settings): JoinRoomConfig {
   // the transport identity. What would bring `'local'` back: a feature that
   // consumes the stable transport `userId` (spec §12.6 records the decision).
   config.identity = 'none'
-  if (settings.trackers.length > 0) {
-    config.relayConfig = { urls: [...settings.trackers] }
+  const relays = runtime.relays ?? settings.trackers
+  if (relays.length > 0) {
+    config.relayConfig = { urls: [...relays] }
   }
-  if (settings.iceServers.length > 0) {
-    config.rtcConfig = { iceServers: settings.iceServers.map((server) => ({ ...server })) }
+  const iceServers = runtime.iceServers ?? settings.iceServers
+  if (iceServers.length > 0) {
+    config.rtcConfig = { iceServers: iceServers.map((server) => ({ ...server })) }
   }
   return config
 }
@@ -1540,7 +1562,7 @@ export function noteIceServersChanged(): void {
  */
 export async function clearTransportIdentity(): Promise<void> {
   try {
-    await clearUserIdentity(resolveTrysteroAppId())
+    await clearUserIdentity(resolveTrysteroAppId(runtimeGritosConfig().appId))
   } catch {
     // Best effort by contract (the panic path must never block on it): no
     // IndexedDB, a missing appId or a refused delete all leave nothing to
@@ -1620,8 +1642,16 @@ export function ensureSessionIdentity(nickname?: string): Promise<SessionIdentit
         appHost.setIdentity(session.identity)
         return sessionIdentity
       }
+      // Issue #432 — the explicit argument wins (the pre-#432 paths), then
+      // the runtime config's nickname (a fresh identity only — a restored
+      // persisted identity keeps its stored nickname), then the ephemeral
+      // generator. A config resolver resolving to an invalid nickname
+      // throws the structured `invalid_nickname` from here (identity
+      // creation rejects, so a join rejects with it).
       const nick =
-        nickname !== undefined && nickname.trim() !== '' ? nickname.trim() : generateEphemeralNick()
+        nickname !== undefined && nickname.trim() !== ''
+          ? nickname.trim()
+          : (resolveConfigNickname() ?? generateEphemeralNick())
       const created = await createSessionIdentity(nick)
       sessionIdentity = created
       appHost.setIdentity(created.identity)
@@ -1825,6 +1855,20 @@ function generateEphemeralNick(): string {
 }
 
 /**
+ * Issue #432 — resolves the runtime config's nickname for a FRESH identity
+ * creation: the validated resolver's output, or null when none is
+ * configured or it resolved to blank (the documented "not supplied" signal
+ * — the caller falls through to the ephemeral generator). An invalid
+ * resolution throws the structured `invalid_nickname` from the resolver.
+ */
+function resolveConfigNickname(): string | null {
+  const resolver = runtimeGritosConfig().nickname
+  if (resolver === null) return null
+  const nick = resolver()
+  return nick === '' ? null : nick
+}
+
+/**
  * Re-persists the §8.2 identity record with a new nickname, keeping the
  * keypair material untouched (M5: nickname changes survive reloads). A v1
  * (wrapped) envelope is stored verbatim (no re-wrapping, sync write); a
@@ -1854,6 +1898,15 @@ function repersistNickname(nickname: string): void {
  * applies (isValidNickname), so every path — including the debug panel —
  * produces spec-valid presence. Invalid input throws NicknameError (the
  * joinRoom/RoomNameError style) before any state or presence change.
+ *
+ * Issue #432 — the announcement is IMMEDIATE (presence re-announce on
+ * nickname change, spec §12.5): `broadcastPresence` below covers the room
+ * swarms, and `announceIdentityNicknameChange` forwards to the signal
+ * swarm's registered announcer (`noteIdentityNicknameChanged`) through the
+ * neutral seam — previously that half rode a host-side store subscription,
+ * which an SDK host driving the engine directly would not have. The SPA's
+ * bootstrap subscription was removed in favor of this engine-side firing
+ * (one announce per change, no duplicates).
  */
 export function setNickname(nickname: string): void {
   const nick = nickname.trim()
@@ -1872,6 +1925,7 @@ export function setNickname(nickname: string): void {
   appHost.setIdentity(sessionIdentity.identity)
   repersistNickname(nick)
   broadcastPresence()
+  announceIdentityNicknameChange()
 }
 
 /**
@@ -2523,8 +2577,12 @@ async function doJoinRoom(
   sealed: SealedJoinOptions | null,
 ): Promise<RoomConnection> {
   const settings = settingsHost.settings
-  if (connections.size >= settings.maxActiveRooms) {
-    throw new RoomLimitError(settings.maxActiveRooms)
+  // Issue #432 — an explicitly configured `GritosConfig.maxActiveRooms`
+  // overrides the host settings adapter's value (the SPA bootstrap
+  // configures no room cap, so the settings-driven RF-02 path is untouched).
+  const maxActiveRooms = runtimeGritosConfig().maxActiveRooms ?? settings.maxActiveRooms
+  if (connections.size >= maxActiveRooms) {
+    throw new RoomLimitError(maxActiveRooms)
   }
 
   // Issue #294 — the sealed mode derives its own swarm address
@@ -3694,8 +3752,8 @@ export function sendChat(
 
 /**
  * Dev-only diagnosability alias over the real send path: the `?debug` panel
- * (issue #32 — gated behind `import.meta.env.DEV`, so this never ships to
- * production) broadcasts through it.
+ * (issue #32 — mounted only in dev builds by the SPA layer, so production
+ * never reaches it) broadcasts through it.
  */
 export function sendTestChat(roomId: string, text: string): Envelope | null {
   return sendChat(roomId, text)

@@ -1,16 +1,21 @@
 /**
- * Issue #90 — the Trystero appId (§9.4) comes from the build environment
- * instead of a source literal: the appId is the peer-discovery namespace,
- * so each deployment (dev, forks, self-hosts) can isolate its swarm without
- * editing code. Set it in `.env` (see `.env.example`) or in the host's build
- * environment; Vite bakes `import.meta.env.VITE_TRYSTERO_APP_ID` into the
- * bundle at build time, so changing the value requires a rebuild.
+ * Issue #90 — the Trystero appId (§9.4) is the peer-discovery namespace:
+ * peers built/configured with different appIds connect to their relays
+ * normally and then never see each other, so the value must be explicit.
+ * Since issue #432 the value is a RUNTIME configuration input: the SPA
+ * bootstrap passes the build-environment variable
+ * (`VITE_TRYSTERO_APP_ID`) explicitly when it configures the engine
+ * (src/bootstrap — the only layer that reads the build environment), while
+ * SDK consumers pass `config.appId` in their runtime `GritosConfig`. The
+ * engine (this module's caller, the room manager) resolves the value from
+ * the runtime config registry per join — never from the build environment.
  *
  * A missing or blank value is a hard error, never a silent fallback: peers
- * built with different appIds cannot find each other, so a quiet default
- * would fork the swarm with no visible signal. Resolution happens per join
- * (not at module load) so a misconfigured build surfaces the failure through
- * the normal join-error path instead of a blank page.
+ * configured with different appIds cannot find each other, so a quiet
+ * default would fork the swarm with no visible signal. Resolution happens
+ * per join (not at configuration time) so a host that configures no appId
+ * surfaces the failure through the normal join-error path instead of at
+ * bind.
  */
 
 import { CoreError } from '../core/contract'
@@ -18,24 +23,20 @@ import { CoreError } from '../core/contract'
 /**
  * Issue #431 — the failure carries the STRUCTURED code (`missing_app_id`)
  * on the contract's `CoreError` base; the message stays the plain-English
- * build guidance it always was (a developer-facing configuration error,
- * not UI copy — there is no locale to resolve it into).
+ * configuration guidance (a developer-facing configuration error, not UI
+ * copy — there is no locale to resolve it into).
  */
 export class MissingAppIdError extends CoreError {
   constructor() {
     super('missing_app_id')
     this.name = 'MissingAppIdError'
     this.message =
-      'VITE_TRYSTERO_APP_ID is not defined: copy .env.example to .env (or set the variable in the build environment) and rebuild.'
+      'No Trystero appId configured: set VITE_TRYSTERO_APP_ID in .env (SPA builds — see .env.example) or pass appId in the runtime GritosConfig (SDK hosts).'
   }
 }
 
-/** The subset of `import.meta.env` this module reads (kept narrow for tests). */
-type Env = { readonly VITE_TRYSTERO_APP_ID?: string }
-
 /** §9.4 — resolve the configured Trystero appId, failing fast when absent. */
-export function resolveTrysteroAppId(env: Env = import.meta.env): string {
-  const appId = env.VITE_TRYSTERO_APP_ID
+export function resolveTrysteroAppId(appId?: string | null): string {
   if (typeof appId !== 'string' || appId.trim() === '') throw new MissingAppIdError()
   return appId.trim()
 }
