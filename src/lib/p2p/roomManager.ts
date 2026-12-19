@@ -9543,6 +9543,28 @@ export function destroy(): void {
 }
 
 /**
+ * Re-installs the engine's module-load seam→store wiring: the inbound
+ * reaction fold (issue #98), the history-gossip consent layer (issue #102)
+ * and the recovered-state append (issue #102 phase 3) — the subscriptions
+ * `destroy()` clears. The SPA never needs this (it binds once per page
+ * load, before any destroy could run); a RE-BINDABLE host does — the SDK
+ * client (issue #434) calls it at every creation so a second client after
+ * a teardown inherits the same wiring the first page load installed.
+ */
+export function installEngineInboundWiring(): void {
+  // Issue #98 phase 2 — the module-load seam→store wiring: tests only own
+  // disposable listeners (see the subscription comment at onReact).
+  onReact(applyInboundReactionToStore)
+  // Issue #102 phases 2+3 — same for the consent layer and the recovered-
+  // state append wiring: module-load wiring, not disposable listener state.
+  onHistRequest(respondToHistoryRequest)
+  onRecovered(appendRecoveredToStore)
+  // Issue #321 (task 2) — the stats engine's module-load wiring into the
+  // transfer listeners (the onReact mold).
+  installStatsFileTransferWiring()
+}
+
+/**
  * The test reset: a full `destroy()` plus the pieces only tests need —
  * the module-load wiring re-installed (tests only own disposable listeners;
  * see the subscription comment at onReact), the navigator seam restored to
@@ -9551,18 +9573,7 @@ export function destroy(): void {
  */
 export function resetManagerForTests(): void {
   destroy()
-  // Issue #98 phase 2 — re-install the module-load seam→store wiring the
-  // destroy above purged: tests only own disposable listeners (see the
-  // subscription comment at onReact).
-  onReact(applyInboundReactionToStore)
-  // Issue #102 phases 2+3 — same for the consent layer and the recovered-
-  // state append wiring: module-load wiring, not disposable listener state.
-  onHistRequest(respondToHistoryRequest)
-  onRecovered(appendRecoveredToStore)
-  // Issue #321 (task 2) — re-install the stats engine's module-load wiring
-  // into the transfer listeners the destroy above cleared (the onReact
-  // mold).
-  installStatsFileTransferWiring()
+  installEngineInboundWiring()
   // Issue #301 — the watcher's listeners return to the real navigator seam
   // (a test-installed fake is detached; the registration is a test concern,
   // like the joinRoom factory above) and the watcher restarts on it — the

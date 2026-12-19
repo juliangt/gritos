@@ -420,3 +420,15 @@ export function setCoreRelays(relays: readonly string[]): ResolvedGritosConfig {
 export function resetGritosConfig(): void {
   current = DEFAULT_GRITOS_CONFIG
 }
+
+/**
+ * Issue #434 — re-installs a previously captured resolved snapshot verbatim
+ * (no re-validation: the snapshot was validated when it was resolved). The
+ * SDK client's teardown uses this to hand the registry back to whatever
+ * configuration was standing before `createGritosClient` — the SPA's pinned
+ * persistence mode must survive a client's create/destroy cycle unchanged
+ * (a silent mode flip would change what the installed app persists).
+ */
+export function restoreGritosConfig(snapshot: ResolvedGritosConfig): void {
+  current = snapshot
+}
