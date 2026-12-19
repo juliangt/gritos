@@ -477,6 +477,22 @@ export function applyCoreEventToState(state: ClientHostState, event: CoreEvent):
     case 'settings:global_dm':
       state.settings = { ...state.settings, globalDm: event.on }
       return
+    // Issue #435 — the capability modules' feature-settings writes (the
+    // engine's own `settings:global_dm` mold): the client's memory-only
+    // record stays the one source of truth the engine reads live.
+    case 'settings:dm_policy':
+      state.settings = { ...state.settings, dmPolicy: event.policy }
+      return
+    case 'settings:call_quality':
+      state.settings = { ...state.settings, callQuality: event.pref }
+      return
+    case 'settings:preferred_devices':
+      state.settings = {
+        ...state.settings,
+        preferredCameraId: event.cameraId,
+        preferredMicId: event.micId,
+      }
+      return
     // -- errors: state-free diagnostics ------------------------------------------------
     case 'error':
       return

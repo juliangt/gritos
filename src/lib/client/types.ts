@@ -18,6 +18,7 @@
 
 import type { CoreErrorCode } from '../core/contract'
 import type {
+  DmChannel,
   Identity,
   Message,
   Peer,
@@ -25,6 +26,7 @@ import type {
   RoomStatus,
 } from '../core/types'
 import type { GritosConfig } from '../core/config'
+import type { PeerChannelCompat } from '../p2p/protocol'
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -314,6 +316,89 @@ export interface ClientNetworkState {
   readonly state: ClientNetworkStateKind
 }
 
+// ---------------------------------------------------------------------------
+// DM events — the DM-slice consumer stream (issue #435, the mapping #434
+// deferred: "the DM capability module will attach its own mapping on the
+// same seams"). The engine writes the `dms` slice on every client (DM
+// transport is core protocol behavior); these events surface those writes
+// to consumers. The `withDirectMessages` capability (issue #435) rides
+// exactly this vocabulary — the file/board/call capabilities use namespaced
+// sub-emitters instead, because their engines keep state OUTSIDE the
+// CoreEvent sink by design (§12.4/§12.7/§12.8 memory-only records).
+// ---------------------------------------------------------------------------
+
+/** Payload of `dm:channel` — a DM channel record was created or refreshed. */
+export interface ClientDmChannelEvent {
+  /** The channel key (transport peerId for room-backed, canonical fingerprint for global). */
+  readonly channelKey: string
+  /** Which slice action produced it (the `dm:channel_ensured` event's scope). */
+  readonly scope: 'room' | 'global'
+}
+
+/** Payload of `dm:message` — a PEER's DM message landed in a channel feed. */
+export interface ClientDmMessage {
+  readonly channelKey: string
+  /** The engine's `Message` row (the same record `getDms()` now holds). */
+  readonly message: Message
+}
+
+/** Payload of `dm:receipt` — own DM messages were confirmed delivered. */
+export interface ClientDmReceipt {
+  readonly channelKey: string
+  /** The own message ids that flipped to `'delivered'`. */
+  readonly ids: readonly string[]
+}
+
+/** Payload of `dm:typing` — a peer's DM typing indicator started or cleared. */
+export interface ClientDmTyping {
+  readonly channelKey: string
+  /** The typing signal's timestamp; `null` clears the peer's indicator. */
+  readonly at: number | null
+}
+
+/** Payload of `dm:availability` — the channel's RF-04 availability flipped. */
+export interface ClientDmAvailability {
+  readonly channelKey: string
+  readonly available: boolean
+}
+
+/** Payload of `dm:compat` — the channel's build-compatibility verdict changed. */
+export interface ClientDmCompat {
+  readonly channelKey: string
+  readonly compat: PeerChannelCompat
+}
+
+/** Payload of `dm:key_changed` — the TOFU pin mismatched the live fingerprint. */
+export interface ClientDmKeyChanged {
+  readonly channelKey: string
+  readonly keyChanged: boolean
+}
+
+/** Payload of `dm:verified` — the channel's out-of-band verification mark flipped. */
+export interface ClientDmVerified {
+  readonly channelKey: string
+  readonly verified: boolean
+}
+
+/** Payload of `dm:gate` — the peer's contacts-only DM gate bit changed. */
+export interface ClientDmGate {
+  readonly channelKey: string
+  readonly dmGate: boolean
+}
+
+/** Payload of `dm:reaction` — an aggregated emoji reaction was applied to DM messages. */
+export interface ClientDmReaction {
+  readonly channelKey: string
+  /** The message ids the toggle applied to. */
+  readonly ids: readonly string[]
+  /** The whitelisted emoji. */
+  readonly emoji: string
+  /** The reacting peer's transport id (the own toggles carry the local peerId). */
+  readonly reactorId: string
+  /** `true` when the reaction was added, `false` when removed. */
+  readonly on: boolean
+}
+
 /**
  * The typed event map: event name → payload. THE issue's event list — every
  * name is exactly as specified; the payloads reuse the engine's domain
@@ -355,6 +440,27 @@ export interface ClientEventMap {
   error: ClientError
   /** The room's network health verdict changed (recovering/blocked/peer lost/ok). */
   'network:state': ClientNetworkState
+  // -- DM slice (issue #435 — see the payload types' docblock) ---------------
+  /** A DM channel record was created or refreshed (room-backed + global). */
+  'dm:channel': ClientDmChannelEvent
+  /** A peer's DM message landed in a channel feed (own echoes do NOT fire it). */
+  'dm:message': ClientDmMessage
+  /** Own DM messages were confirmed delivered by a peer receipt. */
+  'dm:receipt': ClientDmReceipt
+  /** A peer's DM typing indicator started (`at`) or was cleared (`at: null`). */
+  'dm:typing': ClientDmTyping
+  /** The channel's RF-04 availability flipped (peer shares a live room / is on the swarm). */
+  'dm:availability': ClientDmAvailability
+  /** The channel's build-compatibility verdict changed (compatible/legacy/formatIncompatible). */
+  'dm:compat': ClientDmCompat
+  /** The channel's pinned fingerprint stopped matching the live one (TOFU warning). */
+  'dm:key_changed': ClientDmKeyChanged
+  /** The channel's out-of-band verification mark flipped. */
+  'dm:verified': ClientDmVerified
+  /** The peer's contacts-only DM gate announce bit changed (room-backed channels). */
+  'dm:gate': ClientDmGate
+  /** An aggregated emoji reaction was applied to DM messages (own or remote). */
+  'dm:reaction': ClientDmReaction
 }
 
 /** Every subscribable event name (the keys of `ClientEventMap`). */
@@ -417,6 +523,17 @@ export interface GritosClient {
   getRooms(): readonly Room[]
   /** One live room record, or `null` when that room id is not joined. */
   getRoom(roomId: string): Room | null
+  /**
+   * The live DM channel records (issue #435 — the state read the
+   * `withDirectMessages` capability rides; the engine writes this slice on
+   * every client, so the read is harmless without the capability). Covers
+   * the room-backed channels (keyed by Trystero peerId) AND the signal-swarm
+   * global ones (keyed by canonical fingerprint, marked `global: true`) —
+   * the trackerless manual channels (`manual:<fp>`) are out of #435's scope
+   * and are NOT included. Memory only; a fresh array per call. The feed rows
+   * carry the same `Message` shape the room feeds do.
+   */
+  getDms(): readonly DmChannel[]
 
   // -- messaging --------------------------------------------------------------
   /**

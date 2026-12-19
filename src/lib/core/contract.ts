@@ -80,6 +80,23 @@ export type CoreErrorCode =
    * guardrail, not a lock: it never blocks a creation after a teardown.
    */
   | 'already_initialized'
+  /**
+   * Issue #435 — an optional capability module (`withDirectMessages` and
+   * siblings) was attached to a client that already carries it: one
+   * attachment per module per client, so a second `withX(client)` on the
+   * same instance throws instead of silently stacking duplicate
+   * subscriptions. Params: `module` (the capability name, e.g. `'dm'`).
+   * The fix is using the already-attached handle (the first `withX` call's
+   * return value) or a fresh client.
+   */
+  | 'module_already_attached'
+  /**
+   * Issue #435 — an optional capability module was attached to a client
+   * that is already destroyed (`destroy()`/`panic()` ran): capabilities
+   * attach only to a LIVE client, never a dead one. Params: none. The fix
+   * is creating a fresh client with `createGritosClient()` first.
+   */
+  | 'client_destroyed'
 
 /**
  * System-line codes for the local feed lines the engine produces (peer
@@ -290,6 +307,35 @@ export type CoreEvent =
     }
   // -- settings commands (the host stores the decision) ----------------------
   | { readonly type: 'settings:global_dm'; readonly on: boolean }
+  /**
+   * Issue #435 — the DM capability's acceptance-policy write (`dmPolicy`):
+   * the host records the decision wherever its settings live (the SDK
+   * client's memory-only record, the SPA's persisted store). The engine
+   * reads the field LIVE on every gate check, so the write needs no
+   * separate engine notification.
+   */
+  | { readonly type: 'settings:dm_policy'; readonly policy: 'everyone' | 'contacts' }
+  /**
+   * Issue #435 — the calls capability's quality-preference write
+   * (`callQuality`): 'auto' follows the engine's adaptive ladder; a named
+   * tier pins it exactly. The host records the decision; the engine's
+   * `setQualityPref` seam carries the live re-apply.
+   */
+  | {
+      readonly type: 'settings:call_quality'
+      readonly pref: 'auto' | 'audio-only' | 'low' | 'medium' | 'high'
+    }
+  /**
+   * Issue #435 — the calls capability's preferred-capture-devices write
+   * (issue #400's pair). `null` is a VALUE (the browser default). The host
+   * records the pair together so it can never be half-updated; the engine's
+   * `setPreferredCaptureDevices` seam carries the live re-read.
+   */
+  | {
+      readonly type: 'settings:preferred_devices'
+      readonly cameraId: string | null
+      readonly micId: string | null
+    }
   // -- errors (structured codes, never localized copy) -----------------------
   | {
       readonly type: 'error'

@@ -121,9 +121,11 @@ type ClientEmission = {
 /**
  * Maps one engine `CoreEvent` onto its zero-or-more consumer events (the
  * issue's event names, verbatim). Events with no consumer-facing meaning
- * in this surface (DM-slice bookkeeping, SPA view state, recents) map to
- * nothing — the DM capability module (#435/#436) will attach its own
- * mapping on the same seams.
+ * in this surface (SPA view state, recents, the queued-sent markers) map
+ * to nothing. Issue #435 — the DM-slice events map onto the `dm:*`
+ * consumer vocabulary (see `ClientEventMap`); this mapping is pure and
+ * imports nothing from the capability modules, which stay attach-on-demand
+ * (`src/lib/client/modules/*` — never pulled by the base client).
  */
 function clientEventsFrom(event: CoreEvent): ClientEmission[] {
   switch (event.type) {
@@ -198,6 +200,42 @@ function clientEventsFrom(event: CoreEvent): ClientEmission[] {
       ]
     case 'error':
       return [['error', { code: event.code, roomId: event.roomId, params: event.params }]]
+    // -- DM slice (issue #435): the mapping #434 deferred to this issue —
+    // see `ClientEventMap`'s `dm:*` docblock for the vocabulary decision.
+    case 'dm:channel_ensured':
+      return [['dm:channel', { channelKey: event.channelKey, scope: event.scope }]]
+    case 'dm:message_appended':
+      // Own echoes and system lines live in the state only — `dm:message`
+      // is the PEER-message event (the same rule as `message:received`).
+      if (event.message.authorId === 'self' || event.message.kind === 'system') return []
+      return [['dm:message', { channelKey: event.channelKey, message: event.message }]]
+    case 'dm:messages_delivered':
+      return [['dm:receipt', { channelKey: event.channelKey, ids: event.ids }]]
+    case 'dm:typing':
+      return [['dm:typing', { channelKey: event.channelKey, at: event.at }]]
+    case 'dm:available':
+      return [['dm:availability', { channelKey: event.channelKey, available: event.available }]]
+    case 'dm:compat':
+      return [['dm:compat', { channelKey: event.channelKey, compat: event.compat }]]
+    case 'dm:key_changed':
+      return [['dm:key_changed', { channelKey: event.channelKey, keyChanged: event.keyChanged }]]
+    case 'dm:verified':
+      return [['dm:verified', { channelKey: event.channelKey, verified: event.verified }]]
+    case 'dm:gate':
+      return [['dm:gate', { channelKey: event.channelKey, dmGate: event.dmGate }]]
+    case 'dm:reactions_applied':
+      return [
+        [
+          'dm:reaction',
+          {
+            channelKey: event.channelKey,
+            ids: event.ids,
+            emoji: event.emoji,
+            reactorId: event.reactorId,
+            on: event.on,
+          },
+        ],
+      ]
     default:
       return []
   }
@@ -413,6 +451,11 @@ export function createGritosClient(config: ClientConfig = {}): GritosClient {
     getRoom(roomId) {
       assertAlive()
       return state.rooms[roomId] ?? null
+    },
+
+    getDms() {
+      assertAlive()
+      return Object.values(state.dms)
     },
 
     sendMessage(roomId, text, options = {}) {

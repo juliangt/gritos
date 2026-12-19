@@ -292,6 +292,24 @@ const spaEventSink: CoreEventSink = {
       case 'settings:global_dm':
         settings.setSettings({ globalDm: event.on })
         return
+      // Issue #435 — the SDK capability modules' feature-settings writes.
+      // The SPA's own engine never emits these (the SPA writes its settings
+      // store directly and drives the engine seams through the host
+      // subscriptions above), so these cases are the consistency mirror:
+      // if a capability ever runs against THIS binding, the decision lands
+      // in the same store the settings UI owns.
+      case 'settings:dm_policy':
+        settings.setSettings({ dmPolicy: event.policy })
+        return
+      case 'settings:call_quality':
+        settings.setSettings({ callQuality: event.pref })
+        return
+      case 'settings:preferred_devices':
+        settings.setSettings({
+          preferredCameraId: event.cameraId,
+          preferredMicId: event.micId,
+        })
+        return
       // -- errors: diagnostic-only in the SPA (user-facing errors surface
       // through the engine's thrown CoreError classes, which the hooks
       // format via their codes); the sink acknowledgement is the no-op.
