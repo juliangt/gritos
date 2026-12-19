@@ -1120,8 +1120,10 @@ export function getRelaySocketStates(): Record<string, RelaySocketState> {
  * `resetManagerForTests` restores it (R9 — the panic wipe needs no special
  * case). This module stays the single Trystero surface: no component or
  * store imports the library for this — `useAppStore.setDirectMode` is the
- * UI entry and delegates here, so this seam owns every toggle transition
- * (the per-room store-record passes below and the re-arm pass).
+ * UI entry and reaches this seam through the neutral inversion module
+ * (src/lib/core/directMode, registered by the host bootstrap at bind —
+ * issue #431), so this seam owns every toggle transition (the per-room
+ * store-record passes below and the re-arm pass).
  */
 let directMode = false
 
