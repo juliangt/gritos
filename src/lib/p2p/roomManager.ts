@@ -202,6 +202,7 @@ import {
   type FileMeta,
   type FileTransferHost,
   type SendFileOutcome,
+  type TransferKeyContext,
 } from './fileTransfer'
 import {
   aggregateStats,
@@ -4111,12 +4112,11 @@ export async function sendDm(
  * Which conversation a file transfer rides — the two contexts the engine
  * (Phase 3, `lib/p2p/fileTransfer.ts`) can offer a transfer in. `room`
  * covers public rooms (no key) and password rooms (§9.3 key); `dm` is
- * always sealed (§9.2 v3 key).
+ * always sealed (§9.2 v3 key). Issue #431 — the type is DEFINED in
+ * fileTransfer.ts (breaking the fileTransfer ↔ roomManager import cycle);
+ * re-exported here for the engine's existing consumers.
  */
-export type TransferKeyContext =
-  | { readonly kind: 'room'; readonly roomId: string }
-  | { readonly kind: 'dm'; readonly peerId: string }
-
+export type { TransferKeyContext } from './fileTransfer'
 /**
  * Issue #103 phase 2 (spec §12.4) — resolves the AES-GCM key that seals and
  * opens the chunks of a P2P file transfer, mirroring EXACTLY how sendChat
