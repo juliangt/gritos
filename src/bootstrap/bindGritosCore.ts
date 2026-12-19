@@ -21,6 +21,10 @@
  * - The SEAM REGISTRATIONS wire the store's direct-mode toggle to the
  *   engine (breaking the store ↔ engine import cycle) and start the
  *   engine's net-watch lifecycle.
+ * - The RUNTIME CONFIG injection (issue #432) reads the build environment
+ *   for the Trystero appId and installs it via `configureGritosCore` — the
+ *   ONLY build-environment read for engine configuration in the codebase;
+ *   the engine consumes the registry (`src/lib/core/config`) instead.
  *
  * `bindGritosCore()` is idempotent and called once from `main.tsx` (and
  * once per test file through `tests/setupCore.ts`). Unbinding exists for
@@ -43,6 +47,7 @@ import {
   type CoreLocalizedText,
   type CoreStateAdapter,
 } from '../lib/core/contract'
+import { configureGritosCore, resetGritosConfig } from '../lib/core/config'
 import { setDirectModeTransportHandler } from '../lib/core/directMode'
 import {
   destroy,
@@ -57,7 +62,6 @@ import {
   destroySignalChannel,
   initSignalChannelFromSettings,
   noteGlobalDmSettingChanged,
-  noteIdentityNicknameChanged,
 } from '../lib/p2p/signalChannel'
 import { abortAllManualDms } from '../lib/p2p/manualDmManager'
 import {
@@ -367,20 +371,12 @@ function subscribeHostStores(): void {
     }),
   )
 
-  // identity.nickname — presence re-announce on nickname change (spec
-  // §12.5, the signal-swarm half; the room path re-announces inside the
-  // engine's own setNickname).
-  unsubs.push(
-    useAppStore.subscribe((state, prev) => {
-      if (
-        state.identity !== null &&
-        prev.identity !== null &&
-        state.identity.nickname !== prev.identity.nickname
-      ) {
-        noteIdentityNicknameChanged()
-      }
-    }),
-  )
+  // identity.nickname — the signal-swarm presence re-announce on nickname
+  // change (spec §12.5) moved INTO the engine for issue #432: the room
+  // manager's setNickname now fires the neutral
+  // `announceIdentityNicknameChange` seam directly, so no host subscription
+  // is needed here (and the announce stays single — an SDK host driving the
+  // engine without this SPA gets the same re-announce).
 
   unsubscribeHostSubscriptions = () => {
     for (const unsub of unsubs) unsub()
@@ -395,8 +391,19 @@ let bound = false
  * net-watch lifecycle and replays the persisted settings into the engine
  * (call quality, capture devices) plus the signal-swarm boot read. Safe to
  * call repeatedly — every step is idempotent.
+ *
+ * Issue #432 — this is ALSO the layer that reads the build environment for
+ * engine configuration: the Trystero appId is injected into the runtime
+ * config registry here (`VITE_TRYSTERO_APP_ID`, see `.env.example`), and
+ * ONLY here — the engine (`src/lib/core`, `src/lib/p2p`) consumes the
+ * registry and never touches the build environment. Every other
+ * `GritosConfig` field stays unset: relays, ICE servers and the room cap
+ * keep flowing from the persisted settings store through the state
+ * adapter, and the nickname from the session identity — the SPA's
+ * settings-driven behavior is byte-identical.
  */
 export function bindGritosCore(): void {
+  configureGritosCore({ appId: import.meta.env.VITE_TRYSTERO_APP_ID })
   setCoreEventSink(spaEventSink)
   setCoreStateAdapter(spaStateAdapter)
   setDirectModeTransportHandler(setDirectMode)
@@ -429,6 +436,7 @@ export function unbindGritosCoreForTests(): void {
   unsubscribeHostSubscriptions = null
   setDirectModeTransportHandler(null)
   resetManagerForTests()
+  resetGritosConfig()
   bound = false
 }
 
@@ -447,5 +455,6 @@ export function destroyGritosCore(): void {
   unsubscribeHostSubscriptions = null
   setDirectModeTransportHandler(null)
   resetCoreBindingsForTests()
+  resetGritosConfig()
   bound = false
 }
