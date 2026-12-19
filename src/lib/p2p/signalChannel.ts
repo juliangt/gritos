@@ -2530,6 +2530,15 @@ export function resetSignalChannelForTests(): void {
 }
 
 /**
+ * Issue #431 — the explicit teardown lifecycle (the twin of the room
+ * manager's `destroy`): leaves the swarm, dropping every piece of
+ * signal-swarm state, and clears the knock listener registries — no
+ * listener or transport survives the call. Same body as the test reset by
+ * design: the swarm engine holds no other dynamic state.
+ */
+export const destroySignalChannel = resetSignalChannelForTests
+
+/**
  * Issue #300 (task 4) — the swarm's OWN transport peer id, the author key
  * the board engine stamps this side's ops under (the R4 undo/clear key for
  * the tools' "own strokes" reading). Page-load-wide (the `selfPeerId`

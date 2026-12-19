@@ -35,6 +35,7 @@ import {
 import { INITIAL_APP_STATE, useAppStore } from '../stores/useAppStore'
 import {
   CoreError,
+  resetCoreBindingsForTests,
   setCoreEventSink,
   setCoreStateAdapter,
   type CoreEvent,
@@ -44,6 +45,7 @@ import {
 } from '../lib/core/contract'
 import { setDirectModeTransportHandler } from '../lib/core/directMode'
 import {
+  destroy,
   noteIceServersChanged,
   resetManagerForTests,
   setDirectMode,
@@ -52,10 +54,12 @@ import {
   startNetWatch,
 } from '../lib/p2p/roomManager'
 import {
+  destroySignalChannel,
   initSignalChannelFromSettings,
   noteGlobalDmSettingChanged,
   noteIdentityNicknameChanged,
 } from '../lib/p2p/signalChannel'
+import { abortAllManualDms } from '../lib/p2p/manualDmManager'
 import {
   joinSystemLine,
   leaveSystemLine,
@@ -425,5 +429,23 @@ export function unbindGritosCoreForTests(): void {
   unsubscribeHostSubscriptions = null
   setDirectModeTransportHandler(null)
   resetManagerForTests()
+  bound = false
+}
+
+/**
+ * Issue #431 — the host-facing full shutdown: tears down every engine
+ * (rooms, signal swarm, manual DMs) — every event listener, timer and
+ * transport the core attached is removed with no leaks — then detaches the
+ * host subscriptions, unregisters the direct-mode seam and unbinds the
+ * sink/adapter. A `bindGritosCore()` afterwards is a fresh start.
+ */
+export function destroyGritosCore(): void {
+  destroy()
+  destroySignalChannel()
+  abortAllManualDms()
+  unsubscribeHostSubscriptions?.()
+  unsubscribeHostSubscriptions = null
+  setDirectModeTransportHandler(null)
+  resetCoreBindingsForTests()
   bound = false
 }

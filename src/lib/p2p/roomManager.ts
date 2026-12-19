@@ -6897,6 +6897,10 @@ function armErrorHeuristic(connection: RoomInternals): void {
       // Issue #125 — a real (dead-tracker) expiry owns the error state: the
       // hint must not outlive it, or the UI would under-report the outage.
       appHost.setRoomPeerlessHint(connection.roomId, false)
+      // Issue #431 — the verdict travels as a STRUCTURED error code alongside
+      // the status flip (the SPA renders the same banner from the status;
+      // SDK hosts get the machine-readable diagnosis).
+      emitCoreEvent({ type: 'error', code: 'relay_unreachable', roomId: connection.roomId })
       setConnectionStatus(connection, 'error')
     }
   }, ERROR_HEURISTIC_MS)
@@ -9403,7 +9407,19 @@ function teardownConnection(connection: RoomInternals): void {
  * Test-only reset: drops every connection without network side effects and
  * restores the pristine store state. Never call from production code.
  */
-export function resetManagerForTests(): void {
+/**
+ * Issue #431 — the explicit full-teardown lifecycle: every connection,
+ * timer, dynamic listener registry and engine-held resource the room
+ * manager owns goes away, with nothing left behind (no detached timers, no
+ * orphaned listener sets, no live transport). Unlike `resetManagerForTests`
+ * it does NOT re-install the module-load wiring (a destroyed engine stays
+ * destroyed until its host re-binds and restarts it) and does NOT touch the
+ * host's stores or the injected seams (those belong to the host). The
+ * engine's own cross-module wiring subscriptions (identity regeneration)
+ * survive by the same discipline the test reset documents: they are the
+ * engine's wiring, not disposable listener state.
+ */
+export function destroy(): void {
   for (const connection of connections.values()) {
     teardownConnection(connection)
     try {
@@ -9416,62 +9432,78 @@ export function resetManagerForTests(): void {
   pendingJoins.clear()
   seenDmIds.clear()
   // Issue #96 — the expired-id guard dies with the session like every dedup
-  // window; tests must start pristine.
+  // window.
   expiredMessageIds.clear()
-  // Issue #301 (task 3) — the resend engine's maps start pristine too (the
-  // teardown loop above cleared the per-room chats and pruned the DM map;
-  // the explicit clear guarantees it regardless of reachability).
+  // Issue #301 (task 3) — the resend engine's maps die too (the teardown
+  // loop above cleared the per-room chats and pruned the DM map; the
+  // explicit clear guarantees it regardless of reachability).
   noResendEnvelopeIds.clear()
   unackedDms.clear()
-  // Issue #321 (task 2) — the stats engine starts pristine too (folds, gate,
-  // start stamp); the wiring re-install below must follow
-  // resetFileTransfersForTests, which cleared the transfer listeners.
+  // Issue #321 (task 2) — the stats engine dies (folds, gate, start stamp,
+  // the UI's change listeners come with resetStatsEngineState).
   resetStatsEngineState(true)
+  // The dynamic listener registries (the seams `onPong`/`onReact`/... hand
+  // out) — destroy removes every subscription, no leaks.
   pongListeners.clear()
   reactListeners.clear()
-  // Issue #98 phase 2 — re-install the module-load seam→store wiring the
-  // clear above purged: tests only own disposable listeners (see the
-  // subscription comment at onReact).
-  onReact(applyInboundReactionToStore)
-  // Issue #102 phases 2+3 — same for the consent layer and the recovered-
-  // state append wiring: module-load wiring, not disposable listener state.
   histRequestListeners.clear()
-  onHistRequest(respondToHistoryRequest)
   recoveredListeners.clear()
-  onRecovered(appendRecoveredToStore)
   dmListeners.clear()
   mentionListeners.clear()
-  // Issue #300 — the board engine's UI subscriptions start pristine too
-  // (the boards themselves died with the teardown loop above). Task 3: the
-  // DM board maps start pristine as well.
+  // Issue #300 — the board engine's UI subscriptions and the DM board maps.
   boardChangeListeners.clear()
   dmBoards.clear()
   dmBoardChangeListeners.clear()
   dmBoardAskTimes.clear()
-  // Issue #103 — the engine's records, sessions, hosts, rate budgets and
-  // seams die with the manager's state: tests start pristine.
+  // Issue #103 — the engine's records, sessions, hosts, rate budgets.
   resetFileTransfersForTests()
-  // Issue #320 (task 2) — the call engine starts pristine too: sessions,
-  // cooldowns, ladders, media handles, timers, listeners, the injected media
-  // factory and the quality pref (the teardown loop above already ended the
-  // calls bound to each connection; the explicit reset guarantees it).
+  // Issue #320 (task 2) — the call engine: sessions, cooldowns, ladders,
+  // media handles, timers, listeners, the injected media factories.
   resetCallEngineState()
-  // Issue #321 (task 2) — re-install the stats engine's module-load wiring
-  // into the transfer listeners the reset above cleared (the onReact mold).
-  installStatsFileTransferWiring()
   clearDmKeyCache()
   sessionIdentity = null
   identityPromise = null
-  // Issue #93 — mirrors resetSessionIdentity: tests start with no
-  // session-ephemeral material either.
+  // Issue #93 — no session-ephemeral material survives either.
   setEphemeralSession(null)
-  // Issue #291 — direct mode is session-only module state: tests (like every
-  // reload) start in relay mode, with the relay pool back on 'auto'.
+  // Issue #291 — direct mode is session-only module state: destroy returns
+  // the relay pool to 'auto' (a reload does the same).
   setDirectMode(false)
+  // Issue #431 — the watcher's window listeners DETACH (the explicit
+  // lifecycle stop): nothing this engine attached to the outside world
+  // survives destroy(). The swarm surface stays registered — it is the
+  // signal engine's module-load wiring (a callback interface into the
+  // engine's own internals, not an external listener), the same discipline
+  // as the identity-regeneration seam; tests unregister it explicitly.
+  stopNetWatch()
+}
+
+/**
+ * The test reset: a full `destroy()` plus the pieces only tests need —
+ * the module-load wiring re-installed (tests only own disposable listeners;
+ * see the subscription comment at onReact), the navigator seam restored to
+ * the real browser surface and the watcher restarted on it, and the host's
+ * stores reset through the bound adapter.
+ */
+export function resetManagerForTests(): void {
+  destroy()
+  // Issue #98 phase 2 — re-install the module-load seam→store wiring the
+  // destroy above purged: tests only own disposable listeners (see the
+  // subscription comment at onReact).
+  onReact(applyInboundReactionToStore)
+  // Issue #102 phases 2+3 — same for the consent layer and the recovered-
+  // state append wiring: module-load wiring, not disposable listener state.
+  onHistRequest(respondToHistoryRequest)
+  onRecovered(appendRecoveredToStore)
+  // Issue #321 (task 2) — re-install the stats engine's module-load wiring
+  // into the transfer listeners the destroy above cleared (the onReact
+  // mold).
+  installStatsFileTransferWiring()
   // Issue #301 — the watcher's listeners return to the real navigator seam
   // (a test-installed fake is detached; the registration is a test concern,
-  // like the joinRoom factory above).
+  // like the joinRoom factory above) and the watcher restarts on it — the
+  // exact pre-#431 state after a reset (attached, on the real seam).
   setNetWatchNavigator(null)
+  startNetWatch()
   // Issue #431 — the store reset is the HOST's half of the test reset: the
   // engine asks the bound adapter to restore its stores (the SPA adapter
   // mirrors the previous direct INITIAL_APP_STATE / DEFAULT_SETTINGS
