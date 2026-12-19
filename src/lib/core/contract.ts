@@ -82,6 +82,26 @@ export interface CoreLocalizedText {
   readonly params?: Readonly<Record<string, string>>
 }
 
+/**
+ * Base of the engine's thrown errors: the message stays a NEUTRAL,
+ * locale-free fallback (the code itself) while `code`/`params` are the
+ * stable structured API the host renders through its own copy (the SPA
+ * maps the codes onto the `errors.*` i18n keys in the bootstrap). The
+ * classic `instanceof` subclasses (RoomLimitError & co.) keep their names
+ * and constructor signatures.
+ */
+export class CoreError extends Error {
+  readonly code: CoreErrorCode
+  readonly params: Readonly<Record<string, string | number>>
+
+  constructor(code: CoreErrorCode, params?: Readonly<Record<string, string | number>>) {
+    super(code)
+    this.name = 'CoreError'
+    this.code = code
+    this.params = params ?? {}
+  }
+}
+
 // ---------------------------------------------------------------------------
 // CoreEvent — the typed domain events the engine emits
 // ---------------------------------------------------------------------------
@@ -157,6 +177,14 @@ export type CoreEvent =
     }
   | { readonly type: 'message:delivered'; readonly roomId: string; readonly ids: readonly string[] }
   | { readonly type: 'message:queued_sent'; readonly roomId: string; readonly ids: readonly string[] }
+  | {
+      readonly type: 'message:reactions_applied'
+      readonly roomId: string
+      readonly ids: readonly string[]
+      readonly emoji: string
+      readonly reactorId: string
+      readonly on: boolean
+    }
   // -- system lines (copy resolved by the host) -----------------------------
   | {
       readonly type: 'system:line'
@@ -190,6 +218,14 @@ export type CoreEvent =
       readonly ids: readonly string[]
     }
   | { readonly type: 'dm:queued_sent'; readonly channelKey: string; readonly ids: readonly string[] }
+  | {
+      readonly type: 'dm:reactions_applied'
+      readonly channelKey: string
+      readonly ids: readonly string[]
+      readonly emoji: string
+      readonly reactorId: string
+      readonly on: boolean
+    }
   | { readonly type: 'dm:typing'; readonly channelKey: string; readonly at: number | null }
   | { readonly type: 'dm:available'; readonly channelKey: string; readonly available: boolean }
   | {

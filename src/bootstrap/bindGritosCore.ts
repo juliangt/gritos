@@ -34,6 +34,7 @@ import {
 } from '../stores/useSettingsStore'
 import { INITIAL_APP_STATE, useAppStore } from '../stores/useAppStore'
 import {
+  CoreError,
   setCoreEventSink,
   setCoreStateAdapter,
   type CoreEvent,
@@ -85,6 +86,32 @@ function localizeMessageText(
   localizedText: CoreLocalizedText | undefined,
 ): void {
   if (localizedText !== undefined) message.text = resolveLocalizedText(localizedText)
+}
+
+/**
+ * Issue #431 — formats an engine-thrown error for UI surfacing: structured
+ * `CoreError`s resolve through their code onto the same `errors.*` i18n
+ * templates the engine used to localize at throw time (the surfaced
+ * strings are byte-identical); anything else keeps its own message (the
+ * appId configuration error is developer-facing English by design).
+ */
+export function coreErrorMessage(error: unknown): string {
+  if (error instanceof CoreError) {
+    switch (error.code) {
+      case 'room_limit_reached':
+        return t('errors.roomLimitReached', { count: Number(error.params.count) })
+      case 'direct_mode_join_blocked':
+        return t('errors.directModeJoinBlocked')
+      case 'room_name_invalid':
+        return t('errors.roomNameInvalid', { name: String(error.params.name ?? '') })
+      case 'invalid_nickname':
+        return t('errors.invalidNickname', { nickname: String(error.params.nickname ?? '') })
+      case 'missing_app_id':
+      case 'relay_unreachable':
+        return error.message
+    }
+  }
+  return error instanceof Error ? error.message : String(error)
 }
 
 /**
@@ -171,6 +198,15 @@ const spaEventSink: CoreEventSink = {
       case 'message:queued_sent':
         app.markQueuedSent(event.roomId, [...event.ids])
         return
+      case 'message:reactions_applied':
+        app.applyMessageReactions(
+          event.roomId,
+          [...event.ids],
+          event.emoji,
+          event.reactorId,
+          event.on,
+        )
+        return
       // -- system lines (copy resolved here, in the SPA)
       case 'system:line':
         event.message.text = resolveLocalizedText(event.line)
@@ -199,6 +235,15 @@ const spaEventSink: CoreEventSink = {
         return
       case 'dm:available':
         app.setDmAvailable(event.channelKey, event.available)
+        return
+      case 'dm:reactions_applied':
+        app.applyDmMessageReactions(
+          event.channelKey,
+          [...event.ids],
+          event.emoji,
+          event.reactorId,
+          event.on,
+        )
         return
       case 'dm:compat':
         app.setDmCompat(event.channelKey, event.compat)
