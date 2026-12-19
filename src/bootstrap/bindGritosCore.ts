@@ -403,7 +403,15 @@ let bound = false
  * settings-driven behavior is byte-identical.
  */
 export function bindGritosCore(): void {
-  configureGritosCore({ appId: import.meta.env.VITE_TRYSTERO_APP_ID })
+  // Issue #433 — the SPA pins ITS persistence mode explicitly: the engine's
+  // default is now the zero-trace `'none'` (the SDK embed default), and the
+  // installed app must keep its documented §8.2 `gritos:*` + IndexedDB
+  // keyVault behavior byte-identical — hence `'localStorage'` here, the
+  // only persistence change to the SPA's configuration statement.
+  configureGritosCore({
+    appId: import.meta.env.VITE_TRYSTERO_APP_ID,
+    persistence: 'localStorage',
+  })
   setCoreEventSink(spaEventSink)
   setCoreStateAdapter(spaStateAdapter)
   setDirectModeTransportHandler(setDirectMode)

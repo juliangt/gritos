@@ -65,6 +65,9 @@ describe('GritosConfig defaults and registry semantics (issue #432)', () => {
 
   it('an empty configuration resolves to the documented defaults', () => {
     expect(resolveGritosConfig({})).toEqual(DEFAULT_GRITOS_CONFIG)
+    // Issue #433 — the engine default IS the zero-trace ephemeral mode: an
+    // SDK embed that configures nothing writes zero browser storage. The
+    // SPA bootstrap pins `'localStorage'` explicitly (bindGritosCore).
     expect(DEFAULT_GRITOS_CONFIG).toEqual({
       appId: null,
       relays: null,
@@ -72,7 +75,7 @@ describe('GritosConfig defaults and registry semantics (issue #432)', () => {
       nickname: null,
       maxActiveRooms: null,
       autoReconnect: true,
-      persistence: 'localStorage',
+      persistence: 'none',
     })
   })
 
@@ -344,8 +347,10 @@ describe('GritosConfig scalar fields (issue #432)', () => {
   })
 
   it('persistence accepts the union members and a structural StorageAdapter', () => {
-    expect(configureGritosCore({}).persistence).toBe('localStorage')
-    expect(configureGritosCore({ persistence: 'none' }).persistence).toBe('none')
+    // Issue #433 — the default flipped to the zero-trace `'none'` (the SDK
+    // embed default); the SPA pins `'localStorage'` in its bootstrap.
+    expect(configureGritosCore({}).persistence).toBe('none')
+    expect(configureGritosCore({ persistence: 'localStorage' }).persistence).toBe('localStorage')
     const adapter: StorageAdapter = {
       getItem: () => null,
       setItem: () => {},

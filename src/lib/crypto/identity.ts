@@ -1,4 +1,5 @@
 import type { Identity } from '../core/types'
+import { engineStorage, isEphemeralPersistence } from '../core/storage'
 import { canonicalFingerprint } from './dm'
 import { sha256Hex } from './hashes'
 import { isPassthroughEnvelope, unwrapPrivateKey, wrapPrivateKey } from './keyVault'
@@ -20,6 +21,15 @@ import { isPassthroughEnvelope, unwrapPrivateKey, wrapPrivateKey } from './keyVa
  * rewrite) with a usable vault re-wraps it, so the plaintext fallback can
  * never outlive the vault failure that caused it, and
  * `identityKeyStoredPlaintext` lets the UI say while it applies.
+ *
+ * Issue #433 — the record's home is the RESOLVED persistence adapter
+ * (`src/lib/core/storage`, the engine's `persistence` configuration): the
+ * SPA's pinned `'localStorage'` mode keeps every behavior above byte for
+ * byte, and the zero-trace `'none'` mode (the SDK default) persists
+ * nothing — `persistIdentity` no-ops before the vault wrap (no IndexedDB
+ * touch at all), `loadIdentity` reads nothing, and every session identity
+ * lives strictly in JS memory: a fresh ECDH keypair per engine lifetime,
+ * discarded on destroy/panic/reload.
  */
 
 export const IDENTITY_STORAGE_KEY = 'gritos:identity'
@@ -274,21 +284,29 @@ async function serializeIdentity(input: PersistedIdentityInput): Promise<Persist
 }
 
 /**
- * Writes the persisted identity under `gritos:identity` (§8.2, RF-01). The
- * write is async since #24: when a plaintext private JWK is given it is
- * wrapped with the IndexedDB key vault first, so the record lands in
- * localStorage a microtask (or more, with a live vault) after the call —
- * even when an envelope is merely passed through. No caller reads the
- * record back in the same tick; fire-and-forget (`void`) is safe because
- * the function itself never rejects. A v1 envelope is stored verbatim; a
- * v0 passthrough envelope (issue #155) is re-wrapped in the same stroke
- * when the vault is usable — see `serializeIdentity`.
+ * Writes the persisted identity under `gritos:identity` (§8.2, RF-01).
+ * Issue #433 — the record lands in the RESOLVED persistence adapter
+ * (`src/lib/core/storage`): `'localStorage'` mode keeps the exact §8.2
+ * behavior, a host adapter stores it verbatim, and in the zero-trace
+ * `'none'` mode the whole call is a no-op — BEFORE the serialization pass,
+ * so the IndexedDB key vault is never opened either (the ECDH keypair stays
+ * strictly in JS memory). The write is async since #24: when a plaintext
+ * private JWK is given it is wrapped with the IndexedDB key vault first, so
+ * the record lands in localStorage a microtask (or more, with a live vault)
+ * after the call — even when an envelope is merely passed through. No
+ * caller reads the record back in the same tick; fire-and-forget (`void`)
+ * is safe because the function itself never rejects. A v1 envelope is
+ * stored verbatim; a v0 passthrough envelope (issue #155) is re-wrapped in
+ * the same stroke when the vault is usable — see `serializeIdentity`.
  */
 export async function persistIdentity(identity: PersistedIdentityInput): Promise<void> {
-  if (typeof localStorage === 'undefined') return
+  // Zero-trace mode (issue #433): the early return also skips
+  // `serializeIdentity`, whose vault wrap is the only IndexedDB touch this
+  // module makes — nothing of the identity ever reaches browser storage.
+  if (isEphemeralPersistence()) return
   const record = await serializeIdentity(identity)
   try {
-    localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify(record))
+    engineStorage().setItem(IDENTITY_STORAGE_KEY, JSON.stringify(record))
   } catch {
     // Quota/privacy-mode failure: identity stays session-only.
   }
@@ -305,11 +323,14 @@ type StoredIdentity = Partial<PersistedIdentity> & { privJwk?: JsonWebKey }
  * Reads the persisted record, or null on first visit / corrupted payload
  * (RF-01: no onboarding when a valid identity exists). Sync by design —
  * the profile fields feed the first render; the private envelope is only
- * unwrapped later, inside the async `restoreSessionIdentity`.
+ * unwrapped later, inside the async `restoreSessionIdentity`. Issue #433:
+ * the zero-trace `'none'` mode reads nothing (null — every session identity
+ * is freshly generated and memory-only), and every other mode reads through
+ * the resolved persistence adapter.
  */
 export function loadIdentity(): PersistedIdentity | null {
-  if (typeof localStorage === 'undefined') return null
-  const raw = localStorage.getItem(IDENTITY_STORAGE_KEY)
+  if (isEphemeralPersistence()) return null
+  const raw = engineStorage().getItem(IDENTITY_STORAGE_KEY)
   if (raw === null) return null
   try {
     const parsed = JSON.parse(raw) as StoredIdentity | null
