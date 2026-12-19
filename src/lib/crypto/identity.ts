@@ -1,4 +1,4 @@
-import type { Identity } from '../../stores/useAppStore'
+import type { Identity } from '../core/types'
 import { canonicalFingerprint } from './dm'
 import { sha256Hex } from './hashes'
 import { isPassthroughEnvelope, unwrapPrivateKey, wrapPrivateKey } from './keyVault'

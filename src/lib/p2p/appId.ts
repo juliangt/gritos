@@ -13,12 +13,20 @@
  * the normal join-error path instead of a blank page.
  */
 
-export class MissingAppIdError extends Error {
+import { CoreError } from '../core/contract'
+
+/**
+ * Issue #431 — the failure carries the STRUCTURED code (`missing_app_id`)
+ * on the contract's `CoreError` base; the message stays the plain-English
+ * build guidance it always was (a developer-facing configuration error,
+ * not UI copy — there is no locale to resolve it into).
+ */
+export class MissingAppIdError extends CoreError {
   constructor() {
-    super(
-      'VITE_TRYSTERO_APP_ID is not defined: copy .env.example to .env (or set the variable in the build environment) and rebuild.',
-    )
+    super('missing_app_id')
     this.name = 'MissingAppIdError'
+    this.message =
+      'VITE_TRYSTERO_APP_ID is not defined: copy .env.example to .env (or set the variable in the build environment) and rebuild.'
   }
 }
 

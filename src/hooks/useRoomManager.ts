@@ -32,6 +32,7 @@ import {
 import { sendSignalDm, sendSignalDmTyping } from '../lib/p2p/signalChannel'
 import { createSessionIdentity, exportIdentityJwks, persistIdentity } from '../lib/crypto/identity'
 import { roomModeBadge } from '../lib/rooms'
+import { coreErrorMessage } from '../bootstrap/bindGritosCore'
 import { useAppStore } from '../stores/useAppStore'
 import { useUiStore } from '../stores/useUiStore'
 
@@ -187,7 +188,9 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
       await joinRoom(name, password)
       return null
     } catch (error) {
-      return error instanceof Error ? error.message : 'Unknown error'
+      // Issue #431 — engine errors carry structured codes; the SPA adapter
+      // resolves them onto the i18n templates (byte-identical copy).
+      return coreErrorMessage(error)
     }
   }, [])
 
@@ -233,7 +236,8 @@ export function useRoomManager(options: UseRoomManagerOptions = {}): RoomManager
       } catch (error) {
         return {
           roomId: null,
-          error: error instanceof Error ? error.message : 'Unknown error',
+          // Issue #431 — structured engine error codes → localized copy.
+          error: coreErrorMessage(error),
         }
       }
     },

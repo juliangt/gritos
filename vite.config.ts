@@ -403,6 +403,11 @@ export default defineConfig({
     // crypto suites); DOM tests opt in per file with
     // `// @vitest-environment jsdom`.
     environment: 'node',
+    // Issue #431 — every test file binds the SPA's core adapter (the sink
+    // over the global stores) before its imports run, the same binding
+    // `main.tsx` performs in production: the decoupled engine emits typed
+    // events and reads state through the CoreStateAdapter.
+    setupFiles: ['./tests/setupCore.ts'],
     // Issue #90 — roomManager resolves the Trystero appId from
     // `import.meta.env.VITE_TRYSTERO_APP_ID` (src/lib/p2p/appId.ts). The
     // suite runs against this fixture value, and roomManager tests assert

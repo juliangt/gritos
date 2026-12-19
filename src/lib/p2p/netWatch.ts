@@ -1,4 +1,4 @@
-import type { RoomStatus } from '../../stores/useAppStore'
+import type { RoomStatus } from '../core/types'
 
 /**
  * Pure net watcher + recovery policy (issue #301, task 1) — decides, from a

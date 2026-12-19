@@ -61,15 +61,18 @@
  */
 
 import { canonicalFingerprint } from './crypto/dm'
-import type { LanguageSetting } from '../i18n/index'
+// Issue #431 — the domain types come from the neutral core module (not the
+// store, not the i18n runtime) so the settings schema never participates in
+// an i18n ↔ store ↔ schema import cycle.
 import type { CallQualityPref } from './p2p/call'
 import type {
   ComposerEnterChoice,
   DmPolicy,
+  LanguageSetting,
   Settings,
   TextSizeChoice,
   ThemeChoice,
-} from '../stores/useAppStore'
+} from './core/types'
 
 /** RF-02 active-room cap, enforced by the NetworkTab UI (1–6). */
 export const MIN_ACTIVE_ROOMS = 1

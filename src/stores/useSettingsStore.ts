@@ -7,7 +7,7 @@ import {
   normalizeSettings,
   stripIceCredentials,
 } from '../lib/validateSettings'
-import type { Settings } from './useAppStore'
+import type { Settings } from '../lib/core/types'
 
 /** spec.md §8.2 — one of the only four persistent `gritos:*` keys. */
 export const SETTINGS_STORAGE_KEY = 'gritos:settings'
