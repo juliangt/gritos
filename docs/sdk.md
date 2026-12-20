@@ -26,7 +26,9 @@ All three are ESM-first with TypeScript declarations generated from source (the 
 ```bash
 npm run build:sdk     # builds packages/{core,widget,react} → packages/*/dist, checks bundles + SRI
 python3 -m http.server 8080   # any static server from the repo root
-# widget demo:  http://localhost:8080/examples/gritos-chat.html
+# widget demos:  http://localhost:8080/examples/gritos-chat.html          (inline, default theme)
+#                http://localhost:8080/examples/gritos-chat-branded.html  (inline, themed)
+#                http://localhost:8080/examples/gritos-chat-launcher.html (floating launcher)
 # recipes:      http://localhost:8080/examples/sdk/<recipe>/
 ```
 
@@ -52,7 +54,7 @@ That is the whole integration: the script auto-registers the element, the elemen
 <script src="../../../packages/widget/dist/widget.iife.js" defer></script>
 ```
 
-(the working copy of this exact embed is [`examples/sdk/class-discussion/`](../examples/sdk/class-discussion/), and the richer themed demo is [`examples/gritos-chat.html`](../examples/gritos-chat.html)).
+(the working copy of this exact embed is [`examples/sdk/class-discussion/`](../examples/sdk/class-discussion/), and the themed demos are [`examples/gritos-chat.html`](../examples/gritos-chat.html), [`-branded`](../examples/gritos-chat-branded.html) and [`-launcher`](../examples/gritos-chat-launcher.html) — one widget per page, since the engine allows one live client per page).
 
 ### 2.2 The 5-line headless client (`@gritos/core`)
 

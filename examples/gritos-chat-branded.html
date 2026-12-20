@@ -1,0 +1,88 @@
+<!doctype html>
+<!--
+  Issue #438 — the `<gritos-chat>` embed demo (2 of 3): the same element
+  re-skinned through the theming API (CSS custom properties pierce the
+  shadow boundary). Run it like the first demo:
+
+      python3 -m http.server 8080
+      # open http://localhost:8080/examples/gritos-chat-branded.html
+
+  One widget PER PAGE: the engine allows one live client per page (a second
+  `createGritosClient` throws the structured `already_initialized`) — the
+  sibling demos live in their own files, with their own rooms so
+  side-by-side tabs never collide:
+
+      examples/gritos-chat.html           (default-theme inline panel)
+      examples/gritos-chat-launcher.html  (floating launcher)
+
+  This page uses its OWN room (`demo-branded`, still under the demo
+  `gritos-demo` namespace) so an open tab of the first demo never shows up
+  as a peer here.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>&lt;gritos-chat&gt; embed demo · branded inline panel</title>
+    <style>
+      /* Host-page styles CANNOT reach the widget (Shadow DOM isolation is
+       * both ways) — this page deliberately clashing look proves it. */
+      body {
+        margin: 0;
+        font-family: Georgia, serif;
+        background: repeating-linear-gradient(45deg, #f6d365, #f6d365 12px, #fda085 12px, #fda085 24px);
+      }
+      header,
+      section.demo {
+        max-width: 880px;
+        margin: 0 auto;
+        padding: 24px 16px;
+      }
+      h1 { font-size: 28px; margin: 0 0 8px; }
+      code { background: rgba(255, 255, 255, 0.6); padding: 1px 5px; border-radius: 4px; }
+      section.demo {
+        background: #ffffff;
+        border-radius: 8px;
+        margin-bottom: 32px;
+        padding: 20px;
+      }
+      nav a { color: #0e7490; }
+      /* Theming through the documented CSS custom properties — these pierce
+       * the shadow boundary and re-skin the widget. */
+      #branded {
+        --gritos-accent: #0e7490;
+        --gritos-accent-contrast: #ffffff;
+        --gritos-radius: 4px;
+        --gritos-height: 320px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Gritos embed demo · inline panel (branded via CSS custom properties)</h1>
+      <p>
+        The same <code>&lt;gritos-chat&gt;</code> element as the
+        <a href="./gritos-chat.html">default-theme demo</a> — this page re-skins it through
+        <code>--gritos-*</code> custom properties and switches it to dark. Everything inside
+        the widget is Shadow DOM.
+      </p>
+      <p>
+        More demos: <a href="./gritos-chat.html">default-theme inline panel</a> ·
+        <a href="./gritos-chat-launcher.html">floating launcher</a>
+      </p>
+    </header>
+
+    <section class="demo">
+      <gritos-chat
+        id="branded"
+        app-id="gritos-demo"
+        room="demo-branded"
+        theme="dark"
+        lang="en"
+      ></gritos-chat>
+    </section>
+
+    <!-- The whole integration: one script tag. The element auto-registers. -->
+    <script src="../packages/widget/dist/widget.iife.js" defer></script>
+  </body>
+</html>

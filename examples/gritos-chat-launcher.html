@@ -1,0 +1,80 @@
+<!doctype html>
+<!--
+  Issue #438 — the `<gritos-chat>` embed demo (3 of 3): the floating
+  launcher for support lines. The button lazily joins only when the visitor
+  opens the drawer; the panic feature wipes the session and vanishes. Run
+  it like the first demo:
+
+      python3 -m http.server 8080
+      # open http://localhost:8080/examples/gritos-chat-launcher.html
+
+  One widget PER PAGE: the engine allows one live client per page (a second
+  `createGritosClient` throws the structured `already_initialized`) — the
+  sibling demos live in their own files, with their own rooms so
+  side-by-side tabs never collide:
+
+      examples/gritos-chat.html           (default-theme inline panel)
+      examples/gritos-chat-branded.html   (themed inline panel)
+
+  This page uses its OWN room (`support-line`, still under the demo
+  `gritos-demo` namespace) so demo tabs never collide.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>&lt;gritos-chat&gt; embed demo · launcher</title>
+    <style>
+      /* Host-page styles CANNOT reach the widget (Shadow DOM isolation is
+       * both ways) — this page deliberately clashing look proves it. */
+      body {
+        margin: 0;
+        font-family: Georgia, serif;
+        background: repeating-linear-gradient(45deg, #f6d365, #f6d365 12px, #fda085 12px, #fda085 24px);
+      }
+      header,
+      section.demo {
+        max-width: 880px;
+        margin: 0 auto;
+        padding: 24px 16px;
+      }
+      h1 { font-size: 28px; margin: 0 0 8px; }
+      code { background: rgba(255, 255, 255, 0.6); padding: 1px 5px; border-radius: 4px; }
+      section.demo {
+        background: #ffffff;
+        border-radius: 8px;
+        margin-bottom: 32px;
+        padding: 20px;
+      }
+      nav a { color: #0e7490; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Gritos embed demo · launcher ("Talk to someone now")</h1>
+      <p>
+        Bottom-right corner. Nothing is sent until the drawer is opened — the
+        client is created lazily on first open, so a support-line embed never
+        touches the network before the visitor asks. The <code>panic</code>
+        feature wipes the session and vanishes.
+      </p>
+      <p>
+        More demos: <a href="./gritos-chat.html">default-theme inline panel</a> ·
+        <a href="./gritos-chat-branded.html">branded inline panel</a>
+      </p>
+    </header>
+
+    <section class="demo">
+      <gritos-chat
+        app-id="gritos-demo"
+        room="support-line"
+        mode="launcher"
+        launcher-label="Talk to someone now"
+        features="typing,panic"
+      ></gritos-chat>
+    </section>
+
+    <!-- The whole integration: one script tag. The element auto-registers. -->
+    <script src="../packages/widget/dist/widget.iife.js" defer></script>
+  </body>
+</html>

@@ -41,7 +41,7 @@ document.getElementById('room-name').textContent = roomName
  * zero-trace `'none'` default keeps every record in memory (docs/sdk.md §4.1).
  */
 const client = createGritosClient({
-  appId: 'doc-annotations-demo',
+  appId: globalThis['GRITOS_SDK_APP_ID'] ?? 'doc-annotations-demo', // shared preload — examples/sdk/config.js
   nickname: `reviewer-${Math.floor(Math.random() * 900 + 100)}`,
 })
 

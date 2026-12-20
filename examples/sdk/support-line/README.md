@@ -26,7 +26,7 @@ A classic `<script>` tag also works from `file://`. After npm publish, swap the 
 
 ## Attributes used
 
-`app-id="evening-line"` (your namespace) · `room="evening-line"` · `mode="launcher"` · `launcher-label="Talk to someone now"` · `room-mode="sealed"` · `features="typing,panic"` · `lang="en"`.
+`app-id` — the shared [`config.js`](../config.js) preload overrides the markup value before the element upgrades (your namespace) · `room="evening-line"` · `mode="launcher"` · `launcher-label="Talk to someone now"` · `room-mode="sealed"` · `features="typing,panic"` · `lang="en"`.
 
 ## Host wiring (`app.js`)
 
