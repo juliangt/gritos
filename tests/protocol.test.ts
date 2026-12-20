@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NICKNAME_MAX_LENGTH } from '../src/lib/nickname'
+import { CHUNK_SEAL_OVERHEAD_BYTES } from '../src/lib/crypto/chunkCipher'
 import {
+  APP_DATA_FRAME_VERSION,
+  APP_DATA_TOPIC_MAX_LENGTH,
   BoundedSeenIds,
   DM_PROTOCOL_VERSION,
+  MAX_APP_DATA_PAYLOAD_BYTES,
   MAX_CAP_VALUE,
   MAX_CLOCK_SKEW_MS,
   MAX_ENCRYPTED_BODY_CHARS,
@@ -19,19 +23,23 @@ import {
   MIN_MESSAGE_TTL_S,
   PROTOCOL_VERSION,
   REACT_EMOJIS,
+  RESERVED_PROTOCOL_ACTIONS,
   REPLY_EXCERPT_MAX_LENGTH,
   REPLY_TO_MAX_LENGTH,
   SEEN_IDS_CAP,
   TOPIC_MAX_LENGTH,
+  buildAppDataFrame,
   buildPresenceCaps,
   chunkHistBatches,
   createEnvelope,
   derivePeerCompat,
   filterDmForSelf,
   isOversized,
+  isReservedAppDataTopic,
   isWithinFreshnessWindow,
   isWithinFutureSkew,
   markSeen,
+  parseAppDataFrame,
   parseEnvelope,
   parseHistBatch,
   parseHistReq,
@@ -40,6 +48,7 @@ import {
   parseTopic,
   reactSeenKey,
   shouldProcess,
+  validateAppDataTopic,
   validateReceipt,
   type Envelope,
   type PeerCaps,
@@ -1433,5 +1442,200 @@ describe('parseTopic (issue #389, §7.1: capped validator, drop-whole)', () => {
     expect(parseTopic('movie night')).toBeNull()
     expect(parseTopic(42)).toBeNull()
     expect(parseTopic(['movie night'])).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Issue #436 — the ephemeral app-data channel's pure half: reserved-action
+// pinning, topic validation, frame caps and the binary frame codec.
+// ---------------------------------------------------------------------------
+
+describe('RESERVED_PROTOCOL_ACTIONS (issue #436: the pinned guard list)', () => {
+  it('pins the app-data wire action itself alongside every protocol verb', () => {
+    // The list is the collision guard's single source; its own membership
+    // is what the drift test below (roomManagerAppData) checks against the
+    // live registry. Pinned here so the guard can never silently shrink.
+    expect(RESERVED_PROTOCOL_ACTIONS).toContain('app-data')
+    expect(RESERVED_PROTOCOL_ACTIONS).toContain('chat')
+    expect(RESERVED_PROTOCOL_ACTIONS).toContain('dm')
+    expect(RESERVED_PROTOCOL_ACTIONS).toContain('keys')
+    expect(RESERVED_PROTOCOL_ACTIONS.some((name) => name.startsWith('call-'))).toBe(true)
+    expect(RESERVED_PROTOCOL_ACTIONS.some((name) => name.startsWith('file-'))).toBe(true)
+    expect(RESERVED_PROTOCOL_ACTIONS.some((name) => name.startsWith('draw-'))).toBe(true)
+  })
+})
+
+describe('validateAppDataTopic (issue #436, §7.3 gate)', () => {
+  it('accepts namespaced identifier topics verbatim', () => {
+    expect(validateAppDataTopic('game.ready')).toBe('game.ready')
+    expect(validateAppDataTopic('cursor')).toBe('cursor')
+    expect(validateAppDataTopic('poll:1')).toBe('poll:1')
+    expect(validateAppDataTopic('doc-lock~hint_2')).toBe('doc-lock~hint_2')
+    expect(validateAppDataTopic('Room7')).toBe('Room7')
+    expect(validateAppDataTopic('9lives')).toBe('9lives')
+  })
+
+  it('accepts exactly APP_DATA_TOPIC_MAX_LENGTH characters', () => {
+    const atCap = 'a'.repeat(APP_DATA_TOPIC_MAX_LENGTH)
+    expect(validateAppDataTopic(atCap)).toBe(atCap)
+    expect(validateAppDataTopic(`${atCap}x`)).toBeNull()
+  })
+
+  it('rejects empty, non-string and out-of-shape topics (no trimming — a topic is an identifier)', () => {
+    expect(validateAppDataTopic('')).toBeNull()
+    expect(validateAppDataTopic(undefined)).toBeNull()
+    expect(validateAppDataTopic(42)).toBeNull()
+    expect(validateAppDataTopic(null)).toBeNull()
+    expect(validateAppDataTopic(['game'])).toBeNull()
+    // Not trimmed: surrounding whitespace is a forbidden character.
+    expect(validateAppDataTopic(' game ')).toBeNull()
+  })
+
+  it('rejects the forbidden character set (path tricks, @-prefix, whitespace, control, non-ASCII)', () => {
+    expect(validateAppDataTopic('a/b')).toBeNull() // path-like
+    expect(validateAppDataTopic('@internal')).toBeNull() // Trystero internal-action class
+    expect(validateAppDataTopic('.hidden')).toBeNull() // must start alnum
+    expect(validateAppDataTopic('_under')).toBeNull()
+    expect(validateAppDataTopic('a b')).toBeNull()
+    expect(validateAppDataTopic('a\tb')).toBeNull()
+    expect(validateAppDataTopic('a\u0000b')).toBeNull()
+    expect(validateAppDataTopic('añadir')).toBeNull()
+    expect(validateAppDataTopic('🎮')).toBeNull()
+  })
+
+  it('rejects every reserved protocol action name as a topic', () => {
+    for (const action of RESERVED_PROTOCOL_ACTIONS) {
+      expect(validateAppDataTopic(action)).toBeNull()
+    }
+    expect(isReservedAppDataTopic('chat')).toBe(true)
+    expect(isReservedAppDataTopic('not-an-action')).toBe(false)
+  })
+})
+
+describe('MAX_APP_DATA_PAYLOAD_BYTES (issue #436: safe margin under the transport cap)', () => {
+  it('keeps a worst-case frame well under MAX_PAYLOAD_BYTES', () => {
+    expect(MAX_APP_DATA_PAYLOAD_BYTES).toBe(48 * 1024)
+    // Header (4) + topic at the charset's byte-for-byte cap + payload,
+    // then the binary seal's fixed overhead (IV + GCM tag = 28): the whole
+    // wire form must clear the transport discard with room to spare.
+    const worstFrame =
+      4 + APP_DATA_TOPIC_MAX_LENGTH + MAX_APP_DATA_PAYLOAD_BYTES + CHUNK_SEAL_OVERHEAD_BYTES
+    expect(isOversized(worstFrame)).toBe(false)
+  })
+})
+
+describe('buildAppDataFrame / parseAppDataFrame (issue #436: the binary frame codec)', () => {
+  it('round-trips a JSON payload', () => {
+    const frame = buildAppDataFrame('game.ready', { ok: true, score: 3 })
+    expect(frame).not.toBeNull()
+    const parsed = parseAppDataFrame(frame)
+    expect(parsed).toEqual({ topic: 'game.ready', payload: { ok: true, score: 3 } })
+  })
+
+  it('round-trips a binary payload byte-for-byte', () => {
+    const bytes = new Uint8Array([1, 2, 3, 250, 251, 0xff])
+    const frame = buildAppDataFrame('tick', bytes)
+    expect(frame).not.toBeNull()
+    const parsed = parseAppDataFrame(frame)
+    expect(parsed?.topic).toBe('tick')
+    expect(parsed?.payload).toBeInstanceOf(Uint8Array)
+    expect(Array.from(parsed?.payload as Uint8Array)).toEqual([1, 2, 3, 250, 251, 0xff])
+  })
+
+  it('round-trips every JSON value class (string, number, bool, null, array, nested)', () => {
+    for (const value of ['hi', 42, 1.5, true, false, null, [1, 'two', null], { a: { b: [1] } }]) {
+      const parsed = parseAppDataFrame(buildAppDataFrame('misc', value))
+      expect(parsed).toEqual({ topic: 'misc', payload: value })
+    }
+  })
+
+  it('pins the frame layout: version, kind flag, uint16 BE topic length, then topic+payload', () => {
+    const frame = buildAppDataFrame('ab', Uint8Array.from([9])) as Uint8Array
+    expect(frame[0]).toBe(APP_DATA_FRAME_VERSION)
+    expect(frame[1]).toBe(1) // binary kind
+    expect(frame[2]).toBe(0)
+    expect(frame[3]).toBe(2)
+    expect(Array.from(frame.slice(4, 6))).toEqual([97, 98]) // 'ab'
+    expect(Array.from(frame.slice(6))).toEqual([9])
+    // JSON kind flags 0.
+    expect((buildAppDataFrame('ab', 1) as Uint8Array)[1]).toBe(0)
+  })
+
+  it('rejects an invalid topic (charset, length, reserved) — nothing to send', () => {
+    expect(buildAppDataFrame('chat', 'x')).toBeNull()
+    expect(buildAppDataFrame('a/b', 'x')).toBeNull()
+    expect(buildAppDataFrame('', 'x')).toBeNull()
+    expect(buildAppDataFrame('a'.repeat(APP_DATA_TOPIC_MAX_LENGTH + 1), 'x')).toBeNull()
+    expect(buildAppDataFrame(42, 'x')).toBeNull()
+  })
+
+  it('rejects a payload over MAX_APP_DATA_PAYLOAD_BYTES whole (never truncates)', () => {
+    const over = new Uint8Array(MAX_APP_DATA_PAYLOAD_BYTES + 1)
+    expect(buildAppDataFrame('big', over)).toBeNull()
+    // At-cap binary payload builds.
+    expect(buildAppDataFrame('big', new Uint8Array(MAX_APP_DATA_PAYLOAD_BYTES))).not.toBeNull()
+  })
+
+  it('rejects non-JSON-encodable payloads', () => {
+    expect(buildAppDataFrame('f', () => 1)).toBeNull()
+    expect(buildAppDataFrame('f', undefined)).toBeNull()
+    expect(buildAppDataFrame('f', Symbol('x'))).toBeNull()
+    const cyclic: Record<string, unknown> = {}
+    cyclic['self'] = cyclic
+    expect(buildAppDataFrame('f', cyclic)).toBeNull()
+  })
+
+  it('parse rejects garbage, foreign versions, truncations, bad kind bytes and bad topics', () => {
+    expect(parseAppDataFrame('not bytes')).toBeNull()
+    expect(parseAppDataFrame(new Uint8Array(3))).toBeNull() // shorter than the header
+    expect(parseAppDataFrame(null)).toBeNull()
+    // Foreign frame version.
+    const foreign = buildAppDataFrame('t', 1) as Uint8Array
+    const mutated = Uint8Array.from(foreign)
+    mutated[0] = 99
+    expect(parseAppDataFrame(mutated)).toBeNull()
+    // Kind byte outside {0, 1}.
+    const badKind = Uint8Array.from(buildAppDataFrame('t', 1) as Uint8Array)
+    badKind[1] = 2
+    expect(parseAppDataFrame(badKind)).toBeNull()
+    // Topic length overruns the frame.
+    const overrun = Uint8Array.from(buildAppDataFrame('t', 1) as Uint8Array)
+    overrun[3] = 200
+    expect(parseAppDataFrame(overrun)).toBeNull()
+    // Zero-length topic field.
+    const zeroTopic = Uint8Array.from(buildAppDataFrame('t', 1) as Uint8Array)
+    zeroTopic[2] = 0
+    zeroTopic[3] = 0
+    expect(parseAppDataFrame(zeroTopic)).toBeNull()
+    // A hand-built frame whose topic is a reserved action: dropped at parse.
+    const reserved = new TextEncoder().encode('chat')
+    const hand = new Uint8Array(4 + reserved.length + 2)
+    hand[0] = APP_DATA_FRAME_VERSION
+    hand[1] = 0
+    hand[2] = 0
+    hand[3] = reserved.length
+    hand.set(reserved, 4)
+    hand.set(new TextEncoder().encode('{}'), 4 + reserved.length)
+    expect(parseAppDataFrame(hand)).toBeNull()
+    // Unparseable JSON payload (kind 0 with junk bytes).
+    const junk = buildAppDataFrame('t', 1) as Uint8Array
+    const payloadStart = 4 + junk[3]
+    const junkFrame = new Uint8Array(payloadStart + 4)
+    junkFrame.set(junk.slice(0, payloadStart))
+    junkFrame[1] = 0
+    junkFrame.set(new TextEncoder().encode('nope'), payloadStart)
+    expect(parseAppDataFrame(junkFrame)).toBeNull()
+  })
+
+  it('parse rejects a frame whose topic violates the charset even with a well-formed header', () => {
+    const bad = new TextEncoder().encode('a/b')
+    const frame = new Uint8Array(4 + bad.length + 2)
+    frame[0] = APP_DATA_FRAME_VERSION
+    frame[1] = 0
+    frame[2] = 0
+    frame[3] = bad.length
+    frame.set(bad, 4)
+    frame.set(new TextEncoder().encode('{}'), 4 + bad.length)
+    expect(parseAppDataFrame(frame)).toBeNull()
   })
 })

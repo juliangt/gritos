@@ -33,16 +33,19 @@ import {
   BoundedSeenIds,
   DM_PROTOCOL_VERSION,
   MAX_ENVELOPE_AGE_MS,
+  MAX_APP_DATA_PAYLOAD_BYTES,
   MAX_HISTORY_REQUEST,
   MAX_PLAINTEXT_LENGTH,
   MAX_REACT_BATCH,
   REACT_EMOJIS,
+  buildAppDataFrame,
   chunkHistBatches,
   derivePeerCompat,
   filterDmForSelf,
   isOversized,
   isWithinFutureSkew,
   markSeen,
+  parseAppDataFrame,
   parseEnvelope,
   parseHistBatch,
   parseHistReq,
@@ -52,8 +55,10 @@ import {
   parseTopic,
   reactSeenKey,
   shouldProcess,
+  validateAppDataTopic,
   validateReceipt,
   MAX_RECEIPT_BATCH,
+  type AppDataPayload,
   type Envelope,
   type HistPayload,
   type HistReqPayload,
@@ -162,6 +167,10 @@ import {
   deriveSealedRoomKey,
   encryptRoomMessage,
 } from '../crypto/roomKey'
+// Issue #436 — the binary AES-GCM seal the app-data frames use in keyed
+// rooms: the same non-extractable room key, the same IV‖ct wire shape as
+// the §12.4 file chunks (raw bytes, no base64).
+import { ChunkCipherError, openChunk, sealChunk } from '../crypto/chunkCipher'
 import {
   classifyLink,
   type LinkPath,
@@ -491,6 +500,27 @@ export const PLACEHOLDER_RATE_CAP = 20
 export const PLACEHOLDER_RATE_WINDOW_MS = 60_000
 
 /**
+ * Issue #436 — the app-data channel's per-peer receive cap: a peer may
+ * deliver at most this many `app-data` messages per rolling
+ * APP_DATA_RATE_WINDOW_MS; excess is dropped before any listener dispatch
+ * (the `consumeRollingBudget` discipline of every receive-path cap above —
+ * the mesh is trustless, so receive-path caps are the only flood defense).
+ * App data is application-chosen traffic (game ticks, cursor presence), so
+ * the default sits ABOVE the human-paced caps (react 30/min) but far below
+ * flood rates: 120/min ≈ 2 sustained messages/s/peer. Configurable by the
+ * SDK host through `configureAppDataRateLimit` (clamped to
+ * APP_DATA_RATE_CAP_MAX) — the receivers' cap is the durable defense, the
+ * same sender-side budget shares the window.
+ */
+export const APP_DATA_RATE_CAP = 120
+
+/** Rolling window over which APP_DATA_RATE_CAP applies. */
+export const APP_DATA_RATE_WINDOW_MS = 60_000
+
+/** Issue #436 — the clamp ceiling of `configureAppDataRateLimit` (per minute). */
+export const APP_DATA_RATE_CAP_MAX = 600
+
+/**
  * Issue #102 phase 3 — the RECIPIENT-side recovery cap: at most this many
  * recovered messages are appended per join session per room (a counter on
  * the connection, freed with it). Excess envelopes of later batches are
@@ -738,6 +768,20 @@ interface RoomActions {
   'call-q': MessageAction<CallQualityPayload>
   ping: MessageAction<PingPayload>
   pong: MessageAction<PongPayload>
+  /**
+   * Issue #436 — the ephemeral app-data channel: ONE fixed wire action
+   * whose payload is a self-describing binary frame (`buildAppDataFrame` /
+   * `parseAppDataFrame` — version, payload-kind flag, topic, payload).
+   * Topics live INSIDE the frame, so no per-topic action registration ever
+   * happens (no action-name sprawl, `topic` validation is the only gate)
+   * and a topic can never collide with a protocol action at the transport
+   * level (`RESERVED_PROTOCOL_ACTIONS` pins the name-level lock too).
+   * Mixed-build tolerance is the spike-proven named-action rule (the
+   * comment at the `react` registration): an old build never registers
+   * `app-data`, parks the reassembled payload without firing a handler and
+   * keeps its own actions routing untouched.
+   */
+  'app-data': MessageAction<Uint8Array | ArrayBuffer>
 }
 
 interface RoomInternals extends RoomConnection {
@@ -899,6 +943,15 @@ interface RoomInternals extends RoomConnection {
    */
   readonly callInviteTimes: Map<string, number[]>
   readonly callQTimes: Map<string, number[]>
+  /**
+   * Issue #436 — the app-data channel's rolling budget map, the
+   * `reactTimes` discipline verbatim (each queue holds at most
+   * APP_DATA_RATE_CAP entries per peer). Keyed by sender peerId on the
+   * receive path and by the OWN peerId on the send path (a remote peer id
+   * never equals the local one, so the two budgets share the map without
+   * interfering); kept across peer leaves and freed with the connection.
+   */
+  readonly appDataTimes: Map<string, number[]>
   /**
    * Issue #300 — the conversation's SHARED BOARD, memory-only engine state
    * (the `transferRecords` precedent: never in `AppState`, R1/R2). Populated
@@ -2301,6 +2354,11 @@ function buildRecoveredRow(
  */
 function isExpectedDecryptFailure(error: unknown): boolean {
   if (error instanceof RangeError) return true
+  // Issue #436 — the app-data frames' binary seal reports its two refusal
+  // classes (malformed input, failed GCM authentication) through this typed
+  // error: both are the everyday wrong-key/tampered/garbage case of a
+  // trustless mesh, never a bug worth logging.
+  if (error instanceof ChunkCipherError) return true
   if (typeof error === 'object' && error !== null && 'name' in error) {
     const name = (error as { name: unknown }).name
     return (
@@ -3784,6 +3842,236 @@ export function sendRoomTopic(roomId: string, topic: string | null): void {
 }
 
 // ---------------------------------------------------------------------------
+// Issue #436 — the ephemeral app-data channel (send path + listener seam).
+// Best-effort by contract: NO local echo, NO pending queue (a room still
+// hunting for peers simply delivers nothing — ephemeral data does not wait),
+// NO resend engine, NO receipts, NO history gossip, NO store writes. The
+// only state is the per-peer rolling budget and the listener registry below.
+// ---------------------------------------------------------------------------
+
+/**
+ * The seam `onAppData` hands out: one accepted app-data message. The
+ * `fingerprint` is the sender's crypto-trusted fingerprint (from its
+ * `keys` announce — never a self-declared value) or null when the peer has
+ * not announced keys yet; `payload` is a `Uint8Array` (binary send) or the
+ * parsed JSON value (JSON send).
+ */
+export type AppDataListener = (
+  roomId: string,
+  senderId: string,
+  fingerprint: string | null,
+  topic: string,
+  payload: AppDataPayload,
+) => void
+
+/** The module-level app-data listener registry (the `reactListeners` mold). */
+const appDataListeners = new Set<AppDataListener>()
+
+/**
+ * Issue #436 — subscribes to every accepted app-data message across all
+ * joined rooms (room- and topic-scoped filtering is the caller's; the SDK
+ * capability module wraps this seam with both). Returns the unsubscribe
+ * function. The registry clears on engine destroy/panic.
+ */
+export function onAppData(listener: AppDataListener): () => void {
+  appDataListeners.add(listener)
+  return () => {
+    appDataListeners.delete(listener)
+  }
+}
+
+/**
+ * Issue #436 — the live per-peer app-data cap (per minute), process-wide
+ * like every engine runtime setting: `configureAppDataRateLimit` writes it,
+ * `resetManagerForTests`/destroy restores the APP_DATA_RATE_CAP default.
+ */
+let appDataRateCap = APP_DATA_RATE_CAP
+
+/** The live cap (tests and the SDK capability module read before clamping). */
+export function getAppDataRateCap(): number {
+  return appDataRateCap
+}
+
+/**
+ * Issue #436 — re-arms the per-peer rolling cap (per minute) for BOTH
+ * directions: every receiver drops a peer's frames beyond the cap, and this
+ * tab's own sends budget against the same window (politeness, the
+ * HISTORY_ASK_RATE_CAP mold). Clamped to [1, APP_DATA_RATE_CAP_MAX] — a
+ * host may loosen the default but never disable the defense.
+ */
+export function configureAppDataRateLimit(messagesPerMinute: number): void {
+  if (typeof messagesPerMinute !== 'number' || !Number.isFinite(messagesPerMinute)) return
+  appDataRateCap = Math.min(APP_DATA_RATE_CAP_MAX, Math.max(1, Math.round(messagesPerMinute)))
+}
+
+/** Why `sendAppData` refused (or that it accepted) one send. */
+export type AppDataSendResult =
+  | 'sent'
+  | 'unknown-room'
+  | 'invalid-topic'
+  | 'invalid-payload'
+  | 'oversized'
+  | 'rate-limited'
+
+/**
+ * Issue #436 — sends one ephemeral app-data message on the room's swarm:
+ * broadcast when `target` is absent, directed at that peer otherwise (the
+ * transport-level targeting of every directed action — other peers never
+ * receive the bytes, so there is no foreign-directed filter to run on the
+ * receive side).
+ *
+ * Gate order tightens cost (the `handleReactPayload` mold): unknown room →
+ * invalid topic (the pure `validateAppDataTopic` — charset, length cap,
+ * reserved-action collision) → payload encoding/size (MAX_APP_DATA_PAYLOAD_BYTES,
+ * rejected whole, never truncated) → the sender-side rolling budget (the
+ * receivers' cap is the durable defense; this one keeps a buggy integrator
+ * from flooding its own mesh). What survives is framed (`buildAppDataFrame`)
+ * and dispatched best-effort: in a keyed room (password/sealed) the frame is
+ * sealed with the room key through the connection's sendChain — the SAME
+ * non-extractable AES-GCM key chat uses, never plaintext on the wire; in a
+ * public room the frame rides the DTLS-secured transport UNENCRYPTED at the
+ * application layer (honest §9.4 semantics — the swarm id is public by
+ * design there). The send never touches the store: no echo row, no unread,
+ * no receipt tracking, no resend engine.
+ */
+export function sendAppData(
+  roomId: string,
+  topic: string,
+  payload: unknown,
+  target?: string,
+): AppDataSendResult {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return 'unknown-room'
+  if (validateAppDataTopic(topic) === null) return 'invalid-topic'
+  // Size and encodability, judged BEFORE the budget so a rejected send
+  // never consumes a slot: binary payloads measure directly; JSON payloads
+  // measure their encoded form (the same bytes buildAppDataFrame will
+  // produce). Anything non-encodable is 'invalid-payload' (§7.3 silence on
+  // the wire; the caller surfaces what it wants to).
+  let encodedSize: number | null
+  if (payload instanceof Uint8Array) {
+    encodedSize = payload.byteLength
+  } else {
+    try {
+      const json = JSON.stringify(payload)
+      encodedSize = json === undefined ? null : new TextEncoder().encode(json).byteLength
+    } catch {
+      encodedSize = null
+    }
+  }
+  if (encodedSize === null) return 'invalid-payload'
+  if (encodedSize > MAX_APP_DATA_PAYLOAD_BYTES) return 'oversized'
+  if (
+    !consumeRollingBudget(
+      connection.appDataTimes,
+      connection.selfPeerId,
+      appDataRateCap,
+      APP_DATA_RATE_WINDOW_MS,
+    )
+  ) {
+    return 'rate-limited'
+  }
+  const frame = buildAppDataFrame(topic, payload)
+  if (frame === null) return 'invalid-payload' // unreachable given the gates above (defense against drift)
+
+  const dispatch = (bytes: Uint8Array): void => {
+    safeSend(connection.actions['app-data'], bytes, target !== undefined ? { target } : undefined)
+  }
+  const roomKey = connection.roomKey
+  if (roomKey === null) {
+    // Public room: the plaintext frame IS the wire form (DTLS-only).
+    dispatch(frame)
+  } else {
+    // Keyed room (password/sealed): seal through the sendChain so frames
+    // reach the wire in send order even when sealing is async — the
+    // sendChat discipline. A seal failure drops THIS message (logged
+    // without secrets) and leaves the chain usable for the next one.
+    connection.sendChain = connection.sendChain
+      .then(async () => {
+        dispatch(await sealChunk(await roomKey, frame))
+      })
+      .catch((error: unknown) => {
+        console.error('[gritos] app-data seal failed; payload not sent:', error)
+      })
+  }
+  return 'sent'
+}
+
+/**
+ * Issue #436 — receive path of one `app-data` message. Gate order tightens
+ * cost: transport shape and size (binary only, `isOversized` discard), then
+ * the room-key seal — a keyed room (password/sealed) ONLY accepts sealed
+ * frames: the bytes are opened with the room key (the chat seal-binding
+ * rule) and anything that fails authentication (plaintext frames, tampered
+ * or wrong-key bytes) is dropped under §7.3 — then the pure frame parse
+ * (`parseAppDataFrame`: version, topic validation, JSON integrity), then
+ * the per-peer rolling rate cap, and only then the listener dispatch.
+ *
+ * Deliberately ABSENT here, by the channel's contract: dedup (best-effort
+ * app data has no envelope id and identical consecutive payloads are
+ * legitimate — the reliable ordered data channels deliver each frame once
+ * per neighbor, and the rate cap bounds deliberate replays), receipts, feed
+ * appends, unread counters, typing, notifications, gossip. The fingerprint
+ * handed to listeners is the peer's crypto-trusted `keys`-derived value
+ * (never self-declared), so consumers can key their own trust decisions;
+ * muting has ALREADY dropped the frame (the pre-parse gate at the
+ * registration site).
+ */
+function handleAppData(connection: RoomInternals, data: unknown, peerId: string): void {
+  const bytes =
+    data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : null
+  if (bytes === null) return
+  if (isOversized(bytes.byteLength)) return
+  const roomKey = connection.roomKey
+  if (roomKey !== null) {
+    void deliverSealedAppData(connection, bytes, peerId, roomKey)
+    return
+  }
+  deliverAppData(connection, bytes, peerId)
+}
+
+/** Keyed-room async tail: open the seal, then run the shared delivery gate. */
+async function deliverSealedAppData(
+  connection: RoomInternals,
+  sealed: Uint8Array,
+  peerId: string,
+  roomKey: Promise<CryptoKey>,
+): Promise<void> {
+  let frame: Uint8Array
+  try {
+    frame = await openChunk(await roomKey, sealed)
+  } catch (error: unknown) {
+    // The seal must bind (the chat rule): plaintext frames on a keyed
+    // connection, tampered bytes and wrong-key bytes all die here.
+    if (!isExpectedDecryptFailure(error)) {
+      console.error('[gritos] unexpected app-data open failure:', error)
+    }
+    return
+  }
+  deliverAppData(connection, frame, peerId)
+}
+
+/** The shared delivery gate: parse frame → per-peer cap → dispatch. */
+function deliverAppData(connection: RoomInternals, bytes: Uint8Array, peerId: string): void {
+  const parsed = parseAppDataFrame(bytes)
+  if (parsed === null) return
+  if (
+    !consumeRollingBudget(
+      connection.appDataTimes,
+      peerId,
+      appDataRateCap,
+      APP_DATA_RATE_WINDOW_MS,
+    )
+  ) {
+    return
+  }
+  const fingerprint = connection.peerKeyFps.get(peerId) ?? null
+  for (const listener of [...appDataListeners]) {
+    listener(connection.roomId, peerId, fingerprint, parsed.topic, parsed.payload)
+  }
+}
+
+// ---------------------------------------------------------------------------
 // DM path (RF-04, §9.2)
 // ---------------------------------------------------------------------------
 
@@ -4851,6 +5139,14 @@ function createConnection(init: {
     'call-q': shim('call-q', trysteroRoom.makeAction<CallQualityPayload>('call-q')),
     ping: shim('ping', trysteroRoom.makeAction<PingPayload>('ping')),
     pong: shim('pong', trysteroRoom.makeAction<PongPayload>('pong')),
+    // Issue #436 — the ephemeral app-data channel registers as ONE fixed
+    // binary action (see RoomActions.'app-data'): topics ride INSIDE the
+    // frame, so no per-topic action registration ever happens and the
+    // mixed-build tolerance of every named action above applies verbatim
+    // (an old build parks the reassembled payload without firing a
+    // handler). Registered after `ping`/`pong` in the §7.1 reading order —
+    // the order is NOT load-bearing (actions route by name).
+    'app-data': shim('app-data', trysteroRoom.makeAction<Uint8Array | ArrayBuffer>('app-data')),
   }
 
   // Issue #320 (task 3) — this connection's call-transport adapter: the
@@ -4946,6 +5242,7 @@ function createConnection(init: {
     boardAskTimes: new Map<string, number[]>(),
     callInviteTimes: new Map<string, number[]>(),
     callQTimes: new Map<string, number[]>(),
+    appDataTimes: new Map<string, number[]>(),
     board: null,
     pendingDrawReq: false,
     pendingHistReq: null,
@@ -5343,6 +5640,20 @@ function createConnection(init: {
     for (const listener of pongListeners) {
       listener(connection.roomId, peerId, payload.t)
     }
+  })
+
+  // Issue #436 — the app-data receive path, behind the SAME pre-parse gate
+  // every content-bearing action shares: an ignored peer's frames drop
+  // first (§7.3), then a muted sender's (issue #95 parity — app data is
+  // content, the same door as chat/dm/file/board). Everything after the
+  // gate (transport size, room-key seal, frame validation, the per-peer
+  // rolling cap) lives in handleAppData; ZERO store effects by design —
+  // the channel dispatches to the onAppData seam only, never to feeds,
+  // receipts, unread counters, typing, notifications or gossip.
+  actions['app-data'].onMessage((data, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
+    if (isMuted(connection, peerId)) return
+    handleAppData(connection, data, peerId)
   })
 
   // Issue #142 — 0.27 listeners are subscribe-style: onPeerJoin(handler)
@@ -9511,6 +9822,10 @@ export function destroy(): void {
   recoveredListeners.clear()
   dmListeners.clear()
   mentionListeners.clear()
+  // Issue #436 — the app-data seam dies with the engine, and the rate cap
+  // returns to the protocol default (a host re-arms it at the next attach).
+  appDataListeners.clear()
+  appDataRateCap = APP_DATA_RATE_CAP
   // Issue #300 — the board engine's UI subscriptions and the DM board maps.
   boardChangeListeners.clear()
   dmBoards.clear()
