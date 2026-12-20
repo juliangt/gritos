@@ -381,7 +381,13 @@ describe('ChatLayout setup-link consumer (existing identity)', () => {
     expect(window.location.hash).toBe('')
 
     // Deferred boot: ZERO joins and ZERO settings writes before Apply.
-    await new Promise((resolve) => setTimeout(resolve, 25))
+    // Deterministic probe, no fixed sleep: both boot joins are gated by the
+    // synchronous pendingSetup ref (initialized in render, before any
+    // effect) and would fire inside the commit's effect/microtask chain —
+    // once that chain drains, a violation is already visible and a fixed
+    // 25 ms real-time sleep adds nothing but a race against the CI runner
+    // (the v1.4.0 release pre-flight red at 19:17Z, issue #468 follow-up).
+    for (let drain = 0; drain < 5; drain += 1) await Promise.resolve()
     expect(fake.joinRoomFn).not.toHaveBeenCalled()
     expect(localStorage.getItem(SETTINGS_STORAGE_KEY)).toBe(snapshotBefore)
     expect(useSettingsStore.getState().settings.trackers).toEqual(['wss://old-relay.example'])

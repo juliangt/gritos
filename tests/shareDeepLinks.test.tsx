@@ -396,8 +396,14 @@ describe('deep links — public-branch disclosure (issue #386, task 4)', () => {
     // The GAP B scenario: a normal-looking, populated room on the chat
     // shell — the banner now names the room and states the fact.
     expect(screen.getByRole('heading', { name: '#lobby' })).toBeInTheDocument()
+    // Explicit timeout: findByText's 1 s default raced the join + banner
+    // render on loaded CI runners (the v1.4.0 deploy gate red at 19:33Z).
+    // The condition is arrival-of-render, so a wider window only costs
+    // time on genuine regressions.
     expect(
-      await screen.findByText(t('chat.linkedPublicJoinBanner', { name: 'lobby' })),
+      await screen.findByText(t('chat.linkedPublicJoinBanner', { name: 'lobby' }), undefined, {
+        timeout: 5000,
+      }),
     ).toBeInTheDocument()
     expect(useUiStore.getState().linkedPublicJoin).toEqual({ name: 'lobby' })
   })
