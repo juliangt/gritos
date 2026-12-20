@@ -14,7 +14,12 @@ name: Release
 #      only PR that ever targets main.
 #   4. Tag the merge commit v<version> and publish the GitHub Release with
 #      generated notes.
-#   5. Deploy the exact new tag by dispatching deploy-pages.yml
+#   5. Publish the built widget bundles to the append-only `sdk-pages` store
+#      branch (issue #468) — the version-pinned embed copies
+#      (/gritos/sdk/<version>/) that every later deploy mirrors into
+#      dist/sdk/. Strictly before the deploy dispatch: the deploy of
+#      vX.Y.Z must read a store that already carries vX.Y.Z.
+#   6. Deploy the exact new tag by dispatching deploy-pages.yml
 #      (workflow_dispatch) and watching that run to completion — not a
 #      tag-push trigger (a GITHUB_TOKEN tag push never fires one) and not
 #      workflow_call (the callee cannot see its own run's artifacts).
@@ -93,6 +98,17 @@ jobs:
       - name: Pre-flight — full test suite on develop
         run: npm test
 
+      # Issue #468: the artifact suites (widgetIifeBundle, sdkConsumerTypes,
+      # sdkPackageResolution) skip on a fresh checkout — packages/*/dist is
+      # gitignored — so the suite alone never exercises the SDK build. This
+      # step gates every release on the bundle budgets, the SRI manifest and
+      # the declaration post-processing; red aborts with zero mutations,
+      # exactly like the suite above. The bundles built here are the ones
+      # the sdk-pages publish below ships: the only later delta is the root
+      # version bump, which the widget bundle does not embed.
+      - name: Pre-flight — SDK build gate (budgets, SRI, declarations)
+        run: npm run build:sdk
+
       - name: Bump the version on develop
         env:
           VERSION: ${{ inputs.version }}
@@ -158,6 +174,20 @@ jobs:
           echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
+      # Issue #468: the version-pinned embed copies. sdk-pages is the
+      # append-only store every deploy mirrors into dist/sdk/ — a Pages
+      # artifact carries only its own build, so the store is the only thing
+      # keeping older versions' embed URLs alive. The script fails closed on
+      # a stale SRI manifest, refuses to rewrite a published version, and is
+      # a no-op for identical bytes (safe re-dispatch). Plain git pushes are
+      # enough: the Standard ruleset pins signatures on the default branch
+      # only. Runs before the deploy dispatch so the deploy of vX.Y.Z reads
+      # a store that already carries vX.Y.Z.
+      - name: Publish the widget bundles to the sdk-pages store
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/publish-sdk-pages.mjs --version "$VERSION"
+
       - name: Write the run summary
         env:
           VERSION: ${{ inputs.version }}
@@ -172,6 +202,7 @@ jobs:
             echo "- Merge commit: $MERGE_SHA"
             echo "- Tag: $TAG"
             echo "- GitHub Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+            echo "- SDK embed copies: https://juliangt.github.io/gritos/sdk/$VERSION/ (published to the sdk-pages store)"
             echo "- Deployment: the deploy-pages job below ships exactly $TAG — site: https://juliangt.github.io/gritos/"
             echo ""
             echo "Post-deploy validation checklist: docs/release.md."
