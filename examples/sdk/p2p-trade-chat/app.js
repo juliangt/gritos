@@ -27,7 +27,7 @@ const verifyResultEl = document.getElementById('verify-result')
 // per-session pinning (docs/zero-trace.md); persisted deployments opt into
 // `persistence: 'localStorage'` and get `gritos:tofu` records instead.
 const client = createGritosClient({
-  appId: 'otc-demo',
+  appId: globalThis['GRITOS_SDK_APP_ID'] ?? 'otc-demo', // shared preload — examples/sdk/config.js
   relays: ['wss://relay.otc-desk.example', 'wss://relay.backup.example'],
   nickname: `trader-${Math.floor(Math.random() * 900 + 100)}`,
 })

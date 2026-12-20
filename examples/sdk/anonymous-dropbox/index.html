@@ -16,6 +16,7 @@
 -->
 <html lang="en">
   <head>
+    <script src="../config.js"></script>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Secure tips — Gritos drop channel</title>
@@ -117,6 +118,15 @@
         lang="en"
         theme="dark"
       ></gritos-chat>
+  <script>
+    // examples/sdk/config.js preload — point app-id at the configured
+    // appId BEFORE the widget script upgrades the element (the initial
+    // attribute read), so the whole swarm namespace follows one setting.
+    document.currentScript.previousElementSibling?.setAttribute(
+      'app-id',
+      globalThis['GRITOS_SDK_APP_ID'],
+    )
+  </script>
     </main>
 
     <!-- Auto-registers <gritos-chat>; the gate + panic need no host JS.

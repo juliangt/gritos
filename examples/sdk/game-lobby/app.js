@@ -31,7 +31,9 @@ document.getElementById('room-name').textContent = roomName
 
 // ONE client per page (a second live one throws `already_initialized`).
 // persistence stays at the zero-trace 'none' default: matches leave nothing.
-const client = createGritosClient({ appId: 'game-lobby-demo' })
+const client = createGritosClient({
+  appId: globalThis['GRITOS_SDK_APP_ID'] ?? 'game-lobby-demo', // shared preload — examples/sdk/config.js
+})
 
 const statusEl = document.getElementById('status')
 const feedEl = document.getElementById('feed')

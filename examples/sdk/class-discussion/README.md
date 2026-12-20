@@ -25,7 +25,7 @@ From the 1.4.0 release on, the only change is the script URL — the version-pin
 
 | Attribute | Value | Why |
 | --- | --- | --- |
-| `app-id="school-demo"` | your own namespace | Different appIds can never discover each other — your rooms stay yours |
+| `app-id="school-demo"` | your own namespace — the shared [`config.js`](../config.js) preload overrides it before the element upgrades | Different appIds can never discover each other — your rooms stay yours |
 | `room="class-101"` | the room name | `public` mode (default): anyone with the name joins the swarm. Room names are validated against `[a-z0-9_-]{1,32}` at join time |
 | `persistence="none"` | explicit for reviewers | This is already the default (`docs/sdk.md §5.1`): a full lifecycle performs **zero** `localStorage`/`sessionStorage`/IndexedDB writes — pinned by `tests/widgetPersistence.test.ts` |
 | `features="typing,reactions,replies,ttl,panic"` | composer affordances | `ttl` adds the self-destruct picker (30 s–1 h), `panic` adds the header quick-exit button that wipes the session immediately |

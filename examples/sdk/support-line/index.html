@@ -17,6 +17,7 @@
 -->
 <html lang="en">
   <head>
+    <script src="../config.js"></script>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Support line — Gritos launcher recipe</title>
@@ -95,6 +96,15 @@
       features="typing,panic"
       lang="en"
     ></gritos-chat>
+  <script>
+    // examples/sdk/config.js preload — point app-id at the configured
+    // appId BEFORE the widget script upgrades the element (the initial
+    // attribute read), so the whole swarm namespace follows one setting.
+    document.currentScript.previousElementSibling?.setAttribute(
+      'app-id',
+      globalThis['GRITOS_SDK_APP_ID'],
+    )
+  </script>
 
     <!-- Auto-registers <gritos-chat>. -->
     <script src="../../../packages/widget/dist/widget.iife.js" defer></script>
