@@ -19,7 +19,7 @@ import roomKeyRaw from '../src/lib/crypto/roomKey.ts?raw'
 import hashesRaw from '../src/lib/crypto/hashes.ts?raw'
 import { PLACEHOLDER_RATE_CAP, PLACEHOLDER_RATE_WINDOW_MS } from '../src/lib/p2p/roomManager'
 import roomManagerRaw from '../src/lib/p2p/roomManager.ts?raw'
-import appStoreRaw from '../src/stores/useAppStore.ts?raw'
+import coreTypesRaw from '../src/lib/core/types.ts?raw'
 import shareLinksRaw from '../src/lib/shareLinks.ts?raw'
 import { buildRoomLink } from '../src/lib/shareLinks'
 
@@ -215,7 +215,7 @@ describe('sealed rooms documentation and drift guards (issue #294, task 7)', () 
     expect(limitationsRaw).toContain('static per (name, passphrase), nothing ratchets')
     expect(readmeRaw).toContain('**Sealed rooms**')
     // The store flag the docs' §8.1 interface documents.
-    expect(appStoreRaw).toContain('sealed?: boolean')
+    expect(coreTypesRaw).toContain('sealed?: boolean')
   })
 
   it('records the mixed-build degradation and the Argon2 rejection', () => {

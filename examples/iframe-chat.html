@@ -1,0 +1,137 @@
+<!doctype html>
+<!--
+  Issue #440 — the SANDBOXED-IFRAME embedding demo (chat-document side):
+  this page is what the host's sandboxed iframe points at. It loads the
+  widget IIFE, mounts <gritos-chat>, and bridges the element's events and
+  the parent's commands through validated postMessage frames.
+
+  The NORMATIVE, unit-tested implementation of this contract is
+  src/sdkBridge/{origins,protocol,host,iframe}.ts; the guide is
+  docs/sdk-security.md (§2 the bridge, §3 CSP — serve this document with
+  its own policy plus frame-ancestors pinning the host origin).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gritos chat (sandboxed iframe document)</title>
+  </head>
+  <body style="margin: 0">
+    <gritos-chat
+      app-id="gritos-demo"
+      room="iframe-demo"
+      features="typing,reactions,panic"
+    ></gritos-chat>
+
+    <script src="../packages/widget/dist/widget.iife.js"></script>
+    <script>
+      // --- the iframe-side bridge (reference translation of src/sdkBridge) ---
+      const BRIDGE_PROTOCOL = 'gritos/iframe-bridge/v1';
+      const BRIDGE_TEXT_MAX_CHARS = 4000;
+      // Exact origins allowed to COMMAND this chat — the HOST page's origin.
+      // In the two-server demo this is the parent's origin; with a single
+      // allowed origin it is also the outbound targetOrigin from frame one.
+      const ALLOWED_ORIGINS = [location.origin];
+      const element = document.querySelector('gritos-chat');
+      const target = window.parent;
+
+      let peerOrigin = ALLOWED_ORIGINS.length === 1 ? ALLOWED_ORIGINS[0] : null;
+
+      // -- inbound: validated host commands (protocol.ts, host frames) -----
+      function validCommand(data) {
+        if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+        if (data.gritos !== BRIDGE_PROTOCOL || data.dir !== 'host') return null;
+        if (data.command === 'leave') return data;
+        if (data.command === 'send') {
+          if (typeof data.text !== 'string' || data.text.length > BRIDGE_TEXT_MAX_CHARS) return null;
+          return data;
+        }
+        return null;
+      }
+
+      window.addEventListener('message', (event) => {
+        // Exact-origin allow-list before any payload touch.
+        if (!ALLOWED_ORIGINS.includes(event.origin)) return;
+        const frame = validCommand(event.data);
+        if (frame === null) return; // malformed: dropped loudly in normative impl
+        peerOrigin = event.origin; // verified
+        if (frame.command === 'send') element.send(frame.text);
+        else element.leave();
+      });
+
+      // -- outbound: projected widget events, posted to the exact origin ---
+      function post(frame) {
+        if (peerOrigin === null) return; // withheld until verified — never broadcast
+        const valid =
+          typeof frame === 'object' &&
+          frame.gritos === BRIDGE_PROTOCOL &&
+          frame.dir === 'iframe' &&
+          JSON.stringify(frame).length <= 16384;
+        if (!valid) return; // a bad projection must not leave the iframe
+        target.postMessage(frame, peerOrigin);
+      }
+
+      const clip = (value, max) => String(value).slice(0, max);
+
+      function on(name, project) {
+        element.addEventListener(name, (event) => post(project(event.detail)));
+      }
+
+      on('gritos:message', (detail) => ({
+        gritos: BRIDGE_PROTOCOL,
+        dir: 'iframe',
+        event: 'message',
+        detail: {
+          roomId: clip(detail.roomId, 128),
+          direction: detail.direction,
+          message: {
+            id: clip(detail.message.id, 128),
+            roomId: clip(detail.message.roomId, 128),
+            authorId: clip(detail.message.authorId, 128),
+            authorNick: clip(detail.message.authorNick, 24),
+            text: clip(detail.message.text, BRIDGE_TEXT_MAX_CHARS),
+            ts: detail.message.ts,
+            own: detail.message.own === true,
+            encrypted: detail.message.encrypted === true,
+            status: detail.message.status,
+          },
+        },
+      }));
+
+      on('gritos:peer-change', (detail) => ({
+        gritos: BRIDGE_PROTOCOL,
+        dir: 'iframe',
+        event: 'peer-change',
+        detail: {
+          roomId: clip(detail.roomId, 128),
+          kind: detail.kind,
+          peerId: clip(detail.peerId, 128),
+          nickname: detail.nickname === null ? null : clip(detail.nickname, 24),
+          peerCount: detail.peerCount,
+        },
+      }));
+
+      on('gritos:error', (detail) => ({
+        gritos: BRIDGE_PROTOCOL,
+        dir: 'iframe',
+        event: 'error',
+        detail: { code: clip(detail.code, 64) },
+      }));
+
+      on('gritos:closed', (detail) => ({
+        gritos: BRIDGE_PROTOCOL,
+        dir: 'iframe',
+        event: 'closed',
+        detail: { reason: detail.reason === 'panic' ? 'panic' : 'user' },
+      }));
+
+      // The ready frame — first thing the host receives (single-origin mode).
+      post({
+        gritos: BRIDGE_PROTOCOL,
+        dir: 'iframe',
+        event: 'ready',
+        detail: { appId: element.appId, room: element.room, mode: element.mode },
+      });
+    </script>
+  </body>
+</html>

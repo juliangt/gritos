@@ -121,7 +121,9 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
     await manager.joinRoom('dev')
     const rejection = manager.joinRoom('random')
     await expect(rejection).rejects.toThrowError(manager.RoomLimitError)
-    await expect(rejection).rejects.toThrow('Active room limit reached (2)')
+    // Issue #431 — the engine throws the structured code; the copy is the
+    // SPA adapter's job (i18nCopy.test pins the rendered template).
+    await expect(rejection).rejects.toMatchObject({ code: 'room_limit_reached' })
     expect(manager.getActiveRoomCount()).toBe(2)
     expect(Object.keys(useAppStore.getState().rooms)).toHaveLength(2)
   })
@@ -166,10 +168,11 @@ describe('joinRoom (RF-02, spec §6.3)', () => {
     expect(fake.configs[1]?.config).toMatchObject({ identity: 'none' })
   })
 
-  it('registers exactly the 29 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103, board #300, call #320, topic #389)', async () => {
+  it('registers exactly the 30 protocol actions (§7.1, incl. ephkeys #93, react #98, hist #102, file #103, board #300, call #320, topic #389, app-data #436)', async () => {
     const { room } = await join('lobby')
     expect([...room.actions.keys()].sort()).toEqual(
       [
+        'app-data',
         'call-accept',
         'call-cancel',
         'call-decline',
@@ -567,7 +570,11 @@ describe('setNickname validation (issue #28, RF-01)', () => {
 
     const rejected = 'a'.repeat(NICKNAME_MAX_LENGTH + 1)
     expect(() => manager.setNickname(rejected)).toThrowError(manager.NicknameError)
-    expect(() => manager.setNickname(rejected)).toThrowError(`Invalid nickname: "${rejected}"`)
+    // Issue #431 — the structured code travels on the error; the copy is
+    // the SPA adapter's job (i18nCopy.test pins the rendered template).
+    expect(() => manager.setNickname(rejected)).toThrowError(
+      expect.objectContaining({ code: 'invalid_nickname', params: { nickname: rejected } }),
+    )
     expect(manager.getSessionIdentity()?.identity.nickname).toBe(identityBefore)
     expect(useAppStore.getState().identity?.nickname).toBe(identityBefore)
     await flushMicrotasks()
@@ -877,9 +884,9 @@ describe('direct mode (issue #291, task 1)', () => {
 
     const rejection = manager.joinRoom('dev')
     await expect(rejection).rejects.toThrowError(manager.DirectModeError)
-    await expect(rejection).rejects.toThrow(
-      'Direct mode is on: relays are disconnected. Turn it off in Settings → Network to join rooms.',
-    )
+    // Issue #431 — the structured code travels on the error; the copy is
+    // the SPA adapter's job (i18nCopy.test pins the rendered template).
+    await expect(rejection).rejects.toMatchObject({ code: 'direct_mode_join_blocked' })
 
     // Fail fast at the entry: no swarm join, no store room, and the live
     // connection keeps its peers, its status and its relay-mode flag.

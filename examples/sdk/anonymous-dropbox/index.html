@@ -1,0 +1,137 @@
+<!doctype html>
+<!--
+  Recipe 3 — "Anonymous drop channel" (Journalism / Whistleblowing).
+  Issue #441. A sealed drop room on a custom relay with the panic
+  quick-exit — the widget embed, zero persistence.
+
+  Run it TODAY from this repo:
+    npm run build:sdk                 (once — builds packages/widget/dist)
+    python3 -m http.server 8080       (repo root)
+    open http://localhost:8080/examples/sdk/anonymous-dropbox/
+  A classic <script> tag also works straight from file://.
+
+  From the 1.4.0 release on, swap the script src for the version-pinned
+  GitHub Pages copy + SRI (docs/sdk-security.md §4):
+  https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js
+-->
+<html lang="en">
+  <head>
+    <script src="../config.js"></script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Secure tips — Gritos drop channel</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #09090b;
+        color: #fafafa;
+      }
+      main {
+        max-width: 680px;
+        margin: 0 auto;
+        padding: 40px 20px;
+        line-height: 1.65;
+      }
+      h1 { font-size: 22px; }
+      ul { padding-left: 20px; }
+      li { margin: 8px 0; }
+      code {
+        background: #18181b;
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 13px;
+      }
+      .caveat {
+        border-left: 3px solid #fbbf24;
+        padding: 8px 14px;
+        color: #d4d4d8;
+        font-size: 14px;
+      }
+      .drop {
+        --gritos-bg: #18181b;
+        --gritos-surface: #27272a;
+        --gritos-text: #fafafa;
+        --gritos-muted: #a1a1aa;
+        --gritos-accent: #fbbf24;
+        --gritos-accent-contrast: #18181b;
+        --gritos-border: #3f3f46;
+        margin-top: 28px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Share material with the newsroom</h1>
+      <p>
+        This page opens an encrypted channel between you and our editors.
+        There is no account, no log and no stored copy: nothing about this
+        session is written to your device or to our servers, and closing
+        the tab ends everything. Enter the passphrase our verification page
+        published this week — it is changed weekly and shared out of band.
+      </p>
+      <ul>
+        <li>Use the <strong>Quick exit</strong> button (top right of the chat) at any
+            moment: it tears down every connection and wipes the session
+            immediately.</li>
+        <li>Do not include your name or any identifying detail in the first
+            message; editors will propose a contact protocol in the channel.</li>
+      </ul>
+      <p class="caveat">
+        Honest limits: direct peer-to-peer connections expose your IP
+        address to the room (this is inherent to WebRTC — a VPN changes
+        which address is shown), and the relay operator sees connection
+        metadata and timing, never message content. Tor Browser support
+        varies — test your exact setup before relying on it. Full
+        disclosures: <em>docs/sdk-security.md §6–§7</em>.
+      </p>
+
+      <!--
+        The integration. Attribute notes (docs/sdk.md §5.1):
+        - relays: OUR relay, wss:// only — the metadata leg is the one we
+          control (self-hosted Nostr relay). Max 5 entries; a bad entry is
+          rejected, never silently dropped.
+        - room-mode="sealed": public-by-link discovery (the share URL finds
+          the swarm) with AES-256-GCM payload sealing under a PBKDF2-derived
+          passphrase key. The widget renders the passphrase gate — the
+          journalist's source types the shared secret; nothing is stored.
+          For a room whose SWARM LOCATION must also stay private, use
+          room-mode="private" with a password (discovery is
+          password-hardened too — docs/sdk-security.md §8).
+        - persistence="none": explicit for reviewers; already the default
+          (zero localStorage / sessionStorage / IndexedDB writes — pinned
+          by tests/widgetPersistence.test.ts).
+        - features="panic": the quick-exit button — the support feature the
+          threat model here is built around.
+        - room-from="hash": the room derives from the URL fragment, so the
+          published tip line is just a link (#tips-week-42).
+      -->
+      <gritos-chat
+        class="drop"
+        app-id="newsroom-tips"
+        room="tips-week-42"
+        room-from="hash"
+        room-mode="sealed"
+        relays="wss://relay.newsroom.example"
+        persistence="none"
+        features="panic"
+        lang="en"
+        theme="dark"
+      ></gritos-chat>
+  <script>
+    // examples/sdk/config.js preload — point app-id at the configured
+    // appId BEFORE the widget script upgrades the element (the initial
+    // attribute read), so the whole swarm namespace follows one setting.
+    document.currentScript.previousElementSibling?.setAttribute(
+      'app-id',
+      globalThis['GRITOS_SDK_APP_ID'],
+    )
+  </script>
+    </main>
+
+    <!-- Auto-registers <gritos-chat>; the gate + panic need no host JS.
+         The optional app.js adds error logging + close-to-vanish on panic. -->
+    <script src="../../../packages/widget/dist/widget.iife.js" defer></script>
+    <script src="./app.js" defer></script>
+  </body>
+</html>

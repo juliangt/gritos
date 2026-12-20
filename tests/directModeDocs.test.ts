@@ -145,7 +145,7 @@ describe('direct mode documentation and drift guards (issue #291)', () => {
   it('the R3 memory-only claim holds against the store source (no persistence)', () => {
     // The flag is session state in the memory-only store...
     expect(appStoreRaw).toContain('directMode: false')
-    expect(appStoreRaw).toContain('setTransportDirectMode(on)')
+    expect(appStoreRaw).toContain('transportSetDirectMode(on)')
     expect(appStoreRaw).toContain('set({ directMode: on })')
     // ...and the store has no persistence machinery at all: no persist
     // middleware import, no partialize — a reload and the panic wipe

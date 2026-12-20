@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vitest/config'
 import type { Logger } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -403,10 +404,29 @@ export default defineConfig({
     // crypto suites); DOM tests opt in per file with
     // `// @vitest-environment jsdom`.
     environment: 'node',
+    // Issue #431 — every test file binds the SPA's core adapter (the sink
+    // over the global stores) before its imports run, the same binding
+    // `main.tsx` performs in production: the decoupled engine emits typed
+    // events and reads state through the CoreStateAdapter.
+    setupFiles: ['./tests/setupCore.ts'],
     // Issue #90 — roomManager resolves the Trystero appId from
     // `import.meta.env.VITE_TRYSTERO_APP_ID` (src/lib/p2p/appId.ts). The
     // suite runs against this fixture value, and roomManager tests assert
     // it is the one forwarded to the joinRoom config.
     env: { VITE_TRYSTERO_APP_ID: VITEST_APP_ID_FIXTURE },
+    // Issue #439 — the react adapter's sources import `@gritos/core` (and
+    // its `data`/`dm` subpaths) through the PACKAGE specifier on purpose
+    // (the SDK build externalizes it — one client instance per page). The
+    // tsconfig paths-map those specifiers to the source tree for
+    // typecheck; these aliases are the same mapping for the vitest
+    // resolver, so `npm test` stays green on a fresh checkout with NO
+    // built @gritos/core dist (the exact regexes keep `@gritos/core` from
+    // swallowing its own subpaths). Test-only: production builds never
+    // import these specifiers.
+    alias: [
+      { find: /^@gritos\/core$/, replacement: resolve(import.meta.dirname, 'src/lib/client/index.ts') },
+      { find: /^@gritos\/core\/data$/, replacement: resolve(import.meta.dirname, 'src/lib/client/modules/data.ts') },
+      { find: /^@gritos\/core\/dm$/, replacement: resolve(import.meta.dirname, 'src/lib/client/modules/dm.ts') },
+    ],
   },
 })

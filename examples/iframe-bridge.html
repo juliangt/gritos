@@ -1,0 +1,123 @@
+<!doctype html>
+<!--
+  Issue #440 — the SANDBOXED-IFRAME embedding demo (host side): a plain
+  HTML file, zero build tools. The chat lives on a DIFFERENT origin inside
+  a sandboxed iframe (examples/iframe-chat.html), and this page talks to it
+  exclusively through validated postMessage frames.
+
+  To run against your LOCAL build:
+
+      npm run build:sdk:widget        # once
+      python3 -m http.server 8080
+      # open http://localhost:8080/examples/iframe-bridge.html
+      # and http://localhost:8081/examples/iframe-chat.html on a SECOND
+      # server (different port = different origin = real origin isolation):
+      #   python3 -m http.server 8081 --directory .
+      # then edit CHILD_URL below to http://localhost:8081/examples/iframe-chat.html
+
+  The NORMATIVE, unit-tested implementation of this contract is
+  src/sdkBridge/{origins,protocol,host,iframe}.ts — the plain JS below is
+  the same contract translated for a no-build demo. The guide:
+  docs/sdk-security.md (§2 the bridge, §3 CSP, §4 SRI).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>&lt;gritos-chat&gt; sandboxed iframe demo (host)</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 16px; }
+      fieldset { margin: 16px 0; }
+      input { width: 60%; }
+      iframe { width: 100%; height: 420px; border: 1px solid #ccc; border-radius: 8px; }
+      #log { font-size: 12px; color: #555; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>Gritos embed in a sandboxed iframe</h1>
+    <p>
+      The iframe below is served like a separate chat origin and holds
+      <code>&lt;gritos-chat&gt;</code>. This host page never touches the widget's
+      DOM: commands and events cross the boundary only as schema-validated
+      <code>postMessage</code> frames with exact-origin checks (never
+      <code>"*"</code>).
+    </p>
+    <fieldset>
+      <legend>Send via the bridge</legend>
+      <input id="text" maxlength="4000" placeholder="Message for the chat room…" />
+      <button id="send">Send</button>
+      <button id="leave">Leave room</button>
+    </fieldset>
+    <!-- Sandbox: allow-scripts (the widget), allow-forms (the private/sealed
+         passphrase gate is a <form>), allow-popups (markdown links open
+         _blank). NEVER allow-same-origin. In production, point src at your
+         pinned, SRI'd deployment of the child document (docs/sdk-security.md §4). -->
+    <iframe id="chat"
+            src="./iframe-chat.html"
+            sandbox="allow-scripts allow-forms allow-popups"
+            title="Gritos chat (sandboxed iframe)"></iframe>
+    <div id="log"></div>
+
+    <script>
+      // --- the host-side bridge (reference translation of src/sdkBridge) ---
+      const BRIDGE_PROTOCOL = 'gritos/iframe-bridge/v1';
+      const BRIDGE_TEXT_MAX_CHARS = 4000;
+      // Exact origins allowed to talk to us — the child's origin. "*" throws
+      // in the normative implementation; keep the list exact here too.
+      const ALLOWED_ORIGINS = [location.origin];
+      const iframe = document.getElementById('chat');
+      const log = (line) => {
+        document.getElementById('log').textContent += line + '\n';
+      };
+
+      let peerOrigin = null; // fixed by the first verified inbound frame
+
+      // -- strict schema validation of iframe → host frames (protocol.ts) --
+      function validFrame(data) {
+        if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+        if (data.gritos !== BRIDGE_PROTOCOL || data.dir !== 'iframe') return null;
+        if (!['ready', 'message', 'peer-change', 'error', 'closed'].includes(data.event)) return null;
+        if (JSON.stringify(data).length > 16384) return null;
+        return data;
+      }
+
+      window.addEventListener('message', (event) => {
+        // 1. Exact-origin allow-list, enforced before any payload touch.
+        if (!ALLOWED_ORIGINS.includes(event.origin)) {
+          log(`[bridge] dropped frame from disallowed origin ${event.origin}`);
+          return;
+        }
+        // 2. The sender must be THIS iframe's window, not just any window
+        //    from the allowed origin.
+        if (event.source !== iframe.contentWindow) {
+          log('[bridge] dropped frame from a foreign source window');
+          return;
+        }
+        // 3. Strict schema; violations are dropped loudly.
+        const frame = validFrame(event.data);
+        if (frame === null) {
+          log('[bridge] dropped malformed frame');
+          return;
+        }
+        peerOrigin = event.origin; // verified: outbound may target it
+        log(`[bridge] ${frame.event}: ${JSON.stringify(frame.detail).slice(0, 160)}`);
+      });
+
+      function post(frame) {
+        // 4. Outbound: only to the verified origin — never "*".
+        if (peerOrigin === null) throw new Error('no verified iframe frame yet');
+        iframe.contentWindow.postMessage(frame, peerOrigin);
+      }
+
+      document.getElementById('send').addEventListener('click', () => {
+        const text = document.getElementById('text').value.trim();
+        if (text === '' || text.length > BRIDGE_TEXT_MAX_CHARS) return;
+        post({ gritos: BRIDGE_PROTOCOL, dir: 'host', command: 'send', text });
+        document.getElementById('text').value = '';
+      });
+      document.getElementById('leave').addEventListener('click', () => {
+        post({ gritos: BRIDGE_PROTOCOL, dir: 'host', command: 'leave' });
+      });
+    </script>
+  </body>
+</html>
