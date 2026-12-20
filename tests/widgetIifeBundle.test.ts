@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { existsSync, readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 /**
  * Issue #438 — the plain-HTML acceptance proof over the BUILT artifact:
@@ -20,6 +20,18 @@ import { afterEach, describe, expect, it } from 'vitest'
  * self-contained).
  */
 
+/** The public surface of the evaluated bundle global, as the tests use it. */
+type WidgetElement = HTMLElement & { shadowRoot: ShadowRoot | null; joined: boolean }
+interface GritosWidgetGlobal {
+  mountGritosWidget(host: HTMLElement, options: Record<string, string>): {
+    element: WidgetElement
+    destroy(): void
+  }
+  GritosChatElement: CustomElementConstructor
+  GRITOS_CHAT_EVENTS: Record<string, string>
+  DEFAULT_WIDGET_APP_ID: string
+}
+
 const IIFE_PATH = 'packages/widget/dist/widget.iife.js'
 const iifeAvailable = existsSync(IIFE_PATH)
 
@@ -28,10 +40,21 @@ afterEach(() => {
 })
 
 describe.runIf(iifeAvailable)('the built IIFE bundle (the <script>-tag consumer path)', () => {
-  const code = readFileSync(IIFE_PATH, 'utf8')
-  // Evaluating the bundle exactly as a script tag would (the page realm);
-  // the trailing return hands the bundle's global out of the Function scope.
-  const bundle = new Function(`${code}\n;return GritosWidget;`)()
+  // The read and the evaluation live in beforeAll, NOT at describe level.
+  // Vitest executes the describe callback at COLLECTION time even when
+  // runIf(false) marks the suite skipped, so a collection-time
+  // `readFileSync` fails the whole FILE with ENOENT on a fresh checkout
+  // with no packages/*/dist — exactly what the manual CI dispatch hit
+  // (the sibling suites sdkConsumerTypes/sdkPackageResolution read inside
+  // their runIf'd tests for this reason). Hooks only run when the suite
+  // actually runs, which is the skip contract of docs/sdk.md §8.
+  let bundle: GritosWidgetGlobal
+  beforeAll(() => {
+    const code = readFileSync(IIFE_PATH, 'utf8')
+    // Evaluating the bundle exactly as a script tag would (the page realm);
+    // the trailing return hands the bundle's global out of the Function scope.
+    bundle = new Function(`${code}\n;return GritosWidget;`)() as GritosWidgetGlobal
+  })
 
   it('auto-registers <gritos-chat> and exports the embed API', () => {
     expect(typeof bundle.mountGritosWidget).toBe('function')
