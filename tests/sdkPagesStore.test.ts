@@ -177,6 +177,28 @@ describe('publish-sdk-pages: the store writer (issue #468)', () => {
     expect(git(store, 'log', '--format=%s')).toBe('chore(sdk-pages): v1.4.0 (release pipeline, issue #468)\n')
   })
 
+  it('seeds through a remote NAMED origin — the workflow invocation, no --remote flag', () => {
+    // Regression for the first 1.4.0 release run: with the default
+    // `--remote origin` (a NAME, not a URL), the seed path added a remote
+    // whose URL was the literal string "origin" and the push died with
+    // "'origin' does not appear to be a git repository". The tests above
+    // always pass a --remote PATH, so the bug needed this file to run the
+    // script inside a work repo whose remote is genuinely NAMED origin —
+    // exactly what the release workflow's checkout provides.
+    workspace = mkdtempSync(join(tmpdir(), 'sdk-pages-test-'))
+    const remote = makeBareRemote(workspace)
+    const repo = join(workspace, 'work-repo')
+    execFileSync('git', ['clone', remote, repo])
+    const dist = makeWidgetDist(join(workspace, 'one'), 'iife-one', 'esm-one')
+    const result = spawnSync('node', [join(ROOT, PUBLISH_SCRIPT), '--version', '1.4.0', '--dist', dist], {
+      cwd: repo,
+      encoding: 'utf8',
+    })
+    expect(result.status, `stdout: ${result.stdout}\nstderr: ${result.stderr}`).toBe(0)
+    const store = cloneStore(remote, join(workspace, 'clone'))
+    expect(readFileSync(join(store, 'sdk', '1.4.0', 'widget.iife.js'), 'utf8')).toBe('iife-one')
+  })
+
   it('appends a second version and keeps the first byte-for-byte (version pinning)', () => {
     workspace = mkdtempSync(join(tmpdir(), 'sdk-pages-test-'))
     const remote = makeBareRemote(workspace)
