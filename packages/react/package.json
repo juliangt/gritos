@@ -1,0 +1,30 @@
+{
+  "name": "@gritos/react",
+  "version": "0.1.0",
+  "description": "React bindings for the Gritos P2P SDK (useGritosClient lifecycle hook; the full hooks surface lands with the hooks issue).",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/react.js",
+  "exports": {
+    ".": {
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react.js",
+      "default": "./dist/react.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "dependencies": {
+    "@gritos/core": "0.1.0"
+  },
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json"
+  }
+}
