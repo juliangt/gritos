@@ -11,8 +11,16 @@
  * place is the machine-owned, append-only `sdk-pages` branch:
  *
  *   sdk/<version>/widget.iife.js   the <script> embed bundle
- *   sdk/<version>/widget.js        the ESM bundle (the manifest covers it)
- *   sdk/<version>/widget.sri       the SHA-384 manifest, shipped beside
+ *   sdk/<version>/widget.sri       its SHA-384 manifest, served beside it
+ *
+ * The store ships the version-pinned EMBED — the IIFE and its manifest —
+ * which is exactly the contract docs/sdk.md and docs/sdk-security.md §4
+ * pin (`https://juliangt.github.io/gritos/sdk/<version>/widget.iife.js`).
+ * The ESM `widget.js` is deliberately not part of the store: the manifest
+ * covers only the IIFE (the widget build's SRI plugin runs per format and
+ * the IIFE build's emission is the surviving one — verified over the real
+ * dist), and bundler-consumed ESM belongs to npm/git pinning, not to a
+ * pinned CDN copy.
  *
  * This script publishes exactly those three files — from the tree the
  * release pre-flight already built and gated (`npm run build:sdk`) — as ONE
@@ -52,7 +60,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
 /** The exact artifact set a published version carries — nothing else. */
-const SHIPPED_FILES = ['widget.iife.js', 'widget.js', 'widget.sri']
+const SHIPPED_FILES = ['widget.iife.js', 'widget.sri']
 
 /** Same strictness as release.yml's pre-flight: no leading v, no prerelease. */
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/

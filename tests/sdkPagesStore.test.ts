@@ -64,8 +64,11 @@ function integrity(content: string): string {
 }
 
 /**
- * A fake built widget dist: both bundles plus a CORRECT `widget.sri`
- * manifest over their actual bytes (sorted lines + trailing newline, the
+ * A fake built widget dist: both bundles (the ESM exists in the real dist
+ * but is deliberately NOT shipped — the SRI manifest covers only the
+ * `<script>`-embeddable IIFE, the surviving emission of the widget build's
+ * per-format SRI plugin) plus a CORRECT `widget.sri` manifest over the
+ * IIFE's actual bytes (sorted lines + trailing newline, the
  * gritosSriManifest plugin's format).
  */
 function makeWidgetDist(dir: string, iife: string, esm: string): string {
@@ -73,8 +76,7 @@ function makeWidgetDist(dir: string, iife: string, esm: string): string {
   mkdirSync(dist, { recursive: true })
   writeFileSync(join(dist, 'widget.iife.js'), iife)
   writeFileSync(join(dist, 'widget.js'), esm)
-  const lines = [`${integrity(iife)}  widget.iife.js`, `${integrity(esm)}  widget.js`].sort()
-  writeFileSync(join(dist, 'widget.sri'), `${lines.join('\n')}\n`)
+  writeFileSync(join(dist, 'widget.sri'), `${integrity(iife)}  widget.iife.js\n`)
   return dist
 }
 
@@ -98,7 +100,7 @@ function commitCount(repo: string): number {
 function versionFiles(store: string, version: string): Record<string, string> {
   const dir = join(store, 'sdk', version)
   const files: Record<string, string> = {}
-  for (const name of ['widget.iife.js', 'widget.js', 'widget.sri']) {
+  for (const name of ['widget.iife.js', 'widget.sri']) {
     files[name] = readFileSync(join(dir, name), 'utf8')
   }
   return files
@@ -164,9 +166,14 @@ describe('publish-sdk-pages: the store writer (issue #468)', () => {
     const store = cloneStore(remote, join(workspace, 'clone'))
     expect(versionFiles(store, '1.4.0')).toEqual({
       'widget.iife.js': iife,
-      'widget.js': esm,
       'widget.sri': expect.stringContaining(integrity(iife)),
     })
+    // The exact artifact set: the pinned embed and its manifest, nothing
+    // else (the ESM bundle is not part of the store's contract).
+    expect(readdirSync(join(store, 'sdk', '1.4.0')).sort()).toEqual([
+      'widget.iife.js',
+      'widget.sri',
+    ])
     expect(git(store, 'log', '--format=%s')).toBe('chore(sdk-pages): v1.4.0 (release pipeline, issue #468)\n')
   })
 
@@ -261,7 +268,7 @@ describe('copy-sdk-pages: the store reader (issue #468)', () => {
     expect(result.stdout).toContain('1.4.0, 1.5.0')
     expect(readdirSync(join(dist, 'sdk')).sort()).toEqual(['1.4.0', '1.5.0'])
     expect(readFileSync(join(dist, 'sdk', '1.4.0', 'widget.iife.js'), 'utf8')).toBe('iife-one')
-    expect(readFileSync(join(dist, 'sdk', '1.5.0', 'widget.js'), 'utf8')).toBe('esm-two')
+    expect(readdirSync(join(dist, 'sdk', '1.5.0')).sort()).toEqual(['widget.iife.js', 'widget.sri'])
     expect(existsSync(join(dist, 'sdk', '0.9.0'))).toBe(false)
     expect(readFileSync(join(dist, 'assets', 'app.js'), 'utf8')).toBe('spa')
     expect(readFileSync(join(dist, 'index.html'), 'utf8')).toBe('<!doctype html>')

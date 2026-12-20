@@ -72,7 +72,7 @@ For comparison, the SPA's own meta CSP (`index.html`) is `default-src 'self'; sc
 
 ## 4. Subresource Integrity (SRI)
 
-The widget build emits a SHA-384 manifest next to the bundles: `packages/widget/dist/widget.sri`, one `<integrity>  <filename>` line per JS artifact (the IIFE and the ESM build), generated over the FINAL bytes by the build plugin (`gritosSriManifest` in `packages/widget/vite.config.ts`) and re-verified file-by-file by `scripts/check-sdk-bundles.mjs` at the tail of `npm run build:sdk` — a hash mismatch fails the build, so the manifest can never describe stale bytes.
+The widget build emits a SHA-384 manifest next to the bundles: `packages/widget/dist/widget.sri`, one `<integrity>  <filename>` line per `<script>`-embeddable artifact — the IIFE (the SRI plugin runs once per build format, so the IIFE build's emission is the surviving manifest; the ESM bundle is consumed through bundlers and pinned by lockfiles, not by this manifest) — generated over the FINAL bytes by the build plugin (`gritosSriManifest` in `packages/widget/vite.config.ts`) and re-verified file-by-file by `scripts/check-sdk-bundles.mjs` at the tail of `npm run build:sdk` — a hash mismatch fails the build, so the manifest can never describe stale bytes. The release pipeline's `sdk-pages` store (issue #468) ships the pinned embed copy of exactly this pair: `widget.iife.js` + `widget.sri`, per version.
 
 The embed:
 
