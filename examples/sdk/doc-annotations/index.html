@@ -1,0 +1,172 @@
+<!doctype html>
+<!--
+  Recipe 2 — "Document annotations" (DevTools / Collaboration).
+  Issue #441. A document-URL/hash-bound review room with an optional
+  shared drawing board, built entirely on the HEADLESS core client
+  (@gritos/core) — no framework, no build tools, one HTML page.
+
+  Run it TODAY from this repo:
+    npm run build:sdk                 (once — builds packages/core/dist)
+    python3 -m http.server 8080       (repo root)
+    open http://localhost:8080/examples/sdk/doc-annotations/#spec-draft-v2
+  ES modules require http:// — use any static server (not file://).
+
+  After npm publish the imports swap for the package specifiers
+  (`@gritos/core`, `@gritos/core/board`) served from your bundle or CDN —
+  see docs/sdk-security.md §4 for the SRI contract.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Document review room — Gritos headless recipe</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+      }
+      header {
+        padding: 16px 24px;
+        border-bottom: 1px solid #cbd5e1;
+        display: flex;
+        gap: 16px;
+        align-items: baseline;
+      }
+      header h1 { font-size: 18px; margin: 0; }
+      #status { font-size: 13px; color: #64748b; }
+      #doc {
+        max-width: 680px;
+        margin: 24px auto;
+        padding: 0 16px;
+        line-height: 1.7;
+      }
+      #doc h2 { font-size: 16px; }
+      .workspace {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        max-width: 1080px;
+        margin: 0 auto 48px;
+        padding: 0 16px;
+      }
+      @media (max-width: 860px) { .workspace { grid-template-columns: 1fr; } }
+      section.card {
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      section.card h2 {
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #475569;
+        margin: 0;
+        padding: 10px 14px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      #feed {
+        height: 280px;
+        overflow-y: auto;
+        padding: 10px 14px;
+        margin: 0;
+        list-style: none;
+        font-size: 14px;
+      }
+      #feed li { padding: 3px 0; }
+      #feed li.own { text-align: right; color: #1d4ed8; }
+      #feed li .nick { color: #64748b; margin-right: 6px; }
+      .composer { display: flex; border-top: 1px solid #e2e8f0; }
+      .composer input {
+        flex: 1;
+        border: 0;
+        padding: 10px 12px;
+        font-size: 14px;
+        outline: none;
+      }
+      .composer button {
+        border: 0;
+        background: #1d4ed8;
+        color: #ffffff;
+        padding: 0 18px;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      #board {
+        display: block;
+        width: 100%;
+        height: 320px;
+        touch-action: none;
+        background: #f1f5f9;
+        cursor: crosshair;
+      }
+      #board-tools {
+        display: flex;
+        gap: 8px;
+        padding: 8px 14px;
+        border-top: 1px solid #e2e8f0;
+        align-items: center;
+        font-size: 13px;
+      }
+      #board-tools button { cursor: pointer; }
+      .muted { color: #64748b; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Spec review: <span id="room-name">…</span></h1>
+      <span id="status">connecting…</span>
+      <span id="peer-count" class="muted"></span>
+    </header>
+
+    <div id="doc">
+      <h2>The document under review</h2>
+      <p>
+        This page stands in for whatever artifact your team reviews — a spec,
+        a design doc, a pull request. The room is bound to the document's URL
+        fragment: <code>#spec-draft-v2</code> lands everyone who opens the
+        same link in the same swarm, with no server and no configuration.
+        Comments live in the right panel; sketch on the board to point at
+        things.
+      </p>
+    </div>
+
+    <div class="workspace">
+      <!--
+        Panel 1 — the review room's chat, driven by the headless client's
+        typed events (docs/sdk.md §4.3). Everything here is memory-only.
+      -->
+      <section class="card">
+        <h2>Comments</h2>
+        <ul id="feed" aria-live="polite"></ul>
+        <form class="composer" id="composer">
+          <input id="draft" type="text" autocomplete="off"
+                 placeholder="Comment on the document…" aria-label="Comment" />
+          <button type="submit">Send</button>
+        </form>
+      </section>
+
+      <!--
+        Panel 2 — the OPTIONAL shared drawing board: the @gritos/core/board
+        capability (withBoard, docs/sdk.md §4.5). Author-scoped ops: undo and
+        clear touch ONLY your own strokes, on every peer.
+      -->
+      <section class="card">
+        <h2>Sketch board (shared)</h2>
+        <canvas id="board" width="560" height="320"></canvas>
+        <div id="board-tools">
+          <button id="tool-pen" type="button">Pen</button>
+          <button id="tool-eraser" type="button">Eraser</button>
+          <button id="undo" type="button">Undo mine</button>
+          <button id="clear-own" type="button">Clear mine</button>
+          <span class="muted" id="board-hint">drag to draw</span>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

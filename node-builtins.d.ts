@@ -14,6 +14,9 @@
  *     stamp's baked version + commit (issue #384, resolveBuildInfo);
  *   - node:fs — the synchronous package.json read behind the stamp's
  *     package-version precedence (issue #413, readPackageJsonVersion);
+ *     widened with the transient-file helpers the SDK consumer type-check
+ *     needs (issue #441: mkdtemp/write/rm/mkdir for the scratch workspace
+ *     tsc compiles from);
  *   - node:path — the source-tree resolution behind the SDK package builds
  *     (issue #437, the per-package vite configs);
  *   - node:crypto widens to sha384/base64 — the widget SRI manifest's
@@ -58,13 +61,24 @@ declare module 'node:child_process' {
   export function execFileSync(
     file: string,
     args: string[],
-    options: { encoding: 'utf8' },
+    options: {
+      encoding: 'utf8'
+      /** Issue #441 — the SDK consumer type-check runs tsc from the repo root. */
+      cwd?: string
+      timeout?: number
+      stdio?: readonly ('ignore' | 'pipe' | 'inherit')[]
+    },
   ): string
 }
 
 declare module 'node:fs' {
   export function readFileSync(path: URL | string, encoding: 'utf8'): string
   export function existsSync(path: URL | string): boolean
+  /** Issue #441 — the SDK consumer type-check's transient workspace. */
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): string | undefined
+  export function mkdtempSync(prefix: string): string
+  export function writeFileSync(path: string, data: string): void
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
 }
 
 /** Node 20.11+ `import.meta.dirname`, used by the SDK package vite configs. */
