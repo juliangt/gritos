@@ -62,3 +62,26 @@ export type {
 } from './types'
 
 export { CoreError, type CoreErrorCode } from '../core/contract'
+
+// The engine's neutral domain vocabulary (issue #439 — additive TYPE-only
+// re-exports, zero runtime cost): the client's event payloads and state
+// reads reuse these shapes (`Room`, `Message`, `Peer`, `Identity`,
+// `DmChannel`, `RoomStatus` — see `src/lib/client/types.ts`'s docblock),
+// and an embedder cannot NAME a payload type without them. The react
+// adapter (`src/react/*`) re-exports the same vocabulary through
+// `@gritos/react` so its hook signatures stay declarable from the package
+// specifier alone.
+export type {
+  DmChannel,
+  DmPolicy,
+  Identity,
+  Message,
+  MessageKind,
+  MessageStatus,
+  Peer,
+  Room,
+  RoomStatus,
+} from '../core/types'
+// `ReactEmoji` (the reaction whitelist) lives beside the protocol's
+// reaction machinery — `core/types` imports it without re-exporting.
+export type { ReactEmoji } from '../p2p/protocol'
