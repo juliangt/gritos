@@ -177,10 +177,23 @@ function main() {
   verifyIntegrity(distDir)
   const files = readArtifacts(distDir)
 
+  // The caller may name a remote (the workflow's default `origin`) or pass
+  // a URL/path (`--remote` in tests). A NAME only resolves inside the
+  // invoking repo — the temp store repo needs the actual URL. The first
+  // 1.4.0 run hit exactly this: the seed path added a remote whose URL was
+  // the literal string "origin" and the push died with "'origin' does not
+  // appear to be a git repository". Resolve names to their URL; anything
+  // that is not a configured remote is treated as a URL/path verbatim.
+  const namedRemote = spawnSync('git', ['remote', 'get-url', args.remote], { encoding: 'utf8' })
+  const remoteUrl =
+    namedRemote.status === 0 && namedRemote.stdout.trim() !== ''
+      ? namedRemote.stdout.trim()
+      : args.remote
+
   // A missing store seeds its own root commit; an existing one is cloned
   // shallow — the writer only ever adds one commit on top. ls-remote answers
   // exit code 2 for "no matching refs", which is the expected absent case.
-  const probe = spawnSync('git', ['ls-remote', '--exit-code', args.remote, `refs/heads/${args.branch}`], {
+  const probe = spawnSync('git', ['ls-remote', '--exit-code', remoteUrl, `refs/heads/${args.branch}`], {
     encoding: 'utf8',
   })
   if (probe.status !== 0 && probe.status !== 2) {
@@ -192,11 +205,11 @@ function main() {
   const work = mkdtempSync(join(tmpdir(), 'sdk-pages-'))
   try {
     if (storeExists) {
-      git('.', 'clone', '--depth', '1', '--branch', args.branch, args.remote, work)
+      git('.', 'clone', '--depth', '1', '--branch', args.branch, remoteUrl, work)
     } else {
       console.log(`no ${args.branch} branch on ${args.remote} yet — seeding it with this version`)
       git('.', 'init', '--initial-branch', args.branch, work)
-      git(work, 'remote', 'add', 'origin', args.remote)
+      git(work, 'remote', 'add', 'origin', remoteUrl)
     }
     // The store's commits are runner-made and unsigned by design (ruleset
     // covers the default branch only) — pin the bot identity so local runs
