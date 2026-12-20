@@ -68,7 +68,7 @@ const off = client.on('message:received', ({ message }) => console.log(message.a
 client.sendMessage(room.roomId, 'hello from the SDK')
 ```
 
-Six copy-paste recipes for the target scenarios — a classroom discussion, a document-annotated devtools room, an anonymous whistleblowing drop, a "talk to someone now" support line, a game lobby with a custom ephemeral data channel, and a Web3 P2P trade chat — live in **[`examples/sdk/`](examples/sdk/)**, next to a runnable widget demo at [`examples/gritos-chat.html`](examples/gritos-chat.html). Embedding security (CSP, SRI pinning, iframe sandbox, and the honest WebRTC/Tor/relay threat model for embedders): **[docs/sdk-security.md](docs/sdk-security.md)**.
+Six copy-paste recipes for the target scenarios — a classroom discussion, a document-annotated devtools room, an anonymous whistleblowing drop, a "talk to someone now" support line, a game lobby with a custom ephemeral data channel, and a Web3 P2P trade chat — live in **[`examples/sdk/`](examples/sdk/)**, next to the runnable widget demos ([`gritos-chat.html`](examples/gritos-chat.html), plus the `-branded` and `-launcher` siblings — one widget per page). Embedding security (CSP, SRI pinning, iframe sandbox, and the honest WebRTC/Tor/relay threat model for embedders): **[docs/sdk-security.md](docs/sdk-security.md)**.
 
 > The embed URL above is the version-pinned GitHub Pages path the **1.4.0 release** deploys (`https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js`). Until that release ships, build the packages from this repo — `npm run build:sdk` → `packages/*/dist` — and point the `<script>` at the local file; the SDK guide documents both paths.
 
