@@ -61,7 +61,9 @@ describe('SDK package exports maps (issue #437)', () => {
     const expected: Record<string, string[]> = {
       core: ['.', './dm', './files', './board', './calls', './data'],
       widget: ['.', './iife', './integrity'],
-      react: ['.'],
+      // Issue #439 — the optional companion hooks ride the react package's
+      // own subpath exports (the entry stays small without their code).
+      react: ['.', './data', './dm'],
     }
     for (const [pkg, subpaths] of Object.entries(expected)) {
       const manifest = readManifest(pkg)

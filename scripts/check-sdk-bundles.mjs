@@ -61,6 +61,10 @@ const BUDGETS = {
     budget: 115_000,
     measured: 94_880, // #437 record: the self-contained IIFE (engines inlined)
   },
+  reactEntry: {
+    budget: 3_000,
+    measured: 2_283, // #439 record: dist/react.js gzip — provider + 4 core hooks + <GritosChat> (the shared hook chunk rides alongside)
+  },
 }
 
 const failures = []
@@ -230,9 +234,10 @@ if (!existsSync(widgetIife)) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. @gritos/react — externals kept external
+// 4. @gritos/react — budget + externals kept external
 // ---------------------------------------------------------------------------
-const reactEntry = join(ROOT, 'packages', 'react', 'dist', 'react.js')
+const reactDist = join(ROOT, 'packages', 'react', 'dist')
+const reactEntry = join(reactDist, 'react.js')
 if (!existsSync(reactEntry)) {
   noteFailure('packages/react/dist/react.js is missing — run the SDK build first')
 } else {
@@ -243,7 +248,35 @@ if (!existsSync(reactEntry)) {
   if (!/["@']@gritos\/core["']/.test(reactSource)) {
     noteFailure('@gritos/react bundles the client instead of importing @gritos/core')
   }
-  console.log(`@gritos/react entry: ${gzipSize(reactEntry)} bytes gzip`)
+  const reactGzip = gzipSize(reactEntry)
+  BUDGETS.reactEntry.measured = reactGzip
+  console.log(
+    `@gritos/react entry: ${reactGzip} bytes gzip (budget ${BUDGETS.reactEntry.budget})`,
+  )
+  if (!MEASURE_ONLY && reactGzip > BUDGETS.reactEntry.budget) {
+    noteFailure(
+      `@gritos/react entry is ${reactGzip} gzip bytes, over the ${BUDGETS.reactEntry.budget} budget — if the growth is deliberate, re-measure and re-set the budget in scripts/check-sdk-bundles.mjs (and document it)`,
+    )
+  }
+
+  // The companion subpaths (#439): the exports map points at dist/data.js
+  // and dist/dm.js — both must keep react (peer) and @gritos/core
+  // (dependency, module identity of the shared attachment) as IMPORTS,
+  // never inlined copies.
+  for (const subpath of ['data.js', 'dm.js']) {
+    const file = join(reactDist, subpath)
+    if (!existsSync(file)) {
+      noteFailure(`packages/react/dist/${subpath} is missing (the exports map points at it)`)
+      continue
+    }
+    const source = readFileSync(file, 'utf8')
+    if (!/from\s*["']react["']/.test(source)) {
+      noteFailure(`@gritos/react/${subpath.replace('.js', '')} bundles react instead of importing it as a peer`)
+    }
+    if (!/["@']@gritos\/core(\/(data|dm))?["']/.test(source)) {
+      noteFailure(`@gritos/react/${subpath.replace('.js', '')} bundles the client instead of importing @gritos/core`)
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------

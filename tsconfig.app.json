@@ -16,7 +16,9 @@
     "noEmit": true,
     "jsx": "react-jsx",
     "paths": {
-      "@gritos/core": ["./src/lib/client/index.ts"]
+      "@gritos/core": ["./src/lib/client/index.ts"],
+      "@gritos/core/data": ["./src/lib/client/modules/data.ts"],
+      "@gritos/core/dm": ["./src/lib/client/modules/dm.ts"]
     },
 
     /* Linting */

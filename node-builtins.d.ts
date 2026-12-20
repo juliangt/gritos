@@ -41,6 +41,12 @@ declare module 'node:crypto' {
     digest(encoding: 'hex' | 'base64'): string
   }
   export function createHash(algorithm: 'sha256' | 'sha384'): Hash
+  /**
+   * Issue #439 — the jsdom suites' WebCrypto bridge (jsdom's window.crypto
+   * carries no `subtle`; the react adapter's joins drive the real keypair
+   * paths). Narrowly typed as the DOM `Crypto` the suites install.
+   */
+  export const webcrypto: Crypto
 }
 
 declare module 'node:path' {
