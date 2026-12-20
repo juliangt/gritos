@@ -55,8 +55,54 @@ afterEach(() => {
   manager.setJoinRoomFactory(null)
 })
 
-function flushCrypto(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 120))
+/**
+ * Issue #459 — condition polling instead of fixed sleeps (the #339 mold,
+ * `tests/roomManagerDm.test.ts`'s `until`): the WebCrypto chains (key
+ * derivation → seal → send capture, `computeFingerprint().then` → the
+ * keys-derived fingerprint map) do not settle within any fixed budget
+ * under full-suite parallel load, so every async-arrival assertion polls
+ * its exact condition instead of sleeping once. The deadline stays inside
+ * vitest's 5 s default test timeout so a pathological settle fails with
+ * the condition's NAME, not a generic timeout.
+ */
+async function until(cond: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 3500
+  while (Date.now() < deadline) {
+    if (cond()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`condition never settled within 3500ms: ${what}`)
+}
+
+/**
+ * The deterministic form of "nothing arrived": observes the invariant
+ * across a settle window (10 ms steps, ~0.8 s total — an order of
+ * magnitude past the seal/open tail), failing LOUDLY the moment the
+ * forbidden change is observed instead of silently passing on a late
+ * arrival.
+ */
+async function untilStaying(invariant: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 800
+  while (Date.now() < deadline) {
+    if (!invariant()) throw new Error(`forbidden change observed: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/**
+ * Waits for the room's feed row count to stop moving (the async presence
+ * join-line tail) and returns the stable count — the deterministic baseline
+ * the zero-side-effects assertions are measured against (issue #459).
+ */
+async function untilFeedStable(roomId: string): Promise<number> {
+  let last = -1
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    const now = client.getRoom(roomId)?.messages.length ?? 0
+    if (now === last) return now
+    last = now
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return last
 }
 
 /** Byte-exact comparison without Node's Buffer (the tests run DOM types). */
@@ -75,7 +121,50 @@ async function joinWithPeerA(
   const handle = await client.joinRoom(name, options)
   const room = fake.rooms[fake.rooms.length - 1] as FakeTrysteroRoom
   await fakePeerJoins(room, A, { nick: 'zorro-bravo' })
-  await flushCrypto()
+  // Issue #459 — resolve peer-a's keys announce deterministically (the
+  // probes below) instead of a fixed sleep: the tests' `onData` events
+  // must carry the crypto-trusted fingerprint, which only exists once the
+  // `keys` handler's async fingerprint chain has landed. On KEYED rooms a
+  // plaintext probe dies at the seal-binding gate, so probes are sealed
+  // with the same room key the tests derive; the probes ride the
+  // per-peer receive budget, so the cap is raised for the test's lifetime
+  // (the engine resets it on teardown).
+  manager.configureAppDataRateLimit(manager.APP_DATA_RATE_CAP_MAX)
+  const sealedOptions =
+    options !== undefined && typeof options === 'object' && 'mode' in options ? options : undefined
+  const probeFrame = (n: number): Promise<Uint8Array> | Uint8Array => {
+    const raw = buildAppDataFrame('res', `probe-${n}`) as Uint8Array
+    if (sealedOptions?.mode === 'private' && 'password' in sealedOptions) {
+      return deriveRoomKey(sealedOptions.password, name).then((key) =>
+        sealChunk(key, raw),
+      ) as Promise<Uint8Array>
+    }
+    if (sealedOptions?.mode === 'sealed' && 'passphrase' in sealedOptions) {
+      return deriveSealedRoomKey(sealedOptions.passphrase, name).then((key) =>
+        sealChunk(key, raw),
+      ) as Promise<Uint8Array>
+    }
+    return raw
+  }
+  const fps: (string | null)[] = []
+  const off = manager.onAppData((_roomId, _peerId, fingerprint) => void fps.push(fingerprint))
+  let probe = 0
+  try {
+    await until(
+      () => {
+        const frame = probeFrame(probe++)
+        const send = (sealed: Uint8Array): void => {
+          room.receive('app-data', sealed, A.id)
+        }
+        if (frame instanceof Promise) void frame.then(send)
+        else send(frame)
+        return fps.at(-1) === A.fingerprint
+      },
+      `keys announce resolved for ${A.id}`,
+    )
+  } finally {
+    off()
+  }
   return { roomId: handle.roomId, room }
 }
 
@@ -303,7 +392,7 @@ describe('app-data encryption (client surface)', () => {
     extended.data.onData(roomId, 'game.state', (event) => void events.push(event))
 
     expect(extended.data.sendData(roomId, 'game.state', { hp: 12 })).toBe(true)
-    await flushCrypto()
+    await until(() => room.action('app-data').sends.at(-1)?.data instanceof Uint8Array, 'sealed frame captured on the wire')
     const wire = room.action('app-data').sends.at(-1)?.data
     const plaintext = buildAppDataFrame('game.state', { hp: 12 }) as Uint8Array
     // Never plaintext on the wire; the room key opens the sealed bytes.
@@ -317,13 +406,13 @@ describe('app-data encryption (client surface)', () => {
     // A peer sealing with the same room key gets through…
     const inbound = await sealChunk(key, buildAppDataFrame('game.state', { hp: 7 }) as Uint8Array)
     room.receive('app-data', inbound, A.id)
-    await flushCrypto()
+    await until(() => events.length === 1, 'sealed inbound frame delivered')
     expect(events).toEqual([
       { roomId, peerId: A.id, fingerprint: A.fingerprint, topic: 'game.state', payload: { hp: 7 } },
     ])
     // …while the SAME frame unsealed is dropped (the seal binds).
     room.receive('app-data', plaintext, A.id)
-    await flushCrypto()
+    await untilStaying(() => events.length === 1, 'unsealed frame dispatched on a keyed room')
     expect(events).toHaveLength(1)
   })
 
@@ -337,7 +426,7 @@ describe('app-data encryption (client surface)', () => {
     extended.data.onData(roomId, 'game.state', (event) => void events.push(event))
 
     expect(extended.data.sendData(roomId, 'game.state', 'turn-7')).toBe(true)
-    await flushCrypto()
+    await until(() => room.action('app-data').sends.at(-1)?.data instanceof Uint8Array, 'sealed frame captured on the wire')
     const key = await deriveSealedRoomKey('frase', 'sellada')
     const wire = room.action('app-data').sends.at(-1)?.data
     expect(parseAppDataFrame(await openChunk(key, wire as Uint8Array))).toEqual({
@@ -348,7 +437,7 @@ describe('app-data encryption (client surface)', () => {
     const wrongKey = await deriveSealedRoomKey('equivocada', 'sellada')
     const inbound = await sealChunk(wrongKey, buildAppDataFrame('game.state', 'x') as Uint8Array)
     room.receive('app-data', inbound, A.id)
-    await flushCrypto()
+    await untilStaying(() => events.length === 0, 'wrong-key frame delivered')
     expect(events).toEqual([])
   })
 
@@ -387,12 +476,13 @@ describe('app-data zero chat side effects (client surface)', () => {
     ] as const) {
       client.on(event, () => void seen.push(event))
     }
-    const baseline = client.getRoom(roomId)?.messages.length ?? 0
+    // The peer's join SYSTEM line lands with the async presence tail — let
+    // the feed stabilize before capturing the baseline (issue #459).
+    const baseline = await untilFeedStable(roomId)
 
     extended.data.sendData(roomId, 'game.state', { hp: 9 })
     room.receive('app-data', buildAppDataFrame('game.state', { hp: 9 }) as Uint8Array, A.id)
     room.receive('app-data', buildAppDataFrame('cursor', 'x') as Uint8Array, A.id)
-    await flushCrypto()
 
     expect(seen).toEqual([])
     expect(client.getRoom(roomId)?.messages).toHaveLength(baseline)
