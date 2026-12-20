@@ -43,10 +43,16 @@ beforeEach(async () => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   client?.destroy()
   client = null
+  // Issue #459 — drain the async teardown tails (in-flight join/presence
+  // continuations, the signal-swarm remount) BEFORE resetting the manager:
+  // a continuation that crossed the test boundary used to land its join()
+  // on the NEXT test's freshly installed fake, so `fake.rooms` carried a
+  // room the current test never created.
+  await flushCrypto()
   manager.resetManagerForTests()
   manager.setJoinRoomFactory(null)
   manager.setRelaySocketsProvider(null)
@@ -208,5 +214,14 @@ describe('GritosChat', () => {
     await flushCrypto()
     expect(live(seen).getRooms()).toHaveLength(0)
     expect(fake.rooms).toHaveLength(0)
+  })
+
+  // Issue #459 — the leakage canary, LAST on purpose: every earlier test's
+  // teardown has run (and drained) by the time this executes, so a non-empty
+  // fake here means some test in this file leaked a client or a join across
+  // its own boundary.
+  it('leaves no client, room or join continuation across the suite boundary', async () => {
+    expect(fake.rooms).toHaveLength(0)
+    expect(fake.configs).toHaveLength(0)
   })
 })

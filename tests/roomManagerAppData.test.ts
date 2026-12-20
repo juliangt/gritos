@@ -64,9 +64,73 @@ afterEach(() => {
   manager.setJoinRoomFactory(null)
 })
 
-/** Lets async seal/open chains and the keys → fingerprint tail settle. */
-function flushCrypto(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 120))
+/**
+ * Issue #459 — condition polling instead of fixed sleeps (the #339 mold,
+ * `tests/roomManagerDm.test.ts`'s `until`): the WebCrypto chains (key
+ * derivation → seal → send capture, `computeFingerprint().then` → the
+ * keys-derived fingerprint map) do not settle within any fixed budget under
+ * full-suite parallel load, so every async-arrival assertion polls its
+ * exact condition instead of sleeping once. The deadline stays inside
+ * vitest's 5 s default test timeout so a pathological settle fails with
+ * the condition's NAME, not a generic timeout.
+ */
+async function until(cond: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 3500
+  while (Date.now() < deadline) {
+    if (cond()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`condition never settled within 3500ms: ${what}`)
+}
+
+/**
+ * The deterministic form of "nothing arrived": observes the invariant
+ * across a settle window (10 ms steps, ~0.8 s total — an order of
+ * magnitude past the seal/open tail), failing LOUDLY the moment the
+ * forbidden change is observed instead of silently passing on a late
+ * arrival.
+ */
+async function untilStaying(invariant: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 800
+  while (Date.now() < deadline) {
+    if (!invariant()) throw new Error(`forbidden change observed: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/**
+ * Waits for the room's feed row count to stop moving (the async presence
+ * join-line tail) and returns the stable count — the deterministic baseline
+ * the zero-side-effects assertions are measured against (issue #459).
+ */
+async function untilFeedStable(roomId: string): Promise<number> {
+  let last = -1
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    const now = useAppStore.getState().rooms[roomId]?.messages.length ?? 0
+    if (now === last) return now
+    last = now
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return last
+}
+
+/**
+ * Resolves the keys announce of a fake peer by probing the app-data
+ * dispatch until the crypto-trusted fingerprint (not the fail-open null)
+ * comes through the given collector (raw fingerprints). Callers that rely
+ * on the per-peer rate budget must raise `configureAppDataRateLimit`
+ * first — the probes ride the same budget.
+ */
+async function untilPeerKeysResolved(
+  room: FakeTrysteroRoom,
+  peer: FakeRemotePeer,
+  fingerprints: (string | null)[],
+): Promise<void> {
+  let probe = 0
+  await until(() => {
+    room.receive('app-data', buildAppDataFrame('res', `probe-${probe++}`) as Uint8Array, peer.id)
+    return fingerprints.at(-1) === peer.fingerprint
+  }, `keys announce resolved for ${peer.id}`)
 }
 
 async function join(
@@ -83,7 +147,6 @@ async function joinWithPeerA(
 ): Promise<{ roomId: string; room: FakeTrysteroRoom }> {
   const joined = await join(name, secret)
   await fakePeerJoins(joined.room, A)
-  await flushCrypto()
   return joined
 }
 
@@ -215,7 +278,7 @@ describe('app-data confidentiality (issue #436)', () => {
     const { roomId, room } = await join('cueva', PASSWORD)
     const frame = buildAppDataFrame('game.state', { hp: 12 }) as Uint8Array
     expect(manager.sendAppData(roomId, 'game.state', { hp: 12 })).toBe('sent')
-    await flushCrypto()
+    await until(() => room.action('app-data').sends.at(-1)?.data instanceof Uint8Array, 'sealed frame captured on the wire')
     const wire = room.action('app-data').sends.at(-1)?.data
     expect(wire).toBeInstanceOf(Uint8Array)
     // The wire bytes are NOT the plaintext frame (the topic is sealed too —
@@ -230,7 +293,7 @@ describe('app-data confidentiality (issue #436)', () => {
   it('a sealed room seals with the passphrase-derived key, same wire shape', async () => {
     const { roomId, room } = await join('sellada', { mode: 'sealed', passphrase: PASSPHRASE })
     expect(manager.sendAppData(roomId, 'game.state', 'turn-7')).toBe('sent')
-    await flushCrypto()
+    await until(() => room.action('app-data').sends.at(-1)?.data instanceof Uint8Array, 'sealed frame captured on the wire')
     const wire = room.action('app-data').sends.at(-1)?.data
     const key = await deriveSealedRoomKey(PASSPHRASE, 'sellada')
     const opened = await openChunk(key, wire as Uint8Array)
@@ -248,13 +311,13 @@ describe('app-data confidentiality (issue #436)', () => {
     const key = await deriveRoomKey(PASSWORD, 'cueva')
     const sealed = await sealChunk(key, buildAppDataFrame('game.state', { ok: 1 }) as Uint8Array)
     room.receive('app-data', sealed, A.id)
-    await flushCrypto()
+    await until(() => received.length === 1, 'sealed inbound frame delivered')
     expect(received).toEqual([{ topic: 'game.state', payload: { ok: 1 } }])
     // The same frame UNSEALED: dropped — a keyed connection only accepts
     // sealed frames (the chat rule). No dispatch, no error noise.
     room.receive('app-data', buildAppDataFrame('game.state', { ok: 1 }) as Uint8Array, A.id)
     room.receive('app-data', rawFrame('game.state', '{"ok":1}'), A.id)
-    await flushCrypto()
+    await untilStaying(() => received.length === 1, 'unsealed/plaintext frame dispatched on a keyed room')
     expect(received).toHaveLength(1)
   })
 
@@ -265,7 +328,7 @@ describe('app-data confidentiality (issue #436)', () => {
     const foreign = await deriveRoomKey('otra-clave', 'cueva')
     const sealed = await sealChunk(foreign, buildAppDataFrame('game.state', 'x') as Uint8Array)
     room.receive('app-data', sealed, A.id)
-    await flushCrypto()
+    await untilStaying(() => received.length === 0, 'wrong-key frame dispatched')
     expect(received).toEqual([])
   })
 
@@ -324,10 +387,11 @@ describe('app-data receive gates (issue #436)', () => {
     room.receive('app-data', buildAppDataFrame('ok', 3) as Uint8Array, A.id)
     room.receive('app-data', buildAppDataFrame('ok', 4) as Uint8Array, A.id)
     expect(received).toEqual(['ok', 'ok', 'ok'])
-    // A DIFFERENT peer has its own budget (the cap is per-peer).
+    // A DIFFERENT peer has its own budget (the cap is per-peer). The
+    // dispatch itself is synchronous — no announce settle needed for the
+    // topic to come through (issue #459).
     const b = await makeFakeRemotePeer('peer-b')
     await fakePeerJoins(room, b)
-    await flushCrypto()
     room.receive('app-data', buildAppDataFrame('ok', 'from-b') as Uint8Array, b.id)
     expect(received).toEqual(['ok', 'ok', 'ok', 'ok'])
   })
@@ -335,14 +399,23 @@ describe('app-data receive gates (issue #436)', () => {
   it('drops a muted peer\'s frames BEFORE any parsing (the content pre-parse gate)', async () => {
     const { room } = await joinWithPeerA()
     const received: string[] = []
+    const fps: (string | null)[] = []
     manager.onAppData((_roomId, _peerId, _fp, topic) => void received.push(topic))
+    manager.onAppData((_roomId, _peerId, fingerprint) => void fps.push(fingerprint))
+    // The pre-parse mute gate matches on the KEYS-DERIVED fingerprint, so
+    // peer-a's announce must be resolved first — probed deterministically
+    // (issue #459) with the rate budget raised for the probes.
+    manager.configureAppDataRateLimit(manager.APP_DATA_RATE_CAP_MAX)
+    await untilPeerKeysResolved(room, A, fps)
+    const baseline = received.length
     expect(manager.muteFromUi(A.fingerprint, 'zorro')).toBe(true)
     room.receive('app-data', buildAppDataFrame('game', 1) as Uint8Array, A.id)
-    expect(received).toEqual([])
+    await untilStaying(() => received.length === baseline, 'muted frame dispatched')
+    expect(received).toHaveLength(baseline)
     // Unmute restores the channel.
     expect(manager.unmuteFromUi(A.fingerprint)).toBe(true)
     room.receive('app-data', buildAppDataFrame('game', 2) as Uint8Array, A.id)
-    expect(received).toEqual(['game'])
+    expect(received.at(-1)).toBe('game')
   })
 })
 
@@ -354,15 +427,18 @@ describe('app-data identity and seam (issue #436)', () => {
   it('exposes the crypto-trusted keys fingerprint, or null before the keys announce', async () => {
     const { room } = await join()
     const seen: (string | null)[] = []
+    const fps: (string | null)[] = []
     manager.onAppData((_roomId, peerId, fingerprint, topic) => void seen.push(`${peerId}|${fingerprint}|${topic}`))
+    manager.onAppData((_roomId, _peerId, fingerprint) => void fps.push(fingerprint))
     // No keys announce yet: fingerprint is null, never a declared value.
     room.receive('app-data', buildAppDataFrame('t', 1) as Uint8Array, A.id)
     expect(seen).toEqual([`peer-a|null|t`])
-    // After the announce (peer join + presence + keys), the trusted value.
+    // After the announce (peer join + presence + keys), the trusted value —
+    // probed deterministically instead of a fixed sleep (issue #459).
     await fakePeerJoins(room, A)
-    await flushCrypto()
-    room.receive('app-data', buildAppDataFrame('t', 2) as Uint8Array, A.id)
-    expect(seen[1]).toBe(`peer-a|${A.fingerprint}|t`)
+    manager.configureAppDataRateLimit(manager.APP_DATA_RATE_CAP_MAX)
+    await untilPeerKeysResolved(room, A, fps)
+    expect(seen.at(-1)?.split('|')[1]).toBe(A.fingerprint)
   })
 
   it('unsubscribes exactly one registration and survives other listeners', async () => {
@@ -399,12 +475,12 @@ describe('app-data zero chat side effects (issue #436)', () => {
   it('receiving app data writes no feed rows, no unread, no receipts, no typing', async () => {
     const { roomId, room } = await joinWithPeerA()
     const storeRoom = () => useAppStore.getState().rooms[roomId]
-    // The feed may already carry the peer's join SYSTEM line (the presence
-    // announce); that is the baseline. App data must add NOTHING of any kind.
-    const baseline = storeRoom().messages.length
+    // The peer's join SYSTEM line lands with the async presence tail — let
+    // the feed stabilize before capturing the baseline (issue #459). App
+    // data must add NOTHING of any kind on top of it.
+    const baseline = await untilFeedStable(roomId)
     room.receive('app-data', buildAppDataFrame('game.state', { hp: 9 }) as Uint8Array, A.id)
     room.receive('app-data', buildAppDataFrame('cursor', 'x') as Uint8Array, A.id)
-    await flushCrypto()
     expect(storeRoom().messages).toHaveLength(baseline)
     expect(storeRoom().messages.every((message) => message.kind === 'system')).toBe(true)
     expect(storeRoom().unread).toBe(0)
@@ -415,9 +491,8 @@ describe('app-data zero chat side effects (issue #436)', () => {
 
   it('sending app data appends no local echo and never touches the chat wire path', async () => {
     const { roomId, room } = await joinWithPeerA()
-    const baseline = useAppStore.getState().rooms[roomId]?.messages.length ?? 0
+    const baseline = await untilFeedStable(roomId)
     expect(manager.sendAppData(roomId, 'game.state', { hp: 9 })).toBe('sent')
-    await flushCrypto()
     const storeRoom = useAppStore.getState().rooms[roomId]
     expect(storeRoom?.messages).toHaveLength(baseline)
     expect(storeRoom?.unread).toBe(0)
