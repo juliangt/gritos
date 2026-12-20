@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../../node_modules/.tmp/tsconfig.core.sdkbuild.tsbuildinfo",
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "rootDir": "../../src",
+    "outDir": "dist"
+  },
+  "include": [
+    "../../src/lib/client/index.ts",
+    "../../src/lib/client/modules/dm.ts",
+    "../../src/lib/client/modules/files.ts",
+    "../../src/lib/client/modules/board.ts",
+    "../../src/lib/client/modules/calls.ts",
+    "../../src/lib/client/modules/data.ts"
+  ]
+}

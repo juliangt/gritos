@@ -260,17 +260,25 @@ const nodeProcess = (
 ).process
 
 /**
- * Issue #392 (task 1) — the ONE reviewed dynamic import of the whole app:
+ * Issue #392 (task 1) — the reviewed dynamic imports of the whole app:
  * src/lib/qrScan.ts lazily loads the jsqr QR decoder so it never rides the
  * initial bundle. CSP review conclusion, recorded here so the tripwire
  * stays armed for everything else: the split chunk is a same-origin script
  * fetch governed by script-src 'self' (no meta change needed), and the
  * offline shell already covers it — the SW precache list (gritosSwManifest)
- * includes every emitted chunk. A SECOND dynamic import anywhere else must
+ * includes every emitted chunk. A dynamic import anywhere else must
  * repeat this review and grow this allow-list deliberately. The
  * jsqr lazy-load pin below (issue #392, task 2) keys on this same set.
+ *
+ * Second entry (issue #437): src/lib/p2p/featureEngines.ts lazily loads the
+ * four feature engines (board/call/fileTransfer/dmTransport) at the first
+ * swarm join, so the base SDK bundle carries none of them. Same review
+ * conclusion as qrScan: same-origin script chunks governed by script-src
+ * 'self' (no meta change), offline coverage via the automatic SW precache
+ * of every emitted chunk. Each engine loads only after an explicit user
+ * action (a room join or enabling the signal channel), never at boot.
  */
-const dynamicImportAllowlist = new Set(['lib/qrScan.ts'])
+const dynamicImportAllowlist = new Set(['lib/qrScan.ts', 'lib/p2p/featureEngines.ts'])
 
 // Shared with the issue #104 phase-2 block below: the sw.js emitted by the
 // in-memory build, for the deterministic-version comparison against the
@@ -1511,11 +1519,14 @@ describe('jsqr lazy-load pin (issue #392, task 2)', () => {
     return sources
   }
 
-  it('keeps the CSP dynamic-import allow-list single-entry: only lib/qrScan.ts', () => {
-    expect(dynamicImportAllowlist.size, 'a second entry needs its own CSP review (see above)').toBe(
-      1,
-    )
+  it('keeps the CSP dynamic-import allow-list reviewed-entry-only (issue #392 + #437)', () => {
+    expect(
+      dynamicImportAllowlist.size,
+      'a new entry needs its own CSP review (see the docblock above)',
+    ).toBe(2)
     expect(dynamicImportAllowlist.has('lib/qrScan.ts')).toBe(true)
+    // Issue #437 — the feature-engine lazy loader joins with its own review.
+    expect(dynamicImportAllowlist.has('lib/p2p/featureEngines.ts')).toBe(true)
   })
 
   it('references the jsqr module ONLY through the one dynamic import in lib/qrScan.ts', async () => {

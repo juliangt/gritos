@@ -16,6 +16,8 @@ import signalChannelRaw from '../src/lib/p2p/signalChannel.ts?raw'
 import transportStatsRaw from '../src/lib/p2p/transportStats.ts?raw'
 import roomsRaw from '../src/lib/rooms.ts?raw'
 import appStoreRaw from '../src/stores/useAppStore.ts?raw'
+import coreTypesRaw from '../src/lib/core/types.ts?raw'
+import bindGritosCoreRaw from '../src/bootstrap/bindGritosCore.ts?raw'
 import liveStatusRaw from '../src/hooks/useLiveNetworkStatus.ts?raw'
 import transportSampleRaw from '../src/hooks/useTransportSample.ts?raw'
 import { en } from '../src/i18n/en'
@@ -162,8 +164,10 @@ describe('network diagnostics §10.3 pins and drift guards (issue #295, task 4)'
     // guarded (identical re-sample → no write).
     expect(appStoreRaw).toContain('summarizeLink(Object.values(paths))')
     expect(appStoreRaw).toContain('sameLinkPaths(room.linkPaths, paths)')
-    expect(appStoreRaw).toContain("linkSummary?: LinkSummary")
-    expect(appStoreRaw).toContain('linkPaths?: Record<string, LinkPath>')
+    // Issue #431 — the Room type fields moved to the neutral core types
+    // module (the store re-exports them).
+    expect(coreTypesRaw).toContain('linkSummary?: LinkSummary')
+    expect(coreTypesRaw).toContain('linkPaths?: Record<string, LinkPath>')
   })
 
   it('every pinned key exists in BOTH dictionaries (§10.10 parity)', () => {
@@ -347,10 +351,12 @@ describe('network diagnostics docs and drift guards (issue #295, task 6)', () =>
     expect(appStoreRaw).toContain('the handshake-failure tally: counts, never latches')
     expect(appStoreRaw).toContain('bumpRoomHandshakeFailures')
     // The parked seam stays the one transport switch (R1, #291), and the
-    // iceServers subscriber is the invalidation the docs promise.
+    // iceServers subscriber is the invalidation the docs promise — since
+    // issue #431 that subscriber lives in the SPA bootstrap (the host owns
+    // its stores' subscriptions), not in the engine module.
     expect(roomManagerRaw).toContain(`setRelayConnectivity(on ? 'offline' : 'auto')`)
-    expect(roomManagerRaw).toContain(
-      'if (state.settings.iceServers === prevState.settings.iceServers) return',
+    expect(bindGritosCoreRaw).toContain(
+      'if (state.settings.iceServers !== prev.settings.iceServers) noteIceServersChanged()',
     )
     // Peer join disproves the latch; reconnectAll leaves + rejoins (so the
     // record — latch included — dies and re-judges fresh).

@@ -9,3 +9,6 @@ dist/
 coverage/
 *.tsbuildinfo
 .eslintcache
+
+# Local coding-agent tool config (never commit)
+.zcodeignore

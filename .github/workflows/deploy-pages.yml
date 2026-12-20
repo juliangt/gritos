@@ -141,6 +141,28 @@ jobs:
           mkdir -p dist/badges
           jq -n --arg count "$TESTS_PASSED" '{schemaVersion: 1, label: "tests", message: ($count + " passing"), color: "brightgreen"}' > dist/badges/tests.json
 
+      # Issue #468: mirror the sdk-pages version store into dist/sdk/ — the
+      # version-pinned widget embed copies the docs promise
+      # (https://juliangt.github.io/gritos/sdk/<version>/widget.iife.js + SRI).
+      # The deploy NEVER rebuilds the SDK: it ships what release.yml
+      # published for the cut, which is also what keeps every OLDER
+      # version's embed URL alive across Pages artifact replacements. Two
+      # guards: a checkout of a pre-#468 tag (the v1.3.0 rollback path)
+      # predates this script — workflow definitions run from the dispatch
+      # ref, the checkout from the tag — and the script itself stays green
+      # when the store branch does not exist yet. Same post-build-addition
+      # pattern as the badge above: the suite's precache assertions ran
+      # earlier, against their own build, so dist/sdk/ never enters the
+      # offline shell's contract, and the SW fetch handler passes
+      # non-precached same-origin URLs straight to the network.
+      - name: Ship the sdk-pages store into dist/sdk/
+        run: |
+          if [ ! -f scripts/copy-sdk-pages-to-dist.mjs ]; then
+            echo "this tag predates the sdk-pages store (issue #468) — skipping the SDK copy"
+            exit 0
+          fi
+          node scripts/copy-sdk-pages-to-dist.mjs --dist dist
+
       # No inputs: Pages enablement needs admin scope the GITHUB_TOKEN does
       # not have — it is a documented manual prerequisite.
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

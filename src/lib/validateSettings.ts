@@ -61,15 +61,18 @@
  */
 
 import { canonicalFingerprint } from './crypto/dm'
-import type { LanguageSetting } from '../i18n/index'
+// Issue #431 — the domain types come from the neutral core module (not the
+// store, not the i18n runtime) so the settings schema never participates in
+// an i18n ↔ store ↔ schema import cycle.
 import type { CallQualityPref } from './p2p/call'
 import type {
   ComposerEnterChoice,
   DmPolicy,
+  LanguageSetting,
   Settings,
   TextSizeChoice,
   ThemeChoice,
-} from '../stores/useAppStore'
+} from './core/types'
 
 /** RF-02 active-room cap, enforced by the NetworkTab UI (1–6). */
 export const MIN_ACTIVE_ROOMS = 1
@@ -384,6 +387,22 @@ export function normalizeIceServers(raw: unknown, keepCredentials: boolean): RTC
   return raw
     .map((entry) => normalizeIceServer(entry, keepCredentials))
     .filter((server): server is RTCIceServer => server !== null)
+}
+
+/**
+ * Issue #432 — the strict single-entry ICE validation for the runtime
+ * configuration (`GritosConfig.iceServers`): rebuilds one entry through the
+ * exact rules settings rehydration applies (`normalizeIceServer` — urls as a
+ * string or string array of stun:/turn:/turns: URLs, optional string
+ * username/credential, every other key dropped), KEEPING credentials: a
+ * runtime config is process memory the host owns, not persisted storage, so
+ * the #30 credential-stripping (a storage concern) does not apply here.
+ * Returns the rebuilt entry, or null when the entry is junk — the config
+ * layer turns null into a structured `invalid_config` error instead of the
+ * silent drop rehydration performs.
+ */
+export function validateIceServerEntry(raw: unknown): RTCIceServer | null {
+  return normalizeIceServer(raw, true)
 }
 
 function normalizeMaxActiveRooms(raw: unknown, fallback: Settings): number {

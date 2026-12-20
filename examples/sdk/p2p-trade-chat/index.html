@@ -1,0 +1,175 @@
+<!doctype html>
+<!--
+  Recipe 6 — "P2P trade chat" (Web3 / DeFi OTC desk).
+  Issue #441. Custom Nostr relays, a password (private) room, sealed E2EE
+  direct messages, and the TOFU fingerprint verification flow — headless
+  core + the @gritos/core/dm capability, no framework, no build tools.
+
+  Run it TODAY from this repo:
+    npm run build:sdk                 (once — builds packages/core/dist)
+    python3 -m http.server 8080       (repo root)
+    open http://localhost:8080/examples/sdk/p2p-trade-chat/
+  ES modules require http:// — use any static server (not file://).
+  Open two tabs to simulate two traders; open a DM, then verify a
+  counterparty by pasting their published fingerprint.
+
+  After npm publish the imports swap for the package specifiers
+  (`@gritos/core`, `@gritos/core/dm`) — see docs/sdk-security.md §4.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OTC trade chat — Gritos P2P recipe</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #050509;
+        color: #e4e4f4;
+      }
+      header {
+        padding: 16px 24px;
+        border-bottom: 1px solid #1c1c2e;
+        display: flex;
+        gap: 16px;
+        align-items: baseline;
+        flex-wrap: wrap;
+      }
+      header h1 { font-size: 18px; margin: 0; }
+      #status { font-size: 13px; color: #8a8aa8; }
+      .layout {
+        display: grid;
+        grid-template-columns: 300px 1fr;
+        gap: 16px;
+        max-width: 1080px;
+        margin: 24px auto 48px;
+        padding: 0 16px;
+      }
+      @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+      section.card {
+        background: #0d0d17;
+        border: 1px solid #1c1c2e;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      section.card h2 {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #8a8aa8;
+        margin: 0;
+        padding: 10px 14px;
+        border-bottom: 1px solid #1c1c2e;
+      }
+      #peers { padding: 8px; font-size: 13px; }
+      #peers .peer {
+        border: 1px solid #1c1c2e;
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin: 6px 0;
+      }
+      #peers .fp {
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        color: #b9b9d0;
+        word-break: break-all;
+      }
+      #peers .badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; }
+      .badge.ok { background: #052e16; color: #86efac; }
+      .badge.warn { background: #451a03; color: #fdba74; }
+      .peer button {
+        margin-top: 6px; width: 100%; padding: 6px 0; font-size: 13px;
+        background: #4338ca; color: #eef2ff; border: 0; border-radius: 6px; cursor: pointer;
+      }
+      #dm-feed {
+        height: 240px; overflow-y: auto; padding: 10px 14px; margin: 0;
+        list-style: none; font-size: 14px;
+      }
+      #dm-feed li { padding: 3px 0; }
+      #dm-feed li.own { text-align: right; color: #a5b4fc; }
+      #dm-feed li .nick { color: #6e6e92; margin-right: 6px; }
+      .composer { display: flex; border-top: 1px solid #1c1c2e; }
+      .composer input {
+        flex: 1; border: 0; padding: 10px 12px; font-size: 14px;
+        outline: none; background: #0d0d17; color: #e4e4f4;
+      }
+      .composer button {
+        border: 0; background: #4338ca; color: #eef2ff;
+        padding: 0 18px; font-size: 14px; cursor: pointer;
+      }
+      #verify-box { padding: 10px 14px; border-top: 1px solid #1c1c2e; font-size: 13px; }
+      #verify-box input {
+        width: 100%; padding: 8px 10px; font-size: 12px;
+        background: #050509; color: #e4e4f4;
+        border: 1px solid #1c1c2e; border-radius: 6px;
+        font-family: ui-monospace, monospace;
+      }
+      #verify-box button {
+        margin-top: 6px; padding: 6px 14px; font-size: 13px;
+        background: #14532d; color: #dcfce7; border: 0; border-radius: 6px; cursor: pointer;
+      }
+      #key-warning {
+        display: none;
+        padding: 10px 14px;
+        background: #450a0a;
+        color: #fecaca;
+        font-size: 13px;
+        border-bottom: 1px solid #7f1d1d;
+      }
+      .muted { color: #6e6e92; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>OTC lounge <span class="muted">(private room on your relays)</span></h1>
+      <span id="status">connecting…</span>
+      <span id="pin-state" class="muted"></span>
+    </header>
+
+    <div id="key-warning">
+      ⚠ Key change detected: this peer's live fingerprint no longer matches
+      the pin from when you first met. Verify out of band BEFORE trusting new
+      messages — the warning cannot be silenced.
+    </div>
+
+    <div class="layout">
+      <!-- Counterparties: presence with crypto-trusted fingerprints. -->
+      <section class="card">
+        <h2>Counterparties</h2>
+        <div id="peers"></div>
+      </section>
+
+      <!--
+        The sealed DM thread. DM payloads ALWAYS travel sealed with the
+        untouched v4 DM key — never a cleartext fallback (docs/sdk.md §4.5,
+        §12.4 of the spec). TOFU pins the first-seen fingerprint.
+      -->
+      <section class="card">
+        <h2>Direct thread (E2EE, sealed v4)</h2>
+        <ul id="dm-feed" aria-live="polite"></ul>
+        <form class="composer" id="composer">
+          <input id="draft" type="text" autocomplete="off"
+                 placeholder="Sealed message to the selected counterparty…"
+                 aria-label="Direct message" />
+          <button type="submit">Send</button>
+        </form>
+        <div id="verify-box">
+          <div>
+            TOFU verification: paste the counterparty's fingerprint exactly as
+            they published it out of band (bare, 8×4 spaced groups, or the
+            app's contact link). A match stores the ✓ mark on this session's
+            pin.
+          </div>
+          <input id="verify-input" type="text" spellcheck="false"
+                 placeholder="ABCD 1234 … 32 hex chars, or #contact=<fp>" aria-label="Fingerprint to verify" />
+          <button id="verify-btn" type="button">Verify counterparty</button>
+          <span id="verify-result" class="muted"></span>
+        </div>
+      </section>
+    </div>
+
+    <script src="../config.js"></script>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
