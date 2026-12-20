@@ -97,6 +97,19 @@ export type CoreErrorCode =
    * is creating a fresh client with `createGritosClient()` first.
    */
   | 'client_destroyed'
+  /**
+   * Issue #436 — an app-data send was DROPPED SAFELY (never thrown): the
+   * `withData` capability surfaces the structured verdict through its
+   * `data.on('error')` stream. Params: `reason` — `unknown-room` (the room
+   * id is not joined), `invalid-topic` (fails the topic gate: charset,
+   * 64-char cap, or a reserved protocol action name), `invalid-payload`
+   * (not JSON-encodable / not bytes), `oversized` (over
+   * MAX_APP_DATA_PAYLOAD_BYTES — rejected whole, never truncated) or
+   * `rate-limited` (the per-minute send budget is exhausted). Plus `roomId`
+   * and `topic` where known. Locale-free by contract: the host renders the
+   * copy (or ignores the drop — best-effort app data usually does).
+   */
+  | 'app_data_rejected'
 
 /**
  * System-line codes for the local feed lines the engine produces (peer
