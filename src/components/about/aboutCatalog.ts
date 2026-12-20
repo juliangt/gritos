@@ -189,7 +189,7 @@ export const ABOUT_CATALOG: LibraryEntry[] = [
   },
   {
     name: 'vite',
-    version: '8.4.2',
+    version: '8.4.4',
     scope: 'build',
     license: 'MIT',
     copyright: 'Copyright (c) 2019-present, VoidZero Inc. and Vite contributors',
