@@ -22,5 +22,11 @@
     "noUncheckedSideEffectImports": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["vite.config.ts", "node-builtins.d.ts"]
+  "include": [
+    "vite.config.ts",
+    "packages/core/vite.config.ts",
+    "packages/widget/vite.config.ts",
+    "packages/react/vite.config.ts",
+    "node-builtins.d.ts"
+  ]
 }

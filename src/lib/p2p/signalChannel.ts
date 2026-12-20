@@ -10,7 +10,9 @@ import { computeFingerprint } from '../crypto/identity'
 import { newMessageId } from '../crypto/hashes'
 import { ensureEphemeralSession } from '../crypto/sessionEphemeral'
 import type { DmTransport } from './dmTransport'
-import { deriveDmSessionKey } from './dmTransport'
+// Issue #437 — the feature engines (board/call/fileTransfer/dmTransport) load
+// at the first swarm join, before any wire traffic (see ./featureEngines).
+import { loadFeatureEngines, requireFeatureEngines } from './featureEngines'
 import {
   MAX_PLAINTEXT_LENGTH,
   MAX_RECEIPT_BATCH,
@@ -30,29 +32,7 @@ import {
   type ReceiptPayload,
   type TypingPayload,
 } from './protocol'
-import {
-  DRAW_CLEAR_RATE_CAP,
-  DRAW_CLEAR_RATE_WINDOW_MS,
-  DRAW_LOG_RATE_CAP,
-  DRAW_LOG_RATE_WINDOW_MS,
-  DRAW_RATE_CAP,
-  DRAW_RATE_WINDOW_MS,
-  DRAW_REQ_RATE_CAP,
-  DRAW_REQ_RATE_WINDOW_MS,
-  DRAW_UNDO_RATE_CAP,
-  DRAW_UNDO_RATE_WINDOW_MS,
-  applyDrawOp,
-  emptyBoard,
-  isDrawControlPayload,
-  parseDrawBatch,
-  parseDrawUndo,
-  parseStroke,
-  takeLogBatches,
-  type BoardState,
-  type BoardChangeListener,
-  type DrawOp,
-  type Stroke,
-} from './board'
+import type { BoardState, BoardChangeListener, DrawOp, Stroke } from './board'
 import {
   MAX_RESEND_BURST,
   RAW_PUBLIC_KEY_LENGTH,
@@ -81,22 +61,14 @@ import {
   type CallTransportHost,
   type UnackedEntry,
 } from './roomManager'
-import {
-  CALL_INVITE_RATE_CAP,
-  CALL_Q_RATE_CAP,
-  RATE_WINDOW_MS,
-  parseCallAccept,
-  parseCallCancel,
-  parseCallDecline,
-  parseCallHangup,
-  parseCallInvite,
-  parseCallQuality,
-  type CallAcceptPayload,
-  type CallCancelPayload,
-  type CallDeclinePayload,
-  type CallHangupPayload,
-  type CallInvitePayload,
-  type CallQualityPayload,
+import { setIdentityNicknameAnnouncer } from '../core/identityAnnounce'
+import type {
+  CallAcceptPayload,
+  CallCancelPayload,
+  CallDeclinePayload,
+  CallHangupPayload,
+  CallInvitePayload,
+  CallQualityPayload,
 } from './call'
 import {
   KNOCK_RATE_CAP,
@@ -111,8 +83,11 @@ import {
   type KnockPayload,
   type WhoamiPayload,
 } from './signalChannelConstants'
-import { useAppStore } from '../../stores/useAppStore'
-import { useSettingsStore } from '../../stores/useSettingsStore'
+// Issue #431 — the engine ↔ host boundary: host state is read through the
+// facades (live getters over the bound CoreStateAdapter) and every write is
+// a typed CoreEvent through the sink — the store singletons are no longer
+// imported here.
+import { appHost, settingsHost } from '../core/host'
 import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
 
 /**
@@ -594,7 +569,7 @@ function safeSend<T>(action: SwarmAction<T>, data: T, options?: { target: string
 }
 
 function globalDmEnabled(): boolean {
-  return useSettingsStore.getState().settings.globalDm
+  return settingsHost.settings.globalDm
 }
 
 /**
@@ -683,16 +658,14 @@ function writePresence(swarm: SignalSwarm, peerId: string, canonicalFp: string, 
     if (oldest === undefined) break
     swarm.presence.delete(oldest)
   }
-  if (useAppStore.getState().dms[canonicalFp] !== undefined) {
+  if (appHost.dms[canonicalFp] !== undefined) {
     reconcileSignalChannel(canonicalFp, nick, canonicalFp)
   }
 }
 
 /** Local moderation gate (issue #95): a muted fp drops, canonical form. */
 function isMutedFingerprint(fingerprint: string): boolean {
-  return useSettingsStore
-    .getState()
-    .settings.mutedFingerprints.includes(canonicalFingerprint(fingerprint))
+  return settingsHost.settings.mutedFingerprints.includes(canonicalFingerprint(fingerprint))
 }
 
 // ---------------------------------------------------------------------------
@@ -711,7 +684,7 @@ function reconcileSignalChannel(channelKey: string, peerNick: string, liveFp: st
   const pinned = getTofuFingerprint(channelKey)
   const pinStaleForLive =
     pinned !== null && liveFp !== null && !pinMatchesFingerprint(pinned, liveFp)
-  const state = useAppStore.getState()
+  const state = appHost
   state.ensureGlobalDmChannel(channelKey, peerNick, pinStaleForLive ? pinned : (liveFp ?? pinned))
   state.setDmKeyChanged(channelKey, pinStaleForLive)
   // Audit G2 (issue #267) — same verification-mark mirror as the room path.
@@ -724,7 +697,7 @@ function reconcileSignalChannel(channelKey: string, peerNick: string, liveFp: st
  * receive, the RF-04 rule).
  */
 function reconcileExistingSignalChannel(channelKey: string, liveFp: string): void {
-  if (useAppStore.getState().dms[channelKey] === undefined) return
+  if (appHost.dms[channelKey] === undefined) return
   reconcileSignalChannel(channelKey, '', liveFp)
 }
 
@@ -750,9 +723,9 @@ function refreshSignalDmCompat(swarm: SignalSwarm, peerId: string): 'compatible'
     swarm.peerEphKeys.has(peerId),
     DM_PROTOCOL_VERSION,
   )
-  const channel = useAppStore.getState().dms[channelKey]
+  const channel = appHost.dms[channelKey]
   if (channel === undefined) return null
-  if (compat !== channel.compat) useAppStore.getState().setDmCompat(channelKey, compat)
+  if (compat !== channel.compat) appHost.setDmCompat(channelKey, compat)
   return compat
 }
 
@@ -845,15 +818,15 @@ function handleKeys(swarm: SignalSwarm, data: unknown, peerId: string): void {
     // constraint — the room swarm pins every peer, the signal swarm pins
     // every CONTACT). Issue #122: pinned and reconciled in the SAME
     // canonical form `openSignalChannel` uses.
-    if (useAppStore.getState().dms[canonicalFp] === undefined) return
+    if (appHost.dms[canonicalFp] === undefined) return
     pinTofuFingerprint(canonicalFp, canonicalFp)
     reconcileExistingSignalChannel(canonicalFp, canonicalFp)
     // The peer is connected with its identity known: an existing channel
     // for it is (back) reachable — the join-burst reachability of
     // `handleSignalPeerJoin`, evaluated at the moment the fp that keys the
     // channel is actually known (issue #150: before that, nothing routes).
-    const channelBefore = useAppStore.getState().dms[canonicalFp]
-    useAppStore.getState().setDmAvailable(canonicalFp, true)
+    const channelBefore = appHost.dms[canonicalFp]
+    appHost.setDmAvailable(canonicalFp, true)
     // Issue #298 — the channel just became addressable: recompute its compat
     // state from the signals landed so far (the `ephkeys` announce may still
     // be milliseconds away, and a peer that never sends one stays `legacy`,
@@ -894,7 +867,7 @@ function handleEphKeys(swarm: SignalSwarm, data: unknown, peerId: string): void 
     // identity `keys` landed, in which case there is no channel to touch.
     const channelKeyBefore = channelKeyOf(swarm, peerId)
     const channelBefore =
-      channelKeyBefore !== null ? useAppStore.getState().dms[channelKeyBefore] : undefined
+      channelKeyBefore !== null ? appHost.dms[channelKeyBefore] : undefined
     const compat = refreshSignalDmCompat(swarm, peerId)
     // Issue #301 (task 3) — trigger (c)'s sendable moment: the ephemeral
     // announce just landed (the raw key AND now its fingerprint), so a
@@ -904,7 +877,7 @@ function handleEphKeys(swarm: SignalSwarm, data: unknown, peerId: string): void 
     // re-reachability event itself — and the pass's own guards make a
     // redundant call a cheap no-op.
     const channelKey = channelKeyOf(swarm, peerId)
-    const channel = channelKey !== null ? useAppStore.getState().dms[channelKey] : undefined
+    const channel = channelKey !== null ? appHost.dms[channelKey] : undefined
     if (
       compat === 'compatible' &&
       channel !== undefined &&
@@ -1008,7 +981,7 @@ function handleSignalTyping(swarm: SignalSwarm, payload: TypingPayload, peerId: 
   if (transportFp !== undefined && isMutedFingerprint(transportFp)) return
   const channelKey = channelKeyOf(swarm, peerId)
   if (channelKey === null) return
-  useAppStore.getState().setDmTyping(channelKey, payload.on ? Date.now() : null)
+  appHost.setDmTyping(channelKey, payload.on ? Date.now() : null)
   if (payload.on) ensureSignalTypingSweeper()
 }
 
@@ -1016,7 +989,7 @@ function handleSignalReceipt(swarm: SignalSwarm, payload: ReceiptPayload, peerId
   if (!validateReceipt(payload)) return
   const channelKey = channelKeyOf(swarm, peerId)
   if (channelKey === null) return
-  useAppStore.getState().markDmMessagesDelivered(channelKey, payload.ids)
+  appHost.markDmMessagesDelivered(channelKey, payload.ids)
   // Issue #301 (task 3, R5) — the receipt IS the ACK: the same pass drops
   // the covered ids from the swarm's unacked map. No new wire action.
   removeUnackedSignalDmsOnReceipt(swarm, channelKey, payload.ids)
@@ -1066,6 +1039,7 @@ function applySignalBoardOp(
   op: DrawOp,
   authorPeerId: string,
 ): void {
+  const { emptyBoard, applyDrawOp } = requireFeatureEngines().board
   const before = swarm.boards.get(channelKey) ?? emptyBoard()
   const next = applyDrawOp(before, op, authorPeerId)
   if (next === before) return
@@ -1075,6 +1049,7 @@ function applySignalBoardOp(
 
 /** Receive path of one directed `draw {stroke}` (the room handler's gates). */
 function handleSignalDraw(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseStroke, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   const stroke = parseStroke((data as { stroke?: unknown } | null)?.stroke)
@@ -1090,6 +1065,7 @@ function handleSignalDraw(swarm: SignalSwarm, data: unknown, peerId: string): vo
  * members' boards for us). A peer holding no strokes answers nothing.
  */
 function handleSignalDrawRequest(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS, takeLogBatches } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   if (!isDrawControlPayload(data)) return
@@ -1107,6 +1083,7 @@ function handleSignalDrawRequest(swarm: SignalSwarm, data: unknown, peerId: stri
 
 /** Receive path of one directed `draw-log {batch}` catch-up answer. */
 function handleSignalDrawLog(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseDrawBatch, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   const batch = parseDrawBatch(data)
@@ -1119,6 +1096,7 @@ function handleSignalDrawLog(swarm: SignalSwarm, data: unknown, peerId: string):
 
 /** Receive path of one directed `draw-undo {ids}` (author-scoped, R4). */
 function handleSignalDrawUndoOp(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseDrawUndo, DRAW_UNDO_RATE_CAP, DRAW_UNDO_RATE_WINDOW_MS } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   const ids = parseDrawUndo(data)
@@ -1138,6 +1116,7 @@ function handleSignalDrawUndoOp(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** Receive path of one directed `draw-clear {}` (author-scoped, R4). */
 function handleSignalDrawClearOp(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_CLEAR_RATE_CAP, DRAW_CLEAR_RATE_WINDOW_MS } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   if (!isDrawControlPayload(data)) return
@@ -1226,6 +1205,7 @@ function makeSignalCallHost(swarm: SignalSwarm): CallTransportHost {
 
 /** `call-invite` receive path: sender gate → validator → 4/min/peer cap → fold. */
 function handleSignalCallInvite(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallInvite, CALL_INVITE_RATE_CAP, RATE_WINDOW_MS } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallInvite(data)
   if (payload === null) return
@@ -1237,6 +1217,7 @@ function handleSignalCallInvite(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** `call-accept` receive path: sender gate → validator → fold (no cap). */
 function handleSignalCallAccept(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallAccept } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallAccept(data)
   if (payload === null) return
@@ -1245,6 +1226,7 @@ function handleSignalCallAccept(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** `call-decline` receive path: sender gate → validator → fold (no cap). */
 function handleSignalCallDecline(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallDecline } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallDecline(data)
   if (payload === null) return
@@ -1253,6 +1235,7 @@ function handleSignalCallDecline(swarm: SignalSwarm, data: unknown, peerId: stri
 
 /** `call-cancel` receive path: sender gate → validator → fold (no cap). */
 function handleSignalCallCancel(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallCancel } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallCancel(data)
   if (payload === null) return
@@ -1261,6 +1244,7 @@ function handleSignalCallCancel(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** `call-hangup` receive path: sender gate → validator → fold (no cap). */
 function handleSignalCallHangup(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallHangup } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallHangup(data)
   if (payload === null) return
@@ -1269,6 +1253,7 @@ function handleSignalCallHangup(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** `call-q` receive path: sender gate → validator → 30/min/peer cap → fold. */
 function handleSignalCallQuality(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallQuality, CALL_Q_RATE_CAP, RATE_WINDOW_MS } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallQuality(data)
   if (payload === null) return
@@ -1344,7 +1329,7 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
       // append, the pin (key K carries exactly fp K) and the reconcile all
       // happen under the fp the sender's announced key derives.
       const channelKey = theirIdFp
-      const channel = useAppStore.getState().dms[channelKey]
+      const channel = appHost.dms[channelKey]
       // The receive path MAY open the channel (RF-04: created on open/send/
       // receive), carrying the global marker icon, pinning the keys-derived
       // identity fp on
@@ -1358,13 +1343,13 @@ function handleSignalDm(swarm: SignalSwarm, data: unknown, transportPeerId: stri
         pinTofuFingerprint(channelKey, theirIdFp)
         const announcedNick = swarm.presence.get(channelKey)?.nick ?? ''
         reconcileSignalChannel(channelKey, announcedNick !== '' ? announcedNick : envelope.nick, theirIdFp)
-        useAppStore.getState().setDmAvailable(channelKey, true)
+        appHost.setDmAvailable(channelKey, true)
       } else {
         reconcileExistingSignalChannel(channelKey, theirIdFp)
       }
       // Issue #96 — expiry on the RECEIVER clock, never the author ts.
       const expiresAt = envelope.ttl === undefined ? undefined : Date.now() + envelope.ttl * 1000
-      useAppStore.getState().appendDmMessage(channelKey, {
+      appHost.appendDmMessage(channelKey, {
         id: envelope.id,
         roomId: `dm:${channelKey}`,
         authorId: channelKey,
@@ -1434,7 +1419,7 @@ function ensureSignalTypingSweeper(): void {
 /** Clears expired typing entries on the swarm's channels; true while any remain. */
 function pruneSignalTyping(now: number): boolean {
   let active = false
-  const state = useAppStore.getState()
+  const state = appHost
   for (const [key, channel] of Object.entries(state.dms)) {
     if (channel.global !== true) continue
     const ts = channel.typing[key]
@@ -1479,9 +1464,9 @@ function handleSignalPeerJoin(swarm: SignalSwarm, peerId: string): void {
   // per re-reachability; a not-yet-sendable peer burns nothing).
   const channelKey = channelKeyOf(swarm, peerId)
   if (channelKey !== null) {
-    const channel = useAppStore.getState().dms[channelKey]
+    const channel = appHost.dms[channelKey]
     const flipped = channel !== undefined && channel.available !== true
-    useAppStore.getState().setDmAvailable(channelKey, true)
+    appHost.setDmAvailable(channelKey, true)
     if (flipped && channel !== undefined && channel.compat === 'compatible') {
       resendSignalDmsOnAvailabilityFlip(swarm, channelKey)
     }
@@ -1515,7 +1500,7 @@ function handleSignalPeerLeave(swarm: SignalSwarm, peerId: string): void {
   // room recompute's unavailable ⇒ `compatible` semantics): a rejoin
   // re-derives it from the fresh join burst.
   if (channelKey !== null) {
-    const state = useAppStore.getState()
+    const state = appHost
     state.setDmAvailable(channelKey, false)
     state.setDmTyping(channelKey, null)
     state.setDmCompat(channelKey, 'compatible')
@@ -1527,6 +1512,11 @@ function handleSignalPeerLeave(swarm: SignalSwarm, peerId: string): void {
 // ---------------------------------------------------------------------------
 
 async function joinSignalSwarm(): Promise<void> {
+  // Issue #437 — the feature engines load here, BEFORE the swarm's Trystero
+  // room is created (same contract as roomManager.doJoinRoom): by the time
+  // any relay payload can arrive, the engines are resident and every
+  // handler below stays synchronous.
+  await loadFeatureEngines()
   if (swarmRef !== null || joining) return
   joining = true
   try {
@@ -1717,7 +1707,7 @@ function leaveSignalSwarm(markDisconnected: boolean): void {
   resetSignalStatsFold()
   signalBoardChangeListeners.clear()
   if (markDisconnected) {
-    const state = useAppStore.getState()
+    const state = appHost
     for (const [key, channel] of Object.entries(state.dms)) {
       if (channel.global !== true) continue
       state.setDmAvailable(key, false)
@@ -1738,29 +1728,45 @@ function applyGlobalDmSetting(): void {
 }
 
 // ---------------------------------------------------------------------------
-// Module-load wiring (the react/history precedent: subscriptions are wiring,
-// never disposable state — resetSignalChannelForTests drops state only)
+// Host-facing seams (issue #431) — the module previously wired its own
+// store subscriptions here at load; the subscriptions moved to the host
+// (src/bootstrap subscribes to its own stores). The engine exposes the
+// reactions as idempotent seams the host calls from its subscribers, and
+// the boot read as an explicit init the host calls once after binding.
 // ---------------------------------------------------------------------------
 
-useSettingsStore.subscribe((state, prev) => {
-  if (state.settings.globalDm !== prev.settings.globalDm) applyGlobalDmSetting()
-})
+/**
+ * The host's `settings.globalDm` subscriber calls this on every change of
+ * that one field: on → join the swarm, off → leave it (tearing down the
+ * swarm state).
+ */
+export function noteGlobalDmSettingChanged(): void {
+  applyGlobalDmSetting()
+}
 
-// Boot: join immediately when the persisted setting is already on.
-if (globalDmEnabled()) void joinSignalSwarm()
+/**
+ * The boot read (previously a module-load statement): joins the signal
+ * swarm immediately when the host's persisted setting is already on. The
+ * host calls this ONCE from its bind, after the state adapter is installed.
+ */
+export function initSignalChannelFromSettings(): void {
+  if (globalDmEnabled()) void joinSignalSwarm()
+}
 
-// Nickname changes re-announce presence (spec §12.5: on connect and on
-// nickname change), watched through the store the room path writes. Issue
-// #150: the `fp` field stays on the wire for older builds only (our own
-// honest value — mixed-build compat); post-#150 receivers derive it.
-useAppStore.subscribe((state, prev) => {
+/**
+ * The host's identity subscriber calls this whenever the session identity's
+ * NICKNAME changed (spec §12.5: presence re-announces on connect and on
+ * nickname change). Issue #150: the `fp` field stays on the wire for older
+ * builds only (our own honest value — mixed-build compat); post-#150
+ * receivers derive it.
+ */
+export function noteIdentityNicknameChanged(): void {
   const swarm = swarmRef
-  if (swarm === null) return
-  if (state.identity === null || prev.identity === null) return
-  if (state.identity.nickname === prev.identity.nickname) return
+  const identity = appHost.identity
+  if (swarm === null || identity === null) return
   // Issue #298 — the re-announce carries the `caps` field like every send.
-  safeSend(swarm.actions.whoami, whoamiAnnounce(state.identity.nickname, state.identity.fingerprint))
-})
+  safeSend(swarm.actions.whoami, whoamiAnnounce(identity.nickname, identity.fingerprint))
+}
 
 // Identity regeneration: re-announce the FINAL new material (identity keys +
 // fresh session-ephemeral key) to every present peer, room-path parity —
@@ -1823,6 +1829,23 @@ registerSwarmNetWatchSurface({
 })
 
 // ---------------------------------------------------------------------------
+// Nickname re-announce registration (issue #432) — module-load wiring
+// ---------------------------------------------------------------------------
+
+/**
+ * Registers this engine as the signal-swarm half of the nickname
+ * re-announce (spec §12.5): the room manager's `setNickname` fires the
+ * neutral `announceIdentityNicknameChange` seam after its room broadcast,
+ * and this module's `noteIdentityNicknameChanged` sends the swarm's whoami.
+ * Previously that half rode a HOST-side store subscription (src/bootstrap);
+ * the engine-side firing serves SDK hosts that drive the engine directly,
+ * with the same single announce per change. Wiring, not disposable state —
+ * never cleared by resetSignalChannelForTests (the announcer reads the live
+ * `swarmRef`, so it no-ops honestly while the swarm is not joined).
+ */
+setIdentityNicknameAnnouncer(noteIdentityNicknameChanged)
+
+// ---------------------------------------------------------------------------
 // Public surface
 // ---------------------------------------------------------------------------
 
@@ -1837,7 +1860,7 @@ export function isGlobalDmEnabled(): boolean {
  * stays declarative.
  */
 export function setGlobalDmEnabled(on: boolean): void {
-  useSettingsStore.getState().setSettings({ globalDm: on })
+  settingsHost.setSettings({ globalDm: on })
 }
 
 /** Test/observability seam: whether the signal swarm is currently joined. */
@@ -1950,7 +1973,7 @@ function openSignalChannel(swarm: SignalSwarm, channelKey: string, peerNick: str
   // First pin (if any key material is known yet) + channel + availability.
   if (liveFp !== null) pinTofuFingerprint(channelKey, liveFp)
   reconcileSignalChannel(channelKey, peerNick, liveFp)
-  useAppStore.getState().setDmAvailable(channelKey, true)
+  appHost.setDmAvailable(channelKey, true)
   // Issue #298 — the room swarm recomputes the per-peer compat state when a
   // channel OPENS (openDmChannel → refreshDmAvailability); this is the
   // fp-keyed mirror, so a channel accepted from a peer whose signals say
@@ -1981,7 +2004,7 @@ export function signalDmTransport(fp: string): DmTransport | null {
     available: () =>
       swarmRef === swarm &&
       swarm.peerKeyFps.has(peerId) &&
-      useAppStore.getState().dms[channelKey] !== undefined,
+      appHost.dms[channelKey] !== undefined,
     peerIdentityFingerprint: () => channelKeyOf(swarm, peerId),
     peerIdentityKey: () => {
       const rawKey = swarm.peerKeys.get(peerId)
@@ -2070,6 +2093,7 @@ function flushQueuedSignalDm(swarm: SignalSwarm, channelKey: string, entry: Unac
   const transport = signalDmTransport(channelKey)
   if (pending === null || identity === null || transport === null) return
   if (entry.flushing === true) return // a seal+send is already in flight
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
   entry.flushing = true
   void (async () => {
     try {
@@ -2078,7 +2102,7 @@ function flushQueuedSignalDm(swarm: SignalSwarm, channelKey: string, entry: Unac
         identity.keypair.privateKey,
         transport,
       )
-      const channel = useAppStore.getState().dms[channelKey]
+      const channel = appHost.dms[channelKey]
       if (key === null || channel === undefined || channel.available !== true) return
       if (entry.pending !== pending || entry.envelope !== null) return
       // Built here (not by sealDmEnvelope) because the echo row's id was
@@ -2117,7 +2141,7 @@ function flushQueuedSignalDm(swarm: SignalSwarm, channelKey: string, entry: Unac
       entry.envelope = envelope
       entry.attempts = 1
       transport.sendDmEnvelope(envelope)
-      useAppStore.getState().markDmQueuedSent(channelKey, [envelope.id])
+      appHost.markDmQueuedSent(channelKey, [envelope.id])
     } finally {
       entry.flushing = false
     }
@@ -2137,7 +2161,7 @@ function flushQueuedSignalDm(swarm: SignalSwarm, channelKey: string, entry: Unac
 function resendSignalDmsOnAvailabilityFlip(swarm: SignalSwarm, channelKey: string): void {
   const entries = swarm.unackedDms.get(channelKey)
   if (entries === undefined || entries.size === 0) return
-  const channel = useAppStore.getState().dms[channelKey]
+  const channel = appHost.dms[channelKey]
   if (channel === undefined || channel.available !== true || channel.compat !== 'compatible') {
     return
   }
@@ -2173,7 +2197,7 @@ function resendAllSignalDms(): void {
   const budget = { left: MAX_RESEND_BURST }
   for (const channelKey of swarm.unackedDms.keys()) {
     if (budget.left <= 0) return
-    const channel = useAppStore.getState().dms[channelKey]
+    const channel = appHost.dms[channelKey]
     if (channel === undefined || channel.available !== true) continue
     const transport = signalDmTransport(channelKey)
     if (transport === null) continue
@@ -2223,6 +2247,7 @@ export async function sendSignalDm(
   const swarm = swarmRef
   if (identity === null || swarm === null) return false
   if (text.length > MAX_PLAINTEXT_LENGTH) return false
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
   const channelKey = canonicalFingerprint(fp)
   const transport = signalDmTransport(fp)
   if (transport === null || !transport.available()) {
@@ -2230,10 +2255,10 @@ export async function sendSignalDm(
     // marker), wire send on the availability flip. An unknown channel has
     // no feed to echo into (plain refusal); an incompatible peer's channel
     // is blocked by build, not reachability — no flip will ever carry it.
-    const channel = useAppStore.getState().dms[channelKey]
+    const channel = appHost.dms[channelKey]
     if (channel === undefined || channel.compat !== 'compatible') return false
     const id = newMessageId()
-    useAppStore.getState().appendDmMessage(channelKey, {
+    appHost.appendDmMessage(channelKey, {
       id,
       roomId: `dm:${channelKey}`,
       authorId: 'self',
@@ -2297,7 +2322,7 @@ export async function sendSignalDm(
   const liveFp = transport.peerIdentityFingerprint()
   if (liveFp !== null) reconcileExistingSignalChannel(channelKey, liveFp)
   const expiresAt = ttl === undefined ? undefined : Date.now() + ttl * 1000
-  useAppStore.getState().appendDmMessage(channelKey, {
+  appHost.appendDmMessage(channelKey, {
     id: envelope.id,
     roomId: `dm:${channelKey}`,
     authorId: 'self',
@@ -2391,6 +2416,7 @@ export function getSignalDmBoardSnapshot(fp: string): BoardState | null {
  * swarm is off or the op is invalid. Never throws.
  */
 export function sendSignalDmDrawOp(fp: string, op: DrawOp): boolean {
+  const { parseStroke } = requireFeatureEngines().board
   const swarm = swarmRef
   if (swarm === null) return false
   const channelKey = canonicalFingerprint(fp)
@@ -2423,6 +2449,7 @@ export function sendSignalDmDrawOp(fp: string, op: DrawOp): boolean {
  * DIRECTED at the peer, author-keyed on the swarm's local transport peerId.
  */
 export function sendSignalDmDrawUndo(fp: string, ids: string[]): boolean {
+  const { parseDrawUndo } = requireFeatureEngines().board
   const swarm = swarmRef
   if (swarm === null) return false
   const channelKey = canonicalFingerprint(fp)
@@ -2473,6 +2500,7 @@ export function requestSignalDmBoardSync(fp: string): boolean {
   const channelKey = canonicalFingerprint(fp)
   const transport = signalDmTransport(channelKey)
   if (transport === null) return false
+  const { DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (
     !consumeRollingBudget(swarm.boardAskTimes, channelKey, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)
   ) {
@@ -2511,6 +2539,15 @@ export function resetSignalChannelForTests(): void {
   knockListeners.clear()
   knockResolutionListeners.clear()
 }
+
+/**
+ * Issue #431 — the explicit teardown lifecycle (the twin of the room
+ * manager's `destroy`): leaves the swarm, dropping every piece of
+ * signal-swarm state, and clears the knock listener registries — no
+ * listener or transport survives the call. Same body as the test reset by
+ * design: the swarm engine holds no other dynamic state.
+ */
+export const destroySignalChannel = resetSignalChannelForTests
 
 /**
  * Issue #300 (task 4) — the swarm's OWN transport peer id, the author key

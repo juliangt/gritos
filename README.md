@@ -22,7 +22,7 @@ other through public Nostr relays — and disappear when the tabs do.
 [![Node](https://img.shields.io/badge/node-%E2%89%A5_26-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-21c05d)](https://github.com/juliangt/gritos/issues)
 
-[Getting started](#getting-started) · [Features](#features) · [Architecture](#architecture) · [Security](#security) · [Limitations](#limitations) · [Docs](#documentation)
+[Getting started](#getting-started) · [Features](#features) · [SDK](#sdk) · [Architecture](#architecture) · [Security](#security) · [Limitations](#limitations) · [Docs](#documentation)
 
 </div>
 
@@ -37,6 +37,42 @@ Gritos is a chat with no backend at all: the static bundle is the whole app, and
 - 📲 **Installable & multilingual** — a PWA (English, Spanish, Portuguese) that launches in its own window and boots its shell offline.
 
 ![Two gritos peers in a public room: relay discovery, direct WebRTC chat, ✓✓ receipts, Markdown, reactions and the public-room mode badge](docs/img/chat.png)
+
+## SDK
+
+The same engine ships as an **embeddable SDK**: add real-time, zero-backend chat to any site or app in five lines of code — no server, no API keys, no per-monthly-active-user billing, and **nothing stored anywhere by default** (`persistence: 'none'` — zero writes to `localStorage`, `sessionStorage` or IndexedDB; what that promise covers and what it cannot: [zero-trace mode](docs/zero-trace.md)).
+
+| Package | Surface | Built for |
+| --- | --- | --- |
+| `@gritos/core` | `createGritosClient(config)` — headless rooms (public / private / sealed), messages (TTL, replies, reactions, receipts, topics), identity & moderation, typed events; optional tree-shakable modules: `@gritos/core/dm`, `/files`, `/board`, `/calls`, `/data` | Web apps, indie multiplayer games, collaborative tooling |
+| `@gritos/widget` | `<gritos-chat>` — a zero-build Web Component with Shadow DOM isolation, CSS-variable theming, inline & floating-launcher modes, keyboard/ARIA accessibility and an opt-in panic quick-exit | Any static site — plain HTML, GitHub Pages, Astro, or no framework at all |
+| `@gritos/react` | `<GritosProvider>` + hooks (`useGritosRoom`, `useGritosMessages`, `useGritosPresence`, `useGritosIdentity`, plus `./data` and `./dm` companions) — StrictMode-safe, SSR-safe, React 19 | React / Next.js apps |
+
+**Five lines in a static page** (`@gritos/widget`):
+
+```html
+<script src="https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js"
+        integrity="sha384-…" crossorigin="anonymous"></script>
+
+<gritos-chat app-id="my-site" room="class-101"></gritos-chat>
+```
+
+**Five lines in TypeScript** (`@gritos/core`):
+
+```js
+import { createGritosClient } from '@gritos/core'
+
+const client = createGritosClient({ appId: 'my-app' })
+const room = await client.joinRoom('support-lobby')
+const off = client.on('message:received', ({ message }) => console.log(message.authorNick, message.text))
+client.sendMessage(room.roomId, 'hello from the SDK')
+```
+
+Six copy-paste recipes for the target scenarios — a classroom discussion, a document-annotated devtools room, an anonymous whistleblowing drop, a "talk to someone now" support line, a game lobby with a custom ephemeral data channel, and a Web3 P2P trade chat — live in **[`examples/sdk/`](examples/sdk/)**, next to the runnable widget demos ([`gritos-chat.html`](examples/gritos-chat.html), plus the `-branded` and `-launcher` siblings — one widget per page). Embedding security (CSP, SRI pinning, iframe sandbox, and the honest WebRTC/Tor/relay threat model for embedders): **[docs/sdk-security.md](docs/sdk-security.md)**.
+
+> The embed URL above is the version-pinned GitHub Pages path the **1.4.0 release** deploys (`https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js`). Until that release ships, build the packages from this repo — `npm run build:sdk` → `packages/*/dist` — and point the `<script>` at the local file; the SDK guide documents both paths.
+
+Quickstart, package reference and the full TypeScript API: **[docs/sdk.md](docs/sdk.md)**.
 
 ## Features
 
@@ -134,7 +170,7 @@ Requires Node.js ≥ 26 and npm ≥ 11; any evergreen browser over **HTTPS or lo
 
 ## Testing
 
-`npm test` runs the Vitest suite (~200 suites: crypto, protocol, UI, build output, i18n and the documentation guards). Conventions and coverage: **[docs/testing.md](docs/testing.md)**.
+`npm test` runs the Vitest suite (~225 suites: crypto, protocol, UI, the SDK packages, build output, i18n and the documentation guards). Conventions, the SDK verification suite and coverage: **[docs/testing.md](docs/testing.md)**.
 
 ## Deployment & releases
 
@@ -145,6 +181,9 @@ The build is a plain static site: serve `dist/` over **HTTPS** from any host —
 | Document                                          | What it covers                                            |
 | ------------------------------------------------- | --------------------------------------------------------- |
 | [Feature reference](docs/features.md)             | Every feature with its guarantees                          |
+| [SDK guide](docs/sdk.md)                          | The embeddable SDK: quickstart, packages, API reference    |
+| [SDK security](docs/sdk-security.md)              | CSP, SRI, iframe sandbox, WebRTC/Tor/relay disclosures     |
+| [Zero-trace mode](docs/zero-trace.md)             | The ephemeral `persistence: 'none'` boundary               |
 | [Architecture](docs/architecture.md)              | Discovery, stack and module layout                         |
 | [Security model](docs/security.md)                | Encryption, threat-model notes, supply chain, relay notice |
 | [Post-quantum status](docs/post-quantum.md)       | What is quantum-safe, the DM gap, the hybrid plan          |

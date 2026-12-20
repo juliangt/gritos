@@ -1,7 +1,7 @@
 import { sealChunk, openChunk } from '../crypto/chunkCipher'
 import { sha256Hex, sha256HexOfChunks } from '../crypto/hashes'
 import { REMOTE_NICK_INVISIBLE_PATTERN } from '../nickname'
-import type { TransferKeyContext } from './roomManager'
+import { registerEngineAbort } from './engineAbort'
 
 /**
  * P2P file-transfer engine — spec.md §12.4 (issue #103, phase 3), the
@@ -79,6 +79,19 @@ import type { TransferKeyContext } from './roomManager'
 // ---------------------------------------------------------------------------
 
 /** §12.4 — hard receiver cap: meta over it is invalid, streams over it die. */
+/**
+ * Which conversation a file transfer rides — the two contexts the engine
+ * (`lib/p2p/fileTransfer.ts`) can offer a transfer in. `room` covers public
+ * rooms (no key) and password rooms (§9.3 key); `dm` is always sealed
+ * (§9.2 v3 key). Issue #431 — DEFINED here (the engine that consumes it)
+ * instead of the room manager, so the file-transfer module's import of this
+ * type no longer closes a roomManager ↔ fileTransfer import cycle; the room
+ * manager re-exports it for its existing consumers.
+ */
+export type TransferKeyContext =
+  | { readonly kind: 'room'; readonly roomId: string }
+  | { readonly kind: 'dm'; readonly peerId: string }
+
 export const MAX_FILE_BYTES = 20 * 1024 * 1024
 
 /**
@@ -1449,3 +1462,8 @@ export function resetFileTransfersForTests(): void {
   failedListeners.clear()
   offerDroppedListeners.clear()
 }
+
+// Issue #437 — the abort hook the panic wipe calls by name (see ./engineAbort):
+// the file-transfer engine is lazy since the packaging flip. When this module
+// never loaded, the panic call is a no-op — no transfer could have existed.
+registerEngineAbort('fileTransfers', abortAllFileTransfers)

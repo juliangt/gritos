@@ -1,6 +1,5 @@
 import {
   clearUserIdentity,
-  defaultRelayUrls,
   getRelaySockets,
   joinRoom as trysteroJoinRoom,
   type JoinRoomConfig,
@@ -11,34 +10,49 @@ import {
   setRelayConnectivity,
 } from '@trystero-p2p/nostr'
 import { resolveTrysteroAppId } from './appId'
+import { runtimeGritosConfig } from '../core/config'
+import { clearEngineEphemeralStorage } from '../core/storage'
+import { announceIdentityNicknameChange } from '../core/identityAnnounce'
 import { deriveRoomId, deriveSealedRoomId, newMessageId } from '../crypto/hashes'
 import type { DmTransport } from './dmTransport'
-import { deriveDmSessionKey } from './dmTransport'
+// Issue #437 — the feature engines (board/call/fileTransfer/dmTransport) load at
+// the first swarm join, before any wire traffic (see ./featureEngines).
 import {
-  INITIAL_APP_STATE,
-  useAppStore,
-  type DmChannel,
-  type Message,
-  type Peer,
-  type RoomStatus,
-  type Settings,
-} from '../../stores/useAppStore'
-import { DEFAULT_SETTINGS, getMutedNickname, useSettingsStore } from '../../stores/useSettingsStore'
+  loadFeatureEngines,
+  onFeatureEnginesLoaded,
+  peekFeatureEngines,
+  requireFeatureEngines,
+} from './featureEngines'
+import type { DmChannel, Message, Peer, RoomStatus, Settings } from '../core/types'
+// Issue #431 — the engine ↔ host boundary: host state is read through the
+// facades (live getters over the bound CoreStateAdapter) and every write is
+// a typed CoreEvent through the sink — the store singletons, the i18n
+// runtime and the localized feed builders are no longer imported here.
+import { appHost, settingsHost } from '../core/host'
+import {
+  CoreError,
+  coreState,
+  emitCoreEvent,
+  type CoreLocalizedText,
+} from '../core/contract'
 import { createEnvelope, buildPresenceCaps, PROTOCOL_VERSION } from './protocol'
 import {
   BoundedSeenIds,
   DM_PROTOCOL_VERSION,
   MAX_ENVELOPE_AGE_MS,
+  MAX_APP_DATA_PAYLOAD_BYTES,
   MAX_HISTORY_REQUEST,
   MAX_PLAINTEXT_LENGTH,
   MAX_REACT_BATCH,
   REACT_EMOJIS,
+  buildAppDataFrame,
   chunkHistBatches,
   derivePeerCompat,
   filterDmForSelf,
   isOversized,
   isWithinFutureSkew,
   markSeen,
+  parseAppDataFrame,
   parseEnvelope,
   parseHistBatch,
   parseHistReq,
@@ -48,8 +62,10 @@ import {
   parseTopic,
   reactSeenKey,
   shouldProcess,
+  validateAppDataTopic,
   validateReceipt,
   MAX_RECEIPT_BATCH,
+  type AppDataPayload,
   type Envelope,
   type HistPayload,
   type HistReqPayload,
@@ -74,67 +90,23 @@ import {
   type PersistedIdentity,
   type SessionIdentity,
 } from '../crypto/identity'
-import {
-  DRAW_CLEAR_RATE_CAP,
-  DRAW_CLEAR_RATE_WINDOW_MS,
-  DRAW_LOG_RATE_CAP,
-  DRAW_LOG_RATE_WINDOW_MS,
-  DRAW_RATE_CAP,
-  DRAW_RATE_WINDOW_MS,
-  DRAW_REQ_RATE_CAP,
-  DRAW_REQ_RATE_WINDOW_MS,
-  DRAW_UNDO_RATE_CAP,
-  DRAW_UNDO_RATE_WINDOW_MS,
-  applyDrawOp,
-  emptyBoard,
-  isDrawControlPayload,
-  parseDrawBatch,
-  parseDrawUndo,
-  parseStroke,
-  takeLogBatches,
-  type BoardChangeListener,
-  type BoardState,
-  type DrawOp,
-  type Stroke,
-} from './board'
-import {
-  CALL_INVITE_RATE_CAP,
-  CALL_Q_RATE_CAP,
-  CALL_SCREEN_MAX_BITRATE,
-  CALL_TIERS,
-  RATE_WINDOW_MS,
-  RING_TIMEOUT_MS,
-  TIER_ORDER,
-  decideInboundInvite,
-  decidePlaceCall,
-  effectiveTier,
-  initialLadderState,
-  judgeCallSample,
-  noteDecline,
-  parseCallAccept,
-  parseCallCancel,
-  parseCallDecline,
-  parseCallHangup,
-  parseCallInvite,
-  parseCallQuality,
-  parseCallStatsReport,
-  reduceCallSession,
-  stepCallLadder,
-  type CallAcceptPayload,
-  type CallCancelPayload,
-  type CallDeclinePayload,
-  type CallDeclineReason,
-  type CallHangupPayload,
-  type CallInvitePayload,
-  type CallLadderState,
-  type CallMedia,
-  type CallPhase,
-  type CallQualityPayload,
-  type CallQualityPref,
-  type CallSession,
-  type CallStatsSample,
-  type CallTier,
-  type SampleVerdict,
+import type { BoardChangeListener, BoardState, DrawOp, Stroke } from './board'
+import type {
+  CallAcceptPayload,
+  CallCancelPayload,
+  CallDeclinePayload,
+  CallDeclineReason,
+  CallHangupPayload,
+  CallInvitePayload,
+  CallLadderState,
+  CallMedia,
+  CallPhase,
+  CallQualityPayload,
+  CallQualityPref,
+  CallSession,
+  CallStatsSample,
+  CallTier,
+  SampleVerdict,
 } from './call'
 import {
   ensureEphemeralSession,
@@ -158,6 +130,10 @@ import {
   deriveSealedRoomKey,
   encryptRoomMessage,
 } from '../crypto/roomKey'
+// Issue #436 — the binary AES-GCM seal the app-data frames use in keyed
+// rooms: the same non-extractable room key, the same IV‖ct wire shape as
+// the §12.4 file chunks (raw bytes, no base64).
+import { ChunkCipherError, openChunk, sealChunk } from '../crypto/chunkCipher'
 import {
   classifyLink,
   type LinkPath,
@@ -174,35 +150,16 @@ import {
   type NetWatchRoomFacts,
   type NetWatchTransition,
 } from './netWatch'
-import { t } from '../../i18n/index'
 import { dropRecentRoom, pushRecentRoom, removeRecentRoom, saveRecentRooms } from '../recentRooms'
 import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
-import { joinSystemLine, leaveSystemLine, muteSystemLine, unmuteSystemLine } from '../feed'
-import {
-  abortActiveTransfersWithPeer,
-  abortAllOnIdentityRegeneration,
-  getFileTransferRecord,
-  handleFileAbort,
-  handleFileAck,
-  handleFileChunk,
-  handleFileEnd,
-  handleFileMeta,
-  onFileAbort,
-  onFileDone,
-  onFileFailed,
-  onFileOfferDropped,
-  onPeerGone,
-  registerFileHost,
-  resetFileTransfersForTests,
-  roomTornDown,
-  sendFileTransfer,
-  transferKeyOf,
-  type FileAbortPayload,
-  type FileAckPayload,
-  type FileEndPayload,
-  type FileMeta,
-  type FileTransferHost,
-  type SendFileOutcome,
+import type {
+  FileAbortPayload,
+  FileAckPayload,
+  FileEndPayload,
+  FileMeta,
+  FileTransferHost,
+  SendFileOutcome,
+  TransferKeyContext,
 } from './fileTransfer'
 import {
   aggregateStats,
@@ -389,12 +346,15 @@ import {
  */
 
 /**
- * Issue #288 — Trystero's default Nostr relay pool, re-exported as the
- * catalog seam: lib/relays.ts and the relay picker read it from here so
- * nothing else imports trystero (plan §3: this module is the app's single
- * Trystero surface).
+ * Issue #288 / #431 — Trystero's default Nostr relay pool. The catalog is
+ * DEFINED in lib/relays.ts (the pure relay module) so the relay picker and
+ * the settings UI never pull this engine into their module graph; this
+ * re-export keeps the engine's existing consumers working. The transport
+ * itself needs no literal: an empty `trackers` list already means "the
+ * library's own defaults" (buildSwarmConfig only overrides with a
+ * non-empty list).
  */
-export const DEFAULT_RELAY_URLS: readonly string[] = defaultRelayUrls
+export { DEFAULT_RELAY_URLS } from '../relays'
 
 /** RF-02 — normalized names: 1–32 chars of [a-z0-9_-]. */
 export const ROOM_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/
@@ -485,6 +445,27 @@ export const PLACEHOLDER_RATE_CAP = 20
 export const PLACEHOLDER_RATE_WINDOW_MS = 60_000
 
 /**
+ * Issue #436 — the app-data channel's per-peer receive cap: a peer may
+ * deliver at most this many `app-data` messages per rolling
+ * APP_DATA_RATE_WINDOW_MS; excess is dropped before any listener dispatch
+ * (the `consumeRollingBudget` discipline of every receive-path cap above —
+ * the mesh is trustless, so receive-path caps are the only flood defense).
+ * App data is application-chosen traffic (game ticks, cursor presence), so
+ * the default sits ABOVE the human-paced caps (react 30/min) but far below
+ * flood rates: 120/min ≈ 2 sustained messages/s/peer. Configurable by the
+ * SDK host through `configureAppDataRateLimit` (clamped to
+ * APP_DATA_RATE_CAP_MAX) — the receivers' cap is the durable defense, the
+ * same sender-side budget shares the window.
+ */
+export const APP_DATA_RATE_CAP = 120
+
+/** Rolling window over which APP_DATA_RATE_CAP applies. */
+export const APP_DATA_RATE_WINDOW_MS = 60_000
+
+/** Issue #436 — the clamp ceiling of `configureAppDataRateLimit` (per minute). */
+export const APP_DATA_RATE_CAP_MAX = 600
+
+/**
  * Issue #102 phase 3 — the RECIPIENT-side recovery cap: at most this many
  * recovered messages are appended per join session per room (a counter on
  * the connection, freed with it). Excess envelopes of later batches are
@@ -552,11 +533,19 @@ export type RelaySocketsProvider = () => RelaySockets
  * template, resolved through `t` at throw time (these messages surface
  * verbatim in the join popover, the recovery form and /room lines).
  */
-export class RoomLimitError extends Error {
+/**
+ * Issue #431 — the engine's typed join errors speak in STRUCTURED CODES,
+ * never localized copy: `code` (+ `params`) is the stable API and `message`
+ * is a neutral locale-free fallback (the code itself). The host renders the
+ * copy — the SPA maps the codes onto the `errors.*` i18n keys in
+ * `src/bootstrap` (`coreErrorMessage`), and the surfaced strings are the
+ * exact templates these classes used to resolve through `t` at throw time.
+ */
+export class RoomLimitError extends CoreError {
   readonly maxRooms: number
 
   constructor(maxRooms: number) {
-    super(t('errors.roomLimitReached', { count: maxRooms }))
+    super('room_limit_reached', { count: maxRooms })
     this.name = 'RoomLimitError'
     this.maxRooms = maxRooms
   }
@@ -567,29 +556,28 @@ export class RoomLimitError extends Error {
  * is on rejects with this typed error before any state/presence change: a
  * parked relay pool can never settle the signaling lease, so the join would
  * otherwise hang at `searching` until the §10.3 heuristic mis-flags it as an
- * outage. Same single-sourcing as RoomLimitError: the message is the
- * `errors.directModeJoinBlocked` template, resolved through `t` at throw
- * time.
+ * outage. Same single-sourcing as RoomLimitError — via the structured code
+ * (`direct_mode_join_blocked`), not a pre-translated message.
  */
-export class DirectModeError extends Error {
+export class DirectModeError extends CoreError {
   constructor() {
-    super(t('errors.directModeJoinBlocked'))
+    super('direct_mode_join_blocked')
     this.name = 'DirectModeError'
   }
 }
 
 /** RF-02 — invalid room names reject before any network call. */
-export class RoomNameError extends Error {
+export class RoomNameError extends CoreError {
   constructor(rawName: string) {
-    super(t('errors.roomNameInvalid', { name: rawName }))
+    super('room_name_invalid', { name: rawName })
     this.name = 'RoomNameError'
   }
 }
 
 /** RF-01 — invalid nicknames reject before any state/presence change. */
-export class NicknameError extends Error {
+export class NicknameError extends CoreError {
   constructor(rawNickname: string) {
-    super(t('errors.invalidNickname', { nickname: rawNickname }))
+    super('invalid_nickname', { nickname: rawNickname })
     this.name = 'NicknameError'
   }
 }
@@ -725,6 +713,20 @@ interface RoomActions {
   'call-q': MessageAction<CallQualityPayload>
   ping: MessageAction<PingPayload>
   pong: MessageAction<PongPayload>
+  /**
+   * Issue #436 — the ephemeral app-data channel: ONE fixed wire action
+   * whose payload is a self-describing binary frame (`buildAppDataFrame` /
+   * `parseAppDataFrame` — version, payload-kind flag, topic, payload).
+   * Topics live INSIDE the frame, so no per-topic action registration ever
+   * happens (no action-name sprawl, `topic` validation is the only gate)
+   * and a topic can never collide with a protocol action at the transport
+   * level (`RESERVED_PROTOCOL_ACTIONS` pins the name-level lock too).
+   * Mixed-build tolerance is the spike-proven named-action rule (the
+   * comment at the `react` registration): an old build never registers
+   * `app-data`, parks the reassembled payload without firing a handler and
+   * keeps its own actions routing untouched.
+   */
+  'app-data': MessageAction<Uint8Array | ArrayBuffer>
 }
 
 interface RoomInternals extends RoomConnection {
@@ -886,6 +888,15 @@ interface RoomInternals extends RoomConnection {
    */
   readonly callInviteTimes: Map<string, number[]>
   readonly callQTimes: Map<string, number[]>
+  /**
+   * Issue #436 — the app-data channel's rolling budget map, the
+   * `reactTimes` discipline verbatim (each queue holds at most
+   * APP_DATA_RATE_CAP entries per peer). Keyed by sender peerId on the
+   * receive path and by the OWN peerId on the send path (a remote peer id
+   * never equals the local one, so the two budgets share the map without
+   * interfering); kept across peer leaves and freed with the connection.
+   */
+  readonly appDataTimes: Map<string, number[]>
   /**
    * Issue #300 — the conversation's SHARED BOARD, memory-only engine state
    * (the `transferRecords` precedent: never in `AppState`, R1/R2). Populated
@@ -1110,8 +1121,10 @@ export function getRelaySocketStates(): Record<string, RelaySocketState> {
  * `resetManagerForTests` restores it (R9 — the panic wipe needs no special
  * case). This module stays the single Trystero surface: no component or
  * store imports the library for this — `useAppStore.setDirectMode` is the
- * UI entry and delegates here, so this seam owns every toggle transition
- * (the per-room store-record passes below and the re-arm pass).
+ * UI entry and reaches this seam through the neutral inversion module
+ * (src/lib/core/directMode, registered by the host bootstrap at bind —
+ * issue #431), so this seam owns every toggle transition (the per-room
+ * store-record passes below and the re-arm pass).
  */
 let directMode = false
 
@@ -1127,9 +1140,9 @@ export function setDirectMode(on: boolean): void {
     // peers (connected or mid-handshake) keep working (R2) and are not
     // latched; if their last peer later leaves while parked, the leave path
     // latches them instead.
-    for (const room of Object.values(useAppStore.getState().rooms)) {
+    for (const room of Object.values(appHost.rooms)) {
       if (room.status === 'searching' && room.peers.length === 0) {
-        useAppStore.getState().setRoomDirectPeerLost(room.id, true)
+        appHost.setRoomDirectPeerLost(room.id, true)
       }
     }
   } else if (wasDirect && !on) {
@@ -1140,8 +1153,8 @@ export function setDirectMode(on: boolean): void {
     // re-armed so each is re-checked within one window of the wake (a room
     // whose window was armed before the park would otherwise expire on
     // stale timing). Status recovery needs no manual rejoin.
-    for (const roomId of Object.keys(useAppStore.getState().rooms)) {
-      useAppStore.getState().setRoomDirectPeerLost(roomId, false)
+    for (const roomId of Object.keys(appHost.rooms)) {
+      appHost.setRoomDirectPeerLost(roomId, false)
     }
     for (const connection of connections.values()) {
       if (connection.status === 'searching') armErrorHeuristic(connection)
@@ -1217,34 +1230,89 @@ function resolveNetWatchNavigator(): NetWatchNavigator {
 }
 
 /**
- * Dependency-injection seam: swaps the navigator the watcher listens to so
- * tests (and only tests) drive the transitions with a fake. `null` restores
- * the real browser surface; either way the three listeners are re-attached
- * to the resolved seam (a swap never leaves a handler on the old one).
+ * Issue #431 — the watcher's window listeners now have an EXPLICIT
+ * lifecycle instead of attaching at module load: the host starts the
+ * watcher (`startNetWatch`, from the bootstrap bind) and can stop it
+ * (`stopNetWatch`, from `destroy`) with the handlers fully detached —
+ * no listener survives a stop. `setNetWatchNavigator` keeps its role as
+ * the test injection seam: it detaches whatever the current seam holds,
+ * swaps the implementation and re-attaches when the watcher is running
+ * (a swap never leaves a handler on the old seam).
  */
-export function setNetWatchNavigator(navigator: NetWatchNavigator | null): void {
-  const previous = resolveNetWatchNavigator()
+let netWatchRunning = false
+
+/** Builds the one handler per transition type the watcher funnels. */
+function makeNetWatchHandler(
+  type: 'online' | 'offline' | 'visibilitychange',
+  seam: NetWatchNavigator,
+): () => void {
+  return (): void => {
+    if (type === 'visibilitychange') {
+      // A hidden→hidden or visible→hidden flip is not a recovery moment:
+      // only the VISIBLE transition feeds the policy (R9; the policy
+      // refuses hidden-document facts as contradictory input anyway).
+      if (!seam.isDocumentVisible()) return
+      handleNetWatchTransition('visibility-visible')
+      return
+    }
+    handleNetWatchTransition(type)
+  }
+}
+
+/** Detaches the CURRENT handlers from the CURRENT seam (stop/swap helper). */
+function detachNetWatchHandlers(): void {
+  const seam = resolveNetWatchNavigator()
   for (const type of ['online', 'offline', 'visibilitychange'] as const) {
     const handler = netWatchHandlers[type]
-    if (handler !== undefined) previous.removeListener(type, handler)
+    if (handler !== undefined) seam.removeListener(type, handler)
   }
-  netWatchNavigatorImpl = navigator
-  const next = resolveNetWatchNavigator()
+}
+
+/** Attaches fresh handlers to the CURRENT seam (start/swap helper). */
+function attachNetWatchHandlers(): void {
+  const seam = resolveNetWatchNavigator()
   for (const type of ['online', 'offline', 'visibilitychange'] as const) {
-    const handler = (): void => {
-      if (type === 'visibilitychange') {
-        // A hidden→hidden or visible→hidden flip is not a recovery moment:
-        // only the VISIBLE transition feeds the policy (R9; the policy
-        // refuses hidden-document facts as contradictory input anyway).
-        if (!next.isDocumentVisible()) return
-        handleNetWatchTransition('visibility-visible')
-        return
-      }
-      handleNetWatchTransition(type)
-    }
+    const handler = makeNetWatchHandler(type, seam)
     netWatchHandlers[type] = handler
-    next.addListener(type, handler)
+    seam.addListener(type, handler)
   }
+}
+
+/**
+ * Starts the watcher: attaches the `online` / `offline` /
+ * `visibilitychange` listeners to the resolved navigator seam. Idempotent —
+ * a second start while running is a no-op (no duplicate handlers). The host
+ * bootstrap calls this once at bind; `destroy` reverses it.
+ */
+export function startNetWatch(): void {
+  if (netWatchRunning) return
+  netWatchRunning = true
+  attachNetWatchHandlers()
+}
+
+/**
+ * Stops the watcher: detaches every listener this engine attached. After a
+ * stop the watcher receives no transitions until the next `startNetWatch`.
+ */
+export function stopNetWatch(): void {
+  if (!netWatchRunning) return
+  netWatchRunning = false
+  detachNetWatchHandlers()
+}
+
+/**
+ * Dependency-injection seam: swaps the navigator the watcher listens to so
+ * tests (and only tests) drive the transitions with a fake. `null` restores
+ * the real browser surface. While the watcher is running, the listeners are
+ * re-attached to the resolved seam (a swap never leaves a handler on the
+ * old one); while stopped, only the seam is recorded — the next
+ * `startNetWatch` attaches there.
+ */
+export function setNetWatchNavigator(navigator: NetWatchNavigator | null): void {
+  const wasRunning = netWatchRunning
+  if (wasRunning) detachNetWatchHandlers()
+  netWatchNavigatorImpl = navigator
+  if (wasRunning) attachNetWatchHandlers()
 }
 
 /**
@@ -1286,7 +1354,7 @@ export function registerSwarmNetWatchSurface(surface: SwarmNetWatchSurface | nul
  * store no longer holds are skipped (their latch died with the record).
  */
 function gatherNetWatchFacts(documentVisible: boolean): NetWatchFacts {
-  const store = useAppStore.getState()
+  const store = appHost
   const rooms: Record<string, NetWatchRoomFacts> = {}
   for (const [roomId, connection] of connections) {
     const room = store.rooms[roomId]
@@ -1327,7 +1395,7 @@ function gatherNetWatchFacts(documentVisible: boolean): NetWatchFacts {
  */
 function applyNetWatchDecision(facts: NetWatchFacts, decision: NetWatchDecision): void {
   if (!recoveryExclusionsHold(facts, decision)) return
-  const state = useAppStore.getState()
+  const state = appHost
   let latchCleared = false
   for (const [roomId, roomDecision] of Object.entries(decision.rooms)) {
     // A room torn down (or left) while the decision was being formed has no
@@ -1386,6 +1454,12 @@ function handleNetWatchTransition(transition: NetWatchTransition): void {
   // live call's honest degradation (offline) and its one-tick re-judge
   // (online). Engine-side wiring only — the pure policy above is untouched.
   handleCallNetWatchTransition(transition)
+  // Issue #432 — the runtime config's `autoReconnect` switch: false disables
+  // the micro-outage RECOVERY decisions (no latch, no clear, no re-judge —
+  // the host took over recovery on its own), while the diagnostics above
+  // keep observing the transitions. Re-configuring the switch and restarting
+  // the watcher restores the automatic behavior.
+  if (!runtimeGritosConfig().autoReconnect) return
   const documentVisible = resolveNetWatchNavigator().isDocumentVisible()
   const facts = gatherNetWatchFacts(documentVisible)
   const decision =
@@ -1394,12 +1468,11 @@ function handleNetWatchTransition(transition: NetWatchTransition): void {
 }
 
 /**
- * Module-load wiring (the onReact/onRecovered precedent — subscriptions are
- * wiring, never disposable state): the session-wide listeners attach once
- * through the resolved seam. `setNetWatchNavigator` re-attaches them when a
- * test swaps the seam; `resetManagerForTests` restores the real one.
+ * Issue #431 — the module-load attach is GONE: the watchers' listeners now
+ * belong to the explicit lifecycle (`startNetWatch` / `stopNetWatch`), and
+ * the host bootstrap starts them at bind. `setNetWatchNavigator` remains
+ * the test injection seam; `resetManagerForTests` restores the real one.
  */
-setNetWatchNavigator(null)
 
 /**
  * Trystero room handle of an auxiliary swarm — re-exported so the signal
@@ -1410,12 +1483,24 @@ export type AuxiliarySwarmRoom = TrysteroRoom
 
 /**
  * §9.4 Trystero config shared by every swarm join: appId always (issue #90,
- * resolved per join so a missing variable surfaces as a join error, never a
- * broken import); custom trackers/ICE replace the defaults only when the
- * user configured them (RF-07).
+ * resolved per join so a missing value surfaces as a join error, never a
+ * broken import); custom trackers/ICE replace the defaults only when
+ * configured (RF-07).
+ *
+ * Issue #432 — every value now resolves through the RUNTIME configuration
+ * registry first (`src/lib/core/config`): the appId is the configured
+ * `GritosConfig.appId` (the SPA bootstrap injects the build-environment
+ * variable there — the engine itself never reads the build environment),
+ * and an explicitly configured relay/ICE list OVERRIDES the host settings
+ * adapter's, which keeps the SPA's settings-driven path (the bootstrap
+ * configures no relays/ICE) while giving SDK hosts their injection point.
+ * Unconfigured fields keep the exact pre-#432 fallback chain: host settings
+ * → (relays) the transport's bundled default relays (`DEFAULT_RELAY_URLS`,
+ * the library's own default when no relayConfig is passed).
  */
 function buildSwarmConfig(settings: Settings): JoinRoomConfig {
-  const config: JoinRoomConfig = { appId: resolveTrysteroAppId() }
+  const runtime = runtimeGritosConfig()
+  const config: JoinRoomConfig = { appId: resolveTrysteroAppId(runtime.appId) }
   // Issue #154 — `identity: 'none'`: the transport user identity is EPHEMERAL
   // and nothing persists it. Nothing in `src/` consumes Trystero's `userId`,
   // so the persisted mode `'local'` (issue #142) bought nothing in exchange
@@ -1431,11 +1516,13 @@ function buildSwarmConfig(settings: Settings): JoinRoomConfig {
   // the transport identity. What would bring `'local'` back: a feature that
   // consumes the stable transport `userId` (spec §12.6 records the decision).
   config.identity = 'none'
-  if (settings.trackers.length > 0) {
-    config.relayConfig = { urls: [...settings.trackers] }
+  const relays = runtime.relays ?? settings.trackers
+  if (relays.length > 0) {
+    config.relayConfig = { urls: [...relays] }
   }
-  if (settings.iceServers.length > 0) {
-    config.rtcConfig = { iceServers: settings.iceServers.map((server) => ({ ...server })) }
+  const iceServers = runtime.iceServers ?? settings.iceServers
+  if (iceServers.length > 0) {
+    config.rtcConfig = { iceServers: iceServers.map((server) => ({ ...server })) }
   }
   return config
 }
@@ -1446,17 +1533,20 @@ function buildSwarmConfig(settings: Settings): JoinRoomConfig {
  * servers produced: the `iceBlocked` latch of every live room clears the
  * moment the rows change, and the user's next attempt (reconnectAll from
  * the Network tab, or any manual rejoin) re-judges with the new ICE
- * configuration. Reference comparison: `setSettings` shallow-merges, so an
- * untouched iceServers array keeps its identity and unrelated settings
- * writes never trigger this. The handshake-failure tally is NOT reset — it
- * counts what already happened, like every per-feed counter.
+ * configuration. The handshake-failure tally is NOT reset — it counts what
+ * already happened, like every per-feed counter.
+ *
+ * Issue #431 — the SETTINGS SUBSCRIPTION moved to the host (src/bootstrap
+ * subscribes to its own store): the engine exposes this idempotent seam and
+ * the host calls it when its `iceServers` rows change. The engine cannot
+ * observe the host's settings store itself — it only sees what the
+ * `CoreStateAdapter` hands it.
  */
-useSettingsStore.subscribe((state, prevState) => {
-  if (state.settings.iceServers === prevState.settings.iceServers) return
-  for (const roomId of Object.keys(useAppStore.getState().rooms)) {
-    useAppStore.getState().setRoomIceBlocked(roomId, false)
+export function noteIceServersChanged(): void {
+  for (const roomId of Object.keys(coreState().getRooms())) {
+    emitCoreEvent({ type: 'room:ice_blocked', roomId, blocked: false })
   }
-})
+}
 
 /**
  * Issue #154 — clears the persistent transport identity of the configured
@@ -1471,7 +1561,7 @@ useSettingsStore.subscribe((state, prevState) => {
  */
 export async function clearTransportIdentity(): Promise<void> {
   try {
-    await clearUserIdentity(resolveTrysteroAppId())
+    await clearUserIdentity(resolveTrysteroAppId(runtimeGritosConfig().appId))
   } catch {
     // Best effort by contract (the panic path must never block on it): no
     // IndexedDB, a missing appId or a refused delete all leave nothing to
@@ -1488,7 +1578,7 @@ export async function clearTransportIdentity(): Promise<void> {
  * teardown) — this is only the join seam.
  */
 export function joinAuxiliarySwarm(roomId: string): AuxiliarySwarmRoom {
-  const settings = useSettingsStore.getState().settings
+  const settings = settingsHost.settings
   return joinRoomImpl(buildSwarmConfig(settings), roomId)
 }
 
@@ -1504,7 +1594,7 @@ export function joinAuxiliarySwarm(roomId: string): AuxiliarySwarmRoom {
  * throws). Room-scoped reads use `getRoomSelfPeerId`.
  */
 export function getSelfPeerId(): string {
-  const activeView = useAppStore.getState().activeView
+  const activeView = appHost.activeView
   if (activeView === null) return mostRecentSelfPeerId()
   if (activeView.kind === 'room') {
     return connections.get(activeView.id)?.selfPeerId ?? mostRecentSelfPeerId()
@@ -1543,19 +1633,27 @@ export function ensureSessionIdentity(nickname?: string): Promise<SessionIdentit
   if (sessionIdentity !== null) return Promise.resolve(sessionIdentity)
   if (identityPromise === null) {
     identityPromise = (async () => {
-      const stored = useAppStore.getState().identity
+      const stored = appHost.identity
       const persisted = stored !== null ? persistedFromStoreProfile(stored) : loadIdentity()
       if (persisted !== null) {
         const { session } = await restoreSessionIdentity(persisted)
         sessionIdentity = session
-        useAppStore.getState().setIdentity(session.identity)
+        appHost.setIdentity(session.identity)
         return sessionIdentity
       }
+      // Issue #432 — the explicit argument wins (the pre-#432 paths), then
+      // the runtime config's nickname (a fresh identity only — a restored
+      // persisted identity keeps its stored nickname), then the ephemeral
+      // generator. A config resolver resolving to an invalid nickname
+      // throws the structured `invalid_nickname` from here (identity
+      // creation rejects, so a join rejects with it).
       const nick =
-        nickname !== undefined && nickname.trim() !== '' ? nickname.trim() : generateEphemeralNick()
+        nickname !== undefined && nickname.trim() !== ''
+          ? nickname.trim()
+          : (resolveConfigNickname() ?? generateEphemeralNick())
       const created = await createSessionIdentity(nick)
       sessionIdentity = created
-      useAppStore.getState().setIdentity(created.identity)
+      appHost.setIdentity(created.identity)
       return sessionIdentity
     })()
   }
@@ -1594,7 +1692,7 @@ export function adoptSessionIdentity(session: SessionIdentity): void {
   if (sessionIdentity !== null) return
   sessionIdentity = session
   identityPromise = Promise.resolve(session)
-  useAppStore.getState().setIdentity(session.identity)
+  appHost.setIdentity(session.identity)
 }
 
 /** Current session identity, or null before ensureSessionIdentity resolves. */
@@ -1678,7 +1776,7 @@ export async function regenerateSessionIdentity(): Promise<SessionIdentity | nul
   // OLD identity + ephemeral keys, so the seam fires before anything can
   // announce or use them again.
   fireIdentityRegenerated()
-  useAppStore.getState().setIdentity(session.identity)
+  appHost.setIdentity(session.identity)
   broadcastPresence()
   // Issue #93 (spec §12.1) — hygiene: a new identity gets fresh session
   // material too. The old ephemeral key never outlives the identity that
@@ -1708,8 +1806,8 @@ export async function regenerateSessionIdentity(): Promise<SessionIdentity | nul
   // a fresh normal-semantics window (the setDirectMode(false) pass's exact
   // re-arm discipline) — the post-regeneration world is re-judged within
   // one window.
-  for (const roomId of Object.keys(useAppStore.getState().rooms)) {
-    useAppStore.getState().setRoomNetRecovering(roomId, false)
+  for (const roomId of Object.keys(appHost.rooms)) {
+    appHost.setRoomNetRecovering(roomId, false)
   }
   for (const connection of connections.values()) {
     if (connection.status === 'searching') armErrorHeuristic(connection)
@@ -1756,6 +1854,20 @@ function generateEphemeralNick(): string {
 }
 
 /**
+ * Issue #432 — resolves the runtime config's nickname for a FRESH identity
+ * creation: the validated resolver's output, or null when none is
+ * configured or it resolved to blank (the documented "not supplied" signal
+ * — the caller falls through to the ephemeral generator). An invalid
+ * resolution throws the structured `invalid_nickname` from the resolver.
+ */
+function resolveConfigNickname(): string | null {
+  const resolver = runtimeGritosConfig().nickname
+  if (resolver === null) return null
+  const nick = resolver()
+  return nick === '' ? null : nick
+}
+
+/**
  * Re-persists the §8.2 identity record with a new nickname, keeping the
  * keypair material untouched (M5: nickname changes survive reloads). A v1
  * (wrapped) envelope is stored verbatim (no re-wrapping, sync write); a
@@ -1785,6 +1897,15 @@ function repersistNickname(nickname: string): void {
  * applies (isValidNickname), so every path — including the debug panel —
  * produces spec-valid presence. Invalid input throws NicknameError (the
  * joinRoom/RoomNameError style) before any state or presence change.
+ *
+ * Issue #432 — the announcement is IMMEDIATE (presence re-announce on
+ * nickname change, spec §12.5): `broadcastPresence` below covers the room
+ * swarms, and `announceIdentityNicknameChange` forwards to the signal
+ * swarm's registered announcer (`noteIdentityNicknameChanged`) through the
+ * neutral seam — previously that half rode a host-side store subscription,
+ * which an SDK host driving the engine directly would not have. The SPA's
+ * bootstrap subscription was removed in favor of this engine-side firing
+ * (one announce per change, no duplicates).
  */
 export function setNickname(nickname: string): void {
   const nick = nickname.trim()
@@ -1800,9 +1921,10 @@ export function setNickname(nickname: string): void {
     ...sessionIdentity,
     identity: { ...sessionIdentity.identity, nickname: nick },
   }
-  useAppStore.getState().setIdentity(sessionIdentity.identity)
+  appHost.setIdentity(sessionIdentity.identity)
   repersistNickname(nick)
   broadcastPresence()
+  announceIdentityNicknameChange()
 }
 
 /**
@@ -1828,7 +1950,7 @@ export function setNickname(nickname: string): void {
 export function broadcastPresence(): void {
   const identity = sessionIdentity
   if (identity === null) return
-  const dmGate = useSettingsStore.getState().settings.dmPolicy === 'contacts'
+  const dmGate = settingsHost.settings.dmPolicy === 'contacts'
   for (const connection of connections.values()) {
     const payload: PresencePayload = {
       nick: identity.identity.nickname,
@@ -1889,7 +2011,7 @@ export function onReact(listener: ReactListener): () => void {
  * drop silently inside the store action (cosmetic class).
  */
 function applyInboundReactionToStore(roomId: string, peerId: string, payload: ReactPayload): void {
-  const store = useAppStore.getState()
+  const store = appHost
   if (payload.to !== undefined) {
     store.applyDmMessageReactions(peerId, payload.ids, payload.emo, peerId, payload.on)
   } else {
@@ -1979,7 +2101,7 @@ export function onRecovered(listener: RecoveredListener): () => void {
  * is kept), so nothing is fabricated.
  */
 function shareableFeedEnvelopes(roomId: string, limit: number): Envelope[] {
-  const feed = useAppStore.getState().rooms[roomId]?.messages ?? []
+  const feed = appHost.rooms[roomId]?.messages ?? []
   // Issue #142 — own rows rebuild with this page load's shared peerId (the
   // endpoint identity is one per page load, per strategy instance); '' when
   // the room already left.
@@ -2034,11 +2156,11 @@ function shareableFeedEnvelopes(roomId: string, limit: number): Envelope[] {
  * never outlive the consent it was waiting for.
  */
 function respondToHistoryRequest(roomId: string, peerId: string, n: number): void {
-  if (!useSettingsStore.getState().settings.shareHistory) {
-    useAppStore.getState().offerHistoryShare(roomId, peerId, n)
+  if (!settingsHost.settings.shareHistory) {
+    appHost.offerHistoryShare(roomId, peerId, n)
     return
   }
-  useAppStore.getState().clearHistoryShareAsk(roomId)
+  appHost.clearHistoryShareAsk(roomId)
   void sendHistory(roomId, shareableFeedEnvelopes(roomId, n))
 }
 
@@ -2177,6 +2299,11 @@ function buildRecoveredRow(
  */
 function isExpectedDecryptFailure(error: unknown): boolean {
   if (error instanceof RangeError) return true
+  // Issue #436 — the app-data frames' binary seal reports its two refusal
+  // classes (malformed input, failed GCM authentication) through this typed
+  // error: both are the everyday wrong-key/tampered/garbage case of a
+  // trustless mesh, never a bug worth logging.
+  if (error instanceof ChunkCipherError) return true
   if (typeof error === 'object' && error !== null && 'name' in error) {
     const name = (error as { name: unknown }).name
     return (
@@ -2255,7 +2382,13 @@ async function acceptRecoveredEnvelopes(
         if (text.length > MAX_PLAINTEXT_LENGTH) continue
         appendRecoveredRow(connection, envelope, text, false, expiresAt)
       } else {
-        appendRecoveredRow(connection, envelope, t('feed.encryptedPlaceholder'), true, expiresAt)
+        appendRecoveredRow(
+          connection,
+          envelope,
+          { code: 'encrypted_placeholder' },
+          true,
+          expiresAt,
+        )
       }
     } else {
       appendRecoveredRow(connection, envelope, envelope.body, false, expiresAt)
@@ -2263,23 +2396,28 @@ async function acceptRecoveredEnvelopes(
   }
 }
 
-/** Appends one accepted recovered row and counts it against the join cap. */
+/**
+ * Appends one accepted recovered row and counts it against the join cap.
+ * Issue #431 — `text` may be a structured `CoreLocalizedText` (the RF-05
+ * placeholder): the row's `text` field then carries the code as the
+ * locale-free fallback and the event tells the host to overwrite it with
+ * its own rendering (`localizedText`), exactly like the live chat path.
+ */
 function appendRecoveredRow(
   connection: RoomInternals,
   envelope: Envelope,
-  text: string,
+  text: string | CoreLocalizedText,
   encrypted: boolean,
   expiresAt: number | undefined,
 ): void {
   connection.recoveredAccepted += 1
-  useAppStore
-    .getState()
-    .appendRecoveredMessage(
+  const localized = typeof text === 'string' ? undefined : text
+  appHost.appendRecoveredMessage(
       connection.roomId,
       buildRecoveredRow(
         connection.roomId,
         envelope,
-        text,
+        typeof text === 'string' ? text : text.code,
         encrypted,
         expiresAt,
         // Issue #405 (task 4) — the same append-time mode decision as the
@@ -2287,6 +2425,7 @@ function appendRecoveredRow(
         // public rooms and placeholders never do.
         encrypted === false && connection.modeBranch !== 'public',
       ),
+      localized,
     )
 }
 
@@ -2327,7 +2466,8 @@ onRecovered(appendRecoveredToStore)
  * so this subscription is wiring, not disposable listener state.
  */
 onSessionIdentityRegenerated(function invalidateFileTransfersOnIdentityRegeneration() {
-  abortAllOnIdentityRegeneration()
+  // Issue #437 — null-safe: no engines loaded means no transfer ever started.
+  peekFeatureEngines()?.files.abortAllOnIdentityRegeneration()
 })
 
 // ---------------------------------------------------------------------------
@@ -2350,9 +2490,9 @@ const pendingJoins = new Map<string, Promise<RoomConnection>>()
 
 /** RF-02 — records a joined room as recent (names only) when rememberRooms. */
 function recordRecentRoom(name: string): void {
-  if (!useSettingsStore.getState().settings.rememberRooms) return
-  const next = pushRecentRoom(useAppStore.getState().recentRooms, name)
-  useAppStore.getState().setRecentRooms(next)
+  if (!settingsHost.settings.rememberRooms) return
+  const next = pushRecentRoom(appHost.recentRooms, name)
+  appHost.setRecentRooms(next)
   saveRecentRooms(next)
 }
 
@@ -2366,7 +2506,7 @@ function recordRecentRoom(name: string): void {
  * you cannot re-enter fully is a dead entry.
  */
 function forgetRecentRoom(name: string): void {
-  useAppStore.getState().setRecentRooms(dropRecentRoom(useAppStore.getState().recentRooms, name))
+  appHost.setRecentRooms(dropRecentRoom(appHost.recentRooms, name))
   removeRecentRoom(name)
 }
 
@@ -2441,9 +2581,18 @@ async function doJoinRoom(
   password: string | undefined,
   sealed: SealedJoinOptions | null,
 ): Promise<RoomConnection> {
-  const settings = useSettingsStore.getState().settings
-  if (connections.size >= settings.maxActiveRooms) {
-    throw new RoomLimitError(settings.maxActiveRooms)
+  // Issue #437 — the feature engines load here, BEFORE the Trystero room is
+  // created, so every receive handler stays synchronous: by the time any
+  // peer payload can arrive the engines are resident. The base bundle never
+  // carries them; an SDK host that never joins never loads them.
+  await loadFeatureEngines()
+  const settings = settingsHost.settings
+  // Issue #432 — an explicitly configured `GritosConfig.maxActiveRooms`
+  // overrides the host settings adapter's value (the SPA bootstrap
+  // configures no room cap, so the settings-driven RF-02 path is untouched).
+  const maxActiveRooms = runtimeGritosConfig().maxActiveRooms ?? settings.maxActiveRooms
+  if (connections.size >= maxActiveRooms) {
+    throw new RoomLimitError(maxActiveRooms)
   }
 
   // Issue #294 — the sealed mode derives its own swarm address
@@ -2522,7 +2671,7 @@ async function doJoinRoom(
   })
   connections.set(roomId, connection)
 
-  useAppStore.getState().upsertRoom({
+  appHost.upsertRoom({
     id: roomId,
     name: normalized,
     hasPassword: connection.hasPassword,
@@ -2561,7 +2710,7 @@ export async function leaveRoom(roomId: string): Promise<void> {
   connections.delete(roomId)
   teardownConnection(connection)
   await connection.trystero.leave()
-  useAppStore.getState().removeRoom(roomId)
+  appHost.removeRoom(roomId)
   // M3 — peers that only lived in this room lose their DM availability.
   refreshDmAvailability()
 }
@@ -2847,7 +2996,7 @@ export function getStatsSnapshot(): StatsHudSnapshot {
     folds[key] = { counters: fold.counters, peers: { ...fold.peers } }
   }
   const snapshot = aggregateStats(statsStartedAt, Date.now(), folds)
-  const store = useAppStore.getState()
+  const store = appHost
   let handshakeFailures = 0
   for (const room of Object.values(store.rooms)) handshakeFailures += room.handshakeFailures ?? 0
   return {
@@ -2993,23 +3142,30 @@ function resetStatsEngineState(resetGate: boolean): void {
  * re-installs the wiring, like onReact.
  */
 function installStatsFileTransferWiring(): void {
-  onFileDone((roomId, peerId, meta, url) => {
-    const record = getFileTransferRecord(transferKeyOf(peerId, meta.id))
-    const direction = record?.direction ?? (url !== null ? 'receive' : 'send')
-    noteStatsWireEvent(
-      roomId,
-      direction === 'send' ? { kind: 'file-sent', bytes: meta.size } : { kind: 'file-received', bytes: meta.size },
-    )
-  })
-  onFileAbort((roomId, peerId, id) => {
-    const state = getFileTransferRecord(transferKeyOf(peerId, id))?.state
-    noteStatsWireEvent(roomId, state === 'rejected' ? { kind: 'file-failed' } : { kind: 'file-aborted' })
-  })
-  onFileFailed((roomId) => {
-    noteStatsWireEvent(roomId, { kind: 'file-failed' })
-  })
-  onFileOfferDropped((roomId) => {
-    noteStatsWireEvent(roomId, { kind: 'file-failed' })
+  // Issue #437 — the wiring touches the (now lazy) file-transfer engine, so
+  // the install runs when the engines load: synchronously when resident,
+  // queued otherwise. The call-count semantics are unchanged (each install
+  // call still produces exactly one subscription batch); before the first
+  // load no file event can exist, so the deferral is unobservable.
+  onFeatureEnginesLoaded(({ files }) => {
+    files.onFileDone((roomId, peerId, meta, url) => {
+      const record = files.getFileTransferRecord(files.transferKeyOf(peerId, meta.id))
+      const direction = record?.direction ?? (url !== null ? 'receive' : 'send')
+      noteStatsWireEvent(
+        roomId,
+        direction === 'send' ? { kind: 'file-sent', bytes: meta.size } : { kind: 'file-received', bytes: meta.size },
+      )
+    })
+    files.onFileAbort((roomId, peerId, id) => {
+      const state = files.getFileTransferRecord(files.transferKeyOf(peerId, id))?.state
+      noteStatsWireEvent(roomId, state === 'rejected' ? { kind: 'file-failed' } : { kind: 'file-aborted' })
+    })
+    files.onFileFailed((roomId) => {
+      noteStatsWireEvent(roomId, { kind: 'file-failed' })
+    })
+    files.onFileOfferDropped((roomId) => {
+      noteStatsWireEvent(roomId, { kind: 'file-failed' })
+    })
   })
 }
 
@@ -3260,7 +3416,7 @@ function resendUnackedChats(connection: RoomInternals, budget: { left: number })
 function resendUnackedDms(peerId: string, budget: { left: number }): void {
   const entries = unackedDms.get(peerId)
   if (budget.left <= 0 || entries === undefined || entries.size === 0) return
-  const channel = useAppStore.getState().dms[peerId]
+  const channel = appHost.dms[peerId]
   if (channel === undefined || channel.global === true || channel.available !== true) return
   const transport = roomDmTransport(peerId)
   if (transport === null) return
@@ -3291,6 +3447,7 @@ function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternal
   const transport = roomDmTransport(peerId)
   if (pending === null || identity === null || transport === null) return
   if (entry.flushing === true) return // a seal+send is already in flight
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
   entry.flushing = true
   void (async () => {
     try {
@@ -3302,7 +3459,7 @@ function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternal
       // The entry may have been receipted, exhausted or swept while the key
       // derived — and the peer may have gone unavailable again (the envelope
       // would die in safeSend): re-check everything before sealing.
-      const channel = useAppStore.getState().dms[peerId]
+      const channel = appHost.dms[peerId]
       if (key === null || channel === undefined || channel.available !== true) return
       if (entry.pending !== pending || entry.envelope !== null) return
       // The envelope is built HERE (not by sealDmEnvelope) because the echo
@@ -3341,7 +3498,7 @@ function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternal
       entry.envelope = envelope
       entry.attempts = 1
       transport.sendDmEnvelope(envelope)
-      useAppStore.getState().markDmQueuedSent(peerId, [envelope.id])
+      appHost.markDmQueuedSent(peerId, [envelope.id])
     } finally {
       entry.flushing = false
     }
@@ -3360,7 +3517,7 @@ function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternal
 function flushQueuedDms(peerId: string, shared: RoomInternals, budget: { left: number }): void {
   const entries = unackedDms.get(peerId)
   if (budget.left <= 0 || entries === undefined || entries.size === 0) return
-  const channel = useAppStore.getState().dms[peerId]
+  const channel = appHost.dms[peerId]
   if (channel === undefined || channel.global === true) return
   sweepDeadUnacked(entries, Date.now())
   const queued = [...entries.values()].filter((entry) => entry.pending !== null).sort(byFirstSentAt)
@@ -3420,7 +3577,7 @@ function resendAllUnacked(): void {
 function resendOnPeerJoin(connection: RoomInternals, peerId: string): void {
   const budget = { left: MAX_RESEND_BURST }
   resendUnackedChats(connection, budget)
-  if (useAppStore.getState().dms[peerId]?.available === true) {
+  if (appHost.dms[peerId]?.available === true) {
     resendUnackedDms(peerId, budget)
   }
 }
@@ -3534,7 +3691,7 @@ export function sendChat(
       // deliver synchronously BEFORE the echo exists, so this is a no-op
       // there (the echo then stamps the same connected status). The flush
       // path clears the flag for queue-dispatched envelopes.
-      useAppStore.getState().markQueuedSent(roomId, [wire.id])
+      appHost.markQueuedSent(roomId, [wire.id])
       // Issue #301 (task 3) — the first wire send IS attempt 1: the entry
       // joins `unackedChats` and a covering receipt removes it (R5); the
       // triggers give it its bounded extra shots (R3). safeSend's swallowing
@@ -3578,7 +3735,7 @@ export function sendChat(
   // carries the flag (DMs never queue at all — they append only after a
   // successful directed send).
   const queued = connection.status !== 'connected'
-  useAppStore.getState().appendMessage(roomId, {
+  appHost.appendMessage(roomId, {
     id: envelope.id,
     roomId,
     authorId: 'self',
@@ -3613,8 +3770,8 @@ export function sendChat(
 
 /**
  * Dev-only diagnosability alias over the real send path: the `?debug` panel
- * (issue #32 — gated behind `import.meta.env.DEV`, so this never ships to
- * production) broadcasts through it.
+ * (issue #32 — mounted only in dev builds by the SPA layer, so production
+ * never reaches it) broadcasts through it.
  */
 export function sendTestChat(roomId: string, text: string): Envelope | null {
   return sendChat(roomId, text)
@@ -3641,6 +3798,236 @@ export function sendRoomTopic(roomId: string, topic: string | null): void {
   const connection = connections.get(roomId)
   if (connection === undefined) return
   safeSend(connection.actions.topic, { topic } satisfies TopicPayload)
+}
+
+// ---------------------------------------------------------------------------
+// Issue #436 — the ephemeral app-data channel (send path + listener seam).
+// Best-effort by contract: NO local echo, NO pending queue (a room still
+// hunting for peers simply delivers nothing — ephemeral data does not wait),
+// NO resend engine, NO receipts, NO history gossip, NO store writes. The
+// only state is the per-peer rolling budget and the listener registry below.
+// ---------------------------------------------------------------------------
+
+/**
+ * The seam `onAppData` hands out: one accepted app-data message. The
+ * `fingerprint` is the sender's crypto-trusted fingerprint (from its
+ * `keys` announce — never a self-declared value) or null when the peer has
+ * not announced keys yet; `payload` is a `Uint8Array` (binary send) or the
+ * parsed JSON value (JSON send).
+ */
+export type AppDataListener = (
+  roomId: string,
+  senderId: string,
+  fingerprint: string | null,
+  topic: string,
+  payload: AppDataPayload,
+) => void
+
+/** The module-level app-data listener registry (the `reactListeners` mold). */
+const appDataListeners = new Set<AppDataListener>()
+
+/**
+ * Issue #436 — subscribes to every accepted app-data message across all
+ * joined rooms (room- and topic-scoped filtering is the caller's; the SDK
+ * capability module wraps this seam with both). Returns the unsubscribe
+ * function. The registry clears on engine destroy/panic.
+ */
+export function onAppData(listener: AppDataListener): () => void {
+  appDataListeners.add(listener)
+  return () => {
+    appDataListeners.delete(listener)
+  }
+}
+
+/**
+ * Issue #436 — the live per-peer app-data cap (per minute), process-wide
+ * like every engine runtime setting: `configureAppDataRateLimit` writes it,
+ * `resetManagerForTests`/destroy restores the APP_DATA_RATE_CAP default.
+ */
+let appDataRateCap = APP_DATA_RATE_CAP
+
+/** The live cap (tests and the SDK capability module read before clamping). */
+export function getAppDataRateCap(): number {
+  return appDataRateCap
+}
+
+/**
+ * Issue #436 — re-arms the per-peer rolling cap (per minute) for BOTH
+ * directions: every receiver drops a peer's frames beyond the cap, and this
+ * tab's own sends budget against the same window (politeness, the
+ * HISTORY_ASK_RATE_CAP mold). Clamped to [1, APP_DATA_RATE_CAP_MAX] — a
+ * host may loosen the default but never disable the defense.
+ */
+export function configureAppDataRateLimit(messagesPerMinute: number): void {
+  if (typeof messagesPerMinute !== 'number' || !Number.isFinite(messagesPerMinute)) return
+  appDataRateCap = Math.min(APP_DATA_RATE_CAP_MAX, Math.max(1, Math.round(messagesPerMinute)))
+}
+
+/** Why `sendAppData` refused (or that it accepted) one send. */
+export type AppDataSendResult =
+  | 'sent'
+  | 'unknown-room'
+  | 'invalid-topic'
+  | 'invalid-payload'
+  | 'oversized'
+  | 'rate-limited'
+
+/**
+ * Issue #436 — sends one ephemeral app-data message on the room's swarm:
+ * broadcast when `target` is absent, directed at that peer otherwise (the
+ * transport-level targeting of every directed action — other peers never
+ * receive the bytes, so there is no foreign-directed filter to run on the
+ * receive side).
+ *
+ * Gate order tightens cost (the `handleReactPayload` mold): unknown room →
+ * invalid topic (the pure `validateAppDataTopic` — charset, length cap,
+ * reserved-action collision) → payload encoding/size (MAX_APP_DATA_PAYLOAD_BYTES,
+ * rejected whole, never truncated) → the sender-side rolling budget (the
+ * receivers' cap is the durable defense; this one keeps a buggy integrator
+ * from flooding its own mesh). What survives is framed (`buildAppDataFrame`)
+ * and dispatched best-effort: in a keyed room (password/sealed) the frame is
+ * sealed with the room key through the connection's sendChain — the SAME
+ * non-extractable AES-GCM key chat uses, never plaintext on the wire; in a
+ * public room the frame rides the DTLS-secured transport UNENCRYPTED at the
+ * application layer (honest §9.4 semantics — the swarm id is public by
+ * design there). The send never touches the store: no echo row, no unread,
+ * no receipt tracking, no resend engine.
+ */
+export function sendAppData(
+  roomId: string,
+  topic: string,
+  payload: unknown,
+  target?: string,
+): AppDataSendResult {
+  const connection = connections.get(roomId)
+  if (connection === undefined) return 'unknown-room'
+  if (validateAppDataTopic(topic) === null) return 'invalid-topic'
+  // Size and encodability, judged BEFORE the budget so a rejected send
+  // never consumes a slot: binary payloads measure directly; JSON payloads
+  // measure their encoded form (the same bytes buildAppDataFrame will
+  // produce). Anything non-encodable is 'invalid-payload' (§7.3 silence on
+  // the wire; the caller surfaces what it wants to).
+  let encodedSize: number | null
+  if (payload instanceof Uint8Array) {
+    encodedSize = payload.byteLength
+  } else {
+    try {
+      const json = JSON.stringify(payload)
+      encodedSize = json === undefined ? null : new TextEncoder().encode(json).byteLength
+    } catch {
+      encodedSize = null
+    }
+  }
+  if (encodedSize === null) return 'invalid-payload'
+  if (encodedSize > MAX_APP_DATA_PAYLOAD_BYTES) return 'oversized'
+  if (
+    !consumeRollingBudget(
+      connection.appDataTimes,
+      connection.selfPeerId,
+      appDataRateCap,
+      APP_DATA_RATE_WINDOW_MS,
+    )
+  ) {
+    return 'rate-limited'
+  }
+  const frame = buildAppDataFrame(topic, payload)
+  if (frame === null) return 'invalid-payload' // unreachable given the gates above (defense against drift)
+
+  const dispatch = (bytes: Uint8Array): void => {
+    safeSend(connection.actions['app-data'], bytes, target !== undefined ? { target } : undefined)
+  }
+  const roomKey = connection.roomKey
+  if (roomKey === null) {
+    // Public room: the plaintext frame IS the wire form (DTLS-only).
+    dispatch(frame)
+  } else {
+    // Keyed room (password/sealed): seal through the sendChain so frames
+    // reach the wire in send order even when sealing is async — the
+    // sendChat discipline. A seal failure drops THIS message (logged
+    // without secrets) and leaves the chain usable for the next one.
+    connection.sendChain = connection.sendChain
+      .then(async () => {
+        dispatch(await sealChunk(await roomKey, frame))
+      })
+      .catch((error: unknown) => {
+        console.error('[gritos] app-data seal failed; payload not sent:', error)
+      })
+  }
+  return 'sent'
+}
+
+/**
+ * Issue #436 — receive path of one `app-data` message. Gate order tightens
+ * cost: transport shape and size (binary only, `isOversized` discard), then
+ * the room-key seal — a keyed room (password/sealed) ONLY accepts sealed
+ * frames: the bytes are opened with the room key (the chat seal-binding
+ * rule) and anything that fails authentication (plaintext frames, tampered
+ * or wrong-key bytes) is dropped under §7.3 — then the pure frame parse
+ * (`parseAppDataFrame`: version, topic validation, JSON integrity), then
+ * the per-peer rolling rate cap, and only then the listener dispatch.
+ *
+ * Deliberately ABSENT here, by the channel's contract: dedup (best-effort
+ * app data has no envelope id and identical consecutive payloads are
+ * legitimate — the reliable ordered data channels deliver each frame once
+ * per neighbor, and the rate cap bounds deliberate replays), receipts, feed
+ * appends, unread counters, typing, notifications, gossip. The fingerprint
+ * handed to listeners is the peer's crypto-trusted `keys`-derived value
+ * (never self-declared), so consumers can key their own trust decisions;
+ * muting has ALREADY dropped the frame (the pre-parse gate at the
+ * registration site).
+ */
+function handleAppData(connection: RoomInternals, data: unknown, peerId: string): void {
+  const bytes =
+    data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : null
+  if (bytes === null) return
+  if (isOversized(bytes.byteLength)) return
+  const roomKey = connection.roomKey
+  if (roomKey !== null) {
+    void deliverSealedAppData(connection, bytes, peerId, roomKey)
+    return
+  }
+  deliverAppData(connection, bytes, peerId)
+}
+
+/** Keyed-room async tail: open the seal, then run the shared delivery gate. */
+async function deliverSealedAppData(
+  connection: RoomInternals,
+  sealed: Uint8Array,
+  peerId: string,
+  roomKey: Promise<CryptoKey>,
+): Promise<void> {
+  let frame: Uint8Array
+  try {
+    frame = await openChunk(await roomKey, sealed)
+  } catch (error: unknown) {
+    // The seal must bind (the chat rule): plaintext frames on a keyed
+    // connection, tampered bytes and wrong-key bytes all die here.
+    if (!isExpectedDecryptFailure(error)) {
+      console.error('[gritos] unexpected app-data open failure:', error)
+    }
+    return
+  }
+  deliverAppData(connection, frame, peerId)
+}
+
+/** The shared delivery gate: parse frame → per-peer cap → dispatch. */
+function deliverAppData(connection: RoomInternals, bytes: Uint8Array, peerId: string): void {
+  const parsed = parseAppDataFrame(bytes)
+  if (parsed === null) return
+  if (
+    !consumeRollingBudget(
+      connection.appDataTimes,
+      peerId,
+      appDataRateCap,
+      APP_DATA_RATE_WINDOW_MS,
+    )
+  ) {
+    return
+  }
+  const fingerprint = connection.peerKeyFps.get(peerId) ?? null
+  for (const listener of [...appDataListeners]) {
+    listener(connection.roomId, peerId, fingerprint, parsed.topic, parsed.payload)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3683,7 +4070,7 @@ function emitDmReceived(peerId: string, nick: string, text: string): void {
  * channel (`setDmGate`), cleared on disconnect with the same discipline.
  */
 function refreshDmAvailability(): void {
-  const state = useAppStore.getState()
+  const state = appHost
   const connected = new Set<string>()
   for (const room of Object.values(state.rooms)) {
     for (const peer of room.peers) connected.add(peer.id)
@@ -3763,7 +4150,7 @@ function emitMentionReceived(roomId: string, roomName: string, nick: string, tex
 
 /** Nickname of a connected peer from any shared room's entry, when present. */
 function peerNicknameOf(peerId: string): { nickname: string; fingerprint: string | null } | null {
-  for (const room of Object.values(useAppStore.getState().rooms)) {
+  for (const room of Object.values(appHost.rooms)) {
     const peer = room.peers.find((entry) => entry.id === peerId)
     if (peer !== undefined) return { nickname: peer.nickname, fingerprint: peer.fingerprint }
   }
@@ -3797,7 +4184,7 @@ export function openDmChannel(peerId: string): boolean {
   const peer = peerNicknameOf(peerId)
   if (peer === null || peer.nickname.trim() === '') return false
   syncDmTofuState(peerId, peer.nickname, livePeerFingerprint(peerId) ?? peer.fingerprint)
-  useAppStore.getState().setActiveView({ kind: 'dm', peerId })
+  appHost.setActiveView({ kind: 'dm', peerId })
   refreshDmAvailability()
   return true
 }
@@ -3831,7 +4218,7 @@ export function roomDmTransport(peerId: string): DmTransport | null {
     peerId,
     available: () =>
       connections.get(shared.roomId) === shared &&
-      useAppStore.getState().dms[peerId]?.available === true,
+      appHost.dms[peerId]?.available === true,
     peerIdentityFingerprint: () => {
       // CANONICAL form: the DmTransport contract (issue #105) normalizes the
       // keys-derived identity fp — the signal backing's key space is
@@ -3915,11 +4302,12 @@ export async function sendDm(
   opts?: { replyTo?: string; replyExcerpt?: string; replyAuthor?: string },
 ): Promise<Envelope | null> {
   const identity = sessionIdentity
-  const state = useAppStore.getState()
+  const state = appHost
   const channel = state.dms[peerId]
   if (identity === null) return null
   if (channel === undefined || channel.global === true) return null
   if (text.length > MAX_PLAINTEXT_LENGTH) return null
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
 
   // Issue #142 — the room-backed transport's swarm: the sender identity the
   // wire envelope carries is the page-load-wide peerId (the endpoint
@@ -3931,7 +4319,7 @@ export async function sendDm(
     // marker), wire send on the availability flip.
     if (channel.compat !== 'compatible') return null
     const id = newMessageId()
-    useAppStore.getState().appendDmMessage(peerId, {
+    appHost.appendDmMessage(peerId, {
       id,
       roomId: `dm:${peerId}`,
       authorId: 'self',
@@ -3998,7 +4386,7 @@ export async function sendDm(
     syncDmTofuState(peerId, nick, transport.peerIdentityFingerprint())
     // Own echo expires on the receiver clock too (issue #96).
     const expiresAt = expiresAtFor(ttl, Date.now())
-    useAppStore.getState().appendDmMessage(peerId, {
+    appHost.appendDmMessage(peerId, {
       id: envelope.id,
       roomId: `dm:${peerId}`,
       authorId: 'self',
@@ -4033,12 +4421,11 @@ export async function sendDm(
  * Which conversation a file transfer rides — the two contexts the engine
  * (Phase 3, `lib/p2p/fileTransfer.ts`) can offer a transfer in. `room`
  * covers public rooms (no key) and password rooms (§9.3 key); `dm` is
- * always sealed (§9.2 v3 key).
+ * always sealed (§9.2 v3 key). Issue #431 — the type is DEFINED in
+ * fileTransfer.ts (breaking the fileTransfer ↔ roomManager import cycle);
+ * re-exported here for the engine's existing consumers.
  */
-export type TransferKeyContext =
-  | { readonly kind: 'room'; readonly roomId: string }
-  | { readonly kind: 'dm'; readonly peerId: string }
-
+export type { TransferKeyContext } from './fileTransfer'
 /**
  * Issue #103 phase 2 (spec §12.4) — resolves the AES-GCM key that seals and
  * opens the chunks of a P2P file transfer, mirroring EXACTLY how sendChat
@@ -4078,10 +4465,11 @@ export async function resolveTransferKey(ctx: TransferKeyContext): Promise<Crypt
   // makes that visible.
   const identity = sessionIdentity
   if (identity === null) return null
-  const channel = useAppStore.getState().dms[ctx.peerId]
+  const channel = appHost.dms[ctx.peerId]
   if (channel === undefined || channel.global === true) return null
   const transport = roomDmTransport(ctx.peerId)
   if (transport === null || !transport.available()) return null
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
   return deriveDmSessionKey(identity.identity.fingerprint, identity.keypair.privateKey, transport)
 }
 
@@ -4103,6 +4491,7 @@ export function sendDmFileTransfer(
   if (shared === undefined) {
     return Promise.resolve({ ok: false, reason: 'peer-not-in-room' })
   }
+  const { sendFileTransfer } = requireFeatureEngines().files
   return sendFileTransfer(shared.roomId, peerId, file, 'dm', onProgress)
 }
 
@@ -4147,9 +4536,7 @@ function flushPendingChats(connection: RoomInternals): void {
     else safeSend(connection.actions.chat, envelope)
   }
   if (pending.length > 0) {
-    useAppStore
-      .getState()
-      .markQueuedSent(connection.roomId, pending.map((envelope) => envelope.id))
+    appHost.markQueuedSent(connection.roomId, pending.map((envelope) => envelope.id))
   }
 }
 
@@ -4335,7 +4722,7 @@ export function toggleReaction(
   to?: string,
 ): boolean {
   if (!(REACT_EMOJIS as readonly string[]).includes(emo)) return false
-  const store = useAppStore.getState()
+  const store = appHost
   const message =
     to !== undefined
       ? store.dms[to]?.messages.find((entry) => entry.id === messageId)
@@ -4360,11 +4747,11 @@ export function toggleReaction(
 
 /** RF-03 — drops typing entries older than TYPING_TTL_MS. */
 export function pruneExpiredTyping(roomId: string, now: number): void {
-  const room = useAppStore.getState().rooms[roomId]
+  const room = appHost.rooms[roomId]
   if (room === undefined) return
   for (const [peerId, ts] of Object.entries(room.typing)) {
     if (now - ts >= TYPING_TTL_MS) {
-      useAppStore.getState().setTyping(roomId, peerId, null)
+      appHost.setTyping(roomId, peerId, null)
     }
   }
 }
@@ -4387,7 +4774,7 @@ function expiresAtFor(ttl: number | undefined, receivedAt: number): number | und
  * drop a replayed envelope instead of resurrecting the expired message.
  */
 export function pruneExpiredMessages(now: number): string[] {
-  const removed = useAppStore.getState().sweepExpiredMessages(now)
+  const removed = appHost.sweepExpiredMessages(now)
   for (const id of removed) expiredMessageIds.add(id)
   return removed
 }
@@ -4402,9 +4789,7 @@ export function pruneExpiredMessages(now: number): string[] {
  * the canonical list per envelope, no index or cache.
  */
 function mutedFingerprint(fingerprint: string): boolean {
-  return useSettingsStore
-    .getState()
-    .settings.mutedFingerprints.includes(canonicalFingerprint(fingerprint))
+  return settingsHost.settings.mutedFingerprints.includes(canonicalFingerprint(fingerprint))
 }
 
 /**
@@ -4442,11 +4827,11 @@ function isMuted(connection: RoomInternals, peerId: string): boolean {
  * SYSTEM_LINE_RATE_CAP — the cap throttles peer-controlled join/leave
  * floods; this line only ever follows a local user action.
  */
-function appendMuteLineToActiveRoom(text: string): void {
-  const { activeView, rooms } = useAppStore.getState()
+function appendMuteLineToActiveRoom(line: CoreLocalizedText): void {
+  const { activeView, rooms } = appHost
   if (activeView?.kind !== 'room') return
   if (rooms[activeView.id] === undefined) return
-  appendSystemMessage(activeView.id, text)
+  appendSystemMessage(activeView.id, line)
 }
 
 /**
@@ -4457,16 +4842,18 @@ function appendMuteLineToActiveRoom(text: string): void {
  * fingerprint is malformed or the mute list is full.
  */
 export function muteFromUi(fingerprint: string, nickname: string): boolean {
-  const store = useSettingsStore.getState()
+  const store = settingsHost
   const fresh = !store.settings.mutedFingerprints.includes(canonicalFingerprint(fingerprint))
   if (!store.muteFingerprint(fingerprint, nickname)) return false
-  if (fresh) appendMuteLineToActiveRoom(muteSystemLine(nickname))
+  if (fresh) appendMuteLineToActiveRoom({ code: 'mute', params: { nickname } })
   // Issue #103 (spec §12.4) — muting a peer aborts its active transfers on
   // the spot (local discard + file-abort to the other side): a muted
   // peer's content stops accumulating immediately.
   for (const connection of connections.values()) {
     for (const [peerId, peerFp] of connection.peerKeyFps) {
-      if (mutedFingerprint(peerFp)) abortActiveTransfersWithPeer(connection.roomId, peerId)
+      if (mutedFingerprint(peerFp)) {
+        peekFeatureEngines()?.files.abortActiveTransfersWithPeer(connection.roomId, peerId)
+      }
     }
   }
   return true
@@ -4480,9 +4867,9 @@ export function muteFromUi(fingerprint: string, nickname: string): boolean {
  * fingerprint is malformed or was not muted.
  */
 export function unmuteFromUi(fingerprint: string): boolean {
-  const nickname = getMutedNickname(fingerprint)
-  if (!useSettingsStore.getState().unmuteFingerprint(fingerprint)) return false
-  if (nickname !== null) appendMuteLineToActiveRoom(unmuteSystemLine(nickname))
+  const nickname = settingsHost.getMutedNickname(fingerprint)
+  if (!settingsHost.unmuteFingerprint(fingerprint)) return false
+  if (nickname !== null) appendMuteLineToActiveRoom({ code: 'unmute', params: { nickname } })
   return true
 }
 
@@ -4551,7 +4938,7 @@ function peerCapsOf(peerId: string): PeerCaps | undefined {
  * the live 128-bit fingerprint is displayed and nothing is flagged.
  */
 function syncDmTofuState(peerId: string, peerNick: string, liveFingerprint: string | null): void {
-  const state = useAppStore.getState()
+  const state = appHost
   const pinned = getTofuFingerprint(peerId)
   const pinStaleForLive =
     pinned !== null && liveFingerprint !== null && !pinMatchesFingerprint(pinned, liveFingerprint)
@@ -4569,7 +4956,7 @@ function syncDmTofuState(peerId: string, peerNick: string, liveFingerprint: stri
  * receive, RF-04).
  */
 function syncExistingDmTofuState(peerId: string, liveFingerprint: string): void {
-  if (useAppStore.getState().dms[peerId] === undefined) return
+  if (appHost.dms[peerId] === undefined) return
   syncDmTofuState(peerId, '', liveFingerprint)
 }
 
@@ -4609,6 +4996,11 @@ function createConnection(init: {
   status: RoomStatus
   trystero: TrysteroRoom
 }): RoomInternals {
+  // Issue #437 — the file-transfer engine is lazy; createConnection runs
+  // strictly after doJoinRoom's loadFeatureEngines() await, so the require
+  // below is guaranteed resident (the handlers close over the destructured
+  // functions with unchanged signatures).
+  const { registerFileHost, handleFileMeta, handleFileChunk, handleFileAck, handleFileEnd, handleFileAbort } = requireFeatureEngines().files
   const trysteroRoom = init.trystero
   // Issue #321 (task 2) — every action passes through the stats shim (the
   // wrapped send/onMessage count the payloads crossing the wire; see the
@@ -4716,6 +5108,14 @@ function createConnection(init: {
     'call-q': shim('call-q', trysteroRoom.makeAction<CallQualityPayload>('call-q')),
     ping: shim('ping', trysteroRoom.makeAction<PingPayload>('ping')),
     pong: shim('pong', trysteroRoom.makeAction<PongPayload>('pong')),
+    // Issue #436 — the ephemeral app-data channel registers as ONE fixed
+    // binary action (see RoomActions.'app-data'): topics ride INSIDE the
+    // frame, so no per-topic action registration ever happens and the
+    // mixed-build tolerance of every named action above applies verbatim
+    // (an old build parks the reassembled payload without firing a
+    // handler). Registered after `ping`/`pong` in the §7.1 reading order —
+    // the order is NOT load-bearing (actions route by name).
+    'app-data': shim('app-data', trysteroRoom.makeAction<Uint8Array | ArrayBuffer>('app-data')),
   }
 
   // Issue #320 (task 3) — this connection's call-transport adapter: the
@@ -4811,6 +5211,7 @@ function createConnection(init: {
     boardAskTimes: new Map<string, number[]>(),
     callInviteTimes: new Map<string, number[]>(),
     callQTimes: new Map<string, number[]>(),
+    appDataTimes: new Map<string, number[]>(),
     board: null,
     pendingDrawReq: false,
     pendingHistReq: null,
@@ -4916,9 +5317,9 @@ function createConnection(init: {
       // before the peer's keys do; the store freezes the nick on a flagged
       // channel all the same).
       connection.announcedNicks.set(peerId, nick)
-      useAppStore.getState().updatePeer(connection.roomId, peerId, { nickname: nick })
-      if (useAppStore.getState().dms[peerId] !== undefined) {
-        useAppStore.getState().ensureDmChannel(peerId, nick, null)
+      appHost.updatePeer(connection.roomId, peerId, { nickname: nick })
+      if (appHost.dms[peerId] !== undefined) {
+        appHost.ensureDmChannel(peerId, nick, null)
       }
     }
     // RF-06 — the first presence announcement of a peer becomes a discrete
@@ -4942,7 +5343,7 @@ function createConnection(init: {
     ) {
       if (consumeSystemLineBudget(connection, peerId)) {
         connection.announcedPeers.add(peerId)
-        appendSystemMessage(connection.roomId, joinSystemLine(nick))
+        appendSystemMessage(connection.roomId, { code: 'join', params: { nickname: nick } })
       }
     }
   })
@@ -4971,7 +5372,7 @@ function createConnection(init: {
         // Issue #23 — a pin persisted by the previous 64-bit format is the
         // same key: the live 128-bit fingerprint wins on display too.
         const pinned = getTofuFingerprint(peerId)
-        useAppStore.getState().updatePeer(connection.roomId, peerId, {
+        appHost.updatePeer(connection.roomId, peerId, {
           fingerprint:
             pinned !== null && !pinMatchesFingerprint(pinned, fingerprint) ? pinned : fingerprint,
         })
@@ -5045,15 +5446,15 @@ function createConnection(init: {
     if (isMuted(connection, peerId)) return
     if (payload.dm === true) {
       // M3 — directed DM typing (RF-04): lands on the channel, not the room.
-      useAppStore.getState().setDmTyping(peerId, payload.on ? Date.now() : null)
+      appHost.setDmTyping(peerId, payload.on ? Date.now() : null)
       if (payload.on) ensureTypingSweeper(connection)
       return
     }
     if (payload.on) {
-      useAppStore.getState().setTyping(connection.roomId, peerId, Date.now())
+      appHost.setTyping(connection.roomId, peerId, Date.now())
       ensureTypingSweeper(connection)
     } else {
-      useAppStore.getState().setTyping(connection.roomId, peerId, null)
+      appHost.setTyping(connection.roomId, peerId, null)
     }
   })
 
@@ -5070,9 +5471,9 @@ function createConnection(init: {
     // Issue #386 (task 3) — ignored peer: no receipt effects.
     if (isIgnored(connection, peerId)) return
     if (!validateReceipt(payload)) return
-    useAppStore.getState().markMessagesDelivered(connection.roomId, payload.ids)
+    appHost.markMessagesDelivered(connection.roomId, payload.ids)
     // M3 — DM messages of the same author flip to ✓✓ too (RF-04).
-    useAppStore.getState().markDmMessagesDelivered(peerId, payload.ids)
+    appHost.markDmMessagesDelivered(peerId, payload.ids)
     // Issue #301 (task 3, R5) — the receipt IS the ACK: the same pass drops
     // the covered ids from the engine's maps (this room's broadcast chats,
     // and the DMs ADDRESSED to the receipting peer). No new wire action.
@@ -5210,6 +5611,20 @@ function createConnection(init: {
     }
   })
 
+  // Issue #436 — the app-data receive path, behind the SAME pre-parse gate
+  // every content-bearing action shares: an ignored peer's frames drop
+  // first (§7.3), then a muted sender's (issue #95 parity — app data is
+  // content, the same door as chat/dm/file/board). Everything after the
+  // gate (transport size, room-key seal, frame validation, the per-peer
+  // rolling cap) lives in handleAppData; ZERO store effects by design —
+  // the channel dispatches to the onAppData seam only, never to feeds,
+  // receipts, unread counters, typing, notifications or gossip.
+  actions['app-data'].onMessage((data, { peerId }) => {
+    if (isIgnored(connection, peerId)) return
+    if (isMuted(connection, peerId)) return
+    handleAppData(connection, data, peerId)
+  })
+
   // Issue #142 — 0.27 listeners are subscribe-style: onPeerJoin(handler)
   // returns the unsubscribe handle teardownConnection invokes (the old
   // null-assignable `onPeerJoin`/`onPeerLeave` properties are gone).
@@ -5263,13 +5678,13 @@ function createConnection(init: {
  */
 function handleRoomError(connection: RoomInternals, error: RoomError): void {
   if (error.code === 'peer-connect-failed') {
-    useAppStore.getState().setRoomIceBlocked(connection.roomId, true, error.turnConfigured)
+    appHost.setRoomIceBlocked(connection.roomId, true, error.turnConfigured)
     return
   }
   if (error.code === 'handshake-failed') {
     // A different cause from ICE blocking: counted for the Network tab's
     // muted diagnostics (task 5), never latched.
-    useAppStore.getState().bumpRoomHandshakeFailures(connection.roomId)
+    appHost.bumpRoomHandshakeFailures(connection.roomId)
   }
 }
 
@@ -5278,19 +5693,19 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
   disarmErrorHeuristic(connection)
   setConnectionStatus(connection, 'connected')
   // Issue #125 — peers arrived, so the "may be empty" hint is obsolete.
-  useAppStore.getState().setRoomPeerlessHint(connection.roomId, false)
+  appHost.setRoomPeerlessHint(connection.roomId, false)
   // Issue #291 (R5) — a live peer disproves the parked "peer lost" state too.
-  useAppStore.getState().setRoomDirectPeerLost(connection.roomId, false)
+  appHost.setRoomDirectPeerLost(connection.roomId, false)
   // Issue #295 — a live peer disproves the blocked verdict too: the next
   // attempt re-judges (R9), and a later failing attempt re-latches through
   // the onError subscription above.
-  useAppStore.getState().setRoomIceBlocked(connection.roomId, false)
+  appHost.setRoomIceBlocked(connection.roomId, false)
   // Issue #301 — a live peer disproves the recovering latch too (the #295
   // both-directions discipline: every latch a live peer makes obsolete is
   // cleared here). The heuristic stays disarmed until the next transition
   // re-arms it — a peer joined over a dead relay pool is direct evidence
   // the network came back, so no error window is owed.
-  useAppStore.getState().setRoomNetRecovering(connection.roomId, false)
+  appHost.setRoomNetRecovering(connection.roomId, false)
   // Issue #102 phase 3 — a history ask tapped while the room was still
   // hunting goes out now that a DataChannel exists (budget already paid at
   // accept time; the payload dies with the connection if no peer ever
@@ -5335,7 +5750,7 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
         nick: identity.identity.nickname,
         fp: identity.identity.fingerprint,
         caps: buildPresenceCaps(
-          useSettingsStore.getState().settings.dmPolicy === 'contacts',
+          settingsHost.settings.dmPolicy === 'contacts',
         ),
         rm: connection.modeBranch,
       },
@@ -5358,7 +5773,7 @@ function handlePeerJoin(connection: RoomInternals, peerId: string): void {
     latencyMs: null,
     degraded: false,
   }
-  useAppStore.getState().addPeer(connection.roomId, peer)
+  appHost.addPeer(connection.roomId, peer)
   // M3 — the peer is (back) in a shared room: DM channels may go available.
   refreshDmAvailability()
 }
@@ -5395,24 +5810,25 @@ function ignoreRoomPeer(connection: RoomInternals, peerId: string): void {
   connection.peerEphFps.delete(peerId)
   connection.peerCaps.delete(peerId)
   connection.announcedPeers.delete(peerId)
-  useAppStore.getState().removePeer(connection.roomId, peerId)
-  useAppStore.getState().setTyping(connection.roomId, peerId, null)
-  useAppStore.getState().setDmTyping(peerId, null)
+  appHost.removePeer(connection.roomId, peerId)
+  appHost.setTyping(connection.roomId, peerId, null)
+  appHost.setDmTyping(peerId, null)
   refreshDmAvailability()
-  useAppStore.getState().setRoomModeMismatch(connection.roomId, true)
+  appHost.setRoomModeMismatch(connection.roomId, true)
 }
 
 function handlePeerLeave(connection: RoomInternals, peerId: string): void {
+  const { onPeerGone } = requireFeatureEngines().files
   // RF-06 — the leave becomes a discrete system line with the last known
   // nickname, before the peer entry is dropped. Issue #36 — leave lines
   // share the per-peer budget with join lines, so rejoin churn cannot use
   // them to flood the feed either. Issue #95 — a muted peer stays silent
   // (checked before the fingerprint maps are dropped below).
-  const room = useAppStore.getState().rooms[connection.roomId]
+  const room = appHost.rooms[connection.roomId]
   const nickname = room?.peers.find((peer) => peer.id === peerId)?.nickname
   if (nickname !== undefined && nickname.trim() !== '' && !isMuted(connection, peerId)) {
     if (consumeSystemLineBudget(connection, peerId)) {
-      appendSystemMessage(connection.roomId, leaveSystemLine(nickname))
+      appendSystemMessage(connection.roomId, { code: 'leave', params: { nickname } })
     }
   }
   connection.peerKeys.delete(peerId)
@@ -5434,29 +5850,29 @@ function handlePeerLeave(connection: RoomInternals, peerId: string): void {
     endCallLocally(peerId, 'call-failed')
   }
   connection.announcedPeers.delete(peerId)
-  useAppStore.getState().removePeer(connection.roomId, peerId)
-  useAppStore.getState().setTyping(connection.roomId, peerId, null)
-  useAppStore.getState().setDmTyping(peerId, null)
+  appHost.removePeer(connection.roomId, peerId)
+  appHost.setTyping(connection.roomId, peerId, null)
+  appHost.setDmTyping(peerId, null)
   // M3 — losing the last shared room flips the DM channel to disconnected;
   // its history stays in memory until reload (RF-04).
   refreshDmAvailability()
 
   if (
-    useAppStore.getState().rooms[connection.roomId] !== undefined &&
-    (useAppStore.getState().rooms[connection.roomId]?.peers.length ?? 1) === 0
+    appHost.rooms[connection.roomId] !== undefined &&
+    (appHost.rooms[connection.roomId]?.peers.length ?? 1) === 0
   ) {
     // No DataChannel left: back to hunting (§10.3 searching). Issue #125 —
     // drop the stale hint with the status reset: the room may find peers
     // again, and a still-peerless one re-latches the hint at the next
     // reachable expiry of the freshly armed heuristic.
     setConnectionStatus(connection, 'searching')
-    useAppStore.getState().setRoomPeerlessHint(connection.roomId, false)
+    appHost.setRoomPeerlessHint(connection.roomId, false)
     // Issue #291 (R5) — the last peer leaving while parked is the direct-mode
     // indicator's exact case: latch immediately instead of making the user
     // wait one window (the armed heuristic below would only re-confirm the
     // same latch at its parked expiry).
     if (isDirectMode()) {
-      useAppStore.getState().setRoomDirectPeerLost(connection.roomId, true)
+      appHost.setRoomDirectPeerLost(connection.roomId, true)
     }
     armErrorHeuristic(connection)
   }
@@ -5501,47 +5917,59 @@ function handleChatEnvelope(
 }
 
 /** Shared store append for the plaintext and placeholder chat paths. */
+/**
+ * Appends one live room-chat row. Issue #431 — `text` may be a structured
+ * `CoreLocalizedText` (the RF-05 encrypted placeholder): the row's `text`
+ * field carries the code as the locale-free fallback and the event tells
+ * the host to overwrite it with its own rendering (`localizedText`) — the
+ * engine never resolves UI copy itself.
+ */
 function appendRoomChat(
   connection: RoomInternals,
   envelope: Envelope,
   authorId: string,
-  text: string,
+  text: string | CoreLocalizedText,
   encrypted: boolean,
 ): void {
   // Issue #96 — expiry on the RECEIVER clock: Date.now() at the append,
   // never the author `ts` (skew-tolerated only).
   const expiresAt = expiresAtFor(envelope.ttl, Date.now())
-  useAppStore.getState().appendMessage(connection.roomId, {
-    id: envelope.id,
-    roomId: connection.roomId,
-    authorId,
-    authorNick: envelope.nick,
-    text,
-    ts: envelope.ts,
-    encrypted,
-    status: 'delivered',
-    kind: 'user',
-    // Issue #405 (task 4) — the local-only sealed marker, decided HERE at
-    // append time by the room mode this connection joined with: `modeBranch`
-    // is the join-time twin of the store record's `sealed`/`hasPassword`
-    // markers (both derive from the same inputs inside doJoinRoom, so they
-    // cannot disagree), and it is already reachable on the connection this
-    // function receives — no threading needed. Every successfully-opened row
-    // in a keyed room (password or sealed) was ciphertext on the wire and
-    // rides `sealed: true`; public rooms stay unmarked (absence is the honest
-    // "not end-to-end encrypted" signal, AC4). The failed-decrypt placeholder
-    // (encrypted: true) never carries the flag — its rendering is frozen.
-    ...(encrypted === false && connection.modeBranch !== 'public' ? { sealed: true } : {}),
-    ...(expiresAt !== undefined ? { expiresAt } : {}),
-    // Issue #388 (task 4) — the receive mirror: the parsed envelope's reply
-    // fields land on the receiver's row exactly as the sender's echo mirrors
-    // them (absent → absent, pass-through like ttl). The quote is decoration:
-    // a failed-seal placeholder append keeps whatever rode the header, and
-    // MessageItem's rendering gate keeps placeholders from showing it.
-    ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
-    ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
-    ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
-  })
+  const localized = typeof text === 'string' ? undefined : text
+  appHost.appendMessage(
+    connection.roomId,
+    {
+      id: envelope.id,
+      roomId: connection.roomId,
+      authorId,
+      authorNick: envelope.nick,
+      text: typeof text === 'string' ? text : text.code,
+      ts: envelope.ts,
+      encrypted,
+      status: 'delivered',
+      kind: 'user',
+      // Issue #405 (task 4) — the local-only sealed marker, decided HERE at
+      // append time by the room mode this connection joined with: `modeBranch`
+      // is the join-time twin of the store record's `sealed`/`hasPassword`
+      // markers (both derive from the same inputs inside doJoinRoom, so they
+      // cannot disagree), and it is already reachable on the connection this
+      // function receives — no threading needed. Every successfully-opened row
+      // in a keyed room (password or sealed) was ciphertext on the wire and
+      // rides `sealed: true`; public rooms stay unmarked (absence is the honest
+      // "not end-to-end encrypted" signal, AC4). The failed-decrypt placeholder
+      // (encrypted: true) never carries the flag — its rendering is frozen.
+      ...(encrypted === false && connection.modeBranch !== 'public' ? { sealed: true } : {}),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      // Issue #388 (task 4) — the receive mirror: the parsed envelope's reply
+      // fields land on the receiver's row exactly as the sender's echo mirrors
+      // them (absent → absent, pass-through like ttl). The quote is decoration:
+      // a failed-seal placeholder append keeps whatever rode the header, and
+      // MessageItem's rendering gate keeps placeholders from showing it.
+      ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+      ...(envelope.replyExcerpt !== undefined ? { replyExcerpt: envelope.replyExcerpt } : {}),
+      ...(envelope.replyAuthor !== undefined ? { replyAuthor: envelope.replyAuthor } : {}),
+    },
+    localized,
+  )
   // RF-09 — a received message mentioning the own nickname surfaces through
   // the mention seam (the notifications hook applies the hidden/settings/
   // permission gate). Encrypted placeholders can never match a nickname.
@@ -5550,7 +5978,7 @@ function appendRoomChat(
   // is the display-only fallback for an author that never announced or
   // already left.
   const ownNick = sessionIdentity?.identity.nickname
-  if (ownNick !== undefined && !encrypted && mentionsNickname(text, ownNick)) {
+  if (typeof text === 'string' && ownNick !== undefined && !encrypted && mentionsNickname(text, ownNick)) {
     emitMentionReceived(
       connection.roomId,
       connection.name,
@@ -5612,7 +6040,7 @@ async function decryptChatEnvelope(
     // Issue #294 — the placeholder append consumes one slot of the sender's
     // rolling budget; over-budget failures drop the row but keep the receipt
     // (transport honesty). Honest single-message failures never hit the cap.
-    appendRoomChat(connection, envelope, senderId, t('feed.encryptedPlaceholder'), true)
+    appendRoomChat(connection, envelope, senderId, { code: 'encrypted_placeholder' }, true)
   }
   queueReceipt(connection, senderId, envelope.id)
 }
@@ -5727,7 +6155,7 @@ function handleTopicPayload(connection: RoomInternals, data: unknown, peerId: st
   if (isMuted(connection, peerId)) return
   const payload = parseTopic(data)
   if (payload === null) return
-  useAppStore.getState().setRoomTopic(connection.roomId, payload.topic)
+  appHost.setRoomTopic(connection.roomId, payload.topic)
 }
 
 /**
@@ -5899,6 +6327,7 @@ export function getBoardSnapshot(roomId: string): BoardState | null {
  * (a replay, a forged undo) on a virgin board stores nothing.
  */
 function applyBoardOp(connection: RoomInternals, op: DrawOp, authorPeerId: string): void {
+  const { emptyBoard, applyDrawOp } = requireFeatureEngines().board
   const before = connection.board ?? emptyBoard()
   const next = applyDrawOp(before, op, authorPeerId)
   if (next === before) return
@@ -5915,6 +6344,7 @@ function applyBoardOp(connection: RoomInternals, op: DrawOp, authorPeerId: strin
  * flood cannot churn the dedup window), then the fold. Silent throughout.
  */
 function handleDrawStroke(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseStroke, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS } = requireFeatureEngines().board
   // Issue #300 (task 3) — the DM marker routes to the sender's room-swarm DM
   // board (below the shared mute gate, which the shim already applied: the
   // room mute covers DM board traffic too — it is the same swarm, same peer).
@@ -5943,6 +6373,7 @@ function handleDrawStroke(connection: RoomInternals, data: unknown, peerId: stri
  * answers nothing.
  */
 function handleDrawRequest(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS, takeLogBatches } = requireFeatureEngines().board
   if (isDmBoardPayload(data)) {
     handleDmDrawRequest(connection, data, peerId)
     return
@@ -5968,6 +6399,7 @@ function handleDrawRequest(connection: RoomInternals, data: unknown, peerId: str
  * re-keys to the ANSWERER (the §9.5 residual documented in §12.7).
  */
 function handleDrawLog(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseDrawBatch, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (isDmBoardPayload(data)) {
     handleDmDrawLog(connection, data, peerId)
     return
@@ -5988,6 +6420,7 @@ function handleDrawLog(connection: RoomInternals, data: unknown, peerId: string)
  * another peer's stroke is a no-op).
  */
 function handleDrawUndoOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseDrawUndo, DRAW_UNDO_RATE_CAP, DRAW_UNDO_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (isDmBoardPayload(data)) {
     handleDmDrawUndoOp(connection, data, peerId)
     return
@@ -6014,6 +6447,7 @@ function handleDrawUndoOp(connection: RoomInternals, data: unknown, peerId: stri
  * clear ever touches other people's work).
  */
 function handleDrawClearOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_CLEAR_RATE_CAP, DRAW_CLEAR_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (isDmBoardPayload(data)) {
     handleDmDrawClearOp(connection, data, peerId)
     return
@@ -6047,6 +6481,7 @@ function handleDrawClearOp(connection: RoomInternals, data: unknown, peerId: str
 export function sendDrawOp(roomId: string, op: DrawOp): boolean {
   const connection = connections.get(roomId)
   if (connection === undefined) return false
+  const { parseStroke } = requireFeatureEngines().board
   switch (op.kind) {
     case 'draw': {
       const stroke = parseStroke(op.stroke)
@@ -6077,6 +6512,7 @@ export function sendDrawOp(roomId: string, op: DrawOp): boolean {
 export function sendDrawUndo(roomId: string, ids: string[]): boolean {
   const connection = connections.get(roomId)
   if (connection === undefined) return false
+  const { parseDrawUndo } = requireFeatureEngines().board
   const validated = parseDrawUndo({ ids })
   if (validated === null) return false
   applyBoardOp(connection, { kind: 'draw-undo', ids: validated }, connection.selfPeerId)
@@ -6115,6 +6551,7 @@ export function sendDrawClear(roomId: string): boolean {
 export function requestBoardSync(roomId: string): boolean {
   const connection = connections.get(roomId)
   if (connection === undefined) return false
+  const { DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (
     !consumeRollingBudget(
       connection.boardAskTimes,
@@ -6214,6 +6651,7 @@ export function getDmBoardSnapshot(peerId: string): BoardState | null {
  * module-keyed).
  */
 function applyDmBoardOp(peerId: string, op: DrawOp, authorPeerId: string): void {
+  const { emptyBoard, applyDrawOp } = requireFeatureEngines().board
   const before = dmBoards.get(peerId) ?? emptyBoard()
   const next = applyDrawOp(before, op, authorPeerId)
   if (next === before) return
@@ -6228,6 +6666,7 @@ function applyDmBoardOp(peerId: string, op: DrawOp, authorPeerId: string): void 
  * peer, one budget) and the R4 author key.
  */
 function handleDmDrawStroke(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseStroke, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS } = requireFeatureEngines().board
   const stroke = parseStroke((data as { stroke?: unknown } | null)?.stroke)
   if (stroke === null) return
   if (!consumeRollingBudget(connection.drawTimes, peerId, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS)) {
@@ -6245,6 +6684,7 @@ function handleDmDrawStroke(connection: RoomInternals, data: unknown, peerId: st
  * rides the connection's shared `drawReqTimes` budget.
  */
 function handleDmDrawRequest(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS, takeLogBatches } = requireFeatureEngines().board
   if (!isDrawControlPayload(data)) return
   if (!consumeRollingBudget(connection.drawReqTimes, peerId, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)) {
     return
@@ -6260,6 +6700,7 @@ function handleDmDrawRequest(connection: RoomInternals, data: unknown, peerId: s
 
 /** Receive path of one directed `draw-log {batch, dm: true}` catch-up answer. */
 function handleDmDrawLog(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseDrawBatch, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS } = requireFeatureEngines().board
   const batch = parseDrawBatch(data)
   if (batch === null) return
   if (!consumeRollingBudget(connection.drawLogTimes, peerId, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS)) {
@@ -6270,6 +6711,7 @@ function handleDmDrawLog(connection: RoomInternals, data: unknown, peerId: strin
 
 /** Receive path of one directed `draw-undo {ids, dm: true}` (author-scoped, R4). */
 function handleDmDrawUndoOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseDrawUndo, DRAW_UNDO_RATE_CAP, DRAW_UNDO_RATE_WINDOW_MS } = requireFeatureEngines().board
   const ids = parseDrawUndo(data)
   if (ids === null) return
   if (
@@ -6287,6 +6729,7 @@ function handleDmDrawUndoOp(connection: RoomInternals, data: unknown, peerId: st
 
 /** Receive path of one directed `draw-clear {dm: true}` (author-scoped, R4). */
 function handleDmDrawClearOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_CLEAR_RATE_CAP, DRAW_CLEAR_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (!isDrawControlPayload(data)) return
   if (
     !consumeRollingBudget(
@@ -6308,7 +6751,7 @@ function handleDmDrawClearOp(connection: RoomInternals, data: unknown, peerId: s
  * connection carrying the peer, or null when the guard fails.
  */
 function dmBoardConnection(peerId: string): RoomInternals | null {
-  const channel = useAppStore.getState().dms[peerId]
+  const channel = appHost.dms[peerId]
   if (channel === undefined || channel.global === true) return null
   return findSharedConnection(peerId)
 }
@@ -6330,6 +6773,7 @@ export function sendDmDrawOp(peerId: string, op: DrawOp): boolean {
   const connection = dmBoardConnection(peerId)
   const author = connection?.selfPeerId ?? getSelfPeerId()
   if (author === '') return false
+  const { parseStroke } = requireFeatureEngines().board
   switch (op.kind) {
     case 'draw': {
       const stroke = parseStroke(op.stroke)
@@ -6362,6 +6806,7 @@ export function sendDmDrawUndo(peerId: string, ids: string[]): boolean {
   const connection = dmBoardConnection(peerId)
   const author = connection?.selfPeerId ?? getSelfPeerId()
   if (author === '') return false
+  const { parseDrawUndo } = requireFeatureEngines().board
   const validated = parseDrawUndo({ ids })
   if (validated === null) return false
   applyDmBoardOp(peerId, { kind: 'draw-undo', ids: validated }, author)
@@ -6406,6 +6851,7 @@ export function sendDmDrawClear(peerId: string): boolean {
 export function requestDmBoardSync(peerId: string): boolean {
   const connection = dmBoardConnection(peerId)
   if (connection === null) return false
+  const { DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (
     !consumeRollingBudget(dmBoardAskTimes, peerId, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)
   ) {
@@ -6417,18 +6863,29 @@ export function requestDmBoardSync(peerId: string): boolean {
   return true
 }
 
-/** Local-only feed line (RF-06): never sent over the wire, no dedup needed. */
-function appendSystemMessage(roomId: string, text: string): void {
-  useAppStore.getState().appendMessage(roomId, {
-    id: crypto.randomUUID(),
+/**
+ * Local-only feed line (RF-06): never sent over the wire, no dedup needed.
+ * Issue #431 — the line travels as a STRUCTURED code (`CoreLocalizedText`)
+ * plus the prebuilt system row: the HOST renders the copy (its sink fills
+ * the row's `text` from the code before applying it), so the engine never
+ * resolves locale strings.
+ */
+function appendSystemMessage(roomId: string, line: CoreLocalizedText): void {
+  emitCoreEvent({
+    type: 'system:line',
     roomId,
-    authorId: 'system',
-    authorNick: '',
-    text,
-    ts: Date.now(),
-    encrypted: false,
-    status: 'delivered',
-    kind: 'system',
+    line,
+    message: {
+      id: crypto.randomUUID(),
+      roomId,
+      authorId: 'system',
+      authorNick: '',
+      text: line.code,
+      ts: Date.now(),
+      encrypted: false,
+      status: 'delivered',
+      kind: 'system',
+    },
   })
 }
 
@@ -6480,7 +6937,7 @@ const MANUAL_DM_KEY_PREFIX = 'manual:'
  * new persistence is added here.
  */
 function isSessionContact(connection: RoomInternals, peerId: string): boolean {
-  const state = useAppStore.getState()
+  const state = appHost
   // (a) the room-backed channel, keyed by the transport peerId (channels
   // open by peerId on this path).
   if (state.dms[peerId] !== undefined) return true
@@ -6579,7 +7036,7 @@ function handleDmEnvelope(connection: RoomInternals, data: unknown, transportPee
   // construction: knock consent and out-of-band SDP). The 'everyone'
   // default takes the first branch and is a byte-identical no-op.
   if (
-    useSettingsStore.getState().settings.dmPolicy === 'contacts' &&
+    settingsHost.settings.dmPolicy === 'contacts' &&
     !isSessionContact(connection, transportPeerId)
   ) {
     return
@@ -6681,13 +7138,13 @@ async function decryptDmEnvelope(
     const channelNick =
       announcedNick !== null
         ? announcedNick
-        : useAppStore.getState().dms[senderId] === undefined
+        : appHost.dms[senderId] === undefined
           ? envelope.nick
           : ''
     syncDmTofuState(senderId, channelNick, theirIdFp)
     // Issue #96 — expiry on the RECEIVER clock: Date.now() at the append.
     const expiresAt = expiresAtFor(envelope.ttl, Date.now())
-    useAppStore.getState().appendDmMessage(senderId, {
+    appHost.appendDmMessage(senderId, {
       id: envelope.id,
       roomId: `dm:${senderId}`,
       authorId: senderId,
@@ -6724,7 +7181,7 @@ async function decryptDmEnvelope(
 
 function setConnectionStatus(connection: RoomInternals, status: RoomStatus): void {
   connection.status = status
-  useAppStore.getState().setRoomStatus(connection.roomId, status)
+  appHost.setRoomStatus(connection.roomId, status)
 }
 
 /**
@@ -6763,16 +7220,16 @@ function armErrorHeuristic(connection: RoomInternals): void {
       // transition re-arms fresh). This in-heuristic guard is what keeps a
       // MID-OUTAGE peer churn (a last-peer leave re-arms here) from writing
       // the stale error the watcher just disarmed the window for.
-      if (useAppStore.getState().rooms[connection.roomId]?.netRecovering === true) return
+      if (appHost.rooms[connection.roomId]?.netRecovering === true) return
       // Issue #291 (R5) — the parked expiry never renders as an outage.
       // Both conditions are required: a mode transition race with a still
       // open socket falls through to the untouched reachable branch below.
       if (isDirectMode() && !trackersReachable()) {
-        useAppStore.getState().setRoomDirectPeerLost(connection.roomId, true)
+        appHost.setRoomDirectPeerLost(connection.roomId, true)
         return
       }
       if (trackersReachable()) {
-        const room = useAppStore.getState().rooms[connection.roomId]
+        const room = appHost.rooms[connection.roomId]
         // Issue #295 (R3/R4) — failure evidence for this room (the
         // `iceBlocked` latched by the onError subscription when a
         // `peer-connect-failed` arrived, turnConfigured already recorded)
@@ -6792,14 +7249,18 @@ function armErrorHeuristic(connection: RoomInternals): void {
         // that still lists peers is mid-handshake (found, no DataChannel
         // yet), not empty.
         if (room?.peers.length === 0) {
-          useAppStore.getState().setRoomPeerlessHint(connection.roomId, true)
+          appHost.setRoomPeerlessHint(connection.roomId, true)
         }
         armErrorHeuristic(connection)
         return
       }
       // Issue #125 — a real (dead-tracker) expiry owns the error state: the
       // hint must not outlive it, or the UI would under-report the outage.
-      useAppStore.getState().setRoomPeerlessHint(connection.roomId, false)
+      appHost.setRoomPeerlessHint(connection.roomId, false)
+      // Issue #431 — the verdict travels as a STRUCTURED error code alongside
+      // the status flip (the SPA renders the same banner from the status;
+      // SDK hosts get the machine-readable diagnosis).
+      emitCoreEvent({ type: 'error', code: 'relay_unreachable', roomId: connection.roomId })
       setConnectionStatus(connection, 'error')
     }
   }, ERROR_HEURISTIC_MS)
@@ -6817,8 +7278,8 @@ function ensureTypingSweeper(connection: RoomInternals): void {
   connection.typingTimer = setInterval(() => {
     pruneExpiredTyping(connection.roomId, Date.now())
     pruneExpiredDmTyping(Date.now())
-    const room = useAppStore.getState().rooms[connection.roomId]
-    const dmTypingActive = Object.values(useAppStore.getState().dms).some(
+    const room = appHost.rooms[connection.roomId]
+    const dmTypingActive = Object.values(appHost.dms).some(
       (channel) => Object.keys(channel.typing).length > 0,
     )
     if (
@@ -6834,10 +7295,10 @@ function ensureTypingSweeper(connection: RoomInternals): void {
 
 /** RF-04 — DM typing entries expire after TYPING_TTL_MS like room ones. */
 export function pruneExpiredDmTyping(now: number): void {
-  for (const [peerId, channel] of Object.entries(useAppStore.getState().dms)) {
+  for (const [peerId, channel] of Object.entries(appHost.dms)) {
     if (channel.typing[peerId] === undefined) continue
     if (now - (channel.typing[peerId] as number) >= TYPING_TTL_MS) {
-      useAppStore.getState().setDmTyping(peerId, null)
+      appHost.setDmTyping(peerId, null)
     }
   }
 }
@@ -7359,6 +7820,7 @@ function stopCallStatsLoop(peerId: string): void {
  * so the ladder itself always spans the full range.
  */
 function ensureCallLadder(peerId: string, granted: CallMedia | null): void {
+  const { initialLadderState } = requireFeatureEngines().call
   if (callLadders.has(peerId)) return
   callLadders.set(peerId, initialLadderState(granted === 'av' ? 'medium' : 'audio-only', Date.now()))
 }
@@ -7503,6 +7965,7 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
   if (findLiveCallPeer() !== null) return { ok: false, reason: 'in-call' }
   const host = resolveCallTransportHost(peerId)
   if (host === null) return { ok: false, reason: 'no-peer' }
+  const { decidePlaceCall, RING_TIMEOUT_MS, reduceCallSession } = requireFeatureEngines().call
   const decision = decidePlaceCall({
     session: callSessions.get(peerId) ?? null,
     peerCooldownUntil: callCooldowns.get(peerId) ?? null,
@@ -7556,6 +8019,7 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
 
 /** The caller's 30 s ring timeout: fold, `call-cancel` on the wire, hint, teardown. */
 function fireRingTimeout(peerId: string, callId: string): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   callTimers.delete(peerId)
   const session = callSessions.get(peerId)
   if (session === undefined || session.callId !== callId || session.phase !== 'ringing-out') return
@@ -7597,6 +8061,7 @@ export async function acceptCall(peerId: string): Promise<boolean> {
   // left signal swarm, ends the call above this point anyway — belt and
   // braces here, the host reads it live).
   if (host === undefined || !host.isPeerPresent(peerId)) return false
+  const { noteDecline, reduceCallSession } = requireFeatureEngines().call
   const requested = session.requestedMedia
   let local: MediaStream
   try {
@@ -7660,6 +8125,7 @@ export function declineCall(peerId: string, reason: CallDeclineReason): boolean 
   if (session === undefined || session.phase !== 'ringing-in') return false
   const host = callConnections.get(peerId) ?? resolveCallTransportHost(peerId)
   if (host === null) return false
+  const { noteDecline } = requireFeatureEngines().call
   const now = Date.now()
   host.sendCallAction(
     'call-decline',
@@ -7894,6 +8360,7 @@ export async function switchCallDevice(peerId: string, kind: 'audio' | 'video'):
   if (media === undefined) return false
   const host = callConnections.get(peerId)
   if (host === undefined) return false
+  const { CALL_TIERS } = requireFeatureEngines().call
   const oldTrack =
     kind === 'video'
       ? (media.local.getVideoTracks()[0] ?? null)
@@ -8147,6 +8614,7 @@ function applyCallScreenCeiling(
   peerId: string,
   screenStream: MediaStream,
 ): void {
+  const { CALL_SCREEN_MAX_BITRATE } = requireFeatureEngines().call
   try {
     const peerConnection = host.peerConnection(peerId)
     if (peerConnection === null || typeof peerConnection.getSenders !== 'function') return
@@ -8249,6 +8717,21 @@ function removeScreenEndListener(media: CallMediaHandles): void {
 }
 
 /**
+ * Issue #437 — a quality pref applied before the call engine loaded (the
+ * bootstrap bind above). Re-applied on the first engine load, whatever
+ * triggered it (room join or signal swarm join).
+ */
+let pendingQualityPref: CallQualityPref | null = null
+
+onFeatureEnginesLoaded(() => {
+  if (pendingQualityPref !== null) {
+    const pref = pendingQualityPref
+    pendingQualityPref = null
+    setQualityPref(pref)
+  }
+})
+
+/**
  * The manual quality preference (`'auto'` follows the ladder; a named tier
  * pins the applied tier exactly — the ladder is suspended). The Settings
  * store drives this setter (the wiring below); a JS caller's garbage falls
@@ -8258,6 +8741,16 @@ function removeScreenEndListener(media: CallMediaHandles): void {
  * latest even without a live ladder row.
  */
 export function setQualityPref(pref: CallQualityPref): void {
+  // Issue #437 — the SPA bootstrap applies the persisted pref at bind time,
+  // possibly before the first swarm join loaded the call engine. The pref is
+  // parked and re-applied by the onFeatureEnginesLoaded subscription below
+  // (the host's own subscription re-fires on every change, so only this
+  // first bind needs the parking lot).
+  if (peekFeatureEngines() === null) {
+    pendingQualityPref = pref
+    return
+  }
+  const { TIER_ORDER } = requireFeatureEngines().call
   callQualityPref = pref === 'auto' || TIER_ORDER.includes(pref) ? pref : 'auto'
   for (const peerId of [...callLadders.keys()]) {
     applyEffectiveCallTier(peerId)
@@ -8266,54 +8759,27 @@ export function setQualityPref(pref: CallQualityPref): void {
 }
 
 /**
- * Issue #320 (task 5) — the Settings ⇄ engine wiring, module-load wiring
- * like the `iceServers` subscription above (subscriptions are wiring, never
- * disposable state; the test reset re-defaults BOTH sides — the engine's
- * pref through `resetCallEngineState`, the store through its
- * `DEFAULT_SETTINGS` setState — so they can never drift apart):
- *
- * 1. BOOT READ: the persisted preference applies at module load, so a call
- *    placed before any picker touch already honors it.
- * 2. SUBSCRIPTION: a picker change mid-call re-applies INSTANTLY —
- *    `setQualityPref` recomputes the effective tier (preference clamp +
- *    nudge ceiling) for every live ladder and re-applies the tier to the
- *    media (capture constraints + sender ceiling) in the same pass, then
- *    notifies the UI. Reference comparison: `setSettings` shallow-merges,
- *    so unrelated settings writes never re-apply.
+ * Issue #320 (task 5) — the Settings ⇄ engine wiring, the #431 seam mold:
+ * the SUBSCRIPTION lives in the host (src/bootstrap subscribes to its own
+ * settings store); the engine exposes `setQualityPref` as the seam and the
+ * host drives it at boot (the persisted preference applies at bind, so a
+ * call placed before any picker touch already honors it) and on every
+ * picker change (a mid-call change re-applies INSTANTLY — see
+ * `setQualityPref`). Reference comparison on the host side: `setSettings`
+ * shallow-merges, so unrelated settings writes never re-apply.
  */
-setQualityPref(useSettingsStore.getState().settings.callQuality)
-useSettingsStore.subscribe((state, prevState) => {
-  if (state.settings.callQuality === prevState.settings.callQuality) return
-  setQualityPref(state.settings.callQuality)
-})
 
 /**
  * Issue #400 (task 1) — the preferred capture devices' Settings ⇄ engine
- * wiring, the `callQuality` wiring's mold exactly (module-load wiring, never
- * disposable state; the test reset re-defaults BOTH sides — the engine's
- * pair through `resetCallEngineState`, the store through its
- * `DEFAULT_SETTINGS` setState — so they can never drift apart):
- *
- * 1. BOOT READ: a persisted preference applies at module load, so a call
- *    placed before any picker touch already pins its device.
- * 2. SUBSCRIPTION: both fields are read together in ONE subscriber so the
- *    pair can never be half-updated, with reference comparison on each
- *    (`setSettings` shallow-merges, so unrelated settings writes never
- *    re-read) — a change to either preference re-reads the pair into the
- *    module lets above.
+ * wiring, the `callQuality` seam's mold exactly: the host reads its
+ * settings store (boot read + ONE subscriber for both fields so the pair
+ * can never be half-updated) and hands the pair to this seam. A change to
+ * either preference re-reads the pair into the module lets above.
  */
-preferredCameraId = useSettingsStore.getState().settings.preferredCameraId
-preferredMicId = useSettingsStore.getState().settings.preferredMicId
-useSettingsStore.subscribe((state, prevState) => {
-  if (
-    state.settings.preferredCameraId === prevState.settings.preferredCameraId &&
-    state.settings.preferredMicId === prevState.settings.preferredMicId
-  ) {
-    return
-  }
-  preferredCameraId = state.settings.preferredCameraId
-  preferredMicId = state.settings.preferredMicId
-})
+export function setPreferredCaptureDevices(cameraId: string | null, micId: string | null): void {
+  preferredCameraId = cameraId
+  preferredMicId = micId
+}
 
 // ---------------------------------------------------------------------------
 // Wire receive paths (the gate order tightens cost: mute → parse → cap →
@@ -8329,6 +8795,7 @@ useSettingsStore.subscribe((state, prevState) => {
  * validator, the 4/min/peer rolling cap, then the shared invite fold.
  */
 function handleCallInvite(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallInvite, CALL_INVITE_RATE_CAP, RATE_WINDOW_MS } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallInvite(data)
   if (payload === null) return
@@ -8350,6 +8817,7 @@ function handleCallInvite(connection: RoomInternals, data: unknown, peerId: stri
  * the unchanged session and leaves the timer alone.
  */
 function foldCallInvite(host: CallTransportHost, peerId: string, payload: CallInvitePayload): void {
+  const { RING_TIMEOUT_MS, decideInboundInvite, reduceCallSession } = requireFeatureEngines().call
   const livePeer = findLiveCallPeer()
   if (livePeer !== null && livePeer !== peerId) {
     host.sendCallAction(
@@ -8424,6 +8892,7 @@ function fireInboundRingExpiry(peerId: string, callId: string): void {
  * the shared accept fold.
  */
 function handleCallAccept(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallAccept } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallAccept(data)
   if (payload === null) return
@@ -8438,6 +8907,7 @@ function handleCallAccept(connection: RoomInternals, data: unknown, peerId: stri
  * when both directions are attached.
  */
 function foldCallAccept(host: CallTransportHost, peerId: string, payload: CallAcceptPayload): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   const current = callSessions.get(peerId)
   if (current === undefined) return
   const now = Date.now()
@@ -8463,6 +8933,7 @@ function foldCallAccept(host: CallTransportHost, peerId: string, payload: CallAc
  * `noteDecline` latch, memory-only).
  */
 function handleCallDecline(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallDecline } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallDecline(data)
   if (payload === null) return
@@ -8471,6 +8942,7 @@ function handleCallDecline(connection: RoomInternals, data: unknown, peerId: str
 
 /** The shared decline fold (the caller side, both swarms). */
 function foldCallDecline(peerId: string, payload: CallDeclinePayload): void {
+  const { noteDecline, reduceCallSession } = requireFeatureEngines().call
   const current = callSessions.get(peerId)
   if (current === undefined) return
   const now = Date.now()
@@ -8499,6 +8971,7 @@ function foldCallDecline(peerId: string, payload: CallDeclinePayload): void {
  * behind.
  */
 function handleCallCancel(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallCancel } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallCancel(data)
   if (payload === null) return
@@ -8507,6 +8980,7 @@ function handleCallCancel(connection: RoomInternals, data: unknown, peerId: stri
 
 /** The shared cancel fold (the callee side, both swarms). */
 function foldCallCancel(peerId: string, payload: CallCancelPayload): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   const current = callSessions.get(peerId)
   if (current === undefined || current.callId !== payload.callId) return
   const now = Date.now()
@@ -8529,6 +9003,7 @@ function foldCallCancel(peerId: string, payload: CallCancelPayload): void {
  * every track the fold could not reach.
  */
 function handleCallHangup(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallHangup } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallHangup(data)
   if (payload === null) return
@@ -8537,6 +9012,7 @@ function handleCallHangup(connection: RoomInternals, data: unknown, peerId: stri
 
 /** The shared hangup fold (either direction, both swarms). */
 function foldCallHangup(peerId: string, payload: CallHangupPayload): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   const current = callSessions.get(peerId)
   if (current === undefined || current.callId !== payload.callId) return
   const now = Date.now()
@@ -8556,6 +9032,7 @@ function foldCallHangup(peerId: string, payload: CallHangupPayload): void {
  * the shared quality fold.
  */
 function handleCallQuality(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallQuality, CALL_Q_RATE_CAP, RATE_WINDOW_MS } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallQuality(data)
   if (payload === null) return
@@ -8763,6 +9240,7 @@ function resolveCallVideoSender(host: CallTransportHost, peerId: string): void {
  * applies at once.
  */
 function tryFoldCallMediaEstablished(peerId: string): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   const session = callSessions.get(peerId)
   if (session === undefined || session.phase !== 'connecting') return
   const media = callMedia.get(peerId)
@@ -8815,6 +9293,7 @@ async function runCallStatsTick(peerId: string): Promise<void> {
   // A transport torn down mid-call yields no evidence: the tick skips, it
   // never decides (the `sampleStatsWireBytes` mold).
   if (host === undefined) return
+  const { initialLadderState, judgeCallSample, parseCallStatsReport, stepCallLadder } = requireFeatureEngines().call
   let peerConnection: RTCPeerConnection | null = null
   try {
     peerConnection = host.peerConnection(peerId)
@@ -8856,6 +9335,7 @@ async function runCallStatsTick(peerId: string): Promise<void> {
 
 /** Sends the directed `call-q` nudge for a sustained-bad verdict. */
 function sendCallQualityNudge(host: CallTransportHost, peerId: string, callId: string): void {
+  const { TIER_ORDER } = requireFeatureEngines().call
   const applied = callAppliedTiers.get(peerId) ?? callLadders.get(peerId)?.tier ?? 'audio-only'
   const index = TIER_ORDER.indexOf(applied)
   const nudged = TIER_ORDER[Math.max(0, index - 1)]
@@ -8909,6 +9389,7 @@ function handleCallNetWatchTransition(transition: NetWatchTransition): void {
  * nudged tier is a ceiling, and a newer higher nudge lifts the clamp.
  */
 function effectiveCallTier(peerId: string, ladderTier: CallTier): CallTier {
+  const { effectiveTier, TIER_ORDER } = requireFeatureEngines().call
   let tier = effectiveTier(callQualityPref, ladderTier)
   const ceiling = callNudgeCeilings.get(peerId)
   if (ceiling !== undefined) {
@@ -8950,6 +9431,7 @@ function applyEffectiveCallTier(peerId: string): void {
  * first drop — the screen is never ladder-blanked.
  */
 function applyCallTierToMedia(peerId: string, tier: CallTier): void {
+  const { CALL_TIERS } = requireFeatureEngines().call
   // The handles destructure is the whole reach of a tier step: `local` (the
   // camera leg) and `videoSender` (its resolved sender). `localScreen` is a
   // separate MediaStream — structurally unreachable below (issue #395).
@@ -9060,6 +9542,7 @@ function clearCallTimersAndMedia(peerId: string): void {
  * shared cleanup. Sends nothing — senders dispatch their own action first.
  */
 function endCallLocally(peerId: string, fold: 'local-hangup' | 'call-failed' | null): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   if (fold !== null) {
     const session = callSessions.get(peerId)
     if (session !== undefined) {
@@ -9273,7 +9756,9 @@ function teardownConnection(connection: RoomInternals): void {
   // Issue #103 (spec §12.4) — the room's file-transfer host dies with the
   // connection and its active transfers fail locally (no file-abort: the
   // channels are going away).
-  roomTornDown(connection.roomId)
+  // Issue #437 — null-safe: connections imply a join (engines loaded); the
+  // guard only covers a defensive teardown before any load.
+  peekFeatureEngines()?.files.roomTornDown(connection.roomId)
   // Issue #300 (spec §12.7, R2) — the board is memory-only per conversation:
   // it dies with the connection here (leave, the panic wipe, test reset all
   // run this pass), joining the same sweep as the file-transfer host. The
@@ -9333,7 +9818,19 @@ function teardownConnection(connection: RoomInternals): void {
  * Test-only reset: drops every connection without network side effects and
  * restores the pristine store state. Never call from production code.
  */
-export function resetManagerForTests(): void {
+/**
+ * Issue #431 — the explicit full-teardown lifecycle: every connection,
+ * timer, dynamic listener registry and engine-held resource the room
+ * manager owns goes away, with nothing left behind (no detached timers, no
+ * orphaned listener sets, no live transport). Unlike `resetManagerForTests`
+ * it does NOT re-install the module-load wiring (a destroyed engine stays
+ * destroyed until its host re-binds and restarts it) and does NOT touch the
+ * host's stores or the injected seams (those belong to the host). The
+ * engine's own cross-module wiring subscriptions (identity regeneration)
+ * survive by the same discipline the test reset documents: they are the
+ * engine's wiring, not disposable listener state.
+ */
+export function destroy(): void {
   for (const connection of connections.values()) {
     teardownConnection(connection)
     try {
@@ -9346,64 +9843,103 @@ export function resetManagerForTests(): void {
   pendingJoins.clear()
   seenDmIds.clear()
   // Issue #96 — the expired-id guard dies with the session like every dedup
-  // window; tests must start pristine.
+  // window.
   expiredMessageIds.clear()
-  // Issue #301 (task 3) — the resend engine's maps start pristine too (the
-  // teardown loop above cleared the per-room chats and pruned the DM map;
-  // the explicit clear guarantees it regardless of reachability).
+  // Issue #301 (task 3) — the resend engine's maps die too (the teardown
+  // loop above cleared the per-room chats and pruned the DM map; the
+  // explicit clear guarantees it regardless of reachability).
   noResendEnvelopeIds.clear()
   unackedDms.clear()
-  // Issue #321 (task 2) — the stats engine starts pristine too (folds, gate,
-  // start stamp); the wiring re-install below must follow
-  // resetFileTransfersForTests, which cleared the transfer listeners.
+  // Issue #321 (task 2) — the stats engine dies (folds, gate, start stamp,
+  // the UI's change listeners come with resetStatsEngineState).
   resetStatsEngineState(true)
+  // The dynamic listener registries (the seams `onPong`/`onReact`/... hand
+  // out) — destroy removes every subscription, no leaks.
   pongListeners.clear()
   reactListeners.clear()
-  // Issue #98 phase 2 — re-install the module-load seam→store wiring the
-  // clear above purged: tests only own disposable listeners (see the
-  // subscription comment at onReact).
-  onReact(applyInboundReactionToStore)
-  // Issue #102 phases 2+3 — same for the consent layer and the recovered-
-  // state append wiring: module-load wiring, not disposable listener state.
   histRequestListeners.clear()
-  onHistRequest(respondToHistoryRequest)
   recoveredListeners.clear()
-  onRecovered(appendRecoveredToStore)
   dmListeners.clear()
   mentionListeners.clear()
-  // Issue #300 — the board engine's UI subscriptions start pristine too
-  // (the boards themselves died with the teardown loop above). Task 3: the
-  // DM board maps start pristine as well.
+  // Issue #436 — the app-data seam dies with the engine, and the rate cap
+  // returns to the protocol default (a host re-arms it at the next attach).
+  appDataListeners.clear()
+  appDataRateCap = APP_DATA_RATE_CAP
+  // Issue #300 — the board engine's UI subscriptions and the DM board maps.
   boardChangeListeners.clear()
   dmBoards.clear()
   dmBoardChangeListeners.clear()
   dmBoardAskTimes.clear()
-  // Issue #103 — the engine's records, sessions, hosts, rate budgets and
-  // seams die with the manager's state: tests start pristine.
-  resetFileTransfersForTests()
-  // Issue #320 (task 2) — the call engine starts pristine too: sessions,
-  // cooldowns, ladders, media handles, timers, listeners, the injected media
-  // factory and the quality pref (the teardown loop above already ended the
-  // calls bound to each connection; the explicit reset guarantees it).
+  // Issue #103 — the engine's records, sessions, hosts, rate budgets.
+  // Issue #437 — null-safe: no engines loaded means no transfer ever existed.
+  peekFeatureEngines()?.files.resetFileTransfersForTests()
+  // Issue #320 (task 2) — the call engine: sessions, cooldowns, ladders,
+  // media handles, timers, listeners, the injected media factories.
   resetCallEngineState()
-  // Issue #321 (task 2) — re-install the stats engine's module-load wiring
-  // into the transfer listeners the reset above cleared (the onReact mold).
-  installStatsFileTransferWiring()
   clearDmKeyCache()
   sessionIdentity = null
   identityPromise = null
-  // Issue #93 — mirrors resetSessionIdentity: tests start with no
-  // session-ephemeral material either.
+  // Issue #93 — no session-ephemeral material survives either.
   setEphemeralSession(null)
-  // Issue #291 — direct mode is session-only module state: tests (like every
-  // reload) start in relay mode, with the relay pool back on 'auto'.
+  // Issue #433 — the zero-trace mode's in-memory records (the per-session
+  // TOFU pins and recent rooms the persistence facade held) die with the
+  // engine: destroy leaves NOTHING recoverable, from memory or storage.
+  clearEngineEphemeralStorage()
+  // Issue #291 — direct mode is session-only module state: destroy returns
+  // the relay pool to 'auto' (a reload does the same).
   setDirectMode(false)
+  // Issue #431 — the watcher's window listeners DETACH (the explicit
+  // lifecycle stop): nothing this engine attached to the outside world
+  // survives destroy(). The swarm surface stays registered — it is the
+  // signal engine's module-load wiring (a callback interface into the
+  // engine's own internals, not an external listener), the same discipline
+  // as the identity-regeneration seam; tests unregister it explicitly.
+  stopNetWatch()
+}
+
+/**
+ * Re-installs the engine's module-load seam→store wiring: the inbound
+ * reaction fold (issue #98), the history-gossip consent layer (issue #102)
+ * and the recovered-state append (issue #102 phase 3) — the subscriptions
+ * `destroy()` clears. The SPA never needs this (it binds once per page
+ * load, before any destroy could run); a RE-BINDABLE host does — the SDK
+ * client (issue #434) calls it at every creation so a second client after
+ * a teardown inherits the same wiring the first page load installed.
+ */
+export function installEngineInboundWiring(): void {
+  // Issue #98 phase 2 — the module-load seam→store wiring: tests only own
+  // disposable listeners (see the subscription comment at onReact).
+  onReact(applyInboundReactionToStore)
+  // Issue #102 phases 2+3 — same for the consent layer and the recovered-
+  // state append wiring: module-load wiring, not disposable listener state.
+  onHistRequest(respondToHistoryRequest)
+  onRecovered(appendRecoveredToStore)
+  // Issue #321 (task 2) — the stats engine's module-load wiring into the
+  // transfer listeners (the onReact mold).
+  installStatsFileTransferWiring()
+}
+
+/**
+ * The test reset: a full `destroy()` plus the pieces only tests need —
+ * the module-load wiring re-installed (tests only own disposable listeners;
+ * see the subscription comment at onReact), the navigator seam restored to
+ * the real browser surface and the watcher restarted on it, and the host's
+ * stores reset through the bound adapter.
+ */
+export function resetManagerForTests(): void {
+  destroy()
+  installEngineInboundWiring()
   // Issue #301 — the watcher's listeners return to the real navigator seam
   // (a test-installed fake is detached; the registration is a test concern,
-  // like the joinRoom factory above).
+  // like the joinRoom factory above) and the watcher restarts on it — the
+  // exact pre-#431 state after a reset (attached, on the real seam).
   setNetWatchNavigator(null)
-  useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS } })
-  useAppStore.setState({ ...INITIAL_APP_STATE })
+  startNetWatch()
+  // Issue #431 — the store reset is the HOST's half of the test reset: the
+  // engine asks the bound adapter to restore its stores (the SPA adapter
+  // mirrors the previous direct INITIAL_APP_STATE / DEFAULT_SETTINGS
+  // setState). The engine itself never touches the host's store modules.
+  coreState().resetStoresForTests?.()
 }
 
 // ---------------------------------------------------------------------------

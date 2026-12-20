@@ -1,0 +1,52 @@
+{
+  "name": "@gritos/core",
+  "version": "0.1.0",
+  "description": "Headless P2P client SDK of Gritos: serverless rooms over WebRTC (Nostr signaling), E2E-encrypted chat, and optional DM/file/board/call/app-data capabilities.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/lib/client/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./dm": {
+      "types": "./dist/lib/client/modules/dm.d.ts",
+      "import": "./dist/dm.js",
+      "default": "./dist/dm.js"
+    },
+    "./files": {
+      "types": "./dist/lib/client/modules/files.d.ts",
+      "import": "./dist/files.js",
+      "default": "./dist/files.js"
+    },
+    "./board": {
+      "types": "./dist/lib/client/modules/board.d.ts",
+      "import": "./dist/board.js",
+      "default": "./dist/board.js"
+    },
+    "./calls": {
+      "types": "./dist/lib/client/modules/calls.d.ts",
+      "import": "./dist/calls.js",
+      "default": "./dist/calls.js"
+    },
+    "./data": {
+      "types": "./dist/lib/client/modules/data.d.ts",
+      "import": "./dist/data.js",
+      "default": "./dist/data.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@trystero-p2p/nostr": "^0.27.0",
+    "jsqr": "^1.4.0"
+  },
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json"
+  }
+}

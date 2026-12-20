@@ -3,6 +3,7 @@ import { useSettingsStore } from '../stores/useSettingsStore'
 import { en, type TranslationKey, type Translations } from './en'
 import { es } from './es'
 import { pt } from './pt'
+import { setFileSizeLocaleReader } from '../lib/fileSize'
 
 export type { TranslationKey, Translations } from './en'
 
@@ -85,6 +86,15 @@ export function getLocale(): Locale {
   ensureBootLocale()
   return useLocaleStore.getState().locale
 }
+
+// Issue #437 — the locale read of `formatFileSize` is inverted (the stats
+// engine reads through lib/fileSize, and that static edge used to drag
+// this runtime + the store graph onto the base SDK bundle). This runtime
+// OWNS locale resolution, so it installs its live resolver here: the SPA
+// always loads this module before any render, so formatting behavior is
+// byte-identical; hosts without this module keep the documented browser
+// fallback (see src/lib/fileSize.ts).
+setFileSizeLocaleReader(getLocale)
 
 /**
  * Applies a language setting: resolves `language` (the CURRENT persisted

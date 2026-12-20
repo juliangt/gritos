@@ -5,8 +5,9 @@
  * name lives in validateSettings.ts). Issue #288 adds the relay picker on
  * top of the single-entry gate the settings module already exports: the app
  * ships a CATALOG of default relays — Trystero's `defaultRelayUrls`,
- * re-exported through lib/p2p/roomManager as `DEFAULT_RELAY_URLS` — while
- * the user's own choices live in `gritos:settings`.
+ * exported below as `DEFAULT_RELAY_URLS` (issue #431: defined here, not in
+ * the room manager, so relay UI never pulls the engine; the manager
+ * re-exports it) — while the user's own choices live in `gritos:settings`.
  *
  * Every function here is pure over that list: no React, no store import,
  * no network, no storage access. The rules they encode (docs/nostr-relay-
@@ -27,8 +28,17 @@
  * so the caller can hand the result straight to the store.
  */
 
-import { DEFAULT_RELAY_URLS } from './p2p/roomManager'
+import { defaultRelayUrls } from '@trystero-p2p/nostr'
 import { relayIdentityKey, validateRelayEntry, type RelayEntryReason } from './validateSettings'
+
+/**
+ * Issue #431 — the bundled relay catalog now lives HERE (the pure relay
+ * module) instead of being re-exported through the room manager: the relay
+ * picker and the settings UI read this module without pulling the whole
+ * P2P engine into their module graph. The room manager re-exports it (one
+ * name, same value) for its existing consumers.
+ */
+export const DEFAULT_RELAY_URLS: readonly string[] = defaultRelayUrls
 
 /**
  * Issue #288, rule R4 — the relay mode derived from the stored list alone:

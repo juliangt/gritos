@@ -24,6 +24,7 @@ import {
 import { dmNotificationTitle, mentionNotificationTitle, notificationBody } from '../src/lib/notifications'
 import { formatFileSize } from '../src/lib/fileSize'
 import { RoomLimitError } from '../src/lib/p2p/roomManager'
+import { coreErrorMessage } from '../src/bootstrap/bindGritosCore'
 import {
   fileCardLabel,
   fileFailureText,
@@ -265,13 +266,19 @@ describe('builders are call-time live (no boot-frozen strings)', () => {
 
 describe('runtime concatenations render through single templates', () => {
   it('interpolates the engine-thrown room-cap message through the errors template', () => {
-    // Issue #119 phase 3 — RoomLimitError's message (surfaced verbatim in
-    // the join popover, the recovery form and /room lines) is the
-    // single-sourced `errors.roomLimitReached` template, resolved through
-    // `t` at throw time (tests pin 'en', so the legacy exact string holds).
-    expect(new RoomLimitError(4).message).toBe('Active room limit reached (4)')
+    // Issue #119 phase 3 — the room-cap error (surfaced verbatim in the
+    // join popover, the recovery form and /room lines) is the
+    // single-sourced `errors.roomLimitReached` template. Issue #431 — the
+    // engine throws the STRUCTURED code (never localized copy); the SPA
+    // adapter's coreErrorMessage resolves it through `t` (tests pin 'en',
+    // so the legacy exact string holds), and the template stays locale-live.
+    const error = new RoomLimitError(4)
+    expect(error.code).toBe('room_limit_reached')
+    expect(error.params).toEqual({ count: 4 })
+    expect(coreErrorMessage(error)).toBe('Active room limit reached (4)')
     expect(t('errors.roomLimitReached', { count: 4 })).toBe('Active room limit reached (4)')
     setLocale('es')
+    expect(coreErrorMessage(new RoomLimitError(2))).toBe('Límite de salas activas alcanzado (2)')
     expect(t('errors.roomLimitReached', { count: 2 })).toBe(
       'Límite de salas activas alcanzado (2)',
     )
