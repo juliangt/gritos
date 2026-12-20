@@ -283,7 +283,7 @@ export const ABOUT_CATALOG: LibraryEntry[] = [
   },
   {
     name: 'jsdom',
-    version: '31.0.1',
+    version: '31.3.0',
     scope: 'build',
     license: 'MIT',
     copyright: 'Copyright (c) 2010 Elijah Insua',
