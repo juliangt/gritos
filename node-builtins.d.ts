@@ -13,7 +13,11 @@
  *   - node:child_process — the two `git` invocations behind the build
  *     stamp's baked version + commit (issue #384, resolveBuildInfo);
  *   - node:fs — the synchronous package.json read behind the stamp's
- *     package-version precedence (issue #413, readPackageJsonVersion).
+ *     package-version precedence (issue #413, readPackageJsonVersion);
+ *   - node:path — the source-tree resolution behind the SDK package builds
+ *     (issue #437, the per-package vite configs);
+ *   - node:crypto widens to sha384/base64 — the widget SRI manifest's
+ *     integrity hashes (issue #437, the widget vite config).
  *
  * This file is included by BOTH tsconfigs on purpose: the app project
  * typechecks vite.config.ts too (tests/buildOutput.test.ts imports it), so
@@ -34,9 +38,14 @@ declare module 'node:fs/promises' {
 declare module 'node:crypto' {
   interface Hash {
     update(data: string | Uint8Array): Hash
-    digest(encoding: 'hex'): string
+    digest(encoding: 'hex' | 'base64'): string
   }
-  export function createHash(algorithm: 'sha256'): Hash
+  export function createHash(algorithm: 'sha256' | 'sha384'): Hash
+}
+
+declare module 'node:path' {
+  export function resolve(...segments: string[]): string
+  export function join(...segments: string[]): string
 }
 
 declare module 'node:child_process' {
@@ -49,4 +58,10 @@ declare module 'node:child_process' {
 
 declare module 'node:fs' {
   export function readFileSync(path: URL | string, encoding: 'utf8'): string
+  export function existsSync(path: URL | string): boolean
+}
+
+/** Node 20.11+ `import.meta.dirname`, used by the SDK package vite configs. */
+interface ImportMeta {
+  readonly dirname: string
 }

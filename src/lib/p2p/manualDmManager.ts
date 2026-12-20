@@ -19,6 +19,7 @@ import {
   onSessionIdentityRegenerated,
   TYPING_TTL_MS,
 } from './roomManager'
+import { registerEngineAbort } from './engineAbort'
 import { ensureEphemeralSession, type EphemeralSession } from '../crypto/sessionEphemeral'
 import type { SessionIdentity } from '../crypto/identity'
 import { sanitizeRemoteNick } from '../nickname'
@@ -733,6 +734,13 @@ export function invalidateManualDmsOnIdentityRegeneration(): void {
 // subscription is the manual manager's own wiring — resetManualDmForTests
 // drops the state, never the seam).
 onSessionIdentityRegenerated(invalidateManualDmsOnIdentityRegeneration)
+
+// Issue #437 — the abort hook the base client's teardown and the panic wipe
+// call by name (see ./engineAbort): the manual-DM engine is lazy since the
+// packaging flip, so the teardowns can no longer import it statically. When
+// this module never loaded, the hook is absent and the teardown call is a
+// no-op — no manual DM could have existed without the module.
+registerEngineAbort('manualDms', abortAllManualDms)
 
 /** Test-only reset: drops every manual engine and typing timer. */
 export function resetManualDmForTests(): void {

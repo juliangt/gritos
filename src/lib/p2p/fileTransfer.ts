@@ -1,6 +1,7 @@
 import { sealChunk, openChunk } from '../crypto/chunkCipher'
 import { sha256Hex, sha256HexOfChunks } from '../crypto/hashes'
 import { REMOTE_NICK_INVISIBLE_PATTERN } from '../nickname'
+import { registerEngineAbort } from './engineAbort'
 
 /**
  * P2P file-transfer engine — spec.md §12.4 (issue #103, phase 3), the
@@ -1461,3 +1462,8 @@ export function resetFileTransfersForTests(): void {
   failedListeners.clear()
   offerDroppedListeners.clear()
 }
+
+// Issue #437 — the abort hook the panic wipe calls by name (see ./engineAbort):
+// the file-transfer engine is lazy since the packaging flip. When this module
+// never loaded, the panic call is a no-op — no transfer could have existed.
+registerEngineAbort('fileTransfers', abortAllFileTransfers)

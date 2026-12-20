@@ -15,7 +15,14 @@ import { clearEngineEphemeralStorage } from '../core/storage'
 import { announceIdentityNicknameChange } from '../core/identityAnnounce'
 import { deriveRoomId, deriveSealedRoomId, newMessageId } from '../crypto/hashes'
 import type { DmTransport } from './dmTransport'
-import { deriveDmSessionKey } from './dmTransport'
+// Issue #437 — the feature engines (board/call/fileTransfer/dmTransport) load at
+// the first swarm join, before any wire traffic (see ./featureEngines).
+import {
+  loadFeatureEngines,
+  onFeatureEnginesLoaded,
+  peekFeatureEngines,
+  requireFeatureEngines,
+} from './featureEngines'
 import type { DmChannel, Message, Peer, RoomStatus, Settings } from '../core/types'
 // Issue #431 — the engine ↔ host boundary: host state is read through the
 // facades (live getters over the bound CoreStateAdapter) and every write is
@@ -83,67 +90,23 @@ import {
   type PersistedIdentity,
   type SessionIdentity,
 } from '../crypto/identity'
-import {
-  DRAW_CLEAR_RATE_CAP,
-  DRAW_CLEAR_RATE_WINDOW_MS,
-  DRAW_LOG_RATE_CAP,
-  DRAW_LOG_RATE_WINDOW_MS,
-  DRAW_RATE_CAP,
-  DRAW_RATE_WINDOW_MS,
-  DRAW_REQ_RATE_CAP,
-  DRAW_REQ_RATE_WINDOW_MS,
-  DRAW_UNDO_RATE_CAP,
-  DRAW_UNDO_RATE_WINDOW_MS,
-  applyDrawOp,
-  emptyBoard,
-  isDrawControlPayload,
-  parseDrawBatch,
-  parseDrawUndo,
-  parseStroke,
-  takeLogBatches,
-  type BoardChangeListener,
-  type BoardState,
-  type DrawOp,
-  type Stroke,
-} from './board'
-import {
-  CALL_INVITE_RATE_CAP,
-  CALL_Q_RATE_CAP,
-  CALL_SCREEN_MAX_BITRATE,
-  CALL_TIERS,
-  RATE_WINDOW_MS,
-  RING_TIMEOUT_MS,
-  TIER_ORDER,
-  decideInboundInvite,
-  decidePlaceCall,
-  effectiveTier,
-  initialLadderState,
-  judgeCallSample,
-  noteDecline,
-  parseCallAccept,
-  parseCallCancel,
-  parseCallDecline,
-  parseCallHangup,
-  parseCallInvite,
-  parseCallQuality,
-  parseCallStatsReport,
-  reduceCallSession,
-  stepCallLadder,
-  type CallAcceptPayload,
-  type CallCancelPayload,
-  type CallDeclinePayload,
-  type CallDeclineReason,
-  type CallHangupPayload,
-  type CallInvitePayload,
-  type CallLadderState,
-  type CallMedia,
-  type CallPhase,
-  type CallQualityPayload,
-  type CallQualityPref,
-  type CallSession,
-  type CallStatsSample,
-  type CallTier,
-  type SampleVerdict,
+import type { BoardChangeListener, BoardState, DrawOp, Stroke } from './board'
+import type {
+  CallAcceptPayload,
+  CallCancelPayload,
+  CallDeclinePayload,
+  CallDeclineReason,
+  CallHangupPayload,
+  CallInvitePayload,
+  CallLadderState,
+  CallMedia,
+  CallPhase,
+  CallQualityPayload,
+  CallQualityPref,
+  CallSession,
+  CallStatsSample,
+  CallTier,
+  SampleVerdict,
 } from './call'
 import {
   ensureEphemeralSession,
@@ -189,32 +152,14 @@ import {
 } from './netWatch'
 import { dropRecentRoom, pushRecentRoom, removeRecentRoom, saveRecentRooms } from '../recentRooms'
 import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
-import {
-  abortActiveTransfersWithPeer,
-  abortAllOnIdentityRegeneration,
-  getFileTransferRecord,
-  handleFileAbort,
-  handleFileAck,
-  handleFileChunk,
-  handleFileEnd,
-  handleFileMeta,
-  onFileAbort,
-  onFileDone,
-  onFileFailed,
-  onFileOfferDropped,
-  onPeerGone,
-  registerFileHost,
-  resetFileTransfersForTests,
-  roomTornDown,
-  sendFileTransfer,
-  transferKeyOf,
-  type FileAbortPayload,
-  type FileAckPayload,
-  type FileEndPayload,
-  type FileMeta,
-  type FileTransferHost,
-  type SendFileOutcome,
-  type TransferKeyContext,
+import type {
+  FileAbortPayload,
+  FileAckPayload,
+  FileEndPayload,
+  FileMeta,
+  FileTransferHost,
+  SendFileOutcome,
+  TransferKeyContext,
 } from './fileTransfer'
 import {
   aggregateStats,
@@ -2521,7 +2466,8 @@ onRecovered(appendRecoveredToStore)
  * so this subscription is wiring, not disposable listener state.
  */
 onSessionIdentityRegenerated(function invalidateFileTransfersOnIdentityRegeneration() {
-  abortAllOnIdentityRegeneration()
+  // Issue #437 — null-safe: no engines loaded means no transfer ever started.
+  peekFeatureEngines()?.files.abortAllOnIdentityRegeneration()
 })
 
 // ---------------------------------------------------------------------------
@@ -2635,6 +2581,11 @@ async function doJoinRoom(
   password: string | undefined,
   sealed: SealedJoinOptions | null,
 ): Promise<RoomConnection> {
+  // Issue #437 — the feature engines load here, BEFORE the Trystero room is
+  // created, so every receive handler stays synchronous: by the time any
+  // peer payload can arrive the engines are resident. The base bundle never
+  // carries them; an SDK host that never joins never loads them.
+  await loadFeatureEngines()
   const settings = settingsHost.settings
   // Issue #432 — an explicitly configured `GritosConfig.maxActiveRooms`
   // overrides the host settings adapter's value (the SPA bootstrap
@@ -3191,23 +3142,30 @@ function resetStatsEngineState(resetGate: boolean): void {
  * re-installs the wiring, like onReact.
  */
 function installStatsFileTransferWiring(): void {
-  onFileDone((roomId, peerId, meta, url) => {
-    const record = getFileTransferRecord(transferKeyOf(peerId, meta.id))
-    const direction = record?.direction ?? (url !== null ? 'receive' : 'send')
-    noteStatsWireEvent(
-      roomId,
-      direction === 'send' ? { kind: 'file-sent', bytes: meta.size } : { kind: 'file-received', bytes: meta.size },
-    )
-  })
-  onFileAbort((roomId, peerId, id) => {
-    const state = getFileTransferRecord(transferKeyOf(peerId, id))?.state
-    noteStatsWireEvent(roomId, state === 'rejected' ? { kind: 'file-failed' } : { kind: 'file-aborted' })
-  })
-  onFileFailed((roomId) => {
-    noteStatsWireEvent(roomId, { kind: 'file-failed' })
-  })
-  onFileOfferDropped((roomId) => {
-    noteStatsWireEvent(roomId, { kind: 'file-failed' })
+  // Issue #437 — the wiring touches the (now lazy) file-transfer engine, so
+  // the install runs when the engines load: synchronously when resident,
+  // queued otherwise. The call-count semantics are unchanged (each install
+  // call still produces exactly one subscription batch); before the first
+  // load no file event can exist, so the deferral is unobservable.
+  onFeatureEnginesLoaded(({ files }) => {
+    files.onFileDone((roomId, peerId, meta, url) => {
+      const record = files.getFileTransferRecord(files.transferKeyOf(peerId, meta.id))
+      const direction = record?.direction ?? (url !== null ? 'receive' : 'send')
+      noteStatsWireEvent(
+        roomId,
+        direction === 'send' ? { kind: 'file-sent', bytes: meta.size } : { kind: 'file-received', bytes: meta.size },
+      )
+    })
+    files.onFileAbort((roomId, peerId, id) => {
+      const state = files.getFileTransferRecord(files.transferKeyOf(peerId, id))?.state
+      noteStatsWireEvent(roomId, state === 'rejected' ? { kind: 'file-failed' } : { kind: 'file-aborted' })
+    })
+    files.onFileFailed((roomId) => {
+      noteStatsWireEvent(roomId, { kind: 'file-failed' })
+    })
+    files.onFileOfferDropped((roomId) => {
+      noteStatsWireEvent(roomId, { kind: 'file-failed' })
+    })
   })
 }
 
@@ -3489,6 +3447,7 @@ function flushQueuedDm(peerId: string, entry: UnackedEntry, shared: RoomInternal
   const transport = roomDmTransport(peerId)
   if (pending === null || identity === null || transport === null) return
   if (entry.flushing === true) return // a seal+send is already in flight
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
   entry.flushing = true
   void (async () => {
     try {
@@ -4348,6 +4307,7 @@ export async function sendDm(
   if (identity === null) return null
   if (channel === undefined || channel.global === true) return null
   if (text.length > MAX_PLAINTEXT_LENGTH) return null
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
 
   // Issue #142 — the room-backed transport's swarm: the sender identity the
   // wire envelope carries is the page-load-wide peerId (the endpoint
@@ -4509,6 +4469,7 @@ export async function resolveTransferKey(ctx: TransferKeyContext): Promise<Crypt
   if (channel === undefined || channel.global === true) return null
   const transport = roomDmTransport(ctx.peerId)
   if (transport === null || !transport.available()) return null
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
   return deriveDmSessionKey(identity.identity.fingerprint, identity.keypair.privateKey, transport)
 }
 
@@ -4530,6 +4491,7 @@ export function sendDmFileTransfer(
   if (shared === undefined) {
     return Promise.resolve({ ok: false, reason: 'peer-not-in-room' })
   }
+  const { sendFileTransfer } = requireFeatureEngines().files
   return sendFileTransfer(shared.roomId, peerId, file, 'dm', onProgress)
 }
 
@@ -4889,7 +4851,9 @@ export function muteFromUi(fingerprint: string, nickname: string): boolean {
   // peer's content stops accumulating immediately.
   for (const connection of connections.values()) {
     for (const [peerId, peerFp] of connection.peerKeyFps) {
-      if (mutedFingerprint(peerFp)) abortActiveTransfersWithPeer(connection.roomId, peerId)
+      if (mutedFingerprint(peerFp)) {
+        peekFeatureEngines()?.files.abortActiveTransfersWithPeer(connection.roomId, peerId)
+      }
     }
   }
   return true
@@ -5032,6 +4996,11 @@ function createConnection(init: {
   status: RoomStatus
   trystero: TrysteroRoom
 }): RoomInternals {
+  // Issue #437 — the file-transfer engine is lazy; createConnection runs
+  // strictly after doJoinRoom's loadFeatureEngines() await, so the require
+  // below is guaranteed resident (the handlers close over the destructured
+  // functions with unchanged signatures).
+  const { registerFileHost, handleFileMeta, handleFileChunk, handleFileAck, handleFileEnd, handleFileAbort } = requireFeatureEngines().files
   const trysteroRoom = init.trystero
   // Issue #321 (task 2) — every action passes through the stats shim (the
   // wrapped send/onMessage count the payloads crossing the wire; see the
@@ -5849,6 +5818,7 @@ function ignoreRoomPeer(connection: RoomInternals, peerId: string): void {
 }
 
 function handlePeerLeave(connection: RoomInternals, peerId: string): void {
+  const { onPeerGone } = requireFeatureEngines().files
   // RF-06 — the leave becomes a discrete system line with the last known
   // nickname, before the peer entry is dropped. Issue #36 — leave lines
   // share the per-peer budget with join lines, so rejoin churn cannot use
@@ -6357,6 +6327,7 @@ export function getBoardSnapshot(roomId: string): BoardState | null {
  * (a replay, a forged undo) on a virgin board stores nothing.
  */
 function applyBoardOp(connection: RoomInternals, op: DrawOp, authorPeerId: string): void {
+  const { emptyBoard, applyDrawOp } = requireFeatureEngines().board
   const before = connection.board ?? emptyBoard()
   const next = applyDrawOp(before, op, authorPeerId)
   if (next === before) return
@@ -6373,6 +6344,7 @@ function applyBoardOp(connection: RoomInternals, op: DrawOp, authorPeerId: strin
  * flood cannot churn the dedup window), then the fold. Silent throughout.
  */
 function handleDrawStroke(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseStroke, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS } = requireFeatureEngines().board
   // Issue #300 (task 3) — the DM marker routes to the sender's room-swarm DM
   // board (below the shared mute gate, which the shim already applied: the
   // room mute covers DM board traffic too — it is the same swarm, same peer).
@@ -6401,6 +6373,7 @@ function handleDrawStroke(connection: RoomInternals, data: unknown, peerId: stri
  * answers nothing.
  */
 function handleDrawRequest(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS, takeLogBatches } = requireFeatureEngines().board
   if (isDmBoardPayload(data)) {
     handleDmDrawRequest(connection, data, peerId)
     return
@@ -6426,6 +6399,7 @@ function handleDrawRequest(connection: RoomInternals, data: unknown, peerId: str
  * re-keys to the ANSWERER (the §9.5 residual documented in §12.7).
  */
 function handleDrawLog(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseDrawBatch, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (isDmBoardPayload(data)) {
     handleDmDrawLog(connection, data, peerId)
     return
@@ -6446,6 +6420,7 @@ function handleDrawLog(connection: RoomInternals, data: unknown, peerId: string)
  * another peer's stroke is a no-op).
  */
 function handleDrawUndoOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseDrawUndo, DRAW_UNDO_RATE_CAP, DRAW_UNDO_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (isDmBoardPayload(data)) {
     handleDmDrawUndoOp(connection, data, peerId)
     return
@@ -6472,6 +6447,7 @@ function handleDrawUndoOp(connection: RoomInternals, data: unknown, peerId: stri
  * clear ever touches other people's work).
  */
 function handleDrawClearOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_CLEAR_RATE_CAP, DRAW_CLEAR_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (isDmBoardPayload(data)) {
     handleDmDrawClearOp(connection, data, peerId)
     return
@@ -6505,6 +6481,7 @@ function handleDrawClearOp(connection: RoomInternals, data: unknown, peerId: str
 export function sendDrawOp(roomId: string, op: DrawOp): boolean {
   const connection = connections.get(roomId)
   if (connection === undefined) return false
+  const { parseStroke } = requireFeatureEngines().board
   switch (op.kind) {
     case 'draw': {
       const stroke = parseStroke(op.stroke)
@@ -6535,6 +6512,7 @@ export function sendDrawOp(roomId: string, op: DrawOp): boolean {
 export function sendDrawUndo(roomId: string, ids: string[]): boolean {
   const connection = connections.get(roomId)
   if (connection === undefined) return false
+  const { parseDrawUndo } = requireFeatureEngines().board
   const validated = parseDrawUndo({ ids })
   if (validated === null) return false
   applyBoardOp(connection, { kind: 'draw-undo', ids: validated }, connection.selfPeerId)
@@ -6573,6 +6551,7 @@ export function sendDrawClear(roomId: string): boolean {
 export function requestBoardSync(roomId: string): boolean {
   const connection = connections.get(roomId)
   if (connection === undefined) return false
+  const { DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (
     !consumeRollingBudget(
       connection.boardAskTimes,
@@ -6672,6 +6651,7 @@ export function getDmBoardSnapshot(peerId: string): BoardState | null {
  * module-keyed).
  */
 function applyDmBoardOp(peerId: string, op: DrawOp, authorPeerId: string): void {
+  const { emptyBoard, applyDrawOp } = requireFeatureEngines().board
   const before = dmBoards.get(peerId) ?? emptyBoard()
   const next = applyDrawOp(before, op, authorPeerId)
   if (next === before) return
@@ -6686,6 +6666,7 @@ function applyDmBoardOp(peerId: string, op: DrawOp, authorPeerId: string): void 
  * peer, one budget) and the R4 author key.
  */
 function handleDmDrawStroke(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseStroke, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS } = requireFeatureEngines().board
   const stroke = parseStroke((data as { stroke?: unknown } | null)?.stroke)
   if (stroke === null) return
   if (!consumeRollingBudget(connection.drawTimes, peerId, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS)) {
@@ -6703,6 +6684,7 @@ function handleDmDrawStroke(connection: RoomInternals, data: unknown, peerId: st
  * rides the connection's shared `drawReqTimes` budget.
  */
 function handleDmDrawRequest(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS, takeLogBatches } = requireFeatureEngines().board
   if (!isDrawControlPayload(data)) return
   if (!consumeRollingBudget(connection.drawReqTimes, peerId, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)) {
     return
@@ -6718,6 +6700,7 @@ function handleDmDrawRequest(connection: RoomInternals, data: unknown, peerId: s
 
 /** Receive path of one directed `draw-log {batch, dm: true}` catch-up answer. */
 function handleDmDrawLog(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseDrawBatch, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS } = requireFeatureEngines().board
   const batch = parseDrawBatch(data)
   if (batch === null) return
   if (!consumeRollingBudget(connection.drawLogTimes, peerId, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS)) {
@@ -6728,6 +6711,7 @@ function handleDmDrawLog(connection: RoomInternals, data: unknown, peerId: strin
 
 /** Receive path of one directed `draw-undo {ids, dm: true}` (author-scoped, R4). */
 function handleDmDrawUndoOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseDrawUndo, DRAW_UNDO_RATE_CAP, DRAW_UNDO_RATE_WINDOW_MS } = requireFeatureEngines().board
   const ids = parseDrawUndo(data)
   if (ids === null) return
   if (
@@ -6745,6 +6729,7 @@ function handleDmDrawUndoOp(connection: RoomInternals, data: unknown, peerId: st
 
 /** Receive path of one directed `draw-clear {dm: true}` (author-scoped, R4). */
 function handleDmDrawClearOp(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_CLEAR_RATE_CAP, DRAW_CLEAR_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (!isDrawControlPayload(data)) return
   if (
     !consumeRollingBudget(
@@ -6788,6 +6773,7 @@ export function sendDmDrawOp(peerId: string, op: DrawOp): boolean {
   const connection = dmBoardConnection(peerId)
   const author = connection?.selfPeerId ?? getSelfPeerId()
   if (author === '') return false
+  const { parseStroke } = requireFeatureEngines().board
   switch (op.kind) {
     case 'draw': {
       const stroke = parseStroke(op.stroke)
@@ -6820,6 +6806,7 @@ export function sendDmDrawUndo(peerId: string, ids: string[]): boolean {
   const connection = dmBoardConnection(peerId)
   const author = connection?.selfPeerId ?? getSelfPeerId()
   if (author === '') return false
+  const { parseDrawUndo } = requireFeatureEngines().board
   const validated = parseDrawUndo({ ids })
   if (validated === null) return false
   applyDmBoardOp(peerId, { kind: 'draw-undo', ids: validated }, author)
@@ -6864,6 +6851,7 @@ export function sendDmDrawClear(peerId: string): boolean {
 export function requestDmBoardSync(peerId: string): boolean {
   const connection = dmBoardConnection(peerId)
   if (connection === null) return false
+  const { DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (
     !consumeRollingBudget(dmBoardAskTimes, peerId, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)
   ) {
@@ -7832,6 +7820,7 @@ function stopCallStatsLoop(peerId: string): void {
  * so the ladder itself always spans the full range.
  */
 function ensureCallLadder(peerId: string, granted: CallMedia | null): void {
+  const { initialLadderState } = requireFeatureEngines().call
   if (callLadders.has(peerId)) return
   callLadders.set(peerId, initialLadderState(granted === 'av' ? 'medium' : 'audio-only', Date.now()))
 }
@@ -7976,6 +7965,7 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
   if (findLiveCallPeer() !== null) return { ok: false, reason: 'in-call' }
   const host = resolveCallTransportHost(peerId)
   if (host === null) return { ok: false, reason: 'no-peer' }
+  const { decidePlaceCall, RING_TIMEOUT_MS, reduceCallSession } = requireFeatureEngines().call
   const decision = decidePlaceCall({
     session: callSessions.get(peerId) ?? null,
     peerCooldownUntil: callCooldowns.get(peerId) ?? null,
@@ -8029,6 +8019,7 @@ export async function placeCall(peerId: string, media: CallMedia): Promise<Place
 
 /** The caller's 30 s ring timeout: fold, `call-cancel` on the wire, hint, teardown. */
 function fireRingTimeout(peerId: string, callId: string): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   callTimers.delete(peerId)
   const session = callSessions.get(peerId)
   if (session === undefined || session.callId !== callId || session.phase !== 'ringing-out') return
@@ -8070,6 +8061,7 @@ export async function acceptCall(peerId: string): Promise<boolean> {
   // left signal swarm, ends the call above this point anyway — belt and
   // braces here, the host reads it live).
   if (host === undefined || !host.isPeerPresent(peerId)) return false
+  const { noteDecline, reduceCallSession } = requireFeatureEngines().call
   const requested = session.requestedMedia
   let local: MediaStream
   try {
@@ -8133,6 +8125,7 @@ export function declineCall(peerId: string, reason: CallDeclineReason): boolean 
   if (session === undefined || session.phase !== 'ringing-in') return false
   const host = callConnections.get(peerId) ?? resolveCallTransportHost(peerId)
   if (host === null) return false
+  const { noteDecline } = requireFeatureEngines().call
   const now = Date.now()
   host.sendCallAction(
     'call-decline',
@@ -8367,6 +8360,7 @@ export async function switchCallDevice(peerId: string, kind: 'audio' | 'video'):
   if (media === undefined) return false
   const host = callConnections.get(peerId)
   if (host === undefined) return false
+  const { CALL_TIERS } = requireFeatureEngines().call
   const oldTrack =
     kind === 'video'
       ? (media.local.getVideoTracks()[0] ?? null)
@@ -8620,6 +8614,7 @@ function applyCallScreenCeiling(
   peerId: string,
   screenStream: MediaStream,
 ): void {
+  const { CALL_SCREEN_MAX_BITRATE } = requireFeatureEngines().call
   try {
     const peerConnection = host.peerConnection(peerId)
     if (peerConnection === null || typeof peerConnection.getSenders !== 'function') return
@@ -8722,6 +8717,21 @@ function removeScreenEndListener(media: CallMediaHandles): void {
 }
 
 /**
+ * Issue #437 — a quality pref applied before the call engine loaded (the
+ * bootstrap bind above). Re-applied on the first engine load, whatever
+ * triggered it (room join or signal swarm join).
+ */
+let pendingQualityPref: CallQualityPref | null = null
+
+onFeatureEnginesLoaded(() => {
+  if (pendingQualityPref !== null) {
+    const pref = pendingQualityPref
+    pendingQualityPref = null
+    setQualityPref(pref)
+  }
+})
+
+/**
  * The manual quality preference (`'auto'` follows the ladder; a named tier
  * pins the applied tier exactly — the ladder is suspended). The Settings
  * store drives this setter (the wiring below); a JS caller's garbage falls
@@ -8731,6 +8741,16 @@ function removeScreenEndListener(media: CallMediaHandles): void {
  * latest even without a live ladder row.
  */
 export function setQualityPref(pref: CallQualityPref): void {
+  // Issue #437 — the SPA bootstrap applies the persisted pref at bind time,
+  // possibly before the first swarm join loaded the call engine. The pref is
+  // parked and re-applied by the onFeatureEnginesLoaded subscription below
+  // (the host's own subscription re-fires on every change, so only this
+  // first bind needs the parking lot).
+  if (peekFeatureEngines() === null) {
+    pendingQualityPref = pref
+    return
+  }
+  const { TIER_ORDER } = requireFeatureEngines().call
   callQualityPref = pref === 'auto' || TIER_ORDER.includes(pref) ? pref : 'auto'
   for (const peerId of [...callLadders.keys()]) {
     applyEffectiveCallTier(peerId)
@@ -8775,6 +8795,7 @@ export function setPreferredCaptureDevices(cameraId: string | null, micId: strin
  * validator, the 4/min/peer rolling cap, then the shared invite fold.
  */
 function handleCallInvite(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallInvite, CALL_INVITE_RATE_CAP, RATE_WINDOW_MS } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallInvite(data)
   if (payload === null) return
@@ -8796,6 +8817,7 @@ function handleCallInvite(connection: RoomInternals, data: unknown, peerId: stri
  * the unchanged session and leaves the timer alone.
  */
 function foldCallInvite(host: CallTransportHost, peerId: string, payload: CallInvitePayload): void {
+  const { RING_TIMEOUT_MS, decideInboundInvite, reduceCallSession } = requireFeatureEngines().call
   const livePeer = findLiveCallPeer()
   if (livePeer !== null && livePeer !== peerId) {
     host.sendCallAction(
@@ -8870,6 +8892,7 @@ function fireInboundRingExpiry(peerId: string, callId: string): void {
  * the shared accept fold.
  */
 function handleCallAccept(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallAccept } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallAccept(data)
   if (payload === null) return
@@ -8884,6 +8907,7 @@ function handleCallAccept(connection: RoomInternals, data: unknown, peerId: stri
  * when both directions are attached.
  */
 function foldCallAccept(host: CallTransportHost, peerId: string, payload: CallAcceptPayload): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   const current = callSessions.get(peerId)
   if (current === undefined) return
   const now = Date.now()
@@ -8909,6 +8933,7 @@ function foldCallAccept(host: CallTransportHost, peerId: string, payload: CallAc
  * `noteDecline` latch, memory-only).
  */
 function handleCallDecline(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallDecline } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallDecline(data)
   if (payload === null) return
@@ -8917,6 +8942,7 @@ function handleCallDecline(connection: RoomInternals, data: unknown, peerId: str
 
 /** The shared decline fold (the caller side, both swarms). */
 function foldCallDecline(peerId: string, payload: CallDeclinePayload): void {
+  const { noteDecline, reduceCallSession } = requireFeatureEngines().call
   const current = callSessions.get(peerId)
   if (current === undefined) return
   const now = Date.now()
@@ -8945,6 +8971,7 @@ function foldCallDecline(peerId: string, payload: CallDeclinePayload): void {
  * behind.
  */
 function handleCallCancel(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallCancel } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallCancel(data)
   if (payload === null) return
@@ -8953,6 +8980,7 @@ function handleCallCancel(connection: RoomInternals, data: unknown, peerId: stri
 
 /** The shared cancel fold (the callee side, both swarms). */
 function foldCallCancel(peerId: string, payload: CallCancelPayload): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   const current = callSessions.get(peerId)
   if (current === undefined || current.callId !== payload.callId) return
   const now = Date.now()
@@ -8975,6 +9003,7 @@ function foldCallCancel(peerId: string, payload: CallCancelPayload): void {
  * every track the fold could not reach.
  */
 function handleCallHangup(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallHangup } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallHangup(data)
   if (payload === null) return
@@ -8983,6 +9012,7 @@ function handleCallHangup(connection: RoomInternals, data: unknown, peerId: stri
 
 /** The shared hangup fold (either direction, both swarms). */
 function foldCallHangup(peerId: string, payload: CallHangupPayload): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   const current = callSessions.get(peerId)
   if (current === undefined || current.callId !== payload.callId) return
   const now = Date.now()
@@ -9002,6 +9032,7 @@ function foldCallHangup(peerId: string, payload: CallHangupPayload): void {
  * the shared quality fold.
  */
 function handleCallQuality(connection: RoomInternals, data: unknown, peerId: string): void {
+  const { parseCallQuality, CALL_Q_RATE_CAP, RATE_WINDOW_MS } = requireFeatureEngines().call
   if (isMuted(connection, peerId)) return
   const payload = parseCallQuality(data)
   if (payload === null) return
@@ -9209,6 +9240,7 @@ function resolveCallVideoSender(host: CallTransportHost, peerId: string): void {
  * applies at once.
  */
 function tryFoldCallMediaEstablished(peerId: string): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   const session = callSessions.get(peerId)
   if (session === undefined || session.phase !== 'connecting') return
   const media = callMedia.get(peerId)
@@ -9261,6 +9293,7 @@ async function runCallStatsTick(peerId: string): Promise<void> {
   // A transport torn down mid-call yields no evidence: the tick skips, it
   // never decides (the `sampleStatsWireBytes` mold).
   if (host === undefined) return
+  const { initialLadderState, judgeCallSample, parseCallStatsReport, stepCallLadder } = requireFeatureEngines().call
   let peerConnection: RTCPeerConnection | null = null
   try {
     peerConnection = host.peerConnection(peerId)
@@ -9302,6 +9335,7 @@ async function runCallStatsTick(peerId: string): Promise<void> {
 
 /** Sends the directed `call-q` nudge for a sustained-bad verdict. */
 function sendCallQualityNudge(host: CallTransportHost, peerId: string, callId: string): void {
+  const { TIER_ORDER } = requireFeatureEngines().call
   const applied = callAppliedTiers.get(peerId) ?? callLadders.get(peerId)?.tier ?? 'audio-only'
   const index = TIER_ORDER.indexOf(applied)
   const nudged = TIER_ORDER[Math.max(0, index - 1)]
@@ -9355,6 +9389,7 @@ function handleCallNetWatchTransition(transition: NetWatchTransition): void {
  * nudged tier is a ceiling, and a newer higher nudge lifts the clamp.
  */
 function effectiveCallTier(peerId: string, ladderTier: CallTier): CallTier {
+  const { effectiveTier, TIER_ORDER } = requireFeatureEngines().call
   let tier = effectiveTier(callQualityPref, ladderTier)
   const ceiling = callNudgeCeilings.get(peerId)
   if (ceiling !== undefined) {
@@ -9396,6 +9431,7 @@ function applyEffectiveCallTier(peerId: string): void {
  * first drop — the screen is never ladder-blanked.
  */
 function applyCallTierToMedia(peerId: string, tier: CallTier): void {
+  const { CALL_TIERS } = requireFeatureEngines().call
   // The handles destructure is the whole reach of a tier step: `local` (the
   // camera leg) and `videoSender` (its resolved sender). `localScreen` is a
   // separate MediaStream — structurally unreachable below (issue #395).
@@ -9506,6 +9542,7 @@ function clearCallTimersAndMedia(peerId: string): void {
  * shared cleanup. Sends nothing — senders dispatch their own action first.
  */
 function endCallLocally(peerId: string, fold: 'local-hangup' | 'call-failed' | null): void {
+  const { reduceCallSession } = requireFeatureEngines().call
   if (fold !== null) {
     const session = callSessions.get(peerId)
     if (session !== undefined) {
@@ -9719,7 +9756,9 @@ function teardownConnection(connection: RoomInternals): void {
   // Issue #103 (spec §12.4) — the room's file-transfer host dies with the
   // connection and its active transfers fail locally (no file-abort: the
   // channels are going away).
-  roomTornDown(connection.roomId)
+  // Issue #437 — null-safe: connections imply a join (engines loaded); the
+  // guard only covers a defensive teardown before any load.
+  peekFeatureEngines()?.files.roomTornDown(connection.roomId)
   // Issue #300 (spec §12.7, R2) — the board is memory-only per conversation:
   // it dies with the connection here (leave, the panic wipe, test reset all
   // run this pass), joining the same sweep as the file-transfer host. The
@@ -9832,7 +9871,8 @@ export function destroy(): void {
   dmBoardChangeListeners.clear()
   dmBoardAskTimes.clear()
   // Issue #103 — the engine's records, sessions, hosts, rate budgets.
-  resetFileTransfersForTests()
+  // Issue #437 — null-safe: no engines loaded means no transfer ever existed.
+  peekFeatureEngines()?.files.resetFileTransfersForTests()
   // Issue #320 (task 2) — the call engine: sessions, cooldowns, ladders,
   // media handles, timers, listeners, the injected media factories.
   resetCallEngineState()

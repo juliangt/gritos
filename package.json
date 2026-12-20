@@ -8,13 +8,21 @@
   "engines": {
     "node": ">=26"
   },
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "build:sdk": "npm run build -w @gritos/core && npm run build -w @gritos/widget && npm run build -w @gritos/react && node scripts/postprocess-dts.mjs && npm run check:sdk-bundles",
+    "build:sdk:core": "npm run build -w @gritos/core && node scripts/postprocess-dts.mjs core",
+    "build:sdk:widget": "npm run build -w @gritos/widget && node scripts/postprocess-dts.mjs widget",
+    "build:sdk:react": "npm run build -w @gritos/react && node scripts/postprocess-dts.mjs react",
+    "check:sdk-bundles": "node scripts/check-sdk-bundles.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "4.3.5",
