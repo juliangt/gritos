@@ -32,7 +32,7 @@ python3 -m http.server 8080   # any static server from the repo root
 # recipes:      http://localhost:8080/examples/sdk/<recipe>/
 ```
 
-From the 1.4.0 release on, the widget embed URL is the version-pinned GitHub Pages copy — `https://juliangt.github.io/gritos/sdk/<version>/widget.iife.js` — and the headless packages install from npm (`npm install @gritos/core`); the exact embed contract, hashes and CSP are in [sdk-security.md §3–§4](sdk-security.md). Until that release ships, every recipe below uses the local build and says plainly which form works today.
+From the 1.4.0 release on, the widget embed URL is the version-pinned GitHub Pages copy — `https://juliangt.github.io/gritos/sdk/<version>/widget.iife.js` — recorded by the release pipeline on the append-only `sdk-pages` store, so every released version keeps serving forever (the exact embed contract, hashes and CSP are in [sdk-security.md §3–§4](sdk-security.md)). The headless packages are not yet on npm (publishing is deliberately deferred — issue #468): build the repo once (`npm run build:sdk`) and import the local `packages/*/dist` paths. Until that release ships, every recipe below uses the local build and says plainly which form works today.
 
 ## 2. Quickstart
 
@@ -303,7 +303,7 @@ Six runnable, zero-build-tooling recipes under [`examples/sdk/`](../examples/sdk
 | Match lobby + data channel | Indie Multiplayer Web Game | [`examples/sdk/game-lobby/`](../examples/sdk/game-lobby/) |
 | P2P trade chat | Web3 / DeFi | [`examples/sdk/p2p-trade-chat/`](../examples/sdk/p2p-trade-chat/) |
 
-Widget recipes work by opening the file (classic scripts) or with any static server; the headless recipes import ESM from the built dist and need a static server (`python3 -m http.server` from the repo root). Every README explains what works TODAY in-repo (local `packages/*/dist` paths) and what changes at the 1.4.0 release (the version-pinned GitHub Pages widget copy + SRI, npm install for the headless packages).
+Widget recipes work by opening the file (classic scripts) or with any static server; the headless recipes import ESM from the built dist and need a static server (`python3 -m http.server` from the repo root). Every README explains what works TODAY in-repo (local `packages/*/dist` paths) and what changes at the 1.4.0 release (the version-pinned GitHub Pages widget copy + SRI; the headless packages stay repo-local until npm publishing lands).
 
 ## 8. Verification — the SDK test suite
 
