@@ -14,10 +14,10 @@ python3 -m http.server 8080     # from the repo root
 
 Because the embed uses a classic `<script>` tag (no ES modules), opening `index.html` straight from the filesystem (`file://`) works too.
 
-After npm publish, the only change is the script URL — a version-pinned CDN copy with SRI (`docs/sdk-security.md §4`):
+From the 1.4.0 release on, the only change is the script URL — the version-pinned GitHub Pages copy with SRI (`docs/sdk-security.md §4`):
 
 ```html
-<script src="https://cdn.example.com/gritos-widget/1.0.0/widget.iife.js"
+<script src="https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js"
         integrity="sha384-<hash from widget.sri>" crossorigin="anonymous"></script>
 ```
 

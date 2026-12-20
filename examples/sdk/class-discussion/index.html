@@ -9,10 +9,10 @@
     open http://localhost:8080/examples/sdk/class-discussion/
   A classic <script> tag (no modules) also works straight from file://.
 
-  After npm publish, swap the script src for a pinned CDN copy + SRI —
-  see docs/sdk-security.md §4 for the integrity contract:
+  From the 1.4.0 release on, swap the script src for the version-pinned
+  GitHub Pages copy + SRI — see docs/sdk-security.md §4 for the contract:
 
-    <script src="https://cdn.example.com/gritos-widget/1.0.0/widget.iife.js"
+    <script src="https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js"
             integrity="sha384-<hash from widget.sri>"
             crossorigin="anonymous"></script>
 -->

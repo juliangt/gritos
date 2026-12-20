@@ -46,7 +46,7 @@ The widget path requires no `unsafe-eval` and no inline script. What it does req
 | Directive | Minimum | Why |
 | --- | --- | --- |
 | `default-src` | `'none'` (recommended start) | Then allow only what the table grants. |
-| `script-src` | The origin(s) serving the widget file, e.g. `https://cdn.example.com` (or `'self'` if you self-host) | The widget loads as one `<script src>` — IIFE `widget.iife.js` or ESM `widget.js` — and injects no scripts of its own. No `'unsafe-inline'`, no `unsafe-eval` (pinned: zero `eval()`/`new Function` in the shipped widget source — `tests/widgetSecurityAudit.test.ts`). |
+| `script-src` | The origin(s) serving the widget file, e.g. `https://juliangt.github.io` (or `'self'` if you self-host) | The widget loads as one `<script src>` — IIFE `widget.iife.js` or ESM `widget.js` — and injects no scripts of its own. No `'unsafe-inline'`, no `unsafe-eval` (pinned: zero `eval()`/`new Function` in the shipped widget source — `tests/widgetSecurityAudit.test.ts`). |
 | `style-src` | `'unsafe-inline'` | **The honest, non-negotiable one:** the widget injects its stylesheet as a `<style>` element inside the Shadow Root (`src/widget/index.ts` builds it; `src/widget/styles.ts` holds the CSS). CSP classifies `<style>` element content as inline style, so without `style-src 'unsafe-inline'` (or a per-release hash of the stylesheet) the widget renders unstyled. The widget sets no inline `style=` attributes, so the requirement is exactly this. The blast radius is CSS injection, not script execution — the script boundary is `script-src`, which stays strict. |
 | `connect-src` | The relay origins you configured, e.g. `wss://relay.example.org` — or `wss:` to allow any secure WebSocket | Signaling rides `wss://` Nostr relays. With the `relays` attribute unset, the widget uses the transport's default relay pool (docs/security.md, "Public relay notice"), so an explicit origin list cannot be written — pin the relay list AND the CSP together. Note the engine rejects non-`wss://` relay entries (`validateRelayEntry`), so the widget can never be pointed at `ws:` or `http:` signaling. |
 | `base-uri` | `'none'` | Hardening; the widget never navigates the page. |
@@ -77,7 +77,7 @@ The widget build emits a SHA-384 manifest next to the bundles: `packages/widget/
 The embed:
 
 ```html
-<script src="https://cdn.example.com/gritos-widget/1.0.0/widget.iife.js"
+<script src="https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js"
         integrity="sha384-<value from widget.sri>"
         crossorigin="anonymous"></script>
 ```

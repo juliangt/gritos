@@ -30,14 +30,14 @@ python3 -m http.server 8080   # any static server from the repo root
 # recipes:      http://localhost:8080/examples/sdk/<recipe>/
 ```
 
-After npm publish, swap the local paths for `npm install @gritos/core` / a pinned CDN `<script>` with SRI (the exact embed contract, hashes and CSP are [sdk-security.md §3–§4](sdk-security.md)). Every recipe below shows both forms and says plainly which one works today.
+From the 1.4.0 release on, the widget embed URL is the version-pinned GitHub Pages copy — `https://juliangt.github.io/gritos/sdk/<version>/widget.iife.js` — and the headless packages install from npm (`npm install @gritos/core`); the exact embed contract, hashes and CSP are in [sdk-security.md §3–§4](sdk-security.md). Until that release ships, every recipe below uses the local build and says plainly which form works today.
 
 ## 2. Quickstart
 
 ### 2.1 The 5-line embed (`@gritos/widget`)
 
 ```html
-<script src="https://cdn.example.com/gritos-widget/1.0.0/widget.iife.js"
+<script src="https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js"
         integrity="sha384-<hash from widget.sri>" crossorigin="anonymous"></script>
 <gritos-chat
   app-id="my-site"
@@ -301,7 +301,7 @@ Six runnable, zero-build-tooling recipes under [`examples/sdk/`](../examples/sdk
 | Match lobby + data channel | Indie Multiplayer Web Game | [`examples/sdk/game-lobby/`](../examples/sdk/game-lobby/) |
 | P2P trade chat | Web3 / DeFi | [`examples/sdk/p2p-trade-chat/`](../examples/sdk/p2p-trade-chat/) |
 
-Widget recipes work by opening the file (classic scripts) or with any static server; the headless recipes import ESM from the built dist and need a static server (`python3 -m http.server` from the repo root). Every README explains what works TODAY in-repo (local `packages/*/dist` paths) and what changes after npm publish (npm/CDN + SRI).
+Widget recipes work by opening the file (classic scripts) or with any static server; the headless recipes import ESM from the built dist and need a static server (`python3 -m http.server` from the repo root). Every README explains what works TODAY in-repo (local `packages/*/dist` paths) and what changes at the 1.4.0 release (the version-pinned GitHub Pages widget copy + SRI, npm install for the headless packages).
 
 ## 8. Verification — the SDK test suite
 
