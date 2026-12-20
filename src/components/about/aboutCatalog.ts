@@ -353,7 +353,7 @@ export const ABOUT_CATALOG: LibraryEntry[] = [
   },
   {
     name: '@types/react',
-    version: '19.3.3',
+    version: '19.3.4',
     scope: 'build',
     license: 'MIT',
     copyright: 'Copyright (c) Microsoft Corporation.',
