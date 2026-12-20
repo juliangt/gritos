@@ -87,7 +87,9 @@ import {
   type SealedJoinOptions,
 } from '../p2p/roomManager'
 import { destroySignalChannel, initSignalChannelFromSettings } from '../p2p/signalChannel'
-import { abortAllManualDms } from '../p2p/manualDmManager'
+// Issue #437 — the manual-DM engine is lazy (it loads with the signal swarm),
+// so its abort hook is called BY NAME through the registry (no static pull).
+import { runEngineAbort } from '../p2p/engineAbort'
 import { panicGritosCore } from '../p2p/panicCore'
 import { appHost } from '../core/host'
 import {
@@ -555,7 +557,7 @@ export function createGritosClient(config: ClientConfig = {}): GritosClient {
       alive = false
       engineDestroy()
       destroySignalChannel()
-      abortAllManualDms()
+      runEngineAbort('manualDms')
       teardownRestores()
     },
 

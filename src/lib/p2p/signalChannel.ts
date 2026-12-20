@@ -10,7 +10,9 @@ import { computeFingerprint } from '../crypto/identity'
 import { newMessageId } from '../crypto/hashes'
 import { ensureEphemeralSession } from '../crypto/sessionEphemeral'
 import type { DmTransport } from './dmTransport'
-import { deriveDmSessionKey } from './dmTransport'
+// Issue #437 — the feature engines (board/call/fileTransfer/dmTransport) load
+// at the first swarm join, before any wire traffic (see ./featureEngines).
+import { loadFeatureEngines, requireFeatureEngines } from './featureEngines'
 import {
   MAX_PLAINTEXT_LENGTH,
   MAX_RECEIPT_BATCH,
@@ -30,29 +32,7 @@ import {
   type ReceiptPayload,
   type TypingPayload,
 } from './protocol'
-import {
-  DRAW_CLEAR_RATE_CAP,
-  DRAW_CLEAR_RATE_WINDOW_MS,
-  DRAW_LOG_RATE_CAP,
-  DRAW_LOG_RATE_WINDOW_MS,
-  DRAW_RATE_CAP,
-  DRAW_RATE_WINDOW_MS,
-  DRAW_REQ_RATE_CAP,
-  DRAW_REQ_RATE_WINDOW_MS,
-  DRAW_UNDO_RATE_CAP,
-  DRAW_UNDO_RATE_WINDOW_MS,
-  applyDrawOp,
-  emptyBoard,
-  isDrawControlPayload,
-  parseDrawBatch,
-  parseDrawUndo,
-  parseStroke,
-  takeLogBatches,
-  type BoardState,
-  type BoardChangeListener,
-  type DrawOp,
-  type Stroke,
-} from './board'
+import type { BoardState, BoardChangeListener, DrawOp, Stroke } from './board'
 import {
   MAX_RESEND_BURST,
   RAW_PUBLIC_KEY_LENGTH,
@@ -82,22 +62,13 @@ import {
   type UnackedEntry,
 } from './roomManager'
 import { setIdentityNicknameAnnouncer } from '../core/identityAnnounce'
-import {
-  CALL_INVITE_RATE_CAP,
-  CALL_Q_RATE_CAP,
-  RATE_WINDOW_MS,
-  parseCallAccept,
-  parseCallCancel,
-  parseCallDecline,
-  parseCallHangup,
-  parseCallInvite,
-  parseCallQuality,
-  type CallAcceptPayload,
-  type CallCancelPayload,
-  type CallDeclinePayload,
-  type CallHangupPayload,
-  type CallInvitePayload,
-  type CallQualityPayload,
+import type {
+  CallAcceptPayload,
+  CallCancelPayload,
+  CallDeclinePayload,
+  CallHangupPayload,
+  CallInvitePayload,
+  CallQualityPayload,
 } from './call'
 import {
   KNOCK_RATE_CAP,
@@ -1068,6 +1039,7 @@ function applySignalBoardOp(
   op: DrawOp,
   authorPeerId: string,
 ): void {
+  const { emptyBoard, applyDrawOp } = requireFeatureEngines().board
   const before = swarm.boards.get(channelKey) ?? emptyBoard()
   const next = applyDrawOp(before, op, authorPeerId)
   if (next === before) return
@@ -1077,6 +1049,7 @@ function applySignalBoardOp(
 
 /** Receive path of one directed `draw {stroke}` (the room handler's gates). */
 function handleSignalDraw(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseStroke, DRAW_RATE_CAP, DRAW_RATE_WINDOW_MS } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   const stroke = parseStroke((data as { stroke?: unknown } | null)?.stroke)
@@ -1092,6 +1065,7 @@ function handleSignalDraw(swarm: SignalSwarm, data: unknown, peerId: string): vo
  * members' boards for us). A peer holding no strokes answers nothing.
  */
 function handleSignalDrawRequest(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS, takeLogBatches } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   if (!isDrawControlPayload(data)) return
@@ -1109,6 +1083,7 @@ function handleSignalDrawRequest(swarm: SignalSwarm, data: unknown, peerId: stri
 
 /** Receive path of one directed `draw-log {batch}` catch-up answer. */
 function handleSignalDrawLog(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseDrawBatch, DRAW_LOG_RATE_CAP, DRAW_LOG_RATE_WINDOW_MS } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   const batch = parseDrawBatch(data)
@@ -1121,6 +1096,7 @@ function handleSignalDrawLog(swarm: SignalSwarm, data: unknown, peerId: string):
 
 /** Receive path of one directed `draw-undo {ids}` (author-scoped, R4). */
 function handleSignalDrawUndoOp(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseDrawUndo, DRAW_UNDO_RATE_CAP, DRAW_UNDO_RATE_WINDOW_MS } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   const ids = parseDrawUndo(data)
@@ -1140,6 +1116,7 @@ function handleSignalDrawUndoOp(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** Receive path of one directed `draw-clear {}` (author-scoped, R4). */
 function handleSignalDrawClearOp(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { isDrawControlPayload, DRAW_CLEAR_RATE_CAP, DRAW_CLEAR_RATE_WINDOW_MS } = requireFeatureEngines().board
   const senderFp = signalSenderFp(swarm, peerId)
   if (senderFp === null) return
   if (!isDrawControlPayload(data)) return
@@ -1228,6 +1205,7 @@ function makeSignalCallHost(swarm: SignalSwarm): CallTransportHost {
 
 /** `call-invite` receive path: sender gate → validator → 4/min/peer cap → fold. */
 function handleSignalCallInvite(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallInvite, CALL_INVITE_RATE_CAP, RATE_WINDOW_MS } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallInvite(data)
   if (payload === null) return
@@ -1239,6 +1217,7 @@ function handleSignalCallInvite(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** `call-accept` receive path: sender gate → validator → fold (no cap). */
 function handleSignalCallAccept(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallAccept } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallAccept(data)
   if (payload === null) return
@@ -1247,6 +1226,7 @@ function handleSignalCallAccept(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** `call-decline` receive path: sender gate → validator → fold (no cap). */
 function handleSignalCallDecline(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallDecline } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallDecline(data)
   if (payload === null) return
@@ -1255,6 +1235,7 @@ function handleSignalCallDecline(swarm: SignalSwarm, data: unknown, peerId: stri
 
 /** `call-cancel` receive path: sender gate → validator → fold (no cap). */
 function handleSignalCallCancel(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallCancel } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallCancel(data)
   if (payload === null) return
@@ -1263,6 +1244,7 @@ function handleSignalCallCancel(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** `call-hangup` receive path: sender gate → validator → fold (no cap). */
 function handleSignalCallHangup(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallHangup } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallHangup(data)
   if (payload === null) return
@@ -1271,6 +1253,7 @@ function handleSignalCallHangup(swarm: SignalSwarm, data: unknown, peerId: strin
 
 /** `call-q` receive path: sender gate → validator → 30/min/peer cap → fold. */
 function handleSignalCallQuality(swarm: SignalSwarm, data: unknown, peerId: string): void {
+  const { parseCallQuality, CALL_Q_RATE_CAP, RATE_WINDOW_MS } = requireFeatureEngines().call
   if (signalSenderFp(swarm, peerId) === null) return
   const payload = parseCallQuality(data)
   if (payload === null) return
@@ -1529,6 +1512,11 @@ function handleSignalPeerLeave(swarm: SignalSwarm, peerId: string): void {
 // ---------------------------------------------------------------------------
 
 async function joinSignalSwarm(): Promise<void> {
+  // Issue #437 — the feature engines load here, BEFORE the swarm's Trystero
+  // room is created (same contract as roomManager.doJoinRoom): by the time
+  // any relay payload can arrive, the engines are resident and every
+  // handler below stays synchronous.
+  await loadFeatureEngines()
   if (swarmRef !== null || joining) return
   joining = true
   try {
@@ -2105,6 +2093,7 @@ function flushQueuedSignalDm(swarm: SignalSwarm, channelKey: string, entry: Unac
   const transport = signalDmTransport(channelKey)
   if (pending === null || identity === null || transport === null) return
   if (entry.flushing === true) return // a seal+send is already in flight
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
   entry.flushing = true
   void (async () => {
     try {
@@ -2258,6 +2247,7 @@ export async function sendSignalDm(
   const swarm = swarmRef
   if (identity === null || swarm === null) return false
   if (text.length > MAX_PLAINTEXT_LENGTH) return false
+  const { deriveDmSessionKey } = requireFeatureEngines().dm
   const channelKey = canonicalFingerprint(fp)
   const transport = signalDmTransport(fp)
   if (transport === null || !transport.available()) {
@@ -2426,6 +2416,7 @@ export function getSignalDmBoardSnapshot(fp: string): BoardState | null {
  * swarm is off or the op is invalid. Never throws.
  */
 export function sendSignalDmDrawOp(fp: string, op: DrawOp): boolean {
+  const { parseStroke } = requireFeatureEngines().board
   const swarm = swarmRef
   if (swarm === null) return false
   const channelKey = canonicalFingerprint(fp)
@@ -2458,6 +2449,7 @@ export function sendSignalDmDrawOp(fp: string, op: DrawOp): boolean {
  * DIRECTED at the peer, author-keyed on the swarm's local transport peerId.
  */
 export function sendSignalDmDrawUndo(fp: string, ids: string[]): boolean {
+  const { parseDrawUndo } = requireFeatureEngines().board
   const swarm = swarmRef
   if (swarm === null) return false
   const channelKey = canonicalFingerprint(fp)
@@ -2508,6 +2500,7 @@ export function requestSignalDmBoardSync(fp: string): boolean {
   const channelKey = canonicalFingerprint(fp)
   const transport = signalDmTransport(channelKey)
   if (transport === null) return false
+  const { DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS } = requireFeatureEngines().board
   if (
     !consumeRollingBudget(swarm.boardAskTimes, channelKey, DRAW_REQ_RATE_CAP, DRAW_REQ_RATE_WINDOW_MS)
   ) {

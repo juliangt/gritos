@@ -50,10 +50,12 @@
  * coordinating leaf as the SPA's `src/lib/panic.ts`, minus the SPA stores.
  */
 
-import { abortAllManualDms } from './manualDmManager'
+// Issue #437 — the lazy feature engines register their abort hooks by name
+// at their own module load (see ./engineAbort): the panic phase stays
+// synchronous without statically pulling the engines onto the base bundle.
+import { runEngineAbort } from './engineAbort'
 import { abortSignalChannel } from './signalChannel'
 import { abortAllRooms, clearTransportIdentity, destroy } from './roomManager'
-import { abortAllFileTransfers } from './fileTransfer'
 import { engineStorage, isEphemeralPersistence } from '../core/storage'
 import { IDENTITY_STORAGE_KEY } from '../crypto/identity'
 import { wipeKeyVault } from '../crypto/keyVault'
@@ -120,10 +122,10 @@ export function abortGritosCoreEngine(): void {
   // Every swarm dies: room meshes (with their calls, boards, stats and
   // per-room maps), the signal swarm, every trackerless manual channel.
   abortAllRooms()
-  abortAllManualDms()
+  runEngineAbort('manualDms')
   abortSignalChannel()
   // §12.4 — every blob URL revoked, every transfer record dropped.
-  abortAllFileTransfers()
+  runEngineAbort('fileTransfers')
   // The destroy-grade residue sweep: listener registries, DM key caches,
   // the session identity + session-ephemeral keypairs, stats/boards/calls,
   // the net-watch listeners. A destroyed engine stays inert until its host
