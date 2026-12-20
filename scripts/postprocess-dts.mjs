@@ -37,16 +37,31 @@ function rewrite(source) {
 }
 
 /**
- * Widget + react entry declarations are SELF-CONTAINED (their public APIs
- * reference only their own types, or the external `@gritos/core`), so the
- * mirrored declaration tree tsc emits for the rest of the program is dead
- * weight in the published package — trimmed here, guarded by an assertion
- * that the entry d.ts really has no relative imports (if a future API
- * change adds one, the trim fails loudly instead of shipping broken
- * declarations). The core package keeps its full mirrored tree: its
- * entries DO reference it (`./client.js`, `./types.js`, ...).
+ * Widget + react entry declarations must not reference the mirrored
+ * tree OUTSIDE their own package folder, so the dead weight tsc emits for
+ * the rest of the program is trimmed here, guarded by an assertion per
+ * package (if a future API change breaks the rule, the trim fails loudly
+ * instead of shipping broken declarations):
+ *
+ * - widget: the entry is fully SELF-CONTAINED (no relative imports at
+ *   all — the #437 rule, unchanged);
+ * - react (#439): the entry re-exports its OWN sibling declarations
+ *   (`./hooks`, `./chat` — the subpath entries' types ride the same
+ *   folder), so RELATIVE IMPORTS THAT STAY INSIDE `dist/react/` are fine;
+ *   an escaping `../` would reference the mirrored tree about to be
+ *   trimmed and fails the build.
+ *
+ * The core package keeps its full mirrored tree: its entries DO reference
+ * it (`./client.js`, `./types.js`, ...).
  */
 const ENTRY_DTS = { widget: 'widget/index.d.ts', react: 'react/index.d.ts' }
+
+/** The failing pattern per package: widget forbids any relative import,
+ * react only imports that escape the react folder (dist/react/). */
+const RELATIVE_GUARD = {
+  widget: /from\s*['"]\.\.?\/|import\s*\(\s*['"]\.\.?\//,
+  react: /from\s*['"]\.\.\/|import\s*\(\s*['"]\.\.\//,
+}
 
 let rewritten = 0
 for (const name of targets) {
@@ -63,9 +78,9 @@ function trim(name, dist) {
   const entryPath = join(dist, entry)
   if (!existsSync(entryPath)) throw new Error(`packages/${name}/dist/${entry} is missing`)
   const source = readFileSync(entryPath, 'utf8')
-  if (/from\s*['"]\.\.?\/|import\s*\(\s*['"]\.\.?\//.test(source)) {
+  if (RELATIVE_GUARD[name].test(source)) {
     throw new Error(
-      `packages/${name} entry declarations gained a relative import — update the trim in scripts/postprocess-dts.mjs`,
+      `packages/${name} entry declarations gained a relative import outside their own folder — update the trim in scripts/postprocess-dts.mjs`,
     )
   }
   const dead = join(dist, 'lib')
