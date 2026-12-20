@@ -132,36 +132,28 @@ async function joinWithPeerA(
   manager.configureAppDataRateLimit(manager.APP_DATA_RATE_CAP_MAX)
   const sealedOptions =
     options !== undefined && typeof options === 'object' && 'mode' in options ? options : undefined
-  const probeFrame = (n: number): Promise<Uint8Array> | Uint8Array => {
+  // The room key is derived ONCE — per-probe derivation (PBKDF2 + seal)
+  // is far too slow to converge under full-suite parallel load (issue #459).
+  const sealingKey =
+    sealedOptions?.mode === 'private' && 'password' in sealedOptions
+      ? await deriveRoomKey(sealedOptions.password, name)
+      : sealedOptions?.mode === 'sealed' && 'passphrase' in sealedOptions
+        ? await deriveSealedRoomKey(sealedOptions.passphrase, name)
+        : null
+  const probeFrame = async (n: number): Promise<Uint8Array> => {
     const raw = buildAppDataFrame('res', `probe-${n}`) as Uint8Array
-    if (sealedOptions?.mode === 'private' && 'password' in sealedOptions) {
-      return deriveRoomKey(sealedOptions.password, name).then((key) =>
-        sealChunk(key, raw),
-      ) as Promise<Uint8Array>
-    }
-    if (sealedOptions?.mode === 'sealed' && 'passphrase' in sealedOptions) {
-      return deriveSealedRoomKey(sealedOptions.passphrase, name).then((key) =>
-        sealChunk(key, raw),
-      ) as Promise<Uint8Array>
-    }
-    return raw
+    return sealingKey === null ? raw : ((await sealChunk(sealingKey, raw)) as Uint8Array)
   }
   const fps: (string | null)[] = []
   const off = manager.onAppData((_roomId, _peerId, fingerprint) => void fps.push(fingerprint))
   let probe = 0
   try {
-    await until(
-      () => {
-        const frame = probeFrame(probe++)
-        const send = (sealed: Uint8Array): void => {
-          room.receive('app-data', sealed, A.id)
-        }
-        if (frame instanceof Promise) void frame.then(send)
-        else send(frame)
-        return fps.at(-1) === A.fingerprint
-      },
-      `keys announce resolved for ${A.id}`,
-    )
+    await until(() => {
+      void probeFrame(probe++).then((sealed) => {
+        room.receive('app-data', sealed, A.id)
+      })
+      return fps.at(-1) === A.fingerprint
+    }, `keys announce resolved for ${A.id}`)
   } finally {
     off()
   }
@@ -385,7 +377,10 @@ describe('onData', () => {
 // ---------------------------------------------------------------------------
 
 describe('app-data encryption (client surface)', () => {
-  it('a private room seals client sends with the room key and opens peer frames', async () => {
+  // The keyed joins probe the keys announce (bounded 3.5 s) and then poll
+  // their arrivals — the explicit timeouts give that worst case headroom
+  // over vitest's 5 s default (issue #459).
+  it('a private room seals client sends with the room key and opens peer frames', { timeout: 15_000 }, async () => {
     const { roomId, room } = await joinWithPeerA({ mode: 'private', password: 'clave' }, 'cueva')
     const extended = withData(client)
     const events: ClientAppDataEvent[] = []
@@ -416,7 +411,7 @@ describe('app-data encryption (client surface)', () => {
     expect(events).toHaveLength(1)
   })
 
-  it('a sealed room seals with the passphrase key; a wrong-key frame delivers nothing', async () => {
+  it('a sealed room seals with the passphrase key; a wrong-key frame delivers nothing', { timeout: 15_000 }, async () => {
     const { roomId, room } = await joinWithPeerA(
       { mode: 'sealed', passphrase: 'frase' },
       'sellada',
