@@ -138,8 +138,8 @@ const PINNED_ACTIONS: Record<string, { sha: string; version: string }> = {
   'actions/setup-node': { sha: '8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', version: 'v7.2.0' },
   'actions/upload-artifact': { sha: 'cf430e030ddbb5b0abf93d22962f4752f3646cd9', version: 'v7.0.2' },
   'actions/upload-pages-artifact': {
-    sha: 'fc324d3547104276b827a68afc52ff2a11cc49c9',
-    version: 'v5.0.0',
+    sha: '184611a949513b20f61dfa428290541c8711cfdf',
+    version: 'v5.0.1',
   },
 }
 
