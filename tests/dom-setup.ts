@@ -1,5 +1,12 @@
-// jsdom does not implement window.matchMedia; provide a minimal stub so the
-// theme hook can subscribe to prefers-color-scheme in DOM tests.
+// jsdom (31.0.x) does not implement window.matchMedia; provide a minimal
+// stub so the theme hook can subscribe to prefers-color-scheme in DOM tests.
+// jsdom 31.3's real MediaQueryList keeps every method on the prototype and
+// exposes no own enumerable properties, so the per-test viewport fakes that
+// spread `matchMedia(query)` (drawer, responsive, a11y, …) would capture
+// none of them and the media-query hooks would lose addEventListener.
+// Install the stub unconditionally — plain own properties, the exact shape
+// the DOM suites and their spreads have assumed all along — never jsdom's
+// partial implementation.
 import { configure } from '@testing-library/react'
 // Issue #119 — pin the resolved locale to English for every DOM suite: the
 // i18n runtime resolves its boot locale from the persisted `language`
@@ -11,7 +18,7 @@ import { setLocale } from '../src/i18n/index'
 
 setLocale('en')
 
-if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+if (typeof window !== 'undefined') {
   window.matchMedia = (query: string): MediaQueryList => ({
     matches: false,
     media: query,
