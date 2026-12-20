@@ -178,7 +178,7 @@ jobs:
       # never re-upload — a second upload breaks the lookup with two
       # artifacts. Temporary until deploy-pages#455 ships in a release.
       - id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5 (temporary bridge — actions/deploy-pages#451)
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v4.0.5 (temporary bridge — actions/deploy-pages#451)
         continue-on-error: true
 
       - name: Wait 5s — deploy-pages artifact race, attempt 2
@@ -186,7 +186,7 @@ jobs:
         run: sleep 5
       - id: deployment_retry_1
         if: steps.deployment.outcome == 'failure'
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5 (temporary bridge — actions/deploy-pages#451)
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v4.0.5 (temporary bridge — actions/deploy-pages#451)
         continue-on-error: true
 
       - name: Wait 20s — attempt 3
@@ -194,7 +194,7 @@ jobs:
         run: sleep 20
       - id: deployment_retry_2
         if: steps.deployment_retry_1.outcome == 'failure'
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5 (temporary bridge — actions/deploy-pages#451)
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v4.0.5 (temporary bridge — actions/deploy-pages#451)
         continue-on-error: true
 
       - name: Wait 60s — attempt 4
@@ -202,7 +202,7 @@ jobs:
         run: sleep 60
       - id: deployment_retry_3
         if: steps.deployment_retry_2.outcome == 'failure'
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5 (temporary bridge — actions/deploy-pages#451)
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v4.0.5 (temporary bridge — actions/deploy-pages#451)
 
       - name: Fail if every deploy attempt lost the artifact race
         if: steps.deployment.outcome != 'success' && steps.deployment_retry_1.outcome != 'success' && steps.deployment_retry_2.outcome != 'success' && steps.deployment_retry_3.outcome != 'success'
