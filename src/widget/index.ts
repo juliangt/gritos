@@ -289,9 +289,9 @@ interface ReplyContext {
  * - `room-from` — `hash` | `path`: resolve the room from the URL (the
  *   `hash` flavor re-resolves on `hashchange`). Live rejoin.
  *
- * Imperative API: `.join()`, `.leave()`, `.panic()`, `.destroy()`; the
- * `secret` property for programmatic private/sealed joins. Events: see
- * `GRITOS_CHAT_EVENTS`.
+ * Imperative API: `.join()`, `.leave()`, `.send()` (the programmatic send
+ * path, issue #440), `.panic()`, `.destroy()`; the `secret` property for
+ * programmatic private/sealed joins. Events: see `GRITOS_CHAT_EVENTS`.
  */
 export class GritosChatElement extends HTMLElementBase {
   /** The attributes the element observes. */
@@ -1492,7 +1492,36 @@ export class GritosChatElement extends HTMLElementBase {
     }
     this.composerInput.value = ''
     this.setReply(null)
-    if (sent === null) return
+    this.renderOwnEcho(sent, text, roomId)
+  }
+
+  /**
+   * Sends `text` to the joined room programmatically — the sanctioned
+   * programmatic path (issue #440) behind the sandboxed-iframe bridge:
+   * identical validation and rendering to the composer's send, without
+   * composer-UI side effects (the pending reply context is NOT attached —
+   * replies stay a composer affordance; the TTL picker's current choice
+   * still applies, exactly as the composer would send it). A blank text or
+   * an unjoined element is a silent no-op (the composer's own contract);
+   * engine rejections surface through `gritos:error`.
+   */
+  send(text: string): void {
+    if (this.client === null || this.roomHandleRoomId === null) return
+    const trimmed = text.trim()
+    if (trimmed === '') return
+    const sent = this.client.sendMessage(this.roomHandleRoomId, trimmed, {
+      ...(this.ttlChoice > 0 ? { ttl: this.ttlChoice } : {}),
+    })
+    this.renderOwnEcho(sent, trimmed, this.roomHandleRoomId)
+  }
+
+  /** Renders the outgoing echo row + event for a send that returned a receipt. */
+  private renderOwnEcho(
+    sent: { readonly id: string; readonly roomId: string; readonly ts: number } | null,
+    text: string,
+    roomId: string,
+  ): void {
+    if (sent === null || this.client === null) return
     const echo = this.client.getRoom(roomId)?.messages.find((message) => message.id === sent.id)
     const message: Message = echo ?? {
       id: sent.id,
