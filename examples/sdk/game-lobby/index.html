@@ -1,0 +1,135 @@
+<!doctype html>
+<!--
+  Recipe 5 — "Indie multiplayer match lobby" (Web Game).
+  Issue #441. Match-ID room: lobby chat + the ephemeral custom data
+  channel (sendData/onData) for game-state frames — headless core,
+  no framework, no build tools.
+
+  Run it TODAY from this repo:
+    npm run build:sdk                 (once — builds packages/core/dist)
+    python3 -m http.server 8080       (repo root)
+    open http://localhost:8080/examples/sdk/game-lobby/#match-7f3a
+  ES modules require http:// — use any static server (not file://).
+  Open two tabs with the SAME hash to simulate two players.
+
+  After npm publish the imports swap for the package specifiers
+  (`@gritos/core`, `@gritos/core/data`) — see docs/sdk-security.md §4.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Match lobby — Gritos game recipe</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #0c0a09;
+        color: #e7e5e4;
+      }
+      header {
+        padding: 16px 24px;
+        border-bottom: 1px solid #292524;
+        display: flex;
+        gap: 16px;
+        align-items: baseline;
+      }
+      header h1 { font-size: 18px; margin: 0; }
+      #status { font-size: 13px; color: #a8a29e; }
+      .layout {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        max-width: 1080px;
+        margin: 24px auto 48px;
+        padding: 0 16px;
+      }
+      @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+      section.card {
+        background: #1c1917;
+        border: 1px solid #292524;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      section.card h2 {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #a8a29e;
+        margin: 0;
+        padding: 10px 14px;
+        border-bottom: 1px solid #292524;
+      }
+      #feed {
+        height: 220px;
+        overflow-y: auto;
+        padding: 10px 14px;
+        margin: 0;
+        list-style: none;
+        font-size: 14px;
+      }
+      #feed li { padding: 3px 0; }
+      #feed li.own { text-align: right; color: #fbbf24; }
+      #feed li .nick { color: #78716c; margin-right: 6px; }
+      .composer { display: flex; border-top: 1px solid #292524; }
+      .composer input {
+        flex: 1; border: 0; padding: 10px 12px;
+        font-size: 14px; outline: none; background: #1c1917; color: #e7e5e4;
+      }
+      .composer button {
+        border: 0; background: #b45309; color: #fff7ed;
+        padding: 0 18px; font-size: 14px; cursor: pointer;
+      }
+      .players { padding: 10px 14px; font-size: 14px; }
+      .players li { list-style: none; padding: 3px 0; }
+      #ready-btn {
+        margin: 0 14px 12px; padding: 8px 18px; font-size: 14px;
+        background: #166534; color: #ecfdf5; border: 0; border-radius: 8px;
+        cursor: pointer;
+      }
+      #ready-btn.ready { background: #7f1d1d; color: #fef2f2; }
+      #whisper-btn {
+        margin: 0 0 12px 10px; padding: 8px 14px; font-size: 13px;
+        background: #292524; color: #d6d3d1; border: 1px solid #44403c;
+        border-radius: 8px; cursor: pointer;
+      }
+      #frames { padding: 6px 14px 14px; font-size: 13px; color: #a8a29e; min-height: 40px; }
+      .muted { color: #78716c; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Lobby: <span id="room-name">…</span></h1>
+      <span id="status">connecting…</span>
+    </header>
+
+    <div class="layout">
+      <!-- Lobby chat: the room's message feed over the typed event stream. -->
+      <section class="card">
+        <h2>Lobby chat</h2>
+        <ul id="feed" aria-live="polite"></ul>
+        <form class="composer" id="composer">
+          <input id="draft" type="text" autocomplete="off"
+                 placeholder="Say hi to the lobby…" aria-label="Lobby chat" />
+          <button type="submit">Send</button>
+        </form>
+      </section>
+
+      <!--
+        Custom data channel: the @gritos/core/data capability. Lobby flags
+        and directed frames ride the room's EXISTING WebRTC data channels —
+        no echo, no receipts, no history, best-effort by contract
+        (docs/sdk.md §4.5).
+      -->
+      <section class="card">
+        <h2>Match state (app-data channel)</h2>
+        <ul class="players" id="players"></ul>
+        <button id="ready-btn" type="button">I'm ready</button>
+        <button id="whisper-btn" type="button">Whisper to first peer</button>
+        <div id="frames">last frames appear here…</div>
+      </section>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
