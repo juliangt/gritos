@@ -12,7 +12,7 @@ python3 -m http.server 8080     # from the repo root
 # open http://localhost:8080/examples/sdk/anonymous-dropbox/
 ```
 
-A classic `<script>` tag (no modules) also works from `file://`. After npm publish, swap the script URL for a version-pinned CDN copy with SRI (`docs/sdk-security.md §4`).
+A classic `<script>` tag (no modules) also works from `file://`. From the 1.4.0 release on, swap the script URL for the version-pinned GitHub Pages copy with SRI: `https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js` (`docs/sdk-security.md §4`).
 
 ## The integration, attribute by attribute
 

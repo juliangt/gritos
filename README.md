@@ -51,7 +51,7 @@ The same engine ships as an **embeddable SDK**: add real-time, zero-backend chat
 **Five lines in a static page** (`@gritos/widget`):
 
 ```html
-<script src="https://cdn.example.com/gritos-widget/1.0.0/widget.iife.js"
+<script src="https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js"
         integrity="sha384-…" crossorigin="anonymous"></script>
 
 <gritos-chat app-id="my-site" room="class-101"></gritos-chat>
@@ -70,7 +70,7 @@ client.sendMessage(room.roomId, 'hello from the SDK')
 
 Six copy-paste recipes for the target scenarios — a classroom discussion, a document-annotated devtools room, an anonymous whistleblowing drop, a "talk to someone now" support line, a game lobby with a custom ephemeral data channel, and a Web3 P2P trade chat — live in **[`examples/sdk/`](examples/sdk/)**, next to a runnable widget demo at [`examples/gritos-chat.html`](examples/gritos-chat.html). Embedding security (CSP, SRI pinning, iframe sandbox, and the honest WebRTC/Tor/relay threat model for embedders): **[docs/sdk-security.md](docs/sdk-security.md)**.
 
-> The packages are not published to npm yet: `npm run build:sdk` builds them from this repo (`packages/*/dist`), and the SDK guide documents both the in-repo and the post-publish import paths.
+> The embed URL above is the version-pinned GitHub Pages path the **1.4.0 release** deploys (`https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js`). Until that release ships, build the packages from this repo — `npm run build:sdk` → `packages/*/dist` — and point the `<script>` at the local file; the SDK guide documents both paths.
 
 Quickstart, package reference and the full TypeScript API: **[docs/sdk.md](docs/sdk.md)**.
 
