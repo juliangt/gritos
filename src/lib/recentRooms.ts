@@ -2,9 +2,18 @@
  * Recent-rooms persistence — spec §8.2 key `gritos:rooms`
  * (`{recent: string[]}`, names only, never content) and RF-02 semantics:
  * most-recent-first, capped, only kept while `rememberRooms` is active.
+ *
+ * Issue #433 — the record's home is the engine's resolved persistence
+ * adapter (`src/lib/core/storage`): the SPA's `'localStorage'` mode keeps
+ * the §8.2 behavior byte-identical (including the #31 purge discipline:
+ * `removeRecentRoom` never creates the key when absent), and the zero-trace
+ * `'none'` mode keeps the list strictly in JS memory — per-session recents
+ * that a reload/destroy/panic forgets, with zero browser storage writes.
+ * The null-safety the `typeof localStorage === 'undefined'` guards used to
+ * provide lives in the adapters now.
  */
 
-import type { AppState } from '../stores/useAppStore'
+import { engineStorage } from './core/storage'
 
 export const ROOMS_STORAGE_KEY = 'gritos:rooms'
 
@@ -34,15 +43,13 @@ export function dropRecentRoom(list: string[], name: string): string[] {
  * creates the key. Null-safe and corruption-safe like the rest of the API.
  */
 export function removeRecentRoom(name: string): void {
-  if (typeof localStorage === 'undefined') return
-  if (localStorage.getItem(ROOMS_STORAGE_KEY) === null) return
+  if (engineStorage().getItem(ROOMS_STORAGE_KEY) === null) return
   saveRecentRooms(dropRecentRoom(loadRecentRooms(), name))
 }
 
-/** Reads `{recent}` from localStorage; null-safe and corruption-safe. */
-export function loadRecentRooms(): AppState['recentRooms'] {
-  if (typeof localStorage === 'undefined') return []
-  const raw = localStorage.getItem(ROOMS_STORAGE_KEY)
+/** Reads `{recent}` from the resolved persistence adapter; corruption-safe. */
+export function loadRecentRooms(): string[] {
+  const raw = engineStorage().getItem(ROOMS_STORAGE_KEY)
   if (raw === null) return []
   try {
     const parsed = JSON.parse(raw) as { recent?: unknown } | null
@@ -55,11 +62,10 @@ export function loadRecentRooms(): AppState['recentRooms'] {
   }
 }
 
-/** Writes `{recent}` under `gritos:rooms`; null-safe (tests, privacy modes). */
+/** Writes `{recent}` under the adapter; write failures are non-fatal. */
 export function saveRecentRooms(recent: string[]): void {
-  if (typeof localStorage === 'undefined') return
   try {
-    localStorage.setItem(ROOMS_STORAGE_KEY, JSON.stringify({ recent }))
+    engineStorage().setItem(ROOMS_STORAGE_KEY, JSON.stringify({ recent }))
   } catch {
     // Quota/privacy-mode failures are non-fatal: recents are cosmetic.
   }

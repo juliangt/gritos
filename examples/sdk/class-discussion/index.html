@@ -1,0 +1,95 @@
+<!doctype html>
+<!--
+  Recipe 1 — "Class discussion" embed (Static site / Education).
+  Issue #441. Plain HTML, zero build tools, zero persistence.
+
+  Run it TODAY from this repo:
+    npm run build:sdk                 (once — builds packages/widget/dist)
+    python3 -m http.server 8080       (repo root)
+    open http://localhost:8080/examples/sdk/class-discussion/
+  A classic <script> tag (no modules) also works straight from file://.
+
+  From the 1.4.0 release on, swap the script src for the version-pinned
+  GitHub Pages copy + SRI — see docs/sdk-security.md §4 for the contract:
+
+    <script src="https://juliangt.github.io/gritos/sdk/1.4.0/widget.iife.js"
+            integrity="sha384-<hash from widget.sri>"
+            crossorigin="anonymous"></script>
+-->
+<html lang="en">
+  <head>
+    <script src="../config.js"></script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Class discussion — Gritos embed</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 32px 16px;
+      }
+      h1 { font-size: 24px; }
+      p.lesson { line-height: 1.6; }
+      /* Theming pierces the Shadow DOM through the documented custom
+       * properties (docs/sdk.md §5) — everything else stays isolated. */
+      .discussion {
+        --gritos-accent: #1d4ed8;
+        --gritos-radius: 8px;
+        --gritos-height: 420px;
+        margin-top: 24px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Week 4: ecosystems — open discussion</h1>
+      <p class="lesson">
+        Ask your questions below. The room is live and shared with the whole
+        class: every message is visible to everyone in it, and nothing is
+        stored — not on the page, not on a server, not on the students'
+        devices. Closing the tab ends the session completely.
+      </p>
+
+      <!--
+        The whole integration. Attribute notes (docs/sdk.md §5.1):
+        - app-id namespaces the swarm — set YOUR own so your rooms can never
+          discover another embedder's rooms.
+        - persistence defaults to "none" (the zero-trace mode): zero
+          localStorage / sessionStorage / IndexedDB writes for the whole
+          lifecycle — it is spelled out here for reviewers, not because it
+          must be.
+        - nickname is NOT preset: every student gets a fresh ephemeral
+          identity per session (no accounts, no names collected).
+        - features: the composer affordances; "panic" adds the header
+          quick-exit button that wipes the session immediately.
+        - theme="auto" follows the visitor's prefers-color-scheme.
+      -->
+      <gritos-chat
+        class="discussion"
+        app-id="school-demo"
+        room="class-101"
+        persistence="none"
+        features="typing,reactions,replies,ttl,panic"
+        theme="auto"
+      ></gritos-chat>
+  <script>
+    // examples/sdk/config.js preload — point app-id at the configured
+    // appId BEFORE the widget script upgrades the element (the initial
+    // attribute read), so the whole swarm namespace follows one setting.
+    document.currentScript.previousElementSibling?.setAttribute(
+      'app-id',
+      globalThis['GRITOS_SDK_APP_ID'],
+    )
+  </script>
+    </main>
+
+    <!-- Auto-registers <gritos-chat>; no JS API is needed for this embed. -->
+    <script src="../../../packages/widget/dist/widget.iife.js" defer></script>
+  </body>
+</html>

@@ -1,0 +1,40 @@
+{
+  "name": "@gritos/react",
+  "version": "0.1.0",
+  "description": "React bindings for the Gritos P2P SDK: StrictMode-safe GritosProvider, core hooks (room, messages, presence, identity), the optional @gritos/react/data and @gritos/react/dm companions, and a prototype <GritosChat> component.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/react.js",
+  "exports": {
+    ".": {
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react.js",
+      "default": "./dist/react.js"
+    },
+    "./data": {
+      "types": "./dist/react/data.d.ts",
+      "import": "./dist/data.js",
+      "default": "./dist/data.js"
+    },
+    "./dm": {
+      "types": "./dist/react/dm.d.ts",
+      "import": "./dist/dm.js",
+      "default": "./dist/dm.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "dependencies": {
+    "@gritos/core": "0.1.0"
+  },
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json"
+  }
+}

@@ -87,6 +87,56 @@ export const MAX_HISTORY_BATCH = 20
  */
 export const MAX_HISTORY_BATCH_BYTES = 48 * 1024
 
+// ---------------------------------------------------------------------------
+// Issue #436 — the ephemeral app-data channel (namespaced custom payloads
+// riding the room's WebRTC data channels with zero chat side effects)
+// ---------------------------------------------------------------------------
+
+/**
+ * Issue #436 — inclusive cap of an app-data `topic`, in characters. A topic
+ * is a namespaced identifier (`game.ready`, `cursor`, `poll:1`): bounded and
+ * restricted to a safe character set (see APP_DATA_TOPIC_PATTERN) so it can
+ * never become a free-form string channel and always reads the same on both
+ * ends. The charset is pure ASCII, so the UTF-8 byte length always equals
+ * the character length and the frame's binary topic-length field cannot
+ * diverge from this cap.
+ */
+export const APP_DATA_TOPIC_MAX_LENGTH = 64
+
+/**
+ * Issue #436 — the ONLY characters an app-data topic may carry: ASCII
+ * alphanumerics plus `.` `_` `:` `-` `~`, first character an alphanumeric.
+ * No `/` (path-like tricks), no `@` (Trystero's internal-action prefix
+ * class), no whitespace or control characters, no non-ASCII — a topic is an
+ * identifier, never content. Validated whole: one forbidden character
+ * invalidates the topic (there is no sanitized form — a silently rewritten
+ * topic would route payloads somewhere the sender did not address).
+ */
+export const APP_DATA_TOPIC_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:~-]*$/
+
+/**
+ * Issue #436 — the frame format version of the `app-data` wire action. The
+ * frame is a short binary header followed by the payload bytes (see
+ * `buildAppDataFrame`); a receiver drops any frame whose version differs,
+ * whole and silently (§7.3), so a future layout change cannot be misparsed.
+ */
+export const APP_DATA_FRAME_VERSION = 1
+
+/**
+ * Issue #436 — the cap on an app-data USER payload (the bytes the sender
+ * hands over, before framing and before sealing), in UTF-8 bytes. The
+ * headroom discipline of MAX_HISTORY_BATCH_BYTES, applied to the same
+ * transport maximum: the wire frame adds at most ~4 B of header + 64 B of
+ * topic (≤ 68 B, both protocol-capped) and the room-key seal adds exactly
+ * CHUNK_SEAL_OVERHEAD_BYTES (28 B), so an at-cap frame stays ≤ ~48.1 KiB —
+ * 25% under MAX_PAYLOAD_BYTES (64 KiB) — and can never trip a receiver's
+ * `isOversized` transport discard. Oversized payloads are rejected before
+ * any wire work: dropped safely, surfaced as a structured send rejection
+ * (never truncated — a silently clipped payload would lie about what
+ * peers received).
+ */
+export const MAX_APP_DATA_PAYLOAD_BYTES = 48 * 1024
+
 /**
  * Issue #96 — inclusive bounds of the optional per-message `ttl`, in whole
  * seconds. Below 30 s the message would effectively self-destruct on mesh
@@ -395,6 +445,67 @@ export type ReactPayload = {
   on: boolean
   /** Recipient peerId — only for directed (DM) reactions; absent = broadcast. */
   to?: string
+}
+
+/**
+ * Issue #436 — the reserved action-name list the app-data channel pins its
+ * topics against: every wire action this build registers in
+ * `createConnection` (chat, DMs, presence/keys, typing, topic, receipts,
+ * reactions, history gossip, file transfer, board, calls, latency probes)
+ * plus the app-data channel's OWN wire action (`app-data`), so a topic can
+ * never name the channel that carries it. The list exists so a topic can
+ * never be mistaken for a protocol action name: the app-data envelope rides
+ * ONE fixed action and topics live INSIDE its frame, so a transport-level
+ * collision is impossible by construction — this guard is the second,
+ * name-level lock (an integrator keying local handlers by topic can never
+ * shadow a protocol verb, and a future refactor that ever keyed anything by
+ * `topic === action` cannot be fooled). Tests pin this list against the
+ * action registry the fake Trystero room actually records, so the list
+ * cannot drift from `createConnection`.
+ *
+ * Trystero's own internal actions are `@`-prefixed (room.mjs) — outside the
+ * app-data topic charset by construction, never listed here.
+ */
+export const RESERVED_PROTOCOL_ACTIONS = [
+  'presence',
+  'keys',
+  'ephkeys',
+  'chat',
+  'dm',
+  'typing',
+  'topic',
+  'receipt',
+  'react',
+  'hist-req',
+  'hist',
+  'file-meta',
+  'file-chunk',
+  'file-ack',
+  'file-end',
+  'file-abort',
+  'draw',
+  'draw-req',
+  'draw-log',
+  'draw-undo',
+  'draw-clear',
+  'call-invite',
+  'call-accept',
+  'call-decline',
+  'call-cancel',
+  'call-hangup',
+  'call-q',
+  'ping',
+  'pong',
+  'app-data',
+] as const
+
+/**
+ * Issue #436 — true when `topic` names a reserved protocol action (or the
+ * app-data wire action itself): such a topic is rejected at BOTH the send
+ * boundary and the receive parser, whole and silently (§7.3).
+ */
+export function isReservedAppDataTopic(topic: string): boolean {
+  return (RESERVED_PROTOCOL_ACTIONS as readonly string[]).includes(topic)
 }
 
 /**
@@ -1060,4 +1171,119 @@ export function chunkHistBatches(envelopes: Envelope[]): Envelope[][] {
   }
   if (current.length > 0) batches.push(current)
   return batches
+}
+
+// ---------------------------------------------------------------------------
+// Issue #436 — the app-data channel's pure half: topic validation and the
+// binary frame codec. No DOM, no React, no store imports — the engine and
+// the client capability both build on these, and neither may drift.
+// ---------------------------------------------------------------------------
+
+/** The decoded payload of an app-data frame: raw bytes, or the parsed JSON value. */
+export type AppDataPayload = Uint8Array | string | number | boolean | null | AppDataPayload[] | { [key: string]: AppDataPayload }
+
+/**
+ * Issue #436 — validates one app-data topic (§7.3 gate): a string within
+ * APP_DATA_TOPIC_MAX_LENGTH that matches APP_DATA_TOPIC_PATTERN exactly (a
+ * namespaced ASCII identifier — NO trimming: a topic is an identifier, and
+ * a silently rewritten one would route payloads somewhere the sender did
+ * not address) and does not collide with a reserved protocol action name
+ * (`isReservedAppDataTopic`). Returns the topic verbatim, or null when any
+ * check fails — the WHOLE message is then dropped, never repaired.
+ */
+export function validateAppDataTopic(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  if (raw.length === 0 || raw.length > APP_DATA_TOPIC_MAX_LENGTH) return null
+  if (!APP_DATA_TOPIC_PATTERN.test(raw)) return null
+  if (isReservedAppDataTopic(raw)) return null
+  return raw
+}
+
+/**
+ * Issue #436 — builds the binary frame of one `app-data` message. Layout
+ * (all offsets fixed, big-endian):
+ *
+ * ```text
+ * byte 0      frame version (APP_DATA_FRAME_VERSION)
+ * byte 1      flags — bit 0: payload kind (0 = JSON, 1 = binary)
+ * bytes 2–3   topic byte length, uint16 BE
+ * bytes 4..L  topic UTF-8 bytes (ASCII by the charset, so L == chars)
+ * bytes L..   payload — UTF-8 JSON text (kind 0) or raw bytes (kind 1)
+ * ```
+ *
+ * `payload` may be a `Uint8Array` (binary kind, copied verbatim) or any
+ * JSON-encodable value (JSON kind, stringified). Returns null — nothing to
+ * send — when the topic fails `validateAppDataTopic`, the payload cannot be
+ * encoded (a non-JSON-encodable value such as a function, or a sparse
+ * non-serializable object), or the payload exceeds
+ * MAX_APP_DATA_PAYLOAD_BYTES (dropped whole, never truncated). Pure: no
+ * crypto, no transport — the engine seals the returned bytes when the room
+ * is keyed.
+ */
+export function buildAppDataFrame(topic: unknown, payload: unknown): Uint8Array | null {
+  const validTopic = validateAppDataTopic(topic)
+  if (validTopic === null) return null
+  const encoder = new TextEncoder()
+  const topicBytes = encoder.encode(validTopic)
+  const isBinary = payload instanceof Uint8Array
+  let payloadBytes: Uint8Array
+  let flags: number
+  if (isBinary) {
+    payloadBytes = payload
+    flags = 1
+  } else {
+    // JSON kind: the value must stringify to a defined result — a function,
+    // a symbol or an `undefined` returns `undefined` and is rejected (an
+    // honest caller never sends one, so the drop is the §7.3 silence).
+    let json: string
+    try {
+      const encoded = JSON.stringify(payload)
+      if (encoded === undefined) return null
+      json = encoded
+    } catch {
+      return null
+    }
+    payloadBytes = encoder.encode(json)
+    flags = 0
+  }
+  if (payloadBytes.byteLength > MAX_APP_DATA_PAYLOAD_BYTES) return null
+  const frame = new Uint8Array(4 + topicBytes.byteLength + payloadBytes.byteLength)
+  frame[0] = APP_DATA_FRAME_VERSION
+  frame[1] = flags
+  frame[2] = (topicBytes.byteLength >> 8) & 0xff
+  frame[3] = topicBytes.byteLength & 0xff
+  frame.set(topicBytes, 4)
+  frame.set(payloadBytes, 4 + topicBytes.byteLength)
+  return frame
+}
+
+/**
+ * Issue #436 — parses one received `app-data` frame (the exact inverse of
+ * `buildAppDataFrame`). Returns `{ topic, payload }` — the validated topic
+ * and the decoded payload (a `Uint8Array` for the binary kind, the parsed
+ * JSON value for the JSON kind) — or null when ANYTHING fails: a non-binary
+ * input, a foreign frame version, a truncated header, a topic length that
+ * overruns the frame, a topic that fails `validateAppDataTopic` (charset,
+ * length, reserved collision), a payload kind byte outside {0, 1}, or
+ * unparseable JSON. Null means drop whole, silently (§7.3) — a frame is
+ * never partially honored.
+ */
+export function parseAppDataFrame(bytes: unknown): { topic: string; payload: AppDataPayload } | null {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return null
+  if (bytes[0] !== APP_DATA_FRAME_VERSION) return null
+  const flags = bytes[1]
+  if (flags !== 0 && flags !== 1) return null
+  const topicLength = (bytes[2] << 8) | bytes[3]
+  if (topicLength === 0 || 4 + topicLength > bytes.byteLength) return null
+  const topicBytes = bytes.slice(4, 4 + topicLength)
+  const decoder = new TextDecoder()
+  const topic = decoder.decode(topicBytes)
+  if (validateAppDataTopic(topic) !== topic) return null
+  const payloadBytes = bytes.slice(4 + topicLength)
+  if (flags === 1) return { topic, payload: payloadBytes }
+  try {
+    return { topic, payload: JSON.parse(decoder.decode(payloadBytes)) as AppDataPayload }
+  } catch {
+    return null
+  }
 }

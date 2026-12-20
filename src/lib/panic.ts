@@ -1,12 +1,3 @@
-import { abortAllRooms, clearTransportIdentity, resetSessionIdentity } from './p2p/roomManager'
-import { abortAllManualDms } from './p2p/manualDmManager'
-import { abortSignalChannel } from './p2p/signalChannel'
-import { abortAllFileTransfers } from './p2p/fileTransfer'
-import { clearDmKeyCache } from './crypto/dm'
-import { IDENTITY_STORAGE_KEY } from './crypto/identity'
-import { wipeKeyVault } from './crypto/keyVault'
-import { ROOMS_STORAGE_KEY } from './recentRooms'
-import { TOFU_STORAGE_KEY } from './tofu'
 import { INITIAL_APP_STATE, useAppStore } from '../stores/useAppStore'
 import {
   DEFAULT_SETTINGS,
@@ -14,6 +5,10 @@ import {
   useSettingsStore,
 } from '../stores/useSettingsStore'
 import { DEFAULT_UI, UI_STORAGE_KEY, useUiStore } from '../stores/useUiStore'
+import { IDENTITY_STORAGE_KEY } from './crypto/identity'
+import { ROOMS_STORAGE_KEY } from './recentRooms'
+import { TOFU_STORAGE_KEY } from './tofu'
+import { abortGritosCoreEngine, panicGritosCore } from './p2p/panicCore'
 
 /**
  * Panic button — spec RF-08. One call leaves nothing behind: every WebRTC
@@ -24,19 +19,18 @@ import { DEFAULT_UI, UI_STORAGE_KEY, useUiStore } from '../stores/useUiStore'
  * cleared too (issue #154), in-memory stores return to their initial state
  * and the app reloads into a clean onboarding.
  *
- * Store resets run BEFORE the storage wipe: the persisted stores rewrite
- * their keys on every state change, so clearing last is what leaves the
- * localStorage genuinely empty.
+ * Issue #433 — the engine half of the wipe (every swarm aborted, every
+ * object URL revoked, every engine-held key/cache/registry destroyed, the
+ * engine-owned persistence records wiped through the resolved persistence
+ * adapter, the IndexedDB halves cleared under the hard deadline) is the
+ * engine-level `panicGritosCore` (src/lib/p2p/panicCore.ts); this module
+ * keeps only the SPA's own halves: the store resets, the `gritos:*`
+ * namespace sweep and the reload.
+ *
+ * Store resets run AFTER the engine wipe and BEFORE the localStorage sweep:
+ * the persisted stores rewrite their keys on every state change, so
+ * clearing last is what leaves the localStorage genuinely empty.
  */
-
-/**
- * Issue #154 — the hard deadline the two IndexedDB clears (key vault +
- * transport identity) get before the reload fires: completion is guaranteed
- * IN PRACTICE (both clears are single-record IDB transactions that settle in
- * milliseconds) but can never hang the wipe — a wedged IndexedDB still
- * reloads into a session that re-derives or re-creates everything fresh.
- */
-const DEFAULT_WIPE_DEADLINE_MS = 1500
 
 /** The five documented persistent keys of v1 (spec §8.2, incl. issue #22). */
 export const PANIC_STORAGE_KEYS: readonly string[] = [
@@ -79,7 +73,8 @@ export interface PanicWipeOptions {
   /**
    * Issue #154 — hard deadline (ms) for the two IndexedDB clears before the
    * reload fires. Defaults to 1500; tests pass a small value to exercise the
-   * deadline path without waiting for the real budget.
+   * deadline path without waiting for the real budget. Forwarded to the
+   * engine-level `panicGritosCore` (issue #433).
    */
   wipeDeadlineMs?: number
 }
@@ -91,24 +86,19 @@ export interface PanicWipeOptions {
  * exists. Everything before the deadline race stays synchronous.
  */
 export async function panicWipe(options: PanicWipeOptions = {}): Promise<void> {
-  // 1. Abort every WebRTC connection and drop the session identity.
-  abortAllRooms()
-  // Issue #97 (spec §12.2) — manual engines die in the same stroke: the
-  // wizard flow and every live trackerless channel are ephemeral state.
-  abortAllManualDms()
-  // Issue #105 (spec §12.5) — the signal swarm leaves in the same stroke:
-  // presence, knock budgets, pending acks and the swarm's maps are all
-  // in-memory state that must not survive the wipe (the settings reset
-  // below would also trip the module subscription; this is deterministic).
-  abortSignalChannel()
-  // Issue #103 (spec §12.4) — every blob URL is revoked and the transfer
-  // maps are dropped: nothing about a file survives the wipe.
-  abortAllFileTransfers()
-  resetSessionIdentity()
-  clearDmKeyCache()
+  // 1. The ENGINE half, SYNCHRONOUS phase (issue #433): every swarm aborted
+  //    (rooms, signal, manual DMs), every object URL revoked, the
+  //    destroy-grade sweep of every engine-held key/cache/registry (identity
+  //    + ephemeral keys, DM key caches, stats, boards, calls, the net-watch
+  //    listeners) and the engine-owned persistence records wiped through the
+  //    resolved adapter. The old inline sequence's discipline stands:
+  //    everything before the deadline race stays synchronous.
+  abortGritosCoreEngine()
 
-  // 2. In-memory stores back to their initial state. The persisted stores
-  //    re-write their keys on setState — hence the wipe below comes last.
+  // 2. In-memory stores back to their initial state (the host's half of the
+  //    wipe — message feeds, DM channels, the session profile). The
+  //    persisted stores re-write their keys on setState — hence the
+  //    localStorage sweep below comes last.
   useAppStore.setState({ ...INITIAL_APP_STATE })
   useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS } })
   useUiStore.setState({ sidebarCollapsed: DEFAULT_UI.sidebarCollapsed })
@@ -116,30 +106,18 @@ export async function panicWipe(options: PanicWipeOptions = {}): Promise<void> {
   // 3. localStorage: the documented keys plus any other gritos:* remnant.
   clearGritosStorage()
 
-  // 3b. The IndexedDB wipes (issues #24 and #154): the AES key that wraps
-  //     the private identity JWK, plus the transport signing key Trystero
-  //     may persist for the appId (earlier builds pinned `identity:
-  //     'local'`, which created `trystero_identity_v1`). Awaited — the
-  //     reload below must not race the storage clear — under a SHORT HARD
-  //     deadline: both clears resolve (never reject) and no-op where
-  //     IndexedDB does not exist, but a wedged database must not hang the
-  //     page. When the deadline wins, the reload lands in a session that
-  //     recreates everything fresh; the stale records are then best-effort
-  //     orphans (cleared by the browser's site-data clearing, or by the
-  //     Privacy-tab reset control / the next panic).
-  let deadlineTimer: ReturnType<typeof setTimeout> | null = null
-  try {
-    await Promise.race([
-      Promise.all([wipeKeyVault(), clearTransportIdentity()]),
-      new Promise<void>((resolve) => {
-        deadlineTimer = setTimeout(resolve, options.wipeDeadlineMs ?? DEFAULT_WIPE_DEADLINE_MS)
-      }),
-    ])
-  } finally {
-    if (deadlineTimer !== null) clearTimeout(deadlineTimer)
-  }
+  // 4. The awaited tail (issue #433 seam): the sync phase re-runs
+  //    idempotently, then — persisted modes only — the two IndexedDB clears
+  //    under the hard deadline: the reload below must not race the storage
+  //    clear, but a wedged database must not hang the page. When the
+  //    deadline wins, the reload lands in a session that recreates
+  //    everything fresh; the stale records are then best-effort orphans
+  //    (cleared by the browser's site-data clearing, or by the Privacy-tab
+  //    reset control / the next panic). Ephemeral mode skips IndexedDB
+  //    entirely.
+  await panicGritosCore({ wipeDeadlineMs: options.wipeDeadlineMs })
 
-  // 4. Reload into the clean first-visit onboarding.
+  // 5. Reload into the clean first-visit onboarding.
   if (options.reload !== false) {
     window.location.reload()
   }

@@ -19,11 +19,15 @@ import {
   onSessionIdentityRegenerated,
   TYPING_TTL_MS,
 } from './roomManager'
+import { registerEngineAbort } from './engineAbort'
 import { ensureEphemeralSession, type EphemeralSession } from '../crypto/sessionEphemeral'
 import type { SessionIdentity } from '../crypto/identity'
 import { sanitizeRemoteNick } from '../nickname'
-import { useAppStore } from '../../stores/useAppStore'
-import { useSettingsStore } from '../../stores/useSettingsStore'
+// Issue #431 — the engine ↔ host boundary: host state is read through the
+// facades (live getters over the bound CoreStateAdapter) and every write is
+// a typed CoreEvent through the sink — the store singletons are no longer
+// imported here.
+import { appHost, settingsHost } from '../core/host'
 import { getTofuFingerprint, isTofuVerified, pinMatchesFingerprint, pinTofuFingerprint } from '../tofu'
 
 /**
@@ -128,10 +132,10 @@ const manualBoardAskTimes = new Map<string, number[]>()
 let typingTimer: ReturnType<typeof setInterval> | null = null
 
 function pruneExpiredManualTyping(now: number): void {
-  for (const [key, channel] of Object.entries(useAppStore.getState().manualDms)) {
+  for (const [key, channel] of Object.entries(appHost.manualDms)) {
     const ts = channel.typing[key]
     if (ts === undefined) continue
-    if (now - ts >= TYPING_TTL_MS) useAppStore.getState().setManualDmTyping(key, null)
+    if (now - ts >= TYPING_TTL_MS) appHost.setManualDmTyping(key, null)
   }
 }
 
@@ -139,7 +143,7 @@ function ensureManualTypingSweeper(): void {
   if (typingTimer !== null) return
   typingTimer = setInterval(() => {
     pruneExpiredManualTyping(Date.now())
-    const typingActive = Object.values(useAppStore.getState().manualDms).some(
+    const typingActive = Object.values(appHost.manualDms).some(
       (channel) => Object.keys(channel.typing).length > 0,
     )
     if (!typingActive && typingTimer !== null) {
@@ -175,7 +179,7 @@ function reconcileManualChannel(engine: ManualPeerEngine): string {
   pinTofuFingerprint(key, remoteFingerprint)
   const pinned = getTofuFingerprint(key)
   const pinStale = pinned !== null && !pinMatchesFingerprint(pinned, remoteFingerprint)
-  const state = useAppStore.getState()
+  const state = appHost
   state.ensureManualDmChannel(
     key,
     manualPeerNickname(engine),
@@ -211,12 +215,12 @@ function handleConnected(engine: ManualPeerEngine): void {
   }
   connectedEngines.set(key, engine)
   if (pendingFlow?.engine === engine) pendingFlow = null
-  useAppStore.getState().setActiveView({ kind: 'dm', peerId: key })
+  appHost.setActiveView({ kind: 'dm', peerId: key })
 }
 
 function appendReceivedMessage(key: string, envelope: Envelope, text: string): void {
   const expiresAt = expiresAtFor(envelope.ttl, Date.now())
-  useAppStore.getState().appendManualDmMessage(key, {
+  appHost.appendManualDmMessage(key, {
     id: envelope.id,
     roomId: `dm:${key}`,
     authorId: key,
@@ -263,7 +267,7 @@ async function createWiredEngine(
         if (state === 'connected') handleConnected(self)
         else if (state === 'disconnected') {
           const key = engineKeys.get(self)
-          if (key !== undefined) useAppStore.getState().setManualDmAvailable(key, false)
+          if (key !== undefined) appHost.setManualDmAvailable(key, false)
         }
         onEvent(state, error)
       },
@@ -274,13 +278,13 @@ async function createWiredEngine(
       onTyping: (on) => {
         const key = ref.current === null ? undefined : engineKeys.get(ref.current)
         if (key === undefined) return
-        useAppStore.getState().setManualDmTyping(key, on ? Date.now() : null)
+        appHost.setManualDmTyping(key, on ? Date.now() : null)
         if (on) ensureManualTypingSweeper()
       },
       onReceipt: (ids) => {
         const key = ref.current === null ? undefined : engineKeys.get(ref.current)
         if (key === undefined) return
-        useAppStore.getState().markManualDmMessagesDelivered(key, ids)
+        appHost.markManualDmMessagesDelivered(key, ids)
       },
       // Issue #300 (task 3) — one validated board op from the peer's `draw`
       // frame (the engine applied the parser gate and the per-action cap).
@@ -301,7 +305,7 @@ async function createWiredEngine(
         applyManualBoardOp(key, op, manualChannelPeerId(key))
       },
     },
-    iceServers: useSettingsStore.getState().settings.iceServers,
+    iceServers: settingsHost.settings.iceServers,
   })
   ref.current = engine
   return engine
@@ -444,7 +448,7 @@ export async function sendManualDm(
 ): Promise<boolean> {
   const engine = connectedEngines.get(key)
   const identity = getSessionIdentity()
-  const channel = useAppStore.getState().manualDms[key]
+  const channel = appHost.manualDms[key]
   if (engine === undefined || identity === null || channel === undefined) return false
   let envelope: Envelope
   try {
@@ -453,7 +457,7 @@ export async function sendManualDm(
     return false
   }
   const expiresAt = expiresAtFor(ttl, Date.now())
-  useAppStore.getState().appendManualDmMessage(key, {
+  appHost.appendManualDmMessage(key, {
     id: envelope.id,
     roomId: `dm:${key}`,
     authorId: 'self',
@@ -671,7 +675,7 @@ function disposeManualTransports(markDisconnected: boolean): void {
     engineKeys.delete(engine)
     engine.dispose()
     connectedEngines.delete(key)
-    if (markDisconnected) useAppStore.getState().setManualDmAvailable(key, false)
+    if (markDisconnected) appHost.setManualDmAvailable(key, false)
   }
   manualBoards.clear()
   for (const listeners of manualBoardChangeListeners.values()) {
@@ -693,9 +697,9 @@ function disposeManualTransports(markDisconnected: boolean): void {
  */
 export function abortAllManualDms(): void {
   disposeManualTransports(false)
-  const view = useAppStore.getState().activeView
+  const view = appHost.activeView
   if (view?.kind === 'dm' && view.peerId.startsWith(MANUAL_DM_KEY_PREFIX)) {
-    useAppStore.getState().setActiveView(null)
+    appHost.setActiveView(null)
   }
 }
 
@@ -730,6 +734,13 @@ export function invalidateManualDmsOnIdentityRegeneration(): void {
 // subscription is the manual manager's own wiring — resetManualDmForTests
 // drops the state, never the seam).
 onSessionIdentityRegenerated(invalidateManualDmsOnIdentityRegeneration)
+
+// Issue #437 — the abort hook the base client's teardown and the panic wipe
+// call by name (see ./engineAbort): the manual-DM engine is lazy since the
+// packaging flip, so the teardowns can no longer import it statically. When
+// this module never loaded, the hook is absent and the teardown call is a
+// no-op — no manual DM could have existed without the module.
+registerEngineAbort('manualDms', abortAllManualDms)
 
 /** Test-only reset: drops every manual engine and typing timer. */
 export function resetManualDmForTests(): void {

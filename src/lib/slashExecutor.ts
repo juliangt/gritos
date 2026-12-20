@@ -43,6 +43,7 @@
 import { joinRoom, leaveRoom, openDmChannel, sendRoomTopic, setNickname } from './p2p/roomManager'
 import { TOPIC_MAX_LENGTH } from './p2p/protocol'
 import { t } from '../i18n/index'
+import { coreErrorMessage } from '../bootstrap/bindGritosCore'
 import {
   activeRoomsLine,
   dmAmbiguousLine,
@@ -175,7 +176,13 @@ export async function executeSlashCommand(
         // Defense in depth: the parser already gates with the same RF-01
         // rules; a NicknameError here can only come from a drift between
         // the two gates — surface the manager's own message.
-        ctx.appendSystemLine(error instanceof Error ? error.message : t('errors.nicknameInvalid'))
+        // Issue #431 — structured engine error codes → localized copy (the
+        // defense-in-depth arm keeps its own fallback).
+        ctx.appendSystemLine(
+          error instanceof Error
+            ? coreErrorMessage(error)
+            : t('errors.nicknameInvalid'),
+        )
       }
       return { type: 'none' }
     }
@@ -346,7 +353,8 @@ async function joinFocused(name: string): Promise<{ roomId: string | null; error
       roomId: null,
       // The manager owns the wording (the errors.* templates); a non-Error
       // rejection falls back to the shared `errors.unknown` line (#119).
-      error: error instanceof Error ? error.message : t('errors.unknown'),
+      // Issue #431 — structured engine error codes → localized copy.
+      error: error instanceof Error ? coreErrorMessage(error) : t('errors.unknown'),
     }
   }
 }

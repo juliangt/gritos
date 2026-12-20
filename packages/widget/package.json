@@ -1,0 +1,25 @@
+{
+  "name": "@gritos/widget",
+  "version": "0.1.0",
+  "description": "Standalone embeddable Gritos widget: one <script> tag (ESM or IIFE) that mounts a P2P chat room on any static site. Ships with a SHA-384 SRI manifest.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/widget.js",
+  "exports": {
+    ".": {
+      "types": "./dist/widget/index.d.ts",
+      "import": "./dist/widget.js",
+      "default": "./dist/widget.js"
+    },
+    "./iife": "./dist/widget.iife.js",
+    "./integrity": "./dist/widget.sri",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json"
+  }
+}

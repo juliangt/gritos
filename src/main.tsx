@@ -4,13 +4,18 @@ import './styles/index.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx'
 import { registerServiceWorker } from './lib/pwa/registerSw.ts'
-
-// Issue #105 (spec §12.5) — the signal-channel manager's module-load wiring
-// (the Settings.globalDm subscription that joins/leaves the swarm) must be
-// installed at boot, exactly like the room manager's seam→store wiring
-// living on its module load. With the default (off) this is inert; the
-// toggle works without any component importing the module.
+// Issue #105 (spec §12.5) — the signal-channel manager stays imported for
+// its module graph (the engine module the global-DM toggle drives); the
+// module-load store wiring it used to perform lives in the bootstrap below.
 import './lib/p2p/signalChannel.ts'
+// Issue #431 — bind the SPA to the decoupled P2P core BEFORE any render:
+// the engine reads host state through the CoreStateAdapter and writes it
+// back as typed CoreEvents (the sink over the global stores). The bind is
+// the replacement for every module-load seam→store wiring the engine used
+// to own (settings subscriptions, net-watch listeners, signal-swarm boot).
+import { bindGritosCore } from './bootstrap/bindGritosCore.ts'
+
+bindGritosCore()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
