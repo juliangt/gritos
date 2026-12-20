@@ -59,4 +59,4 @@ configureGritosCore({ appId: 'my-app', persistence: memoryStorageAdapter() })
 configureGritosCore({ appId: 'my-app', persistence: 'localStorage' })
 ```
 
-Mode switches take effect per operation with no migration: records written under one mode are simply not visible to the next (an ephemeral session's records are unrecoverable by design — there is nothing to migrate). The full embedder guide — onboarding copy, regulated-deployment patterns, the panic UX — is issue #440.
+Mode switches take effect per operation with no migration: records written under one mode are simply not visible to the next (an ephemeral session's records are unrecoverable by design — there is nothing to migrate). The embedder-facing security guide built on this note — CSP, SRI, the iframe bridge and the full threat-model disclosures — is [sdk-security.md](sdk-security.md) (issue #440).
